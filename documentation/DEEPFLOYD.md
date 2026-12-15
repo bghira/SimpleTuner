@@ -78,27 +78,17 @@ However, if you do wish to train DeepFloyd, it requires the use of the `model_fl
 
 ### config.json
 
-```bash
-"model_family": "deepfloyd",
+Merge these settings into `config.json` for a Stage I LoRA. Other `model_flavour` choices include `i-large-900m`, `i-xlarge-4.3b`, `ii-medium-450m`, and `ii-large-1.2b`. For schedulers that decay or oscillate, `lr_end` sets the final or minimum learning rate.
 
-# Possible values:
-# - i-medium-400m
-# - i-large-900m
-# - i-xlarge-4.3b
-# - ii-medium-450m
-# - ii-large-1.2b
-"model_flavour": "i-medium-400m",
-
-# DoRA isn't tested a whole lot yet. It's still new and experimental.
-"use_dora": false,
-# Bitfit hasn't been tested for efficacy on DeepFloyd.
-# It will probably work, but no idea what the outcome is.
-"use_bitfit": false,
-
-# Highest learning rate to use.
-"learning_rate": 4e-5,
-# For schedules that decay or oscillate, this will be the end LR or the bottom of the valley.
-"lr_end": 4e-6,
+```json
+{
+  "model_type": "lora",
+  "model_family": "deepfloyd",
+  "model_flavour": "i-medium-400m",
+  "use_dora": false,
+  "learning_rate": 4e-5,
+  "lr_end": 4e-6
+}
 ```
 
 - The `model_family` is deepfloyd

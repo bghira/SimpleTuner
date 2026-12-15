@@ -9525,6 +9525,14 @@ class ResponsiveDesignTestCase(_TrainerPageMixin, WebUITestCase):
                 selector = f"#{tab}-tab-content .ez-mode-footer button"
                 reset, switch = wait.until(EC.visibility_of_all_elements_located((By.CSS_SELECTOR, selector)))
                 self.dismiss_onboarding(driver)
+                if tab == "basic":
+                    dataset = wait.until(
+                        EC.visibility_of_element_located((By.CSS_SELECTOR, "#basic-tab-content .dataset-toggle"))
+                    )
+                    env = dataset.find_element(By.CLASS_NAME, "dataset-env")
+                    path = dataset.find_element(By.CLASS_NAME, "dataset-path")
+                    self.assertLess(env.rect["x"] + env.rect["width"], path.rect["x"])
+                    self.assertLessEqual(dataset.get_property("scrollWidth"), dataset.get_property("clientWidth"))
                 for button in (reset, switch):
                     self.assertLessEqual(
                         button.get_property("scrollWidth"), button.get_property("clientWidth"), (tab, button.text)

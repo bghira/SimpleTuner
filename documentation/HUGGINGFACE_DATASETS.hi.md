@@ -24,6 +24,7 @@ Hugging Face dataset उपयोग करने के लिए, अपने
   "id": "my-hf-dataset",
   "type": "huggingface",
   "dataset_name": "username/dataset-name",
+  "dataset_config": "english",
   "split": "train",
   "caption_strategy": "huggingface",
   "metadata_backend": "huggingface",
@@ -42,8 +43,9 @@ Hugging Face dataset उपयोग करने के लिए, अपने
 
 ### वैकल्पिक फ़ील्ड्स
 
-- `split`: उपयोग करने वाला dataset split (डिफ़ॉल्ट: "train")
-- `revision`: विशिष्ट dataset revision
+- `dataset_config`: रिपॉज़िटरी की नामित कॉन्फ़िगरेशन या सबसेट, जैसे उदाहरण में `english`। WebUI में **Config** सेट करें। रिपॉज़िटरी की डिफ़ॉल्ट कॉन्फ़िगरेशन के लिए यह कुंजी छोड़ दें।
+- `split`: चुनी गई कॉन्फ़िगरेशन का लोड किया जाने वाला डेटा विभाजन (डिफ़ॉल्ट: `train`)।
+- `revision`: लोड की जाने वाली Hub रिपॉज़िटरी की शाखा, टैग या कमिट।
 - `image_column`: इमेजेस वाला column (डिफ़ॉल्ट: "image")
 - `caption_column`: captions वाले column(s)
 - `cache_dir`: dataset फ़ाइलों के लिए लोकल cache डायरेक्टरी

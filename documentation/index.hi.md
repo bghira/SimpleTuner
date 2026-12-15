@@ -18,7 +18,7 @@
 
     एक स्लीक वेब इंटरफ़ेस के जरिए प्रशिक्षण कॉन्फ़िगर करें और चलाएँ
 
-    [:octicons-arrow-right-24: वेब UI ट्यूटोरियल](webui/TUTORIAL.md)
+    [:octicons-arrow-right-24: वेब UI ट्यूटोरियल](webui/TUTORIAL.hi.md) · [:octicons-arrow-right-24: इंटरफ़ेस की थीम](webui/UI_THEMES.hi.md)
 
     [:octicons-arrow-right-24: टर्मिनल में जॉब की निगरानी](JOB_QUEUE.hi.md)
 

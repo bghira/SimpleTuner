@@ -20,11 +20,7 @@ apt -y install python3.13 python3.13-venv
 
 #### Container image dependencies
 
-Vast, RunPod, और TensorDock (आदि) के लिए, CUDA 12.2‑12.8 इमेज पर CUDA extensions कम्पाइल करने के लिए यह काम करेगा:
-
-```bash
-apt -y install nvidia-cuda-toolkit
-```
+अगर आपको CUDA एक्सटेंशन कम्पाइल करने हैं, तो [CUDA टूलकिट सेटअप](../INSTALL.hi.md#cuda-extensions) देखें।
 
 ### इंस्टॉलेशन
 
@@ -84,7 +80,6 @@ cp config/config.json.example config/config.json
 ```json
 {
   "model_type": "full",
-  "use_bitfit": false,
   "pretrained_model_name_or_path": "pixart-alpha/pixart-sigma-xl-2-1024-ms",
   "model_family": "pixart",
   "output_dir": "output/models",
@@ -96,7 +91,6 @@ cp config/config.json.example config/config.json
 
 - `pretrained_model_name_or_path` - इसे `PixArt-alpha/PixArt-Sigma-XL-2-1024-MS` पर सेट करें।
 - `MODEL_TYPE` - इसे `full` पर सेट करें।
-- `USE_BITFIT` - इसे `false` पर सेट करें।
 - `MODEL_FAMILY` - इसे `pixart` पर सेट करें।
 - `OUTPUT_DIR` - इसे उस डायरेक्टरी पर सेट करें जहाँ आप अपने checkpoints और validation images रखना चाहते हैं। यहाँ full path उपयोग करने की सलाह है।
 - `VALIDATION_RESOLUTION` - PixArt Sigma 1024px या 2048px मॉडल फॉर्मैट में आता है, इसलिए इस उदाहरण के लिए इसे सावधानी से `1024x1024` रखें।

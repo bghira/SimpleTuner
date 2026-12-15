@@ -3,10 +3,10 @@
 TwinFlow is a lightweight, standalone few-step recipe built around **recursive consistency gradient matching (RCGM)**. It is **not part of the main `distillation_method` options**—you opt in directly via `twinflow_*` flags. The loader defaults `twinflow_enabled` to `false` on configs pulled from the hub so vanilla transformer configs stay untouched.
 
 TwinFlow in SimpleTuner:
-* Flow-matching only unless you explicitly bridge diffusion models with `diff2flow_enabled` + `twinflow_allow_diff2flow`.
+* Use a supported flow-matching model. In SimpleTuner 5.2.0 the Diff2Flow bridge and the adversarial branch are internal and unavailable through trainer configuration.
 * EMA teacher by default; RNG capture/restore is **always on** around teacher/CFG passes to mirror the reference TwinFlow run.
 * Optional sign embeddings for negative-time semantics are wired on transformers but only used when `twinflow_enabled` is true; HF configs with no flag avoid any behavior change.
-* Default losses use RCGM + real-velocity; optionally enable full self-adversarial training with `twinflow_adversarial_enabled: true` for L_adv and L_rectify losses. Expects 1–4 step generation at guidance `0.0`.
+* The trainer uses RCGM and real-velocity losses. Expect few-step generation with guidance `0.0`.
 * W&B logging can emit an experimental TwinFlow trajectory scatter (theory noted as unverified) for debugging.
 
 ---
@@ -27,10 +27,6 @@ Add the TwinFlow bits to your usual config (leave `distillation_method` unset/nu
 
   "twinflow_enabled": true,
   "twinflow_target_step_count": 2,
-  "twinflow_estimate_order": 2,
-  "twinflow_enhanced_ratio": 0.5,
-  "twinflow_delta_t": 0.01,
-  "twinflow_target_clamp": 1.0,
 
   "learning_rate": 1e-4,
   "train_batch_size": 1,
@@ -40,18 +36,6 @@ Add the TwinFlow bits to your usual config (leave `distillation_method` unset/nu
   "validation_num_inference_steps": 2
 }
 ```
-
-For diffusion models (epsilon/v prediction) opt in explicitly:
-
-```json
-{
-  "prediction_type": "epsilon",
-  "diff2flow_enabled": true,
-  "twinflow_allow_diff2flow": true
-}
-```
-
-> By default, TwinFlow uses RCGM + real-velocity losses. Enable `twinflow_adversarial_enabled: true` for full self-adversarial training with L_adv and L_rectify losses (no external discriminator needed).
 
 ---
 
@@ -71,31 +55,15 @@ Treat these as directional expectations, not guarantees. For exact hardware/runt
 
 * `twinflow_enabled`: Turns on the RCGM auxiliary loss; keep `distillation_method` empty and scheduled sampling disabled. Defaults to `false` if missing from the config.
 * `twinflow_target_step_count` (1–4 recommended): Guides training and is reused for validation/inference. Guidance is forced to `0.0` because CFG is baked in.
-* `twinflow_estimate_order`: Integration order for the RCGM rollout (default 2). Higher values add teacher passes.
-* `twinflow_enhanced_ratio`: Optional CFG-style target refinement from teacher cond/uncond predictions (0.5 default; set 0.0 to disable). Uses captured RNG so cond/uncond stay aligned.
-* `twinflow_delta_t` / `twinflow_target_clamp`: Shape the recursive target; defaults mirror the paper’s stable settings.
-* `use_ema` + `twinflow_require_ema` (default true): EMA weights are used as the teacher. Set `twinflow_allow_no_ema_teacher: true` only if you accept student-as-teacher quality.
-* `twinflow_allow_diff2flow`: Enables bridging epsilon/v-prediction models when `diff2flow_enabled` is also true.
+* Set `use_ema: true` so TwinFlow can use EMA weights as its teacher.
 * RNG capture/restore: Always enabled to mirror the reference TwinFlow implementation for consistent teacher/CFG passes. There is no opt-out switch.
 * Sign embeddings: When `twinflow_enabled` is true, models pass `twinflow_time_sign` into transformers that support `timestep_sign`; otherwise no extra embedding is used.
-
-### Adversarial Branch (Full TwinFlow)
-
-Enable the self-adversarial training from the original paper for improved quality:
-
-* `twinflow_adversarial_enabled` (default false): Enable L_adv and L_rectify losses. These use negative time to train a "fake" trajectory, enabling distribution matching without external discriminators.
-* `twinflow_adversarial_weight` (default 1.0): Weight multiplier for the adversarial loss (L_adv).
-* `twinflow_rectify_weight` (default 1.0): Weight multiplier for the rectification loss (L_rectify).
-
-When enabled, training generates fake samples via one-step generation, then trains both:
-- **L_adv**: Fake velocity loss with negative time—teaches the model to map fake samples back to noise.
-- **L_rectify**: Distribution matching loss—aligns real and fake trajectory predictions for straighter paths.
 
 ---
 
 ## Training & Validation Flow
 
-1. Train as you would a normal flow-matching run (no distiller needed). EMA must exist unless you explicitly opt out; RNG alignment is automatic.
+1. Train as you would a normal flow-matching run. Enable `use_ema` and keep scheduled sampling and distillation disabled.
 2. Validation automatically swaps in the **TwinFlow/UCGM scheduler** and uses `twinflow_target_step_count` steps with `guidance_scale=0.0`.
 3. For exported pipelines, attach the scheduler manually:
 
@@ -118,7 +86,5 @@ result = pipe(prompt="A cinematic portrait, 35mm", guidance_scale=0.0, num_infer
 
 ## Troubleshooting
 
-* **Error about flow-matching**: TwinFlow requires `prediction_type=flow_matching` unless you enable `diff2flow_enabled` + `twinflow_allow_diff2flow`.
-* **EMA required**: Enable `use_ema` or set `twinflow_allow_no_ema_teacher: true` / `twinflow_require_ema: false` if you accept student-teacher fallback.
-* **Quality flat at 1 step**: Try `twinflow_target_step_count: 2`–`4`, keep guidance at `0.0`, and reduce `twinflow_enhanced_ratio` if overfitting.
+* If a one-step model gives poor results, try `twinflow_target_step_count` from 2 to 4 and use guidance `0.0`.
 * **Teacher/Student drift**: RNG alignment is always enabled; drift should come from model mismatch, not stochastic differences. If your transformer lacks `timestep_sign`, leave `twinflow_enabled` off or update the model to consume it before enabling TwinFlow.

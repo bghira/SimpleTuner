@@ -322,7 +322,7 @@ Kandinsky 6 Video は Pro Distill で PiFlow を使用します。非蒸留 Pro 
 ダッシュ（—）は未確認の項目です。
 
 *`✓` = サポート、✓* = サポートされていますが、full-rank training では通常 DeepSpeed/FSDP2 が必要、✗ = 未サポート。Ref Inputs は既存の reference/edit/I2V conditioning path を示します。`opt` は任意、`req` は edit/I2V flavour で必須です。*
-*TwinFlow は `twinflow_enabled=true` のとき native support です。diffusion models では `diff2flow_enabled=true` と `twinflow_allow_diff2flow=true` も必要です。Self-Flow は CREPA self-flow support です。Internal Guidance は diffusion transformer に auxiliary head を追加します。LayerSync は alignment 用 hidden states を公開する backbone を示します。NextLat はキャプチャした hidden states を auxiliary next-latent objective に使用します。XM は Explorative Modeling support を示し、diffusion models では noise-candidate selection、autoregressive token models では route selection を使います。*
+*SimpleTuner 5.2.0 では、対応する flow matching モデルで `twinflow_enabled=true` を設定します。拡散モデル向けの TwinFlow ブリッジは内部機能です。 Self-Flow は CREPA self-flow support です。Internal Guidance は diffusion transformer に auxiliary head を追加します。LayerSync は alignment 用 hidden states を公開する backbone を示します。NextLat はキャプチャした hidden states を auxiliary next-latent objective に使用します。XM は Explorative Modeling support を示し、diffusion models では noise-candidate selection、autoregressive token models では route selection を使います。*
 
 ### 高速パス: Z-Image TurboとFlux Schnell
 

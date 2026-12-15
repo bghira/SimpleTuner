@@ -24,6 +24,7 @@ Para usar un dataset de Hugging Face, configura tu dataloader con `"type": "hugg
   "id": "my-hf-dataset",
   "type": "huggingface",
   "dataset_name": "username/dataset-name",
+  "dataset_config": "english",
   "split": "train",
   "caption_strategy": "huggingface",
   "metadata_backend": "huggingface",
@@ -42,8 +43,9 @@ Para usar un dataset de Hugging Face, configura tu dataloader con `"type": "hugg
 
 ### Campos opcionales
 
-- `split`: Split del dataset a usar (default: "train")
-- `revision`: Revisión específica del dataset
+- `dataset_config`: Configuración con nombre o subconjunto del repositorio, como `english` en el ejemplo. En la interfaz web, usa **Config**. Omite esta clave para usar la configuración predeterminada del repositorio.
+- `split`: Partición de la configuración seleccionada que se va a cargar (valor predeterminado: `train`).
+- `revision`: Rama, etiqueta o commit del repositorio del Hub que se va a cargar.
 - `image_column`: Columna que contiene imágenes (default: "image")
 - `caption_column`: Columna(s) que contienen captions
 - `cache_dir`: Directorio de caché local para archivos del dataset

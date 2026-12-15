@@ -224,23 +224,7 @@ OPTIONS:
 }
 ```
 
-ジョブは GPU 要件を指定できます：
-
-```bash
-curl -s -X POST http://localhost:8001/api/queue/submit \
-  -H "Content-Type: application/json" \
-  -d '{
-    "config_name": "my-config",
-    "target": "worker",
-    "worker_labels": {"gpu_type": "a100*"}
-  }'
-```
-
-スケジューラは次に基づきマッチングします：
-
-1. GPU 数の要件
-2. ラベルマッチング（glob パターン対応）
-3. ワーカーの空き状況（IDLE）
+送信するアカウントで起動できるワーカー一覧から ID を選びます。A100 などの条件でクライアント側で候補を絞り込みます。`target: "worker"` と、少なくとも 1 件の ID をランク順に並べた `worker_ids` を指定します。[選択のプレビューと送信](../../api/TUTORIAL.md#select-workers-by-id) には同じ ID を使います。
 
 ## 複数のワーカーでジョブを起動する
 
@@ -295,7 +279,7 @@ curl -s -X POST http://localhost:8001/api/admin/workers \
 
 ## ラベル
 
-ラベルにより柔軟なワーカー選択が可能です：
+ラベルにはワーカーのチームや場所などを記録できます。
 
 **ワーカー作成時にラベルを付与：**
 
@@ -312,17 +296,7 @@ curl -s -X POST http://localhost:8001/api/admin/workers \
   }'
 ```
 
-**ラベルでワーカーを選択：**
-
-```bash
-# team=nlp のワーカーをマッチ
-curl -s -X POST http://localhost:8001/api/queue/submit \
-  -d '{"config_name": "my-config", "worker_labels": {"team": "nlp"}}'
-
-# gpu_type が "a100" で始まるワーカーをマッチ
-curl -s -X POST http://localhost:8001/api/queue/submit \
-  -d '{"config_name": "my-config", "worker_labels": {"gpu_type": "a100*"}}'
-```
+管理者は `GET /api/admin/workers` でラベルを確認できます。`labels.team == "nlp"` や `labels.gpu_type` の接頭辞などでクライアント側から絞り込みます。ID を選ぶ前に、該当する `worker_id` が送信アカウントの `GET /api/training/launch-workers` に含まれていることを確認します。一致しなければ中止します。選んだ ID で [プレビューと送信の例](../../api/TUTORIAL.md#select-workers-by-id) を実行してください。
 
 ## 管理操作
 

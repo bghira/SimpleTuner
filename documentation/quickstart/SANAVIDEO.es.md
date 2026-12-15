@@ -24,11 +24,7 @@ apt -y install python3.13 python3.13-venv
 
 #### Dependencias de la imagen de contenedor
 
-Para Vast, RunPod y TensorDock (entre otros), lo siguiente funcionará en una imagen CUDA 12.2-12.8 para habilitar la compilación de extensiones CUDA:
-
-```bash
-apt -y install nvidia-cuda-toolkit
-```
+Si necesitas compilar extensiones CUDA, sigue las [instrucciones para configurar el toolkit CUDA](../INSTALL.es.md#cuda-extensions).
 
 ### Instalación
 
@@ -103,6 +99,7 @@ Al final, tu config debería parecerse a:
   "seed": 42,
   "output_dir": "output/sanavideo",
   "max_train_steps": 400000,
+  "num_train_epochs": 0,
   "checkpoint_step_interval": 1000,
   "checkpoints_total_limit": 5,
   "tracker_project_name": "video-training",
@@ -133,7 +130,7 @@ Al final, tu config debería parecerse a:
   "grad_clip_method": "value",
   "lr_scheduler": "cosine",
   "lr_warmup_steps": 400000,
-  "base_model_precision": "bf16",
+  "base_model_precision": "no_change",
   "vae_batch_size": 1,
   "compress_disk_cache": true,
   "use_ema": true,

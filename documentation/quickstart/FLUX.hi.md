@@ -45,11 +45,7 @@ apt -y install python3.13 python3.13-venv
 
 ### कंटेनर इमेज निर्भरताएँ
 
-Vast, RunPod, और TensorDock (और अन्य) के लिए, CUDA 12.2-12.8 इमेज पर CUDA एक्सटेंशन कम्पाइल करने हेतु यह काम करेगा:
-
-```bash
-apt -y install nvidia-cuda-toolkit
-```
+अगर आपको CUDA एक्सटेंशन कम्पाइल करने हैं, तो [CUDA टूलकिट सेटअप](../INSTALL.hi.md#cuda-extensions) देखें।
 
 ## इंस्टॉलेशन
 
@@ -440,15 +436,7 @@ bash simpletuner/train.sh
 
 ## Multi-GPU कॉन्फ़िगरेशन
 
-SimpleTuner WebUI के जरिए **automatic GPU detection** शामिल करता है। Onboarding के दौरान आप कॉन्फ़िगर करेंगे:
-
-- **Auto Mode**: सभी detected GPUs को optimal settings के साथ अपने आप उपयोग करता है
-- **Manual Mode**: विशिष्ट GPUs चुनें या custom process count सेट करें
-- **Disabled Mode**: Single GPU training
-
-WebUI आपके हार्डवेयर को detect करके `--num_processes` और `CUDA_VISIBLE_DEVICES` स्वचालित रूप से सेट करता है।
-
-Manual कॉन्फ़िगरेशन या advanced सेटअप्स के लिए, installation guide में [Multi-GPU Training section](../INSTALL.md#multiple-gpu-training) देखें।
+लोकल ट्रेनिंग के लिए WebUI के शुरुआती सेटअप या **Settings → GPU Workers → Local GPU defaults** में GPU चलाने की रणनीति चुनें। हर एनवायरनमेंट में **Hardware → Use global defaults** से उस सेटिंग को अपना सकते हैं या बदल सकते हैं। चारों मोड और CLI सेटअप के लिए [मल्टी-GPU सेटअप](../INSTALL.hi.md#multiple-gpu-training) देखें।
 
 ## Inference tips
 
@@ -616,7 +604,7 @@ Dev मॉडल आउट-ऑफ-द-बॉक्स guidance-distilled आत�
 ### Crashing
 
 - यदि text encoders unload होने के बाद SIGKILL मिलता है, तो इसका मतलब है कि आपके पास Flux quantize करने के लिए पर्याप्त system memory नहीं है।
-  - `--base_model_precision=bf16` से लोड करने की कोशिश करें, लेकिन यदि यह काम नहीं करता तो आपको अधिक मेमोरी चाहिए होगी।
+  - `--base_model_precision=no_change` से लोड करने की कोशिश करें, लेकिन यदि यह काम नहीं करता तो आपको अधिक मेमोरी चाहिए होगी।
   - GPU का उपयोग करने के लिए `--quantize_via=accelerator` आज़माएँ
 
 ### Schnell
@@ -683,7 +671,7 @@ Hugging Face Hub पर कुछ fine-tuned Flux मॉडल्स (जैस�
     "pretrained_model_name_or_path": "black-forest-labs/FLUX.1-dev",
     "pretrained_transformer_model_name_or_path": "ashen0209/Flux-Dev2Pro",
     "pretrained_vae_model_name_or_path": "black-forest-labs/FLUX.1-dev",
-    "pretrained_transformer_subfolder": "none",
+    "pretrained_transformer_subfolder": "none"
 }
 ```
 </details>

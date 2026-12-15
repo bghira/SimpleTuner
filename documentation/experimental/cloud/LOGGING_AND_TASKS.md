@@ -288,20 +288,6 @@ Update queue on terminal statuses (completed, failed, cancelled)
 
 </details>
 
-<details>
-<summary>Auto-enable logic</summary>
-
-The polling worker starts automatically if no webhook URL is configured:
-
-```python
-# In background_tasks.py
-async def _should_auto_enable_polling(self) -> bool:
-    config = await store.get_config("replicate")
-    return not config.get("webhook_url")  # Enable if no webhook
-```
-
-</details>
-
 ### Queue Processing Worker
 
 Handles job scheduling and dispatch based on queue priority and concurrency limits.
@@ -350,53 +336,17 @@ Mark approval requests as expired
 
 ### Configuration Options
 
-#### Environment Variable
+Manage polling in **Job Queue → Scheduler → Operations → Background polling**. When enabled, the standard server checks Replicate job status every 30 seconds. With no saved preference, it enables polling if Replicate has no webhook URL. Optional enterprise integrations can supply their own interval.
 
 ```bash
-# Set custom polling interval (seconds)
-export SIMPLETUNER_JOB_POLL_INTERVAL="60"
+curl -sS http://localhost:8001/api/cloud/polling/status
+
+curl -sS -X PUT http://localhost:8001/api/cloud/polling/setting \
+  -H 'Content-Type: application/json' \
+  -d '{"enabled": true}'
 ```
 
-<details>
-<summary>Enterprise configuration file</summary>
-
-Create `simpletuner-enterprise.yaml`:
-
-```yaml
-background:
-  job_status_polling:
-    enabled: true
-    interval_seconds: 30
-  queue_processing:
-    enabled: true
-    interval_seconds: 5
-```
-
-</details>
-
-#### Configuration Properties
-
-| Property | Default | Description |
-|----------|---------|-------------|
-| `job_polling_enabled` | false (auto if no webhook) | Enable explicit polling |
-| `job_polling_interval` | 30 seconds | Polling interval |
-| Queue processing | Always enabled | Cannot be disabled |
-| Approval expiration | Always enabled | Checks every 5 minutes |
-
-<details>
-<summary>Accessing configuration programmatically</summary>
-
-```python
-from simpletuner.simpletuner_sdk.server.config.enterprise import get_enterprise_config
-
-config = get_enterprise_config()
-
-if config.job_polling_enabled:
-    interval = config.job_polling_interval
-    print(f"Polling enabled with {interval}s interval")
-```
-
-</details>
+The status response reports `is_active` and `preference`. Send `false` to turn polling off or `null` to restore automatic behavior.
 
 ---
 
@@ -508,8 +458,7 @@ scrape_configs:
    - Check that JSON output is enabled
 
 3. **Polling not working?**
-   - Check if webhook URL is configured (disables auto-polling)
-   - Verify enterprise config if using explicit polling
+   - If cloud job status has stopped updating, check **Job Queue → Scheduler → Operations → Background polling** and confirm whether Replicate has a webhook URL.
    - Look for "Starting job status polling" log message
 
 4. **Queue not processing?**

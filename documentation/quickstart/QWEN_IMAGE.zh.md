@@ -16,7 +16,7 @@ Qwen Image 是一个 20B 参数模型，仅文本编码器在量化前就消耗 
 
 ### 前提条件
 
-使用 Python 3.12–3.14。Python 和 CUDA 的配置见[安装指南](../INSTALL.zh.md)。
+使用 Python 3.12 或 3.13。Python 和 CUDA 的配置见[安装指南](../INSTALL.zh.md)。
 
 ### 安装
 

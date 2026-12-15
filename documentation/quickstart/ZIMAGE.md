@@ -49,11 +49,7 @@ apt -y install python3.13 python3.13-venv
 
 ### Container image dependencies
 
-For Vast, RunPod, and TensorDock (among others), the following will work on a CUDA 12.x image to enable compiling of CUDA extensions:
-
-```bash
-apt -y install nvidia-cuda-toolkit-12-8
-```
+If you need to compile CUDA extensions, follow the [CUDA toolchain setup](../INSTALL.md#cuda-extensions).
 
 ## Installation
 
@@ -406,15 +402,7 @@ For more information, see the [dataloader](../DATALOADER.md) and [tutorial](../T
 
 ## Multi-GPU Configuration
 
-SimpleTuner includes **automatic GPU detection** through the WebUI. During onboarding, you'll configure:
-
-- **Auto Mode**: Automatically uses all detected GPUs with optimal settings
-- **Manual Mode**: Select specific GPUs or set custom process count
-- **Disabled Mode**: Single GPU training
-
-The WebUI detects your hardware and configures `--num_processes` and `CUDA_VISIBLE_DEVICES` automatically.
-
-For manual configuration or advanced setups, see the [Multi-GPU Training section](../INSTALL.md#multiple-gpu-training) in the installation guide.
+For local training, choose a GPU launch strategy during WebUI setup or under **Settings → GPU Workers → Local GPU defaults**. Each environment can inherit that setting or override it under **Hardware → Use global defaults**. See [multi-GPU setup](../INSTALL.md#multiple-gpu-training) for all four modes and the CLI configuration.
 
 ## Inference tips
 
@@ -436,7 +424,7 @@ Z-Image is flow-matching; lower guidance values (around 0–1) tend to preserve 
 - Use `--quantize_via=cpu` if startup OOMs on <=16G cards
 - Enable `--gradient_checkpointing`
 
-The pre-caching stage can run out of memory; Text encoder quantisation and VAE tiling can be enabled via `--text_encoder_precision=int8-torchao` and `--vae_enable_tiling=true`. Further memory can be saved on startup with `--offload_during_startup=true`, which will keep only the text encoder or VAE loaded, and not both.
+The pre-caching stage can run out of memory; Text encoder quantisation and VAE tiling can be enabled via `--text_encoder_1_precision=int8-torchao` and `--vae_enable_tiling=true`. Further memory can be saved on startup with `--offload_during_startup=true`, which will keep only the text encoder or VAE loaded, and not both.
 
 ### Quantisation
 

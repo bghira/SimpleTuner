@@ -63,7 +63,7 @@ Vast 最多返回基础价格最低的 20 条报价。表格默认按每小时�
 
 搜索无需密钥。通过 **Configuration → Test access** 验证当前密钥。选择报价中的 **Register GPU worker**。**Register only** 会创建用于[手动设置](../../DOCKER.zh.md)的令牌。连接 Remote Access 并配置 Vast 密钥后，可启动付费实例，或勾选 **Deploy storage only** 申请使用训练镜像的已停止实例。首次启动时仍可能需要下载训练镜像。存储和数据传输会计费。GPU 可用时在 Vast.ai 启动实例。保持对话框打开，查看工作节点的连接状态。工作节点就绪后，点击 **Run**，在 **GPU Workers** 中选择该节点。请在 Vast.ai 销毁实例以结束计费。移除工作节点或封禁主机后，已有租约仍会继续。
 
-对于独立的 Vast.ai 工作节点，打开 **GPU Workers → Configure Worker** 并选择 **Change image**。SimpleTuner 会在更换镜像时暂停调度，并保留手动暂停状态。如果连接设置丢失，请先停止实例，连接 Remote Access，再在启动失败的提示中选择 **Repair worker**。确认更换令牌后，准备好时重新提交任务。Vast.ai 可能会重建容器，执行任一操作前请备份挂载卷以外的文件。
+对于独立注册的 Vast.ai 工作节点，请打开 **GPU Workers → Configure Worker → Storage → Image profile**。选择 **Standard** 或 **Development**，检查 **Version**，然后确认可用的操作。如果实例已被删除，点击 **Save image** 可将所选镜像用于下次租用。SimpleTuner 会在更换镜像时暂停调度，并保留手动暂停状态。如果连接设置丢失，请先停止实例，连接 Remote Access，再在启动失败的提示中选择 **Repair worker**。确认更换令牌后，准备好时重新提交任务。Vast.ai 可能会重建容器，执行任一操作前请备份挂载卷以外的文件。
 
 选择 **Start paid GPU and run** 启动已停止的工作节点。如果 Vast 拒绝启动，SimpleTuner 会检查是否仍有待处理的 GPU 请求，并持续尝试停止该请求，直到 Vast 确认。队列清空后，GPU 会停止，磁盘仍会计费。
 
@@ -287,11 +287,10 @@ class NewProviderClient(CloudTrainerService):
 
 ## 文件与位置
 
+任务历史、队列条目和提供商设置统一保存在 `<state root>/cloud/jobs.db` 中。各平台的默认路径和备份步骤请参阅[数据库位置](OPERATIONS_TUTORIAL.md#database-location)。
+
 | 路径 | 说明 |
 |------|-------------|
-| `~/.simpletuner/cloud/` | 云相关状态与任务历史 |
-| `~/.simpletuner/cloud/job_history.json` | 统一任务追踪数据库 |
-| `~/.simpletuner/cloud/provider_configs/` | 提供商配置 |
 | `~/.simpletuner/cloud_outputs/` | 本地 S3 端点存储 |
 
 ## 排障
@@ -302,7 +301,7 @@ class NewProviderClient(CloudTrainerService):
 
 ```bash
 export REPLICATE_API_TOKEN="r8_..."
-simpletuner --webui
+simpletuner server
 ```
 
 ### 数据上传失败
@@ -333,16 +332,9 @@ SimpleTuner 不支持任务依赖或多步工作流（一个任务输出作为�
 
 ### 恢复训练
 
-目前不支持中断/失败/提前停止的训练恢复。任务失败或取消后：
-- 必须从头重新提交
-- 不会从云存储自动恢复检查点
+计划停止托管工作节点上的任务前，请[请求持久检查点](../../api/TUTORIAL.md#request-a-durable-worker-checkpoint)。等待保存成功的回执，并确认替代节点能读取完整的检查点。将 `resume_from_checkpoint` 设置为该检查点的 URI，并使用相同的模型、数据集配置和训练拓扑启动替代节点。如果任务已经中断，请使用中断前保存的完整检查点。
 
-**变通方式：**
-- 配置频繁推送至 HuggingFace Hub（`--push_checkpoints_to_hub`）保存中间检查点
-- 下载输出并重新上传作为新任务的起点以实现自定义管理
-- 对关键长时间任务考虑分段训练
-
-这些限制可能在未来版本中改进。
+直接提交给 Replicate 的任务彼此独立。运行停止后，请使用兼容的训练配置和新任务可访问的完整检查点，显式提交新任务。自动故障转移和检查点恢复需要额外的编排。
 
 ## 参见
 

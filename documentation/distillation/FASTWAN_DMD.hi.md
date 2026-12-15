@@ -93,7 +93,8 @@ pip install -e .
     "lora_alpha": 128,
     "lora_rank": 128,
     "lora_type": "standard",
-    "lr_scheduler": "cosine_with_min_lr",
+    "lr_scheduler": "cosine",
+    "lr_end": 4e-7,
     "lr_warmup_steps": 100,
     "max_grad_norm": 1.0,
     "max_train_steps": 4000,
@@ -125,13 +126,15 @@ pip install -e .
     "validation_num_inference_steps": 3,
     "validation_num_video_frames": 121,
     "validation_prompt": "A black and white animated scene unfolds featuring a distressed upright cow with prominent horns and expressive eyes, suspended by its legs from a hook on a static background wall. A smaller Mickey Mouse-like character enters, standing near a wooden bench, initiating interaction between the two. The cow's posture changes as it leans, stretches, and falls, while the mouse watches with a concerned expression, its face a mixture of curiosity and worry, in a world devoid of color.",
-    "validation_prompt_library": "config/wan/validation_prompts_dmd.json",
     "validation_resolution": "1280x704",
     "validation_seed": 42,
-    "validation_step_interval": 200,
-    "webhook_config": "config/wan/webhook.json"
+    "validation_step_interval": 200
 }
 ```
+
+SimpleTuner 5.2.0 का कोसाइन शेड्यूल `cosine_with_min_lr` से अलग है। यह रेसिपी `cosine` चुनती है और लर्निंग रेट की निचली सीमा `lr_end` से तय करती है। शेड्यूलर का अंतराल `lr_warmup_steps` से तय होता है।
+
+कस्टम वैलिडेशन प्रॉम्प्ट जोड़ने या वेबहुक नोटिफ़िकेशन भेजने के लिए `user_prompt_library` या `webhook_config` में अपनी बनाई हुई JSON फ़ाइल का पथ दें।
 
 ### प्रमुख DMD सेटिंग्स:
 
@@ -149,18 +152,35 @@ pip install -e .
 
 DMD को अच्छा चलाने के लिए आपको **विविध, उच्च-गुणवत्ता डेटा** चाहिए:
 
+इसे `config/wan/multidatabackend.json` में सेव करें और `instance_data_dir` में वीडियो फ़ोल्डर का पथ दें। हर वीडियो के पास उसी नाम की `.txt` कैप्शन फ़ाइल रखें।
+
 ```json
-{
-  "dataset_type": "video",
-  "cache_dir": "cache/wan-dmd",
-  "resolution_type": "pixel_area",
-  "crop": false,
-  "num_frames": 121,
-  "frame_interval": 1,
-  "resolution": 480,
-  "minimum_image_size": 0,
-  "repeats": 0
-}
+[
+  {
+    "id": "wan-dmd-videos",
+    "type": "local",
+    "dataset_type": "video",
+    "instance_data_dir": "/path/to/videos",
+    "caption_strategy": "textfile",
+    "cache_dir_vae": "cache/wan-dmd/vae",
+    "resolution_type": "pixel_area",
+    "crop": false,
+    "resolution": 480,
+    "minimum_image_size": 0,
+    "repeats": 0,
+    "video": {
+      "num_frames": 121,
+      "frame_interval": 1
+    }
+  },
+  {
+    "id": "wan-dmd-text-embeds",
+    "type": "local",
+    "dataset_type": "text_embeds",
+    "cache_dir": "cache/wan-dmd/text",
+    "default": true
+  }
+]
 ```
 
 > **नोट**: Disney डेटासेट DMD के लिए **अपर्याप्त** है। **इसे उपयोग न करें!** यह सिर्फ उदाहरण के लिए दिया गया है।

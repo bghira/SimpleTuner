@@ -50,11 +50,7 @@ apt -y install python3.13 python3.13-venv
 
 ### 容器镜像依赖
 
-对于 Vast、RunPod 和 TensorDock（以及其他平台），在 CUDA 12.x 镜像上可以使用以下命令启用 CUDA 扩展编译：
-
-```bash
-apt -y install nvidia-cuda-toolkit-12-8
-```
+如果需要编译 CUDA 扩展，请参阅 [CUDA 工具链配置](../INSTALL.zh.md#cuda-extensions)。
 
 ## 安装
 
@@ -406,15 +402,7 @@ bash simpletuner/train.sh
 
 ## 多 GPU 配置
 
-SimpleTuner 在 WebUI 中提供**自动 GPU 检测**。在引导流程中，你将配置：
-
-- **自动模式**：自动使用所有检测到的 GPU 并设置最优参数
-- **手动模式**：选择特定 GPU 或自定义进程数
-- **禁用模式**：单 GPU 训练
-
-WebUI 会自动配置 `--num_processes` 与 `CUDA_VISIBLE_DEVICES`。
-
-手动配置或高级设置请参阅安装指南中的 [多 GPU 训练](../INSTALL.md#multiple-gpu-training)。
+本地训练的 GPU 启动策略可以在 WebUI 初始设置中选择，也可在 **Settings → GPU Workers → Local GPU defaults** 中修改。每个环境可通过 **Hardware → Use global defaults** 继承或覆盖该设置。四种模式和 CLI 配置请参阅[多 GPU 设置](../INSTALL.zh.md#multiple-gpu-training)。
 
 ## 推理建议
 
@@ -437,7 +425,7 @@ Z-Image 为流匹配模型；较低 guidance（约 0–1）通常能保持质量
 - 启用 `--gradient_checkpointing`
 - 启用 Ramtorch 或组卸载
 
-预缓存阶段可能 OOM；可通过 `--text_encoder_precision=int8-torchao` 与 `--vae_enable_tiling=true` 降低内存。进一步可设置 `--offload_during_startup=true`，避免文本编码器与 VAE 同时占用内存。
+预缓存阶段可能 OOM；可通过 `--text_encoder_1_precision=int8-torchao` 与 `--vae_enable_tiling=true` 降低内存。进一步可设置 `--offload_during_startup=true`，避免文本编码器与 VAE 同时占用内存。
 
 ### 量化
 

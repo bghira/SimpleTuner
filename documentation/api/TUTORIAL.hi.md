@@ -132,7 +132,7 @@ WantedBy=multi-user.target
 version: '3.8'
 services:
   simpletuner:
-    image: ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
+    image: ghcr.io/bghira/simpletuner:5.2.0-cu132-vast.1
     command: simpletuner server --host 0.0.0.0 --port 8001
     deploy:
       resources:
@@ -532,7 +532,8 @@ curl -s http://localhost:8001/api/configs/pixart-api-demo \
       "--cache_dir_vae": "/data/cache/vae/pixart",
       "--seed": 1337,
       "--resume_from_checkpoint": "latest",
-      "--base_model_precision": "bf16",
+      "--base_model_precision": "no_change",
+      "--mixed_precision": "bf16",
       "--dataloader_prefetch": true,
       "--report_to": "none",
       "--checkpoints_total_limit": 4,
@@ -692,7 +693,6 @@ curl -s http://localhost:8001/api/configs/kontext-api-demo \
       "--lora_rank": 16,
       "--lora_dropout": 0.05,
       "--conditioning_multidataset_sampling": "combined",
-      "--clip_skip": 2,
       "--data_backend_config": "kontext-api-demo/multidatabackend.json"
     }' > /tmp/kontext-config.json
 
@@ -841,8 +841,11 @@ simpletuner jobs submit my-config --dry-run
 
 ### उपलब्ध workers चेक करें
 
+वर्कर की सूची देखने और जॉब सबमिट करने के लिए उसी खाते का इस्तेमाल करें। इन उदाहरणों में `SIMPLETUNER_API_KEY` को उस खाते की ऐसी API कुंजी पर सेट करें जिसके पास `job.submit` अनुमति हो।
+
 ```bash
-curl -s http://localhost:8001/api/admin/workers | jq '.workers[] | {name, status, gpu_name: .gpu_info.name, gpu_count: .gpu_info.count}'
+curl --fail-with-body -sS http://localhost:8001/api/training/launch-workers \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" | jq '.[] | {id, name, gpu, status}'
 ```
 
 ### किसी specific target पर सबमिट करें
@@ -873,23 +876,34 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
   }'
 ```
 
-### Label के आधार पर workers चुनें
+### ID से वर्कर चुनें {#select-workers-by-id}
 
-Workers में filtering के लिए labels हो सकते हैं (जैसे GPU type, location, team):
+लॉन्च के लिए उपलब्ध वर्कर को अपने क्लाइंट में फ़िल्टर करें। उदाहरण के लिए, ऐसी प्रविष्टियाँ चुनें जिनके `gpu` में `A100` हो। कोई मेल न मिलने पर रुकें या दूसरा चयन देखें।
 
 ```bash
-curl -s -X POST http://localhost:8001/api/queue/submit \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "config_name": "my-training-config",
-    "target": "worker",
-    "worker_labels": {"gpu_type": "a100*", "team": "nlp"}
-  }'
+curl --fail-with-body -sS http://localhost:8001/api/training/launch-workers \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" | jq '.[] | select((.gpu // "") | contains("A100")) | {id, name, gpu, status}'
 ```
 
-Labels glob patterns सपोर्ट करते हैं (`*` किसी भी characters से match करता है)।
+`WORKER_ID` की जगह मेल खाने वाली प्रविष्टि की ID रखें। कई नोड पर जॉब चलाने के लिए हर चुनी हुई ID को रैंक 0 से शुरू करते हुए क्रम में एक बार लिखें। सबमिट करने से पहले इसी समूह का पूर्वावलोकन करें:
 
-### Worker से टिकाऊ checkpoint का अनुरोध करें
+```bash
+curl --fail-with-body -sS -X POST http://localhost:8001/api/queue/submit \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"config_name": "my-training-config", "target": "worker", "worker_ids": ["WORKER_ID"], "preview_workers": true}' | jq
+```
+
+जवाब में `success: true` देखें, `reason` में वर्कर के नाम और रैंक की पुष्टि करें और `disk_warnings` पढ़ें। पूर्वावलोकन जॉब को कतार में डाले या बंद इंस्टेंस को चालू किए बिना चयन की जाँच करता है। `on_demand` का मतलब है कि सबमिशन से शुल्क वाली GPU चालू हो सकती है। आगे बढ़ने से पहले प्रदाता की दर देखें। जॉब चलाने के लिए तैयार होने पर उसी चयन को `preview_workers` के बिना सबमिट करें। व्यस्त समूह साथ में प्रतीक्षा करता है। ID बदलने पर दोबारा पूर्वावलोकन करें।
+
+```bash
+curl --fail-with-body -sS -X POST http://localhost:8001/api/queue/submit \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"config_name": "my-training-config", "target": "worker", "worker_ids": ["WORKER_ID"]}' | jq
+```
+
+### Worker से टिकाऊ checkpoint का अनुरोध करें {#request-a-durable-worker-checkpoint}
 
 Worker के बाहर ऐसा checkpoint सहेजने के लिए जिससे प्रशिक्षण दोबारा शुरू किया जा सके, job के `publishing_config` में ठीक एक बाहरी S3-संगत destination कॉन्फ़िगर करें। Worker और उसके replacement, दोनों को उस destination तक पहुँच चाहिए। अपडेट किया हुआ worker agent इस्तेमाल करें।
 
@@ -911,7 +925,7 @@ Response में `checkpoint_request_id` मिलता है। `GET /api/c
 - `GET /api/queue/stats` – local GPU allocation सहित queue stats
 - `POST /api/queue/submit` – GPU-aware queuing के साथ local या worker job सबमिट करें
 - `POST /api/queue/concurrency` – cloud और local concurrency limits अपडेट करें
-- `GET /api/admin/workers` – रजिस्टर्ड workers और उनकी स्थिति सूचीबद्ध करें
+- `GET /api/training/launch-workers` – खाते के लिए उपलब्ध वर्कर
 
 ## आगे क्या करें
 

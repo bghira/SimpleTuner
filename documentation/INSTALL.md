@@ -7,7 +7,7 @@
 On a Linux x86-64 host with Docker configured for an NVIDIA GPU and a driver that supports CUDA 13.2, pull the [prebuilt SimpleTuner image](https://ghcr.io/bghira/simpletuner).
 
 ```bash
-docker pull ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
+docker pull ghcr.io/bghira/simpletuner:5.2.0-cu132-vast.1
 ```
 
 See the [Docker guide](DOCKER.md) to start the WebUI. On Windows, use Docker with WSL2.
@@ -39,6 +39,10 @@ Both `cuda` and `cuda13` select PyTorch 2.15 with CUDA 13.2. CUDA 12 is no longe
 The ROCm extra selects PyTorch 2.15.0 for ROCm 10.0 and the Python-only TorchAO 0.17.0 wheel (`+cpu`). TorchAO still runs its PyTorch/Triton operations on AMD GPUs. PyTorch installs the matching `triton-rocm` package; do not install generic `triton` alongside it.
 
 The `cuda` and `cuda13` extras include the CUTLASS DSL, TVM FFI, and Ninja dependencies for KohakuFA-CuTe. Have a C++20 compiler available; its extension builds on first use.
+
+#### CUDA extensions {#cuda-extensions}
+
+If you need to compile a CUDA extension, use a CUDA development image or install the CUDA toolkit that matches `torch.version.cuda`. The `cuda` and `cuda13` extras for SimpleTuner 5.2.0 install CUDA 13.2 wheels, so use a CUDA 13.2 toolkit. Keep `nvcc` on your `PATH` and set `CUDA_HOME` if the build needs the toolkit location.
 
 #### Transformer Engine FP8
 
@@ -122,26 +126,14 @@ popd
 
 #### Multiple GPU training
 
-SimpleTuner now includes **automatic GPU detection and configuration** through the WebUI. Upon first load, you'll be guided through an onboarding step that detects your GPUs and configures Accelerate automatically.
+On first launch, the WebUI shows detected devices in **GPU Configuration**. Under **GPU Launch Strategy**, choose one of these modes for local training.
 
-##### WebUI Auto-Detection (Recommended)
+- **Single GPU only**. Launch one training process.
+- **Auto-detect available GPUs**. Use the detected GPUs.
+- **Choose GPUs manually**. Select GPU IDs or set the process count if no devices are detected.
+- **Use the GPU count specified in each environment**. Use the GPU count saved in the training environment.
 
-When you first launch the WebUI or use `simpletuner configure`, you'll encounter an "Accelerate GPU Defaults" onboarding step that:
-
-1. **Automatically detects** all available GPUs on your system
-2. **Shows GPU details** including name, memory, and device IDs
-3. **Recommends optimal settings** for multi-GPU training
-4. **Offers three configuration modes:**
-
-   - **Auto Mode** (Recommended): Uses all detected GPUs with optimal process count
-   - **Manual Mode**: Select specific GPUs or set a custom process count
-   - **Disabled Mode**: Single GPU training only
-
-**How it works:**
-- The system detects your GPU hardware via CUDA/ROCm
-- Calculates optimal `--num_processes` based on available devices
-- Sets `CUDA_VISIBLE_DEVICES` automatically when specific GPUs are selected
-- Saves your preferences for future training runs
+Change the default later under **Settings → GPU Workers → Local GPU defaults**. In an environment’s **Hardware** tab, leave **Use global defaults** selected to inherit that policy. Clear it to choose a GPU count or GPU IDs for that environment. The per-environment count mode is labelled **Use the GPU count from each environment** in Settings.
 
 ##### Manual Configuration
 
@@ -156,7 +148,7 @@ If not using the WebUI, you can control GPU visibility directly in your `config.
 
 This will restrict training to GPUs 0, 1, and 2, launching 3 processes.
 
-3. If you are using `--report_to='wandb'` (the default), the following will help you report your statistics:
+3. External tracking defaults to `report_to: "none"`. To use Weights & Biases, set `"report_to": "wandb"` in `config.json` or pass `--report_to=wandb`, then log in:
 
 ```bash
 wandb login
@@ -166,7 +158,7 @@ Follow the instructions that are printed, to locate your API key and configure i
 
 Once that is done, any of your training sessions and validation data will be available on Weights & Biases.
 
-> ℹ️ If you would like to disable Weights & Biases or Tensorboard reporting entirely, use `--report-to=none`
+> ℹ️ If you would like to disable Weights & Biases or Tensorboard reporting entirely, use `--report_to=none`
 
 
 4. Launch training with simpletuner; logs will be written to `debug.log`

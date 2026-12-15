@@ -23,7 +23,7 @@ Ao atualizar da versão 4.12, permita que os embeddings de texto sejam preparado
 2. Instale o SimpleTuner com o backend que corresponde ao seu hardware:
    ```bash
    pip install "simpletuner[cuda]" --extra-index-url https://download.pytorch.org/whl/cu132   # NVIDIA
-   pip install "simpletuner[mps]"    # Apple Silicon
+   pip install "simpletuner[apple]"    # Apple Silicon
    pip install "simpletuner[cpu]"    # CPU-only
    ```
 3. A quantização é integrada (`int8-quanto`, `int4-quanto`, `fp8-torchao`) e não precisa de installs manuais extras em setups normais.
@@ -40,13 +40,14 @@ Abra http://localhost:8001 e escolha a família de modelo `longcat_video`.
 
 ### Base de CLI (config/config.json)
 
-```jsonc
+```json
 {
   "model_type": "lora",
   "model_family": "longcat_video",
   "model_flavour": "final",
-  "pretrained_model_name_or_path": null,      // auto-selected from flavour
-  "base_model_precision": "bf16",             // int8-quanto/fp8-torchao also work for LoRA
+  "pretrained_model_name_or_path": null,
+  "base_model_precision": "no_change",
+  "mixed_precision": "bf16",
   "train_batch_size": 1,
   "gradient_checkpointing": true,
   "lora_rank": 8,
@@ -57,6 +58,8 @@ Abra http://localhost:8001 e escolha a família de modelo `longcat_video`.
   "validation_guidance": 4.0
 }
 ```
+
+A variante seleciona o checkpoint pré-treinado. Com esses valores, `base_model_precision` mantém os pesos base sem quantização e `mixed_precision` ativa BF16 no treinamento em hardware compatível.
 
 **Padrões-chave para manter**
 - Scheduler de flow matching com shift `12.0` é automático; não precisa de flags de ruído personalizadas.

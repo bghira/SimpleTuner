@@ -138,7 +138,7 @@ Kontext के लिए `validation_using_datasets` को unset या `false`
 
 ```json
 {
-  "eval_dataset_id": "edited-images",
+  "eval_dataset_id": "edited-images"
 }
 ```
 </details>

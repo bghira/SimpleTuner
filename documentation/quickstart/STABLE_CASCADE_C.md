@@ -14,7 +14,7 @@ This guide walks through configuring SimpleTuner to fine-tune the **Stable Casca
 ## Prerequisites
 
 1. Python 3.13 (matching the project `.venv`).
-2. CUDA 12.1+ or ROCm 5.7+ for GPU acceleration (or Apple Metal for M-series Macs, though Stage C is mostly tested on CUDA).
+2. For GPU acceleration, use the [installation guide](../INSTALL.md) to select the packages for your hardware. Stage C is primarily tested on CUDA.
 3. `torchvision` (required for the Stable Cascade autoencoder) and `accelerate` for launching training.
 
 Check your Python version:
@@ -64,11 +64,6 @@ Set the following keys (values shown are a good baseline for Stage C):
 | `gradient_checkpointing` | `true` | Saves 3–4 GB of VRAM |
 | `vae_batch_size` | `1` | The Stage C autoencoder is heavy; keep it small |
 | `validation_resolution` | `"1024x1024"` | Matches the downstream decoder expectations |
-| `stable_cascade_use_decoder_for_validation` | `true` | Ensures validation uses the combined prior+decoder pipeline |
-| `stable_cascade_decoder_model_name_or_path` | `"stabilityai/stable-cascade"` | Change to a local path if you have a custom Stage B/C decoder |
-| `stable_cascade_validation_prior_num_inference_steps` | `20` | Prior denoising steps |
-| `stable_cascade_validation_prior_guidance_scale` | `3.0–4.0` | CFG on the prior |
-| `stable_cascade_validation_decoder_guidance_scale` | `0.0–0.5` | Decoder CFG (0.0 is photorealistic, >0.0 adds more prompt adherence) |
 
 #### Example `config/config.json`
 
@@ -77,7 +72,7 @@ Set the following keys (values shown are a good baseline for Stage C):
 
 ```json
 {
-  "base_model_precision": "int8-torchao",
+  "base_model_precision": "no_change",
   "checkpoint_step_interval": 100,
   "data_backend_config": "config/stable_cascade/multidatabackend.json",
   "gradient_accumulation_steps": 2,
@@ -89,24 +84,19 @@ Set the following keys (values shown are a good baseline for Stage C):
   "lora_type": "standard",
   "lr_scheduler": "cosine",
   "max_train_steps": 30000,
+  "num_train_epochs": 0,
   "mixed_precision": "no",
   "model_family": "stable_cascade",
   "model_flavour": "stage-c",
   "model_type": "lora",
-  "optimizer": "adamw_bf16",
+  "optimizer": "torch-adamw",
   "output_dir": "output/stable_cascade_stage_c",
   "report_to": "wandb",
   "seed": 42,
-  "stable_cascade_decoder_model_name_or_path": "stabilityai/stable-cascade",
-  "stable_cascade_decoder_subfolder": "decoder_lite",
-  "stable_cascade_use_decoder_for_validation": true,
-  "stable_cascade_validation_decoder_guidance_scale": 0.0,
-  "stable_cascade_validation_prior_guidance_scale": 3.5,
-  "stable_cascade_validation_prior_num_inference_steps": 20,
   "train_batch_size": 4,
   "use_ema": true,
   "vae_batch_size": 1,
-  "validation_guidance": 4.0,
+  "validation_guidance": 3.5,
   "validation_negative_prompt": "ugly, blurry, low-res",
   "validation_num_inference_steps": 30,
   "validation_prompt": "a cinematic photo of a shiba inu astronaut",
@@ -119,7 +109,6 @@ Key takeaways:
 
 - `model_flavour` accepts `stage-c` and `stage-c-lite`. Use lite if you're short on VRAM or prefer the distilled prior.
 - Keep `mixed_precision` at `"no"`. If you override it, set `i_know_what_i_am_doing=true` and be ready for NaNs.
-- Enabling `stable_cascade_use_decoder_for_validation` wires the prior output into the Stage B/C decoder so the validation gallery shows real images instead of prior latents.
 
 ### 2. Configure the data backend
 
@@ -133,10 +122,12 @@ Create `config/stable_cascade/multidatabackend.json`:
   {
     "id": "primary",
     "type": "local",
-    "dataset_type": "images",
+    "dataset_type": "image",
     "instance_data_dir": "/data/stable-cascade",
-    "resolution": "1024x1024",
-    "bucket_resolutions": ["1024x1024", "896x1152", "1152x896"],
+    "resolution": 1024,
+    "resolution_type": "pixel_area",
+    "crop_aspect": "closest",
+    "crop_aspect_buckets": [0.78, 1.0, 1.29],
     "crop": true,
     "crop_style": "random",
     "minimum_image_size": 768,
@@ -159,10 +150,10 @@ Create `config/stable_cascade/multidatabackend.json`:
 
 > See caption_strategy options and requirements in [DATALOADER.md](../DATALOADER.md#caption_strategy).
 
+The `pixel_area` setting targets the area of a 1024×1024 image. With `crop_aspect: "closest"`, the three aspect ratios allow square, portrait, and landscape crops at about that area.
+
 Tips:
 
-- Stage C latents are derived from an autoencoder, so stick to 1024×1024 (or a tight range of portrait/landscape buckets). The decoder expects ~24×24 latent grids from a 1024px input.
-- Keep the `target_downsample_size` at 1024 so narrow crops don't explode aspect ratios beyond ~2:1.
 - Always configure a dedicated text-embed cache. Without one, every run will spend 30–60 minutes re-embedding captions with CLIP-G.
 
 ### 3. Prompt library (optional)
@@ -182,7 +173,7 @@ Create `config/stable_cascade/prompt_library.json`:
 ```
 </details>
 
-Enable it in your config by adding `"validation_prompt_library": "config/stable_cascade/prompt_library.json"`.
+Enable it in your config by adding `"user_prompt_library": "config/stable_cascade/prompt_library.json"`.
 
 ## Training
 
@@ -196,9 +187,7 @@ accelerate config
 2. Start training:
 
 ```bash
-accelerate launch simpletuner/train.py \
-  --config_file config/config.json \
-  --data_backend_config config/stable_cascade/multidatabackend.json
+simpletuner train
 ```
 
 During the first epoch, monitor:
@@ -209,9 +198,9 @@ During the first epoch, monitor:
 
 ## Validation & Inference Notes
 
-- The Stage C prior on its own only produces image embeddings. The SimpleTuner validation wrapper automatically feeds them through the decoder when `stable_cascade_use_decoder_for_validation=true`.
-- To swap the decoder flavour, set `stable_cascade_decoder_subfolder` to `"decoder"`, `"decoder_lite"`, or a custom folder containing the Stage B or Stage C weights.
-- For quicker previews, lower `stable_cascade_validation_prior_num_inference_steps` to ~12 and `validation_num_inference_steps` to 20. Once satisfied, raise them back for higher quality.
+The Stage C prior produces image embeddings. SimpleTuner 5.2.0 automatically feeds them into the default Stable Cascade decoder for validation. The prior uses 20 steps and `validation_num_inference_steps` controls the decoder. Both stages use `validation_guidance`. Separate guidance values and custom decoder weights are unavailable through trainer configuration in this release.
+
+For quicker previews, reduce `validation_num_inference_steps` from 30 to 20.
 
 ## Advanced Experimental Features
 
@@ -233,14 +222,13 @@ SimpleTuner includes experimental features that can significantly improve traini
 | Symptom | Fix |
 | --- | --- |
 | "Stable Cascade Stage C requires --mixed_precision=no" | Set `"mixed_precision": "no"` or add `"i_know_what_i_am_doing": true` (not recommended) |
-| Validation only shows priors (green noise) | Ensure `stable_cascade_use_decoder_for_validation` is `true` and the decoder weights are downloaded |
 | Text embed caching takes hours | Use SSD/NVMe for the cache directory and avoid network mounts. Consider pruning prompts or pre-computing with `simpletuner-text-cache` CLI |
-| Autoencoder import error | Install torchvision inside your `.venv` (`pip install torchvision --extra-index-url https://download.pytorch.org/whl/cu124`). Stage C needs EfficientNet weights |
+| Autoencoder import error | Stage C needs torchvision for its EfficientNet autoencoder. Follow the [installation guide](../INSTALL.md) to install matching PyTorch and torchvision builds. |
 
 ## Next Steps
 
 - Experiment with `lora_rank` (8–32) and `learning_rate` (5e-5 to 2e-4) depending on subject complexity.
 - Attach ControlNet/conditioning adapters to Stage B after training the prior.
-- If you need faster iteration, train the `stage-c-lite` flavour and keep the `decoder_lite` weights for validation.
+- For faster iteration, train the `stage-c-lite` flavour.
 
 Happy tuning!

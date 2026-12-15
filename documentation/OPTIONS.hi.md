@@ -53,10 +53,9 @@ simpletuner configure config/foo/config.json
 
 ### `--model_type`
 
-- **What**: यह चुनता है कि LoRA या full fine‑tune बनाया जाएगा।
-- **Choices**: lora, full.
-- **Default**: lora
-  - यदि lora उपयोग हो, तो `--lora_type` तय करता है कि PEFT या LyCORIS उपयोग हो रहा है। कुछ मॉडल (PixArt) केवल LyCORIS adapters के साथ काम करते हैं।
+ट्रेनिंग कॉन्फ़िगरेशन या कमांड लाइन में यह अनिवार्य विकल्प स्पष्ट रूप से सेट करें। अडैप्टर ट्रेन करने के लिए `lora` और मॉडल वेट फ़ाइन-ट्यून करने के लिए `full` चुनें। WebUI में फ़ील्ड की शुरुआती वैल्यू `full` होती है, जब तक चुना गया प्रीसेट या सहेजी गई कॉन्फ़िगरेशन कोई और वैल्यू न दे। LoRA प्रीसेट `lora` सेट करते हैं।
+
+यदि lora उपयोग हो, तो `--lora_type` तय करता है कि PEFT या LyCORIS उपयोग हो रहा है। कुछ मॉडल (PixArt) केवल LyCORIS adapters के साथ काम करते हैं।
 
 ### `--model_family`
 
@@ -89,6 +88,10 @@ simpletuner configure config/foo/config.json
 
 जब HDiT+ प्रशिक्षण में डिफ़ॉल्ट लॉजिट-नॉर्मल वितरण का उपयोग करता है, तो यह विकल्प हर उदाहरण के लिए CosMap से टाइमस्टेप चुनने की संभावना तय करता है। 1% मिश्रण के लिए `0.01` और मूल सैंपलर के लिए `0` (डिफ़ॉल्ट) रखें। डेटासेट का टाइमस्टेप ऑफ़सेट और निर्धारित फ़्लो शिफ़्ट दोनों वितरणों पर लागू होते हैं। वैलिडेशन का शेड्यूलर अलग से सेट करें।
 
+### `--lora_type`
+
+`lora_type: "standard"` के साथ अडैप्टर की क्षमता के लिए `lora_rank` (डिफ़ॉल्ट `16`), स्केल के लिए `lora_alpha` (आम तौर पर रैंक के बराबर) और रेगुलराइज़ेशन के लिए `lora_dropout` (डिफ़ॉल्ट `0.1`) सेट करें। `lora_type: "lycoris"` के साथ अडैप्टर की JSON कॉन्फ़िगरेशन फ़ाइल का पथ `lycoris_config` में दें। नेटवर्क सेटिंग और उदाहरणों के लिए [LyCORIS गाइड](LYCORIS.hi.md) देखें।
+
 ### `--lora_format`
 
 - **What**: load/save के लिए LoRA checkpoint key format चुनता है।
@@ -96,6 +99,10 @@ simpletuner configure config/foo/config.json
 - **Notes**:
   - `diffusers` standard PEFT/Diffusers layout है।
   - `comfyui` keys को ComfyUI‑style में convert करता है (`diffusion_model.*` के साथ `lora_A/lora_B` और `.alpha` tensors)। Flux, Flux2, Lumina2, और Z‑Image ComfyUI inputs को auto‑detect करेंगे भले ही यह `diffusers` पर हो, लेकिन saving के लिए ComfyUI output force करने के लिए `comfyui` सेट करें।
+
+### `--minimax_h3_reference_mode` {#-minimax_h3_reference_mode}
+
+MiniMax-H3 रेफ़रेंस के लिए `vanilla` (डिफ़ॉल्ट) मानक पैक्ड अटेंशन चलाता है। `cached_kv` केवल ग्रेडिएंट के बिना प्रायोगिक इन्फ़रेंस के लिए है। यह स्थिर टेक्स्ट और रेफ़रेंस कंडीशनिंग के की/वैल्यू प्रोजेक्शन दोबारा इस्तेमाल करता है।
 
 ### `--minimax_h3_target_mode`
 
@@ -147,6 +154,10 @@ simpletuner configure config/foo/config.json
   - Transformer/UNet मॉडल्स load होने के तुरंत बाद delete होते हैं।
   - Multi‑node setups में, हर node पर केवल local‑rank 0 deletion करता है। Shared network storage पर race conditions संभालने के लिए deletion failures silently ignore की जाती हैं।
   - यह saved training checkpoints पर **प्रभाव नहीं** डालता — केवल pre‑trained base model cache पर लागू होता है।
+
+### `--text_encoder_batch_size` {#-text_encoder_batch_size}
+
+टेक्स्ट एम्बेडिंग पहले से बनाते समय हर फ़ॉरवर्ड पास में एन्कोड होने वाले ऐसे कैप्शन की संख्या जो कैश में नहीं हैं। डिफ़ॉल्ट `1` है। बड़े बैच तेज़ हो सकते हैं और उन्हें अधिक पीक VRAM की ज़रूरत पड़ सकती है।
 
 ### `--text_embed_full_cache`
 
@@ -383,6 +394,10 @@ simpletuner configure config/foo/config.json
 - FP32 उन छोटे अपडेट को सुरक्षित रख सकता है जो BF16 में राउंडिंग से खो जाते हैं। इससे अडैप्टर, ग्रेडिएंट और ऑप्टिमाइज़र स्टेट की मेमोरी बढ़ती है; फ़ॉरवर्ड गणना की मिश्रित प्रिसिज़न अभी भी `--mixed_precision` से नियंत्रित होती है।
 - इसके लिए `--model_type=lora` और FP32 पैरामीटर का समर्थन करने वाला ऑप्टिमाइज़र, जैसे `torch-adamw` या `optimi-adamw`, आवश्यक है। यह `adamw_bf16` के साथ संगत नहीं है। यह विकल्प अडैप्टर को क्वांटाइज़ नहीं करता।
 
+### `--text_encoder_1_precision`
+
+चुने गए मॉडल के हर टेक्स्ट एन्कोडर के लिए `--text_encoder_1_precision`, `--text_encoder_2_precision`, `--text_encoder_3_precision` या `--text_encoder_4_precision` सेट करें। सभी का डिफ़ॉल्ट `no_change` है। संगत क्वांटाइज़्ड प्रिसिज़न से एन्कोडर की मेमोरी की ज़रूरत कम होती है। Z-Image जैसे एक एन्कोडर वाले मॉडल में `--text_encoder_1_precision` सेट करें।
+
 ### `--base_model_precision`
 
 - **What**: model precision घटाएँ और कम memory में training करें। तीन समर्थित quantisation backends हैं: BitsAndBytes (pipeline), TorchAO (pipeline या manual), और Optimum Quanto (pipeline या manual)।
@@ -460,16 +475,16 @@ TorchAO में सामान्य 4bit और 8bit optimisers हैं: `
 
 ##### SDNQ Native Matmul Options
 
-- `--sdnq_weights_dtype` - SDNQ storage dtype override करें, जैसे `float8_e4m3fn`, `int8`, या `uint4`।
-- `--sdnq_quantized_matmul_dtype` - Matmul dtype: `auto`, `int8`, `float8_e4m3fn`, `fp8`, `float16`, या `fp16`।
-- `--sdnq_group_size` - Quantization group size। पूरे tensor/static matmul के लिए `-1`; `fp8-sdnq` default `-1` है।
-- `--sdnq_use_quantized_matmul` - SDNQ quantized matmul enable/disable करें। Unset होने पर, `fp8-sdnq` native FP8 matmul तभी इस्तेमाल करता है जब SDNQ compile mode और FP8 matmul support दोनों available हों; दूसरे presets SDNQ compile availability follow करते हैं।
-- `--sdnq_compile_mode` - `auto`, `compile`, या `eager`। SDNQ के internal `torch.compile` use को control करता है। SDNQ currently quantized matmul के लिए compile mode require करता है; eager mode dequantized matmul use करता है।
-- `--sdnq_use_static_quantization`, `--sdnq_use_stochastic_rounding`, `--sdnq_dequantize_fp32` - SDNQ training quantization defaults override करें।
-- `--sdnq_use_svd`, `--sdnq_svd_rank`, `--sdnq_svd_steps` - Low-bit SDNQ presets के लिए SVDQuant configure करें।
-- `--sdnq_use_hadamard`, `--sdnq_hadamard_group_size` - SDNQ Hadamard rotation enable/configure करें।
-- `--sdnq_modules_to_not_convert`, `--sdnq_modules_to_not_use_matmul` - JSON array, file path, या comma-separated module patterns।
-- `--sdnq_modules_dtype_dict`, `--sdnq_modules_quant_config` - Per-module dtype और quantization overrides के JSON objects या file paths।
+- `--sdnq_weights_dtype`{#-sdnq_weights_dtype} - SDNQ storage dtype override करें, जैसे `float8_e4m3fn`, `int8`, या `uint4`।
+- `--sdnq_quantized_matmul_dtype`{#-sdnq_quantized_matmul_dtype} - Matmul dtype: `auto`, `int8`, `float8_e4m3fn`, `fp8`, `float16`, या `fp16`।
+- `--sdnq_group_size`{#-sdnq_group_size} - Quantization group size। पूरे tensor/static matmul के लिए `-1`; `fp8-sdnq` default `-1` है।
+- `--sdnq_use_quantized_matmul`{#-sdnq_use_quantized_matmul} - SDNQ quantized matmul enable/disable करें। Unset होने पर, `fp8-sdnq` native FP8 matmul तभी इस्तेमाल करता है जब SDNQ compile mode और FP8 matmul support दोनों available हों; दूसरे presets SDNQ compile availability follow करते हैं।
+- `--sdnq_compile_mode`{#-sdnq_compile_mode} - `auto`, `compile`, या `eager`। SDNQ के internal `torch.compile` use को control करता है। SDNQ currently quantized matmul के लिए compile mode require करता है; eager mode dequantized matmul use करता है।
+- `--sdnq_use_static_quantization`{#-sdnq_use_static_quantization}, `--sdnq_use_stochastic_rounding`{#-sdnq_use_stochastic_rounding}, `--sdnq_dequantize_fp32`{#-sdnq_dequantize_fp32} - SDNQ training quantization defaults override करें।
+- `--sdnq_use_svd`{#-sdnq_use_svd}, `--sdnq_svd_rank`{#-sdnq_svd_rank}, `--sdnq_svd_steps`{#-sdnq_svd_steps} - Low-bit SDNQ presets के लिए SVDQuant configure करें।
+- `--sdnq_use_hadamard`{#-sdnq_use_hadamard}, `--sdnq_hadamard_group_size`{#-sdnq_hadamard_group_size} - SDNQ Hadamard rotation enable/configure करें।
+- `--sdnq_modules_to_not_convert`{#-sdnq_modules_to_not_convert}, `--sdnq_modules_to_not_use_matmul`{#-sdnq_modules_to_not_use_matmul} - JSON array, file path, या comma-separated module patterns।
+- `--sdnq_modules_dtype_dict`{#-sdnq_modules_dtype_dict}, `--sdnq_modules_quant_config`{#-sdnq_modules_quant_config} - Per-module dtype और quantization overrides के JSON objects या file paths।
 
 ##### SDNQ Optimisers
 
@@ -671,16 +686,20 @@ GPU worker शुरू करने से पहले WebUI नतीजो�
 
 **Example (string)**:
 ```json
-"modelspec_comment": "मेरे custom dataset v2.1 पर trained"
+{
+  "modelspec_comment": "मेरे custom dataset v2.1 पर trained"
+}
 ```
 
 **Example (array multi-line के लिए)**:
 ```json
-"modelspec_comment": [
-  "Training run: experiment-42",
-  "Dataset: custom-portraits-v2",
-  "Notes: {env:TRAINING_NOTES}"
-]
+{
+  "modelspec_comment": [
+    "Training run: experiment-42",
+    "Dataset: custom-portraits-v2",
+    "Notes: {env:TRAINING_NOTES}"
+  ]
+}
 ```
 
 ### `--disable_benchmark`
@@ -827,6 +846,10 @@ Webshart के नेटिव सैम्पलर के साथ `round-ro
 - **What**: input image resolution, pixel edge length में व्यक्त
 - **Default**: 1024
 - **Note**: यदि dataset में resolution सेट नहीं है, तो यही global default उपयोग होगा।
+
+### वैलिडेशन शेड्यूल और प्रॉम्प्ट
+
+`validation_step_interval` (अलियास `validation_steps`) हर N ट्रेनिंग स्टेप पर वैलिडेशन चलाता है (डिफ़ॉल्ट `100`)। पूरे हुए epoch के आधार पर भी चलाने के लिए `validation_epoch_interval` सेट करें। सैंपल जनरेशन छोड़ने के लिए `validation_disable: true` सेट करें। तय प्रॉम्प्ट के लिए `validation_prompt` और हर प्रॉम्प्ट के सैंपल की संख्या के लिए `num_validation_images` (डिफ़ॉल्ट `1`) सेट करें।
 
 ### `--validation_resolution`
 
@@ -1194,25 +1217,37 @@ Different models different conditioning data expect करते हैं:
 
 अतिरिक्त system RAM और preprocessing समय रखें। Upsampler और text encoder बारी-बारी से GPU इस्तेमाल करते हैं; बनी embeddings प्रशिक्षण में दोबारा इस्तेमाल होती हैं। SimpleTuner expanded और मूल embeddings अलग रखता है और वही references दोबारा चुनने पर कैश परिणाम फिर इस्तेमाल करता है।
 
+<a id="-moss_image_auto_json"></a>
+
 ### `--moss_image_auto_json` {#--moss_image_auto_json}
 
 सकारात्मक captions को MOSS-Image के मूल `summary`/`items` JSON layout schema में encode करता है। डिफ़ॉल्ट: **false**। सामान्य captions को वस्तुओं की स्थिति गढ़े बिना JSON में रखा जाता है; मौजूदा layouts की जाँच और serialization होता है। खाली और नकारात्मक prompts सुरक्षित रहते हैं।
+
+<a id="-moss_image_prompt_upsample"></a>
 
 ### `--moss_image_prompt_upsample` {#--moss_image_prompt_upsample}
 
 Text embeddings कैश करने से पहले vision-language मॉडल से सकारात्मक captions को विस्तृत मूल JSON layouts में बदलता है। डिफ़ॉल्ट: **false**। प्रशिक्षण चित्रों के आधार पर विवरण और bounding boxes बनते हैं, जो वास्तविक bucket dimensions इस्तेमाल करते हैं। Validation prompts भी विस्तृत होते हैं और मूल JSON conversion सक्रिय हो जाता है।
 
+<a id="-moss_image_prompt_upsampler_model_id"></a>
+
 ### `--moss_image_prompt_upsampler_model_id` {#--moss_image_prompt_upsampler_model_id}
 
 Caption मॉडल का repository या स्थानीय पथ। डिफ़ॉल्ट: **Qwen/Qwen3.5-27B**। `moss_image_prompt_upsample` के साथ इस्तेमाल होता है। डिफ़ॉल्ट मॉडल के लिए 80 GB GPU और अतिरिक्त system RAM चाहिए; यह text encoder के साथ बारी-बारी GPU इस्तेमाल करता है। मॉडल बदलने या JSON सक्रिय करने पर अलग embedding cache इस्तेमाल होता है।
+
+<a id="-moss_image_validation_shift"></a>
 
 ### `--moss_image_validation_shift` {#--moss_image_validation_shift}
 
 MOSS-Image वैलिडेशन का इन्फ़रेंस flow shift। डिफ़ॉल्ट: **5.0**। शिफ़्ट को noise से शून्य तक समान अंतराल वाले ग्रिड पर केवल एक बार लागू किया जाता है; शिफ़्ट 1 पर चार स्टेप `[1, 0.75, 0.5, 0.25, 0]` होते हैं, जो AnyFlow प्रशिक्षण रोलआउट से मेल खाते हैं। प्रशिक्षण बिना-शिफ़्ट वाले 1,000-बिंदु ग्रिड पर [तकनीकी रिपोर्ट, परिशिष्ट A.2](https://github.com/OpenMOSS/MOSS-Image/blob/main/paper/MOSS_Image_Technical_Report.pdf) के अनुसार truncated और rescaled logit-normal वितरण तथा 1% uniform मिश्रण का उपयोग करता है। `flow_sigmoid_scale` मूल मानक विचलन 0.95 का गुणक है; शून्य पर point mass के साथ uniform मिश्रण मिलता है। uniform, beta, cubic और custom timestep विकल्प भी चुने जा सकते हैं।
 
+<a id="-moss_image_uncond_skip_layers"></a>
+
 ### `--moss_image_uncond_skip_layers` {#--moss_image_uncond_skip_layers}
 
 MOSS-Image की नकारात्मक CFG शाखा में छोड़ी जाने वाली Transformer लेयर की JSON सूची। इंडेक्स शून्य से शुरू होते हैं और सीमा 0 से 41 है। परियोजना की रेसिपी के अनुसार डिफ़ॉल्ट **[22]** है। मानक CFG के लिए `[]` दें। सकारात्मक शाखा को `validation_guidance_skip_layers` और `validation_guidance_skip_scale` से अलग सेट करें।
+
+<a id="-krea2_reference_latents"></a>
 
 ### `--krea2_reference_latents` {#--krea2_reference_latents}
 
@@ -1223,12 +1258,26 @@ MOSS-Image की नकारात्मक CFG शाखा में छो�
 
 ### LTX-2 validation options
 
-- **`--ltx2_validation_pipeline_mode`**: चुनें कि LTX-2 validation केवल trained model चलाए (`trained-stage`) या spatial upscaler वाली two-stage validation pipeline चलाए (`spatial-upscale`)।
-- **`--ltx2_validation_spatial_upsampler_model`**: LTX-2 spatial latent upsampler के लिए Hugging Face repo, local directory, या local `.safetensors` file। Default `Lightricks/LTX-2.3` है।
-- **`--ltx2_validation_spatial_upsampler_filename`**: जब model option repo या directory की ओर point करे, तब upsampler filename। Default `ltx-2.3-spatial-upscaler-x2-1.1.safetensors` है।
-- **`--ltx2_validation_audio_guidance`**: validation के दौरान LTX-2 audio latents के लिए optional separate CFG guidance scale। unset रखने पर `--validation_guidance` reuse होता है; Comfy-style dual CFG में video और audio के अलग scales चाहिए हों तो इसे सेट करें।
+#### `--ltx2_validation_pipeline_mode` {#-ltx2_validation_pipeline_mode}
+
+चुनें कि LTX-2 validation केवल trained model चलाए (`trained-stage`) या spatial upscaler वाली two-stage validation pipeline चलाए (`spatial-upscale`)।
+
 - **spatial-upscale क्या करता है**: Stage 1 requested validation resolution की आधी resolution पर video latents बनाता है, spatial upsampler latents को 2x करता है, और stage 2 LTX-2 stage-2 sigma schedule से requested resolution पर re-denoise करता है।
 - **Limit**: Spatial-upscale validation video के लिए है; `--validation_audio_only` normal single-stage validation path रखता है।
+
+#### `--ltx2_validation_spatial_upsampler_model` {#-ltx2_validation_spatial_upsampler_model}
+
+LTX-2 spatial latent upsampler के लिए Hugging Face repo, local directory, या local `.safetensors` file। Default `Lightricks/LTX-2.3` है।
+
+#### `--ltx2_validation_spatial_upsampler_filename` {#-ltx2_validation_spatial_upsampler_filename}
+
+जब model option repo या directory की ओर point करे, तब upsampler filename। Default `ltx-2.3-spatial-upscaler-x2-1.1.safetensors` है।
+
+#### `--ltx2_validation_audio_guidance` {#-ltx2_validation_audio_guidance}
+
+validation के दौरान LTX-2 audio latents के लिए optional separate CFG guidance scale। unset रखने पर `--validation_guidance` reuse होता है; Comfy-style dual CFG में video और audio के अलग scales चाहिए हों तो इसे सेट करें।
+
+<a id="ltx-2-intrinsic-and-reference-conditioning"></a>
 
 ### LTX-2 conditioning options
 
@@ -1539,6 +1588,8 @@ CREPA एक regularization तकनीक है जो video diffusion models
 - **Why**: alignment regularization training को कितना प्रभावित करे, यह नियंत्रित करता है। पेपर CogVideoX के लिए 0.5 और Hunyuan Video के लिए 1.0 उपयोग करता है।
 - **Default**: `0.5`
 
+<a id="-crepa_cumulative_neighbors"></a>
+
 ### `--crepa_adjacent_distance`
 
 - **What**: neighbor frame alignment के लिए दूरी `d`।
@@ -1550,14 +1601,6 @@ CREPA एक regularization तकनीक है जो video diffusion models
 - **What**: exponential distance weighting के लिए temperature coefficient।
 - **Why**: $e^{-|k-f|/\tau}$ के जरिए alignment weight कितनी जल्दी decay हो, यह नियंत्रित करता है। कम मान immediate neighbors पर अधिक जोर देता है।
 - **Default**: `1.0`
-
-### `--crepa_cumulative_neighbors`
-
-- **What**: adjacent mode की जगह cumulative mode उपयोग करें।
-- **Why**:
-  - **Adjacent mode (डिफ़ॉल्ट)**: केवल exact दूरी `d` वाले frames से align करता है (पेपर के $K = \{f-d, f+d\}$ जैसा)
-  - **Cumulative mode**: दूरी 1 से `d` तक सभी frames से align करता है, smoother gradients देता है
-- **Default**: `false`
 
 ### `--crepa_normalize_neighbour_sum`
 
@@ -1577,12 +1620,22 @@ CREPA एक regularization तकनीक है जो video diffusion models
 - **Why**: DiT hidden states और DINOv2 features की spatial resolutions अलग हो सकती हैं। सक्षम होने पर bilinear interpolation उन्हें spatially align करता है; disabled होने पर global pooling fallback होता है।
 - **Default**: `true`
 
-### `--crepa_model`
+<a id="-crepa_model"></a>
+
+### `--crepa_encoder` {#-crepa_encoder}
 
 - **What**: feature extraction के लिए कौन‑सा pretrained encoder उपयोग हो।
 - **Why**: पेपर DINOv2‑g (ViT‑Giant) उपयोग करता है। छोटे DINO variants कम memory लेते हैं, जबकि Qwen-VL teacher अधिक मजबूत semantic visual features दे सकते हैं।
 - **Default**: `dinov2_vitg14`
 - **Choices**: `dinov2_vitg14`, `dinov2_vitb14`, `dinov2_vits14`, `qwen3-vl-4b`, `qwen2.5-vl-7b`, या Hugging Face Qwen-VL model id।
+
+### `--crepa_drop_vae_encoder` {#-crepa_drop_vae_encoder}
+
+अगर CREPA को केवल लेटेंट डिकोड करने हैं, तो मेमोरी बचाने के लिए VAE एन्कोडर रिलीज़ करें। इसे तभी सक्षम करें जब सभी ज़रूरी लेटेंट पहले से हों और ट्रेनिंग में पिक्सेल एन्कोड करने की ज़रूरत न हो। डिफ़ॉल्ट `false` है।
+
+### `--crepa_use_tae` {#-crepa_use_tae}
+
+Wan जैसे समर्थित मॉडल परिवारों में फ़्रेम डिकोड करने के लिए Tiny AutoEncoder का इस्तेमाल करें। इससे मेमोरी कम लगती है और गति बढ़ सकती है, लेकिन रिकंस्ट्रक्शन की गुणवत्ता कम होती है। डिफ़ॉल्ट `false` है।
 
 ### `--crepa_encoder_frames_batch_size`
 
@@ -1693,11 +1746,10 @@ crepa_block_index = 8          # Adjust based on your model
 crepa_lambda = 0.5
 crepa_adjacent_distance = 1
 crepa_adjacent_tau = 1.0
-crepa_cumulative_neighbors = false
 crepa_normalize_neighbour_sum = false
 crepa_normalize_by_frames = true
 crepa_spatial_align = true
-crepa_model = "dinov2_vitg14"  # या Qwen-VL visual features के लिए "qwen3-vl-4b"
+crepa_encoder = "dinov2_vitg14"  # या Qwen-VL visual features के लिए "qwen3-vl-4b"
 crepa_encoder_frames_batch_size = -1
 crepa_use_backbone_features = false
 # crepa_teacher_block_index = 16
@@ -1836,10 +1888,24 @@ urepa_use_tae = false
 
 ## 🔄 Checkpointing and Resumption
 
+<a id="-checkpoint_step_interval"></a>
+
 ### `--checkpoint_step_interval` (alias: `--checkpointing_steps`)
 
 - **What**: training state checkpoints कितने steps पर सेव हों (steps में interval)।
 - **Why**: training resume और inference के लिए उपयोगी। हर *n* iterations पर Diffusers filesystem layout में `.safetensors` format का partial checkpoint सेव होगा।
+
+---
+
+## TwinFlow
+
+### `--twinflow_enabled` {#-twinflow_enabled}
+
+रिकर्सिव कंसिस्टेंसी ग्रेडिएंट मैचिंग (RCGM) से कुछ स्टेप में सैंपल बनाने की प्रायोगिक कंसिस्टेंसी ट्रेनिंग चालू करें। डिफ़ॉल्ट `false` है। फ़्लो मैचिंग का उदाहरण और डिफ़्यूज़न मॉडल की ज़रूरतें [TwinFlow गाइड](distillation/TWINFLOW.hi.md) में देखें।
+
+### `--twinflow_target_step_count` {#-twinflow_target_step_count}
+
+वैलिडेशन में TwinFlow के सैंपलिंग स्टेप की संख्या सेट करें। डिफ़ॉल्ट `1` और आम रेंज `1` से `4` है।
 
 ---
 
@@ -2073,6 +2139,7 @@ JPEG XL के लिए `simpletuner[jxl]` एक्स्ट्रा और `
 ऊपर दिए गए विकल्प अधिकतर `config.json` पर लागू होते हैं — लेकिन कुछ entries `config.env` में सेट करनी पड़ती हैं।
 
 - `TRAINING_NUM_PROCESSES` को सिस्टम में GPUs की संख्या पर सेट करें। अधिकांश उपयोग‑मामलों में इससे DistributedDataParallel (DDP) training सक्षम हो जाती है। यदि आप `config.env` उपयोग नहीं करना चाहते, तो `config.json` में `num_processes` उपयोग करें।
+- Accelerate कॉन्फ़िगरेशन फ़ाइल का पथ `accelerate_config` में दें। शार्डिंग और कॉन्टेक्स्ट पैरेललिज़्म की सेटिंग, जैसे `fsdp_enable`, `context_parallel_size` और `context_parallel_comm_strategy`, [FSDP2 गाइड](FSDP2.hi.md) में देखें।
 - WebUI में **Hardware → Training GPUs (process count)** एक होस्ट पर उपयोग होने वाले GPU की संख्या तय करता है। **Settings → GPU Workers** से स्थानीय GPU का चयन लेने के लिए **Use global defaults** चालू रखें। इसे बंद करके इस परिवेश के लिए संख्या या स्थानीय GPU ID चुनें। वर्कर समूह की टोपोलॉजी उसके नोड से तय होती है। स्पष्ट रूप से दी गई Accelerate कॉन्फ़िगरेशन फ़ाइल को प्राथमिकता मिलती है। एक समूह में अलग-अलग CUDA GPU मॉडल इस्तेमाल करने के लिए यह विकल्प चुनें [Allow mixed GPU models](experimental/server/WORKERS.hi.md)।
 - `TRAINING_DYNAMO_BACKEND` डिफ़ॉल्ट रूप से `no` है, लेकिन इसे किसी भी समर्थित torch.compile backend (उदा. `inductor`, `aot_eager`, `cudagraphs`) पर सेट किया जा सकता है और `--dynamo_mode`, `--dynamo_fullgraph`, या `--dynamo_use_regional_compilation` के साथ finer tuning के लिए जोड़ा जा सकता है
 - हर होस्ट पर `SIMPLETUNER_RANK_LOCAL_INDUCTOR_CACHE_ROOT` सेट करके हर लोकल रैंक को `rank-<LOCAL_RANK>` में अपना TorchInductor कैश दें।

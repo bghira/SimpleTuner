@@ -60,19 +60,21 @@ CUDA 注意力选项：
 ## 3) 数据加载器：视频片段 + 起始帧配对
 
 - 创建两套数据集：
-  - **视频片段**：目标视频 + 字幕（编辑指令）。标记 `is_i2v: true`，并将 `conditioning_data` 指向起始帧数据集 ID。
+  - **视频片段**：目标视频 + 字幕（编辑指令）。标记 `video.is_i2v: true`，并将 `conditioning_data` 指向起始帧数据集 ID。
   - **起始帧**：每个片段一张图，文件名一致，无需字幕。
 - 都保持 64px 网格（如 480x832）。高/宽需可被 16 整除。帧数需满足 `(frames - 1) % 4 == 0`；93 已满足。
 - 视频与起始帧的 VAE 缓存路径要分开。
 
 示例 `multidatabackend.json`：
-```jsonc
+```json
 [
   {
     "id": "longcat-video-train",
     "type": "local",
     "dataset_type": "video",
-    "is_i2v": true,
+    "video": {
+      "is_i2v": true
+    },
     "instance_data_dir": "/data/video-clips",
     "caption_strategy": "textfile",
     "resolution": 480,

@@ -47,8 +47,7 @@ Regras:
 ## Treinamento
 
 ```bash
-simpletuner train \
-  --config simpletuner/examples/infinitetalk/single-14b-480p/80g/14b-480p.peft-lora/config.json
+simpletuner train --example infinitetalk/single-14b-480p/80g/14b-480p.peft-lora
 ```
 
 ```json

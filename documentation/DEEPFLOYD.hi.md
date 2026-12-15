@@ -78,27 +78,17 @@ SDXL या Stable Diffusion 1.x/2.x की तुलना में, DeepFloyd
 
 ### config.json
 
-```bash
-"model_family": "deepfloyd",
+Stage I LoRA के लिए ये सेटिंग `config.json` में जोड़ें। `model_flavour` के अन्य विकल्प `i-large-900m`, `i-xlarge-4.3b`, `ii-medium-450m` और `ii-large-1.2b` हैं। घटते या उतार-चढ़ाव वाले शेड्यूलर में `lr_end` अंतिम या न्यूनतम लर्निंग रेट तय करता है।
 
-# Possible values:
-# - i-medium-400m
-# - i-large-900m
-# - i-xlarge-4.3b
-# - ii-medium-450m
-# - ii-large-1.2b
-"model_flavour": "i-medium-400m",
-
-# DoRA isn't tested a whole lot yet. It's still new and experimental.
-"use_dora": false,
-# Bitfit hasn't been tested for efficacy on DeepFloyd.
-# It will probably work, but no idea what the outcome is.
-"use_bitfit": false,
-
-# Highest learning rate to use.
-"learning_rate": 4e-5,
-# For schedules that decay or oscillate, this will be the end LR or the bottom of the valley.
-"lr_end": 4e-6,
+```json
+{
+  "model_type": "lora",
+  "model_family": "deepfloyd",
+  "model_flavour": "i-medium-400m",
+  "use_dora": false,
+  "learning_rate": 4e-5,
+  "lr_end": 4e-6
+}
 ```
 
 - `model_family` का मान deepfloyd है

@@ -18,7 +18,7 @@
 
     洗練された Web インターフェースでトレーニングを設定・実行
 
-    [:octicons-arrow-right-24: Web UI チュートリアル](webui/TUTORIAL.md)
+    [:octicons-arrow-right-24: Web UI チュートリアル](webui/TUTORIAL.ja.md) · [:octicons-arrow-right-24: UI テーマ](webui/UI_THEMES.ja.md)
 
     [:octicons-arrow-right-24: ターミナルでジョブを監視](JOB_QUEUE.ja.md)
 

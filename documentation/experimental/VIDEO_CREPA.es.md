@@ -48,7 +48,6 @@ Agrega lo siguiente a tu `config.json` o args de CLI:
 - `crepa_normalize_by_frames`: mantiene estable la escala de la pérdida en distintos largos de clip (por defecto). Desactívalo si quieres que clips más largos aporten más.
 - `crepa_drop_vae_encoder`: libera memoria si solo vas a **decodificar** latentes (no seguro si necesitas codificar píxeles).
 - `crepa_adjacent_distance=0`: se comporta como REPA* por frame (sin ayuda de vecinos); combina con `crepa_adjacent_tau` para el decaimiento por distancia.
-- `crepa_cumulative_neighbors=true` (solo config): usa todos los offsets `1..d` en lugar de solo los vecinos más cercanos.
 - `crepa_use_backbone_features=true`: omite el encoder externo y alinea con un bloque transformer más profundo; configura `crepa_teacher_block_index` para elegir el maestro.
 - Tamaño de encoder: baja a `dinov2_vits14` + `224` si la VRAM es ajustada; mantén `dinov2_vitg14` + `518` para la mejor calidad.
 

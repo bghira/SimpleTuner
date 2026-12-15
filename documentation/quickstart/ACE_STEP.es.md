@@ -260,9 +260,10 @@ El trainer upstream de ACE-Step ajusta el embedder de letras junto con el denois
 
 - Habilítalo: `lyrics_embedder_train: true`
 - Overrides opcionales (de lo contrario se reutilizan el optimizador/scheduler principal):
-  - `lyrics_embedder_lr`
   - `lyrics_embedder_optimizer`
   - `lyrics_embedder_lr_scheduler`
+
+En SimpleTuner 5.2.0, omite `lyrics_embedder_lr` para que el embedder tome su tasa de aprendizaje inicial de `learning_rate`. Puedes seguir usando el optimizador y el planificador opcionales de abajo. En las versiones que admiten valores fraccionarios para `lyrics_embedder_lr`, usa `5e-5` para definir una tasa de aprendizaje inicial distinta.
 
 Fragmento de ejemplo:
 
@@ -272,7 +273,6 @@ Fragmento de ejemplo:
 ```json
 {
   "lyrics_embedder_train": true,
-  "lyrics_embedder_lr": 5e-5,
   "lyrics_embedder_optimizer": "torch-adamw",
   "lyrics_embedder_lr_scheduler": "cosine_with_restarts"
 }

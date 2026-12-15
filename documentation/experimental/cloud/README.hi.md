@@ -63,7 +63,7 @@ Vast सबसे कम मूल किराये वाले अधिक�
 
 खोज के लिए कुंजी की ज़रूरत नहीं है। **Configuration → Test access** से सक्रिय कुंजी जाँचें। ऑफ़र पर **Register GPU worker** चुनें। **Register only** से [मैन्युअल सेटअप](../../DOCKER.hi.md) के लिए टोकन मिलता है। Remote Access कनेक्ट करने और Vast कुंजी सेट करने पर आप सशुल्क इंस्टेंस शुरू कर सकते हैं या **Deploy storage only** चुनकर ट्रेनर इमेज वाला रुका हुआ इंस्टेंस माँग सकते हैं। पहली बार शुरू करने पर ट्रेनर इमेज डाउनलोड हो सकती है। स्टोरेज और ट्रांसफ़र का शुल्क लगता है। GPU उपलब्ध होने पर Vast.ai में इंस्टेंस शुरू करें। वर्कर का कनेक्शन जाँचने के लिए डायलॉग खुला रखें। वर्कर तैयार होने पर **Run** खोलें और **GPU Workers** में उसे चुनें। शुल्क रोकने के लिए Vast.ai में इंस्टेंस नष्ट करें। वर्कर हटाने या होस्ट पर रोक लगाने के बाद भी किराया जारी रहता है।
 
-अलग से पंजीकृत Vast.ai वर्कर के लिए **GPU Workers → Configure Worker** खोलें और **Change image** चुनें। बदलाव के दौरान SimpleTuner नए जॉब सौंपना रोकता है और मैन्युअल रोक को बरकरार रखता है। कनेक्शन सेटिंग्स खो जाने पर इंस्टेंस रोकें, Remote Access कनेक्ट करें और लॉन्च विफल होने के संदेश में **Repair worker** चुनें। टोकन बदलने की पुष्टि करें और तैयार होने पर जॉब फिर से सबमिट करें। दोनों में से कोई भी कार्रवाई करने से पहले जुड़े हुए वॉल्यूम के बाहर की फ़ाइलों का बैकअप लें। Vast.ai कंटेनर को दोबारा बना सकता है।
+अलग से पंजीकृत Vast.ai वर्कर के लिए **GPU Workers → Configure Worker → Storage → Image profile** खोलें। **Standard** या **Development** चुनें, फिर **Version** जाँचें और उपलब्ध कार्रवाई की पुष्टि करें। इंस्टेंस हट चुका हो तो **Save image** चुनी गई इमेज अगले रेंटल के लिए सेव करता है। बदलाव के दौरान SimpleTuner नए जॉब सौंपना रोकता है और मैन्युअल रोक को बरकरार रखता है। कनेक्शन सेटिंग्स खो जाने पर इंस्टेंस रोकें, Remote Access कनेक्ट करें और लॉन्च विफल होने के संदेश में **Repair worker** चुनें। टोकन बदलने की पुष्टि करें और तैयार होने पर जॉब फिर से सबमिट करें। दोनों में से कोई भी कार्रवाई करने से पहले जुड़े हुए वॉल्यूम के बाहर की फ़ाइलों का बैकअप लें। Vast.ai कंटेनर को दोबारा बना सकता है।
 
 रुके हुए वर्कर को शुरू करने के लिए **Start paid GPU and run** चुनें। अगर Vast अनुरोध अस्वीकार करता है, तो SimpleTuner जाँचता है कि GPU का अनुरोध अभी भी लंबित है या नहीं और Vast से पुष्टि मिलने तक उसे रोकने का प्रयास करता है। कतार खाली होने पर GPU रुक जाता है लेकिन डिस्क का शुल्क जारी रहता है।
 
@@ -287,11 +287,10 @@ class NewProviderClient(CloudTrainerService):
 
 ## Files & Locations
 
+जॉब का इतिहास, कतार और प्रदाता की सेटिंग एक साथ `<state root>/cloud/jobs.db` में रखी जाती हैं। हर प्लेटफ़ॉर्म का डिफ़ॉल्ट पथ और बैकअप के निर्देश [डेटाबेस का स्थान](OPERATIONS_TUTORIAL.md#database-location) में देखें।
+
 | Path | Description |
 |------|-------------|
-| `~/.simpletuner/cloud/` | Cloud‑related state और job history |
-| `~/.simpletuner/cloud/job_history.json` | Unified job tracking database |
-| `~/.simpletuner/cloud/provider_configs/` | Per‑provider configuration |
 | `~/.simpletuner/cloud_outputs/` | Local S3 endpoint storage |
 
 ## Troubleshooting
@@ -302,7 +301,7 @@ SimpleTuner शुरू करने से पहले environment variable �
 
 ```bash
 export REPLICATE_API_TOKEN="r8_..."
-simpletuner --webui
+simpletuner server
 ```
 
 ### Data upload fails
@@ -331,18 +330,11 @@ SimpleTuner job dependencies या multi‑step workflows सपोर्ट �
 - REST API के जरिए jobs chain करें
 - Airflow integration उदाहरण के लिए [ENTERPRISE.md](../server/ENTERPRISE.md#external-orchestration-airflow) देखें
 
-### Resuming Training Runs
+### रुकी हुई ट्रेनिंग फिर शुरू करना
 
-interrupt, failure, या early stop के बाद training run resume करने का built‑in सपोर्ट नहीं है। यदि job fail या cancel हो जाए:
-- आपको शुरुआत से फिर submit करना होगा
-- cloud storage से automatic checkpoint recovery नहीं होती
+प्रबंधित वर्कर पर जॉब को रोकने से पहले [टिकाऊ चेकपॉइंट का अनुरोध करें](../../api/TUTORIAL.md#request-a-durable-worker-checkpoint)। सफल सेव की रसीद आने तक प्रतीक्षा करें और जाँचें कि नया वर्कर पूरा चेकपॉइंट पढ़ सकता है। `resume_from_checkpoint` को चेकपॉइंट के URI पर सेट करें और उसी मॉडल, डेटासेट कॉन्फ़िगरेशन और ट्रेनिंग टोपोलॉजी के साथ नया रन शुरू करें। जॉब पहले से रुक चुकी हो तो रुकावट से पहले सेव किया गया पूरा चेकपॉइंट इस्तेमाल करें।
 
-**Workarounds:**
-- intermediate checkpoints सेव करने के लिए frequent HuggingFace Hub pushes (`--push_checkpoints_to_hub`) कॉन्फ़िगर करें
-- outputs डाउनलोड करके और नए job के starting point के रूप में re‑upload करके अपना checkpoint management लागू करें
-- critical long‑running jobs के लिए छोटे training segments में विभाजित करने पर विचार करें
-
-ये सीमाएँ भविष्य के रिलीज़ में संबोधित हो सकती हैं।
+Replicate को सीधे भेजी गई हर जॉब स्वतंत्र है। कोई रन रुकने पर संगत ट्रेनिंग कॉन्फ़िगरेशन और नए रन की पहुँच में मौजूद पूरे चेकपॉइंट के साथ नई जॉब सबमिट करें। अपने आप फ़ेलओवर और चेकपॉइंट से बहाली के लिए अलग ऑर्केस्ट्रेशन की ज़रूरत होती है।
 
 ## See Also
 

@@ -224,23 +224,7 @@ Los workers reportan capacidades de GPU al registrarse:
 }
 ```
 
-Los trabajos pueden especificar requisitos de GPU:
-
-```bash
-curl -s -X POST http://localhost:8001/api/queue/submit \
-  -H "Content-Type: application/json" \
-  -d '{
-    "config_name": "my-config",
-    "target": "worker",
-    "worker_labels": {"gpu_type": "a100*"}
-  }'
-```
-
-El scheduler empareja trabajos con workers basado en:
-
-1. Requisitos de cantidad de GPU
-2. Match de etiquetas (patrones glob soportados)
-3. Disponibilidad del worker (estado IDLE)
+Elige los ID de la lista de workers disponibles para la cuenta que envía el trabajo. Filtra los candidatos, por ejemplo por GPU A100, en el cliente. Envía una lista `worker_ids` no vacía en orden de rango con `target: "worker"`. [Revisa y envía la selección](../../api/TUTORIAL.md#select-workers-by-id) usando los mismos ID en ambas solicitudes.
 
 ## Lanzar un trabajo en varios workers
 
@@ -295,7 +279,7 @@ curl -s -X POST http://localhost:8001/api/admin/workers \
 
 ## Etiquetas
 
-Las etiquetas proporcionan selección flexible de workers:
+Las etiquetas guardan datos del worker, como su equipo o ubicación.
 
 **Asignar etiquetas al crear el worker:**
 
@@ -312,17 +296,7 @@ curl -s -X POST http://localhost:8001/api/admin/workers \
   }'
 ```
 
-**Seleccionar workers por etiqueta:**
-
-```bash
-# Match workers with team=nlp
-curl -s -X POST http://localhost:8001/api/queue/submit \
-  -d '{"config_name": "my-config", "worker_labels": {"team": "nlp"}}'
-
-# Match workers with gpu_type starting with "a100"
-curl -s -X POST http://localhost:8001/api/queue/submit \
-  -d '{"config_name": "my-config", "worker_labels": {"gpu_type": "a100*"}}'
-```
+Los administradores pueden consultar las etiquetas con `GET /api/admin/workers`. Filtra los registros en el cliente, por ejemplo con `labels.team == "nlp"` o por prefijo de `labels.gpu_type`. Antes de elegir, comprueba que cada `worker_id` aparezca en `GET /api/training/launch-workers` para la cuenta que envía el trabajo. Si no hay coincidencias, detente. Usa los ID elegidos en el [ejemplo de vista previa y envío](../../api/TUTORIAL.md#select-workers-by-id).
 
 ## Operaciones de admin
 

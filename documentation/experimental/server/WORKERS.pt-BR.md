@@ -224,23 +224,7 @@ Workers reportam suas capacidades de GPU ao registrar:
 }
 ```
 
-Jobs podem especificar requisitos de GPU:
-
-```bash
-curl -s -X POST http://localhost:8001/api/queue/submit \
-  -H "Content-Type: application/json" \
-  -d '{
-    "config_name": "my-config",
-    "target": "worker",
-    "worker_labels": {"gpu_type": "a100*"}
-  }'
-```
-
-O scheduler faz matching de jobs para workers com base em:
-
-1. Requisitos de contagem de GPU
-2. Matching de labels (suporte a glob)
-3. Disponibilidade do worker (status IDLE)
+Escolha IDs na lista de workers disponíveis à conta que envia o job. Filtre candidatos, como os workers com A100, no cliente. Envie uma lista `worker_ids` com pelo menos um ID, em ordem de rank, com `target: "worker"`. Use os mesmos IDs para [conferir a prévia e enviar a seleção](../../api/TUTORIAL.md#select-workers-by-id).
 
 ## Iniciar um trabalho em vários workers
 
@@ -295,7 +279,7 @@ curl -s -X POST http://localhost:8001/api/admin/workers \
 
 ## Labels
 
-Labels fornecem selecao flexivel de workers:
+Os rótulos registram detalhes do worker, como equipe ou local.
 
 **Atribuir labels na criacao do worker:**
 
@@ -312,17 +296,7 @@ curl -s -X POST http://localhost:8001/api/admin/workers \
   }'
 ```
 
-**Selecionar workers por label:**
-
-```bash
-# Match workers with team=nlp
-curl -s -X POST http://localhost:8001/api/queue/submit \
-  -d '{"config_name": "my-config", "worker_labels": {"team": "nlp"}}'
-
-# Match workers with gpu_type starting with "a100"
-curl -s -X POST http://localhost:8001/api/queue/submit \
-  -d '{"config_name": "my-config", "worker_labels": {"gpu_type": "a100*"}}'
-```
+Administradores podem consultar os rótulos com `GET /api/admin/workers`. Filtre os registros no cliente, por exemplo por `labels.team == "nlp"` ou pelo prefixo de `labels.gpu_type`. Antes de escolher, confira se os valores de `worker_id` aparecem em `GET /api/training/launch-workers` para a conta que envia o job. Se não houver correspondências, pare. Use os IDs escolhidos no [exemplo de prévia e envio](../../api/TUTORIAL.md#select-workers-by-id).
 
 ## Operacoes admin
 

@@ -20,11 +20,7 @@ apt -y install python3.13 python3.13-venv
 
 #### コンテナイメージの依存関係
 
-Vast、RunPod、TensorDock（など）の場合、CUDA 12.2-12.8 イメージで CUDA 拡張のコンパイルを有効にするには以下が機能します:
-
-```bash
-apt -y install nvidia-cuda-toolkit
-```
+CUDA 拡張機能をコンパイルする場合は、[CUDA ツールチェーンの設定](../INSTALL.ja.md#cuda-extensions)を参照してください。
 
 ### インストール
 
@@ -84,7 +80,6 @@ cp config/config.json.example config/config.json
 ```json
 {
   "model_type": "full",
-  "use_bitfit": false,
   "pretrained_model_name_or_path": "pixart-alpha/pixart-sigma-xl-2-1024-ms",
   "model_family": "pixart",
   "output_dir": "output/models",
@@ -96,7 +91,6 @@ cp config/config.json.example config/config.json
 
 - `pretrained_model_name_or_path` - `PixArt-alpha/PixArt-Sigma-XL-2-1024-MS` に設定します。
 - `MODEL_TYPE` - `full` に設定します。
-- `USE_BITFIT` - `false` に設定します。
 - `MODEL_FAMILY` - `pixart` に設定します。
 - `OUTPUT_DIR` - チェックポイントと検証画像を保存するディレクトリに設定します。フルパスの使用を推奨します。
 - `VALIDATION_RESOLUTION` - PixArt Sigma は 1024px または 2048px のモデル形式なので、この例では `1024x1024` に慎重に設定してください。

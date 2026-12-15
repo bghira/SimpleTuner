@@ -138,7 +138,7 @@ SimpleTuner 包含可显著提高训练稳定性和性能的实验功能。
 
 ```json
 {
-  "eval_dataset_id": "edited-images",
+  "eval_dataset_id": "edited-images"
 }
 ```
 </details>

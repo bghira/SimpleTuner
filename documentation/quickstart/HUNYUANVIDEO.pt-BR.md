@@ -28,11 +28,7 @@ apt -y install python3.13 python3.13-venv
 
 ### Dependências da imagem de contêiner
 
-Para Vast, RunPod e TensorDock (entre outros), o seguinte funciona em uma imagem CUDA 12.2-12.8 para habilitar a compilação de extensões CUDA:
-
-```bash
-apt -y install nvidia-cuda-toolkit
-```
+Se precisar compilar extensões CUDA, veja como [configurar o toolkit CUDA](../INSTALL.pt-BR.md#cuda-extensions).
 
 ### Etapas adicionais para AMD ROCm
 
@@ -127,7 +123,7 @@ Sobrescritas de configuração-chave para HunyuanVideo:
   "mixed_precision": "bf16",
   "optimizer": "adamw_bf16",
   "lora_rank": 16,
-  "dataset_backend_config": "config/multidatabackend.json"
+  "data_backend_config": "config/multidatabackend.json"
 }
 ```
 </details>
@@ -218,7 +214,7 @@ simpletuner train
 ### Otimização de VRAM
 
 - **Resolução**: Fique em 480p (`854x480` ou similar) se você tem VRAM limitada. 720p (`1280x720`) aumenta muito o uso de memória.
-- **Quantização**: Use `base_model_precision` (padrão `bf16`); `int8-torchao` funciona para economizar mais, ao custo de velocidade.
+- **Quantização**: Mantenha o padrão `no_change` em `base_model_precision` para preservar os pesos base como foram carregados. `int8-torchao` economiza mais memória e reduz a velocidade.
 - **Convolução de patch do VAE**: Para OOMs no VAE do HunyuanVideo, defina `--vae_enable_patch_conv=true` (ou ative na UI). Isso fatia o trabalho de conv/atenção 3D para reduzir o pico de VRAM; espere uma pequena perda de throughput.
 
 ### Image-to-Video (I2V)

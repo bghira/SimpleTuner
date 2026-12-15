@@ -4,8 +4,7 @@
 
 SimpleTuner の API は柔軟性を重視して設計されています。
 
-`trainer` モードでは、他サービスへの FastAPI 統合のために単一ポートを開きます。
-`unified` モードでは、リモート `trainer` プロセスからのコールバックイベントを WebUI が受け取るための追加ポートが開きます。
+`unified` モードでは、トレーナー API、WebUI、コールバック受信機能が同じポート（既定は 8001）を使います。個別に起動した場合の既定ポートは `trainer` が 8001、`callback` が 8002 です。
 
 ## Web フレームワーク
 
@@ -24,7 +23,7 @@ Starlette と SSE-Starlette は、重複を最小限に抑えるために選択�
 
 ### データフロー
 
-もともと FastAPI アプリはジョブクラスタ内の「サービスワーカー」としても動作していました。trainer が起動し、狭いコールバック面を公開し、リモートのオーケストレーターが HTTP で状態更新をストリーム送信します。WebUI はこの同じコールバックバスを再利用します。unified モードでは trainer と UI を同一プロセスで動かし、trainer 専用デプロイでは `/callbacks` にイベントを送信し、別の WebUI インスタンスが SSE で購読します。新しいキューやブローカーは不要で、ヘッドレス運用に既に存在する基盤を活用します。
+トレーナーは `POST /callback` にイベントを送信します。WebUI は `GET /api/events` からサーバー送信イベント（SSE）を受け取ります。学習ログをリアルタイムで読むには `/api/training/events/stream` の WebSocket に接続します。
 
 ## バックエンドアーキテクチャ
 
@@ -76,13 +75,13 @@ WebUI は `WebUIStateStore` で軽量な設定を保存します。`$SIMPLETUNER
 
 各設定パネルは `x-data` を持つ HTML 断片です。タブボタンは `/web/trainer/tabs/{tab}` に HTMX GET を送信し、サーバーは描画済みフォームを返し、Alpine は既存のコンポーネント状態を保持します。小さなヘルパー（`trainer-form.js`）が保存済みの値変更を再生し、タブ切り替え時に編集中の変更が失われないようにします。
 
-サーバーからの更新（学習ステータス、GPU テレメトリ）は SSE エンドポイント（`sse_manager.js`）を通じて Alpine ストアに流れ、トースト、進捗バー、システムバナーを更新します。
+サーバーからの更新（学習ステータス、GPU テレメトリ）は SSE エンドポイント（`static/js/sse-manager.js`）を通じて Alpine ストアに流れ、トースト、進捗バー、システムバナーを更新します。
 
 ### ファイル配置チートシート
 
 - `templates/` – Jinja テンプレート。`partials/form_field.html` は個々のコントロールを描画。`partials/form_field_htmx.html` はウィザード用の HTMX 版。
 - `static/js/modules/` – Alpine コンポーネント（trainer フォーム、ハードウェア在庫、データセットブラウザ）。
-- `static/js/services/` – 共有ヘルパー（依存関係評価、SSE 管理、イベントバス）。
+- `static/js/services/` – 依存関係と Markdown を扱う共通ヘルパー。
 - `simpletuner/simpletuner_sdk/server/services/` – バックエンドのサービス層（fields、tabs、configs、datasets、maintenance、events）。
 
 これにより WebUI はサーバー側をステートレスに保ち、状態（フォームデータ、トーストなど）はブラウザに保持されます。バックエンドは純粋なデータ変換に徹するため、テストが容易で、trainer と Web サーバーが同一プロセスで動く場合のスレッド問題も回避できます。

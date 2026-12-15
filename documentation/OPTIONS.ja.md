@@ -53,10 +53,9 @@ simpletuner configure config/foo/config.json
 
 ### `--model_type`
 
-- **内容**: LoRA またはフルファインチューニングを作成するかを選択します。
-- **選択肢**: lora, full.
-- **既定**: lora
-  - lora の場合、`--lora_type` で PEFT か LyCORIS かが決まります。PixArt など一部モデルは LyCORIS アダプタのみ対応です。
+トレーニング設定またはコマンドラインで、この必須項目を明示的に指定します。アダプターの学習には `lora`、モデルの重み全体の微調整には `full` を使います。WebUI の初期値は `full` です。プリセットや保存済み設定で指定した値が優先され、LoRA プリセットでは `lora` が指定されます。
+
+lora の場合、`--lora_type` で PEFT か LyCORIS かが決まります。PixArt など一部モデルは LyCORIS アダプタのみ対応です。
 
 ### `--model_family`
 
@@ -89,6 +88,10 @@ simpletuner configure config/foo/config.json
 
 HDiT+ の既定のロジット正規分布で学習するとき、各サンプルのタイムステップを CosMap から選ぶ確率を設定します。1% 混ぜるには `0.01`、元のサンプラーを使うには `0`（既定値）を指定します。データセットのタイムステップオフセットと設定済みのフローシフトは両方の分布に適用されます。検証用のスケジューラは別途設定します。
 
+### `--lora_type`
+
+`lora_type: "standard"` では、`lora_rank` でアダプターの容量（既定値 `16`）、`lora_alpha` でスケール（通常はランクと同じ）、`lora_dropout` で正則化（既定値 `0.1`）を調整します。`lora_type: "lycoris"` では、`lycoris_config` にアダプターの JSON 設定ファイルを指定します。ネットワーク設定と例は [LyCORIS ガイド](LYCORIS.ja.md)を参照してください。
+
 ### `--lora_format`
 
 - **内容**: LoRA チェックポイントの load/save 形式を選択します。
@@ -96,6 +99,10 @@ HDiT+ の既定のロジット正規分布で学習するとき、各サンプ�
 - **注記**:
   - `diffusers` は標準の PEFT/Diffusers 形式です。
   - `comfyui` は ComfyUI 形式（`diffusion_model.*` と `lora_A/lora_B` + `.alpha`）に変換します。Flux、Flux2、Lumina2、Z-Image は `diffusers` のままでも ComfyUI 入力を自動検出しますが、保存時に ComfyUI 出力を強制したい場合は `comfyui` を指定してください。
+
+### `--minimax_h3_reference_mode` {#-minimax_h3_reference_mode}
+
+MiniMax-H3 の参照の扱いを選択します。`vanilla`（既定値）は標準のパックドアテンションを使います。`cached_kv` は勾配のない実験的な推論専用で、テキストと参照条件を固定し、それらのキーと値の射影を再利用します。
 
 ### `--minimax_h3_target_mode`
 
@@ -147,6 +154,10 @@ HDiT+ の既定のロジット正規分布で学習するとき、各サンプ�
   - Transformer/UNet はロード直後に削除されます。
   - マルチノード構成では、各ノードの local-rank 0 のみが削除を実行します。共有ストレージでの競合を避けるため、削除失敗は無視されます。
   - 学習チェックポイントには影響せず、事前学習済みベースモデルのキャッシュのみが対象です。
+
+### `--text_encoder_batch_size` {#-text_encoder_batch_size}
+
+テキスト埋め込みの事前計算時に、キャッシュされていないキャプションを 1 回の順伝播で処理する件数です。既定値は `1` です。値を上げると処理が速くなることがありますが、VRAM のピーク使用量が増えます。
 
 ### `--text_embed_full_cache`
 
@@ -384,6 +395,10 @@ HDiT+ の既定のロジット正規分布で学習するとき、各サンプ�
 - FP32 は BF16 の丸めで失われる小さな更新を保持できますが、アダプター、勾配、オプティマイザー状態のメモリ使用量が増えます。順伝播の混合精度は引き続き `--mixed_precision` で制御します。
 - `--model_type=lora` と、`torch-adamw` または `optimi-adamw` など FP32 パラメーターを扱えるオプティマイザーが必要です。`adamw_bf16` とは併用できません。アダプターの量子化は行いません。
 
+### `--text_encoder_1_precision`
+
+モデルが使用する各テキストエンコーダーの精度を `--text_encoder_1_precision`、`--text_encoder_2_precision`、`--text_encoder_3_precision`、`--text_encoder_4_precision` で指定します。既定値はいずれも `no_change` です。対応する量子化精度を使うとメモリ使用量を抑えられます。Z-Image のようにエンコーダーが 1 つのモデルでは、`--text_encoder_1_precision` を指定します。
+
 ### `--base_model_precision`
 
 - **内容**: モデル精度を下げ、少ないメモリで学習します。対応する量子化バックエンドは BitsAndBytes（pipeline）、TorchAO（pipeline または手動）、Optimum Quanto（pipeline または手動）の 3 つです。
@@ -461,16 +476,16 @@ TorchAO は一般利用可能な 4bit/8bit オプティマイザを提供しま�
 
 ##### SDNQ Native Matmul オプション
 
-- `--sdnq_weights_dtype` - SDNQ の保存 dtype を上書きします。例: `float8_e4m3fn`, `int8`, `uint4`。
-- `--sdnq_quantized_matmul_dtype` - matmul dtype: `auto`, `int8`, `float8_e4m3fn`, `fp8`, `float16`, `fp16`。
-- `--sdnq_group_size` - 量子化 group size。`-1` はテンソル全体の static matmul。`fp8-sdnq` は既定で `-1`。
-- `--sdnq_use_quantized_matmul` - SDNQ quantized matmul を有効/無効にします。未設定の場合、`fp8-sdnq` は SDNQ compile mode と FP8 matmul support の両方が利用可能なときだけ native FP8 matmul を使い、他の preset は SDNQ compile availability に従います。
-- `--sdnq_compile_mode` - `auto`, `compile`, `eager`。SDNQ 内部の `torch.compile` 使用を制御します。現在の SDNQ は quantized matmul に compile mode を要求し、eager mode では dequantized matmul を使います。
-- `--sdnq_use_static_quantization`, `--sdnq_use_stochastic_rounding`, `--sdnq_dequantize_fp32` - SDNQ training quantization の既定値を上書きします。
-- `--sdnq_use_svd`, `--sdnq_svd_rank`, `--sdnq_svd_steps` - 低 bit SDNQ preset の SVDQuant を設定します。
-- `--sdnq_use_hadamard`, `--sdnq_hadamard_group_size` - SDNQ Hadamard rotation を有効化/設定します。
-- `--sdnq_modules_to_not_convert`, `--sdnq_modules_to_not_use_matmul` - JSON 配列、ファイル、またはカンマ区切りの module pattern。
-- `--sdnq_modules_dtype_dict`, `--sdnq_modules_quant_config` - module ごとの dtype/quantization override 用 JSON object またはファイル。
+- `--sdnq_weights_dtype`{#-sdnq_weights_dtype} - SDNQ の保存 dtype を上書きします。例: `float8_e4m3fn`, `int8`, `uint4`。
+- `--sdnq_quantized_matmul_dtype`{#-sdnq_quantized_matmul_dtype} - matmul dtype: `auto`, `int8`, `float8_e4m3fn`, `fp8`, `float16`, `fp16`。
+- `--sdnq_group_size`{#-sdnq_group_size} - 量子化 group size。`-1` はテンソル全体の static matmul。`fp8-sdnq` は既定で `-1`。
+- `--sdnq_use_quantized_matmul`{#-sdnq_use_quantized_matmul} - SDNQ quantized matmul を有効/無効にします。未設定の場合、`fp8-sdnq` は SDNQ compile mode と FP8 matmul support の両方が利用可能なときだけ native FP8 matmul を使い、他の preset は SDNQ compile availability に従います。
+- `--sdnq_compile_mode`{#-sdnq_compile_mode} - `auto`, `compile`, `eager`。SDNQ 内部の `torch.compile` 使用を制御します。現在の SDNQ は quantized matmul に compile mode を要求し、eager mode では dequantized matmul を使います。
+- `--sdnq_use_static_quantization`{#-sdnq_use_static_quantization}, `--sdnq_use_stochastic_rounding`{#-sdnq_use_stochastic_rounding}, `--sdnq_dequantize_fp32`{#-sdnq_dequantize_fp32} - SDNQ training quantization の既定値を上書きします。
+- `--sdnq_use_svd`{#-sdnq_use_svd}, `--sdnq_svd_rank`{#-sdnq_svd_rank}, `--sdnq_svd_steps`{#-sdnq_svd_steps} - 低 bit SDNQ preset の SVDQuant を設定します。
+- `--sdnq_use_hadamard`{#-sdnq_use_hadamard}, `--sdnq_hadamard_group_size`{#-sdnq_hadamard_group_size} - SDNQ Hadamard rotation を有効化/設定します。
+- `--sdnq_modules_to_not_convert`{#-sdnq_modules_to_not_convert}, `--sdnq_modules_to_not_use_matmul`{#-sdnq_modules_to_not_use_matmul} - JSON 配列、ファイル、またはカンマ区切りの module pattern。
+- `--sdnq_modules_dtype_dict`{#-sdnq_modules_dtype_dict}, `--sdnq_modules_quant_config`{#-sdnq_modules_quant_config} - module ごとの dtype/quantization override 用 JSON object またはファイル。
 
 ##### SDNQ オプティマイザ
 
@@ -672,16 +687,20 @@ WebUI は GPU ワーカーの起動前に結果の保存先を確認します。
 
 **例（文字列）**:
 ```json
-"modelspec_comment": "カスタムデータセット v2.1 で学習"
+{
+  "modelspec_comment": "カスタムデータセット v2.1 で学習"
+}
 ```
 
 **例（配列、複数行）**:
 ```json
-"modelspec_comment": [
-  "学習ラン: experiment-42",
-  "データセット: custom-portraits-v2",
-  "メモ: {env:TRAINING_NOTES}"
-]
+{
+  "modelspec_comment": [
+    "学習ラン: experiment-42",
+    "データセット: custom-portraits-v2",
+    "メモ: {env:TRAINING_NOTES}"
+  ]
+}
 ```
 
 ### `--disable_benchmark`
@@ -828,6 +847,10 @@ Webshart のネイティブサンプラーで `round-robin` を使うと、短�
 - **内容**: 入力画像解像度（短辺のピクセル長）
 - **既定**: 1024
 - **注記**: データセットに解像度が設定されていない場合のグローバル既定値です。
+
+### 検証のタイミングとプロンプト
+
+`validation_step_interval`（別名 `validation_steps`）で N 学習ステップごとに検証を実行します（既定値 `100`）。完了したエポック数でも実行する場合は `validation_epoch_interval` を指定します。`validation_disable: true` でサンプルの生成を省略します。固定プロンプトは `validation_prompt`、プロンプトあたりの生成数は `num_validation_images`（既定値 `1`）で指定します。
 
 ### `--validation_resolution`
 
@@ -1195,25 +1218,37 @@ Flux Kontext の検証もこのコンディショニングベースの経路を�
 
 追加のシステム RAM と前処理時間を確保してください。アップサンプラーとテキストエンコーダーが交互に GPU を使い、生成した埋め込みを学習で再利用します。展開した埋め込みと元の埋め込みは分けて保存され、同じ参照画像を再び選んだ場合はキャッシュを再利用します。
 
+<a id="-moss_image_auto_json"></a>
+
 ### `--moss_image_auto_json` {#--moss_image_auto_json}
 
 正のキャプションを MOSS-Image 固有の `summary`/`items` JSON レイアウト形式でエンコードします。既定値は **false**。通常の文章は物体位置を推測せずに JSON に包み、既存のレイアウトは検証してシリアライズします。空のプロンプトとネガティブプロンプトは保持します。
+
+<a id="-moss_image_prompt_upsample"></a>
 
 ### `--moss_image_prompt_upsample` {#--moss_image_prompt_upsample}
 
 テキスト埋め込みのキャッシュ前に、視覚言語モデルで正のキャプションを詳細なネイティブ JSON レイアウトに拡張します。既定値は **false**。学習画像に基づいて説明とバウンディングボックスを作成し、実際のバケット寸法を使います。検証プロンプトも拡張し、ネイティブ JSON 変換も有効になります。
 
+<a id="-moss_image_prompt_upsampler_model_id"></a>
+
 ### `--moss_image_prompt_upsampler_model_id` {#--moss_image_prompt_upsampler_model_id}
 
 キャプションモデルのリポジトリまたはローカルパス。既定値は **Qwen/Qwen3.5-27B**。`moss_image_prompt_upsample` と併用します。既定モデルには 80 GB GPU と追加のシステム RAM が必要で、テキストエンコーダーと交互に GPU を使います。モデルの変更や JSON の有効化では別の埋め込みキャッシュを使います。
+
+<a id="-moss_image_validation_shift"></a>
 
 ### `--moss_image_validation_shift` {#--moss_image_validation_shift}
 
 MOSS-Image 検証の推論フローシフト。既定値は **5.0** です。ノイズからゼロまで等間隔のグリッドにシフトを一度だけ適用します。シフト 1 の 4 ステップは `[1, 0.75, 0.5, 0.25, 0]` で、AnyFlow の学習ロールアウトと一致します。学習ではシフトなしの 1,000 点グリッドと、[技術報告の付録 A.2](https://github.com/OpenMOSS/MOSS-Image/blob/main/paper/MOSS_Image_Technical_Report.pdf)に記載された切り詰め・再スケール済み logit-normal 分布に 1% の一様分布を混合します。`flow_sigmoid_scale` は標準偏差 0.95 の倍率です。ゼロでは点質量と一様分布の混合になります。一様、beta、3 次密度、カスタム時間ステップも明示的に選択できます。
 
+<a id="-moss_image_uncond_skip_layers"></a>
+
 ### `--moss_image_uncond_skip_layers` {#--moss_image_uncond_skip_layers}
 
 MOSS-Image の負の CFG 分岐でスキップする Transformer レイヤーの JSON リストです。インデックスは 0 始まりで、範囲は 0〜41 です。既定値はプロジェクト推奨の **[22]**。通常の CFG には `[]` を指定します。正の分岐は `validation_guidance_skip_layers` と `validation_guidance_skip_scale` で別途設定します。
+
+<a id="-krea2_reference_latents"></a>
 
 ### `--krea2_reference_latents` {#--krea2_reference_latents}
 
@@ -1224,12 +1259,26 @@ MOSS-Image の負の CFG 分岐でスキップする Transformer レイヤーの
 
 ### LTX-2 validation options
 
-- **`--ltx2_validation_pipeline_mode`**: LTX-2 validation で trained model だけを実行するか（`trained-stage`）、2 段の spatial upscaler validation pipeline を実行するか（`spatial-upscale`）を選びます。
-- **`--ltx2_validation_spatial_upsampler_model`**: LTX-2 spatial latent upsampler の Hugging Face repo、ローカルディレクトリ、またはローカル `.safetensors` ファイル。既定値は `Lightricks/LTX-2.3` です。
-- **`--ltx2_validation_spatial_upsampler_filename`**: model option が repo または directory を指す場合の upsampler filename。既定値は `ltx-2.3-spatial-upscaler-x2-1.1.safetensors` です。
-- **`--ltx2_validation_audio_guidance`**: LTX-2 audio latents の validation 用に任意で指定する個別 CFG guidance scale。未指定なら `--validation_guidance` を再利用します。Comfy 形式の dual CFG で video/audio に別々の scale を使いたい場合に設定します。
+#### `--ltx2_validation_pipeline_mode` {#-ltx2_validation_pipeline_mode}
+
+LTX-2 validation で trained model だけを実行するか（`trained-stage`）、2 段の spatial upscaler validation pipeline を実行するか（`spatial-upscale`）を選びます。
+
 - **spatial-upscale の動作**: Stage 1 は指定 validation resolution の半分で video latents を生成し、spatial upsampler が latents を 2 倍にし、stage 2 が LTX-2 stage-2 sigma schedule で指定 resolution に re-denoise します。
 - **制限**: Spatial-upscale validation は video 用です。`--validation_audio_only` では通常の single-stage validation path を使います。
+
+#### `--ltx2_validation_spatial_upsampler_model` {#-ltx2_validation_spatial_upsampler_model}
+
+LTX-2 spatial latent upsampler の Hugging Face repo、ローカルディレクトリ、またはローカル `.safetensors` ファイル。既定値は `Lightricks/LTX-2.3` です。
+
+#### `--ltx2_validation_spatial_upsampler_filename` {#-ltx2_validation_spatial_upsampler_filename}
+
+model option が repo または directory を指す場合の upsampler filename。既定値は `ltx-2.3-spatial-upscaler-x2-1.1.safetensors` です。
+
+#### `--ltx2_validation_audio_guidance` {#-ltx2_validation_audio_guidance}
+
+LTX-2 audio latents の validation 用に任意で指定する個別 CFG guidance scale。未指定なら `--validation_guidance` を再利用します。Comfy 形式の dual CFG で video/audio に別々の scale を使いたい場合に設定します。
+
+<a id="ltx-2-intrinsic-and-reference-conditioning"></a>
 
 ### LTX-2 conditioning options
 
@@ -1542,6 +1591,8 @@ CREPA は動画拡散モデルのファインチューニング向け正則化�
 - **理由**: 整合正則化が学習に与える強さを制御します。論文では CogVideoX に 0.5、Hunyuan Video に 1.0 を使用。
 - **既定**: `0.5`
 
+<a id="-crepa_cumulative_neighbors"></a>
+
 ### `--crepa_adjacent_distance`
 
 - **内容**: 近傍フレーム整合の距離 `d`。
@@ -1553,14 +1604,6 @@ CREPA は動画拡散モデルのファインチューニング向け正則化�
 - **内容**: 距離に対する指数重みの温度係数。
 - **理由**: $e^{-|k-f|/\tau}$ による距離減衰の速さを制御します。小さい値ほど直近の隣接フレームに強く焦点が当たります。
 - **既定**: `1.0`
-
-### `--crepa_cumulative_neighbors`
-
-- **内容**: 隣接モードではなく累積モードを使用します。
-- **理由**:
-  - **隣接モード（既定）**: 距離 `d` のフレームのみ整合（論文の $K = \{f-d, f+d\}$）。
-  - **累積モード**: 距離 1 から `d` まで全フレームと整合し、勾配が滑らかになります。
-- **既定**: `false`
 
 ### `--crepa_normalize_neighbour_sum`
 
@@ -1580,12 +1623,22 @@ CREPA は動画拡散モデルのファインチューニング向け正則化�
 - **理由**: DiT 隠れ状態と DINOv2 特徴の空間解像度が異なる場合があります。有効化するとバイリニア補間で整合し、無効化するとグローバルプーリングにフォールバックします。
 - **既定**: `true`
 
-### `--crepa_model`
+<a id="-crepa_model"></a>
+
+### `--crepa_encoder` {#-crepa_encoder}
 
 - **内容**: 特徴抽出に使う事前学習済みエンコーダ。
 - **理由**: 論文では DINOv2-g（ViT-Giant）を使用。小型 DINO はメモリ消費が少なく、Qwen-VL 教師はより強い意味的な視覚特徴を提供できます。
 - **既定**: `dinov2_vitg14`
 - **選択肢**: `dinov2_vitg14`, `dinov2_vitb14`, `dinov2_vits14`, `qwen3-vl-4b`, `qwen2.5-vl-7b`、または Hugging Face の Qwen-VL モデル ID。
+
+### `--crepa_drop_vae_encoder` {#-crepa_drop_vae_encoder}
+
+CREPA が潜在表現をデコードするだけの場合、VAE エンコーダーを解放してメモリを節約します。必要な潜在表現がすべて用意され、学習中にピクセルをエンコードする必要がない場合に使用します。既定値は `false` です。
+
+### `--crepa_use_tae` {#-crepa_use_tae}
+
+Wan などの対応モデルで Tiny AutoEncoder を使用してフレームをデコードします。再構成の品質と引き換えに、メモリ使用量を減らし、処理を速くできる場合があります。既定値は `false` です。
 
 ### `--crepa_encoder_frames_batch_size`
 
@@ -1696,11 +1749,10 @@ crepa_block_index = 8          # モデルに応じて調整
 crepa_lambda = 0.5
 crepa_adjacent_distance = 1
 crepa_adjacent_tau = 1.0
-crepa_cumulative_neighbors = false
 crepa_normalize_neighbour_sum = false
 crepa_normalize_by_frames = true
 crepa_spatial_align = true
-crepa_model = "dinov2_vitg14"  # Qwen-VL 視覚特徴には "qwen3-vl-4b" も使用可能
+crepa_encoder = "dinov2_vitg14"  # Qwen-VL 視覚特徴には "qwen3-vl-4b" も使用可能
 crepa_encoder_frames_batch_size = -1
 crepa_use_backbone_features = false
 # crepa_teacher_block_index = 16
@@ -1839,10 +1891,24 @@ urepa_use_tae = false
 
 ## 🔄 チェックポイントと再開
 
+<a id="-checkpoint_step_interval"></a>
+
 ### `--checkpoint_step_interval`（別名: `--checkpointing_steps`）
 
 - **内容**: 学習状態のチェックポイント保存間隔（ステップ数）。
 - **理由**: 学習再開や推論に有用です。*n* イテレーションごとに Diffusers のファイルレイアウトで `.safetensors` の部分チェックポイントが保存されます。
+
+---
+
+## TwinFlow
+
+### `--twinflow_enabled` {#-twinflow_enabled}
+
+RCGM（再帰的一貫性勾配マッチング）による実験的な少ステップ生成向けの一貫性学習を有効にします。既定値は `false` です。フローマッチング向けの設定例と拡散モデルの要件は [TwinFlow ガイド](distillation/TWINFLOW.ja.md)を参照してください。
+
+### `--twinflow_target_step_count` {#-twinflow_target_step_count}
+
+検証時の TwinFlow のサンプリングステップ数です。既定値は `1` で、通常は `1`〜`4` を指定します。
 
 ---
 
@@ -2076,6 +2142,7 @@ JPEG XL を使うには `simpletuner[jxl]` の追加インストールと、`ima
 上記オプションは主に `config.json` に適用されますが、一部の項目は `config.env` 内で設定する必要があります。
 
 - `TRAINING_NUM_PROCESSES` はシステム内の GPU 数に設定します。ほとんどの用途で DistributedDataParallel（DDP）を有効化するには十分です。`config.env` を使いたくない場合は、`config.json` の `num_processes` を使用してください。
+- Accelerate の設定ファイルは `accelerate_config` で指定します。`fsdp_enable`、`context_parallel_size`、`context_parallel_comm_strategy` など、シャーディングとコンテキスト並列化の設定は [FSDP2 ガイド](FSDP2.ja.md)を参照してください。
 - WebUI の **Hardware → Training GPUs (process count)** で、単一ホストが使用する GPU 数を設定します。**Use global defaults** を有効にすると **Settings → GPU Workers** のローカル GPU 選択を継承します。無効にすると環境ごとに台数やローカル GPU ID を指定できます。ワーカーグループの構成は参加ノードから決まります。明示した Accelerate 設定ファイルが優先されます。 異なる CUDA GPU モデルを同じグループで使うには、次の設定を有効にします [Allow mixed GPU models](experimental/server/WORKERS.ja.md)。
 - `TRAINING_DYNAMO_BACKEND` は既定で `no` ですが、対応する torch.compile バックエンド（例: `inductor`, `aot_eager`, `cudagraphs`）に設定でき、`--dynamo_mode`、`--dynamo_fullgraph`、`--dynamo_use_regional_compilation` と組み合わせて微調整できます。
 - 各ホストに `SIMPLETUNER_RANK_LOCAL_INDUCTOR_CACHE_ROOT` を設定すると、ローカルランクごとに `rank-<LOCAL_RANK>` 以下に TorchInductor キャッシュを作成します。

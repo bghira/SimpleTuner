@@ -246,3 +246,9 @@ simpletuner train env=acestep-training-demo
 ```
 
 यह कमांड SimpleTuner को `config/acestep-training-demo/` के अंदर `config.json` देखने के लिए बताता है।
+
+### लिरिक्स एम्बेडर की ट्रेनिंग
+
+ACE-Step v1 में फ़ुल ट्रेनिंग या स्टैंडर्ड LoRA के लिए `lyrics_embedder_train: true` सेट करें। SimpleTuner में v1.5 के LoRA विकल्प से केवल डिकोडर ट्रेन होता है।
+
+SimpleTuner 5.2.0 में `lyrics_embedder_lr` छोड़ दें, ताकि एम्बेडर की शुरुआती लर्निंग रेट `learning_rate` से आए। `lyrics_embedder_optimizer` और `lyrics_embedder_lr_scheduler` वैकल्पिक हैं। जो संस्करण `lyrics_embedder_lr` के लिए दशमलव मान स्वीकार करते हैं, उनमें अलग शुरुआती लर्निंग रेट के लिए इसे `5e-5` पर सेट कर सकते हैं।

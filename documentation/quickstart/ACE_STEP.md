@@ -260,9 +260,10 @@ The upstream ACE-Step trainer fine-tunes the lyrics embedder alongside the denoi
 
 - Enable it: `lyrics_embedder_train: true`
 - Optional overrides (otherwise the main optimizer/scheduler are reused):
-  - `lyrics_embedder_lr`
   - `lyrics_embedder_optimizer`
   - `lyrics_embedder_lr_scheduler`
+
+With SimpleTuner 5.2.0, omit `lyrics_embedder_lr` so the embedder uses `learning_rate` for its initial learning rate. The optional optimizer and scheduler below still apply. In builds that accept fractional values for `lyrics_embedder_lr`, set it to `5e-5` for a separate initial learning rate.
 
 Example snippet:
 
@@ -272,7 +273,6 @@ Example snippet:
 ```json
 {
   "lyrics_embedder_train": true,
-  "lyrics_embedder_lr": 5e-5,
   "lyrics_embedder_optimizer": "torch-adamw",
   "lyrics_embedder_lr_scheduler": "cosine_with_restarts"
 }

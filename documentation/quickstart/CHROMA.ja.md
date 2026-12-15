@@ -61,7 +61,7 @@ UIはhttp://localhost:8001で利用可能になります。
   - `hd`（より高い忠実度、より多くの計算を消費）
   - `flash`（高速だが不安定 - 本番環境には推奨されません）
 - `pretrained_model_name_or_path`: 上記のフレーバーマッピングを使用するために空のままにしてください
-- `model_precision`: デフォルトの`bf16`を維持
+- `mixed_precision`: デフォルトの`bf16`を維持
 - `flux_fast_schedule`: **無効**のまま; Chromaには独自の適応サンプリングがあります
 
 ### 手動設定スニペットの例
@@ -69,13 +69,13 @@ UIはhttp://localhost:8001で利用可能になります。
 <details>
 <summary>設定例を表示</summary>
 
-```jsonc
+```json
 {
   "model_type": "lora",
   "model_family": "chroma",
   "model_flavour": "base",
   "output_dir": "/workspace/chroma-output",
-  "network_rank": 16,
+  "lora_rank": 16,
   "learning_rate": 2.0e-4,
   "mixed_precision": "bf16",
   "gradient_checkpointing": true,

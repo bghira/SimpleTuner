@@ -60,19 +60,21 @@ Opções de atenção em CUDA:
 ## 3) Dataloader: pare clipes com frames iniciais
 
 - Crie dois datasets:
-  - **Clipes**: os vídeos alvo + legendas (instruções de edição). Marque `is_i2v: true` e defina `conditioning_data` para o ID do dataset de frame inicial.
+  - **Clipes**: os vídeos alvo + legendas (instruções de edição). Marque `video.is_i2v: true` e defina `conditioning_data` para o ID do dataset de frame inicial.
   - **Frames iniciais**: uma imagem por clipe, com os mesmos nomes de arquivo, sem legendas.
 - Mantenha ambos na grade de 64px (ex.: 480x832). Altura/largura devem ser divisíveis por 16. Contagem de frames deve atender `(frames - 1) % 4 == 0`; 93 já é válido.
 - Use caches VAE separados para clipes vs frames iniciais.
 
 Exemplo de `multidatabackend.json`:
-```jsonc
+```json
 [
   {
     "id": "longcat-video-train",
     "type": "local",
     "dataset_type": "video",
-    "is_i2v": true,
+    "video": {
+      "is_i2v": true
+    },
     "instance_data_dir": "/data/video-clips",
     "caption_strategy": "textfile",
     "resolution": 480,

@@ -23,7 +23,9 @@ pip install 'simpletuner[cuda]' --extra-index-url https://download.pytorch.org/w
 pip install 'simpletuner[cuda13]' --extra-index-url https://download.pytorch.org/whl/cu132
 ```
 
-Consulta también la [documentación de instalación](../INSTALL.md).
+Consulta también la [documentación de instalación](../INSTALL.es.md).
+
+Si necesitas compilar extensiones CUDA, sigue las [instrucciones para configurar el toolkit CUDA](../INSTALL.es.md#cuda-extensions).
 
 ## Configuración del entorno
 

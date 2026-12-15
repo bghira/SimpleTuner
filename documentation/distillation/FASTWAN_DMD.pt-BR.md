@@ -92,7 +92,8 @@ Edite seu `config/config.json`:
     "lora_alpha": 128,
     "lora_rank": 128,
     "lora_type": "standard",
-    "lr_scheduler": "cosine_with_min_lr",
+    "lr_scheduler": "cosine",
+    "lr_end": 4e-7,
     "lr_warmup_steps": 100,
     "max_grad_norm": 1.0,
     "max_train_steps": 4000,
@@ -124,13 +125,15 @@ Edite seu `config/config.json`:
     "validation_num_inference_steps": 3,
     "validation_num_video_frames": 121,
     "validation_prompt": "A black and white animated scene unfolds featuring a distressed upright cow with prominent horns and expressive eyes, suspended by its legs from a hook on a static background wall. A smaller Mickey Mouse-like character enters, standing near a wooden bench, initiating interaction between the two. The cow's posture changes as it leans, stretches, and falls, while the mouse watches with a concerned expression, its face a mixture of curiosity and worry, in a world devoid of color.",
-    "validation_prompt_library": "config/wan/validation_prompts_dmd.json",
     "validation_resolution": "1280x704",
     "validation_seed": 42,
-    "validation_step_interval": 200,
-    "webhook_config": "config/wan/webhook.json"
+    "validation_step_interval": 200
 }
 ```
+
+O agendamento de cosseno do SimpleTuner 5.2.0 difere de `cosine_with_min_lr`. Esta receita seleciona `cosine` e define o limite inferior da taxa de aprendizado com `lr_end`. O agendador usa `lr_warmup_steps` para determinar o intervalo.
+
+Para adicionar prompts de validação personalizados ou enviar notificações por webhook, indique em `user_prompt_library` ou `webhook_config` o caminho de um arquivo JSON que você criou.
 
 ### Principais configuracoes do DMD:
 
@@ -148,18 +151,35 @@ Edite seu `config/config.json`:
 
 Para o DMD funcionar bem, voce precisa de **dados diversos e de alta qualidade**:
 
+Salve o exemplo em `config/wan/multidatabackend.json` e aponte `instance_data_dir` para a pasta de vídeos. Deixe ao lado de cada vídeo um arquivo `.txt` de mesmo nome com a legenda.
+
 ```json
-{
-  "dataset_type": "video",
-  "cache_dir": "cache/wan-dmd",
-  "resolution_type": "pixel_area",
-  "crop": false,
-  "num_frames": 121,
-  "frame_interval": 1,
-  "resolution": 480,
-  "minimum_image_size": 0,
-  "repeats": 0
-}
+[
+  {
+    "id": "wan-dmd-videos",
+    "type": "local",
+    "dataset_type": "video",
+    "instance_data_dir": "/path/to/videos",
+    "caption_strategy": "textfile",
+    "cache_dir_vae": "cache/wan-dmd/vae",
+    "resolution_type": "pixel_area",
+    "crop": false,
+    "resolution": 480,
+    "minimum_image_size": 0,
+    "repeats": 0,
+    "video": {
+      "num_frames": 121,
+      "frame_interval": 1
+    }
+  },
+  {
+    "id": "wan-dmd-text-embeds",
+    "type": "local",
+    "dataset_type": "text_embeds",
+    "cache_dir": "cache/wan-dmd/text",
+    "default": true
+  }
+]
 ```
 
 > **Nota**: O dataset Disney e **inadequado** para DMD. **NAO use!** Ele e fornecido apenas para fins ilustrativos.

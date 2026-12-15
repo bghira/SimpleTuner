@@ -48,7 +48,6 @@ Cross-frame Representation Alignment（CREPA）是视频模型的轻量正则项
 - `crepa_normalize_by_frames`：保持不同剪辑长度下损失尺度稳定（默认）。若希望更长视频贡献更大，可关闭。
 - `crepa_drop_vae_encoder`：如果仅**解码** latent 可释放内存（若需要编码像素则不安全）。
 - `crepa_adjacent_distance=0`：类似每帧 REPA*（无邻帧帮助）；可结合 `crepa_adjacent_tau` 做距离衰减。
-- `crepa_cumulative_neighbors=true`（仅配置项）：使用 `1..d` 的所有偏移，而非只用最近邻。
 - `crepa_use_backbone_features=true`：跳过外部编码器，改为对齐更深的 Transformer 块；通过 `crepa_teacher_block_index` 指定教师。
 - 编码器大小：显存紧张可用 `dinov2_vits14` + `224`；追求质量建议 `dinov2_vitg14` + `518`。
 

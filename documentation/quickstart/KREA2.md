@@ -45,13 +45,7 @@ apt -y install python3.13 python3.13-venv
 
 ### Container image dependencies
 
-For Vast, RunPod, TensorDock, and similar CUDA images, install CUDA toolkit headers when you need packages that compile CUDA extensions:
-
-```bash
-apt -y install nvidia-cuda-toolkit
-```
-
-CUDA 13 users should use an image whose CUDA runtime, CUDA headers, NVRTC, and PyTorch wheel are from the same generation. Transformer-style training paths can become very sensitive to mismatched CUDA packages.
+If you need to compile CUDA extensions, follow the [CUDA toolchain setup](../INSTALL.md#cuda-extensions).
 
 ## Installation
 

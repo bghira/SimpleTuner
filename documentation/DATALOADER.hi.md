@@ -41,6 +41,8 @@
 ]
 ```
 
+अगर उदाहरण में सिर्फ़ चर्चा वाली सेटिंग हैं, तो उनकी कुंजियाँ कॉन्फ़िगरेशन ऐरे के संबंधित डेटासेट ऑब्जेक्ट में जोड़ें।
+
 Datasets जोड़ने, संपादित करने या हटाने के लिए `simpletuner config [CONFIG_FILE]` में **Dataset Plan** का उपयोग करें। Plan सहेजने के बाद उसका `data_backend_config` संदर्भ मॉडल configuration में लिखने के लिए **Review & Save** का उपयोग करें। Plan के relative paths को working directory से पढ़ा जाता है।
 
 ## Configuration Options
@@ -180,12 +182,14 @@ AWS `text_embeds` बैकएंड पर ऑफ़लाइन तैया�
 Audio backends एक dedicated `audio` block सपोर्ट करते हैं ताकि metadata और bucket गणना duration‑aware रहे। उदाहरण:
 
 ```json
-"audio": {
-  "max_duration_seconds": 90,
-  "channels": 2,
-  "bucket_strategy": "duration",
-  "duration_interval": 15,
-  "truncation_mode": "beginning"
+{
+  "audio": {
+    "max_duration_seconds": 90,
+    "channels": 2,
+    "bucket_strategy": "duration",
+    "duration_interval": 15,
+    "truncation_mode": "beginning"
+  }
 }
 ```
 
@@ -242,9 +246,11 @@ MiniMax-H3 हर latent frame के लिए एक fake spatial video token 
 ### Audio Captions (Hugging Face)
 Hugging Face audio datasets के लिए, आप यह निर्दिष्ट कर सकते हैं कि कौन‑से columns caption (prompt) बनाएँ और कौन‑सा column lyrics रखता है:
 ```json
-"config": {
-    "audio_caption_fields": ["prompt", "tags"],
-    "lyrics_column": "lyrics"
+{
+  "config": {
+      "audio_caption_fields": ["prompt", "tags"],
+      "lyrics_column": "lyrics"
+  }
 }
 ```
 *   `audio_caption_fields`: कई columns को जोड़कर text prompt बनाता है (text encoder द्वारा उपयोग किया जाता है)।
@@ -399,7 +405,7 @@ Data augmentation के लिए tag-based captions के deterministic shuff
 - `crop`: image cropping सक्षम/अक्षम करता है।
 - `crop_style`: cropping शैली चुनता है (`random`, `center`, `corner`, `face`)।
 - `crop_aspect`: cropping aspect चुनता है (`closest`, `random`, `square` या `preserve`)।
-- `crop_aspect_buckets`: जब `crop_aspect` `closest` या `random` हो, तो इस सूची से bucket चुना जाएगा। डिफ़ॉल्ट रूप से सभी buckets उपलब्ध हैं (unlimited upscaling अनुमति)। जरूरत हो तो `max_upscale_threshold` से upscaling सीमित करें।
+- `crop_aspect_buckets`: जब `crop_aspect` `closest` या `random` हो, तो इस सूची से bucket चुना जाएगा। डिफ़ॉल्ट रूप से सभी buckets उपलब्ध हैं (unlimited upscaling अनुमति)। केवल फ़्लोटिंग-पॉइंट अनुपातों की सूची से `random` चयन करते समय ही `max_upscale_threshold` उपलब्ध बकेट को फ़िल्टर करता है।
 
 ### `resolution`
 
@@ -620,9 +626,11 @@ Mixed‑resolution video datasets के लिए `resolution_frames` bucketing
 
 ##### Configuration
 ```json
+{
     "minimum_image_size": 1024,
     "resolution": 1024,
     "resolution_type": "pixel"
+}
 ```
 ##### Outcome
 - जिन images का छोटा edge **1024px** से कम है, वे पूरी तरह training से exclude होंगी।
@@ -631,9 +639,11 @@ Mixed‑resolution video datasets के लिए `resolution_frames` bucketing
 
 ##### Configuration
 ```json
+{
     "minimum_image_size": 1024,
     "resolution": 1024,
-    "resolution_type": "pixel_area" # different from the above configuration, which is 'pixel'
+    "resolution_type": "pixel_area"
+}
 ```
 ##### Outcome
 - image का total area (width * height) यदि minimum area (1024 * 1024) से कम है तो उसे training से exclude किया जाएगा।
@@ -642,11 +652,15 @@ Mixed‑resolution video datasets के लिए `resolution_frames` bucketing
 
 ##### Configuration
 ```json
-    "minimum_image_size": 0, # or completely unset, not present in the config
+{
+    "minimum_image_size": 0,
     "resolution": 1024,
     "resolution_type": "pixel",
     "crop": false
+}
 ```
+
+आप `minimum_image_size` को छोड़ भी सकते हैं।
 
 ##### Outcome
 - images का छोटा edge 1024px पर लाते हुए उनका aspect ratio बनाए रखा जाएगा
@@ -665,12 +679,14 @@ Images cropping से पहले resize नहीं होतीं **जब
 
 ##### Configuration
 ```json
+{
     "resolution_type": "pixel_area",
     "resolution": 1024,
     "maximum_image_size": 1536,
     "target_downsample_size": 1280,
     "crop": true,
     "crop_aspect": "square"
+}
 ```
 
 ##### Outcome
@@ -680,45 +696,42 @@ Images cropping से पहले resize नहीं होतीं **जब
 
 ### `max_upscale_threshold`
 
-डिफ़ॉल्ट रूप से SimpleTuner छोटी images को target resolution तक upscale करता है, जिससे गुणवत्ता गिर सकती है। `max_upscale_threshold` विकल्प इस upscaling व्यवहार को सीमित करने देता है।
+जब `crop` चालू हो, `crop_aspect` का मान `random` हो और आस्पेक्ट रेशियो फ़्लोट की सूची में दिए गए हों, तब SimpleTuner उपलब्ध बकेट फ़िल्टर करता है। बकेट तभी चुना जा सकता है जब लक्ष्य की चौड़ाई और ऊँचाई, दोनों अपने-अपने मूल आयाम के `1 + max_upscale_threshold` गुना के भीतर हों। हर अक्ष पर 20% तक बढ़ाने के लिए `0.2` दें। डिफ़ॉल्ट `null` पर सभी बकेट उपलब्ध रहते हैं।
 
-- **Default**: `null` (unlimited upscaling अनुमति)
-- **When set**: उन aspect buckets को फ़िल्टर करता है जिनमें दिए गए threshold से अधिक upscaling चाहिए
-- **Value range**: 0 और 1 के बीच (उदा. `0.2` = अधिकतम 20% upscaling की अनुमति)
-- **Applies to**: जब `crop_aspect` `closest` या `random` हो, तब aspect bucket selection पर लागू
+वेट वाले रैंडम बकेट, `closest` और बाकी क्रॉप मोड इस फ़िल्टर को छोड़ देते हैं। मान्य क्रॉप मेटाडेटा मिलने पर SimpleTuner उसी का दोबारा इस्तेमाल करता है। अगर फ़िल्टर के बाद कोई बकेट न बचे, तो SimpleTuner वर्गाकार क्रॉप इस्तेमाल करता है, जो तय सीमा से बड़ा हो सकता है।
 
 #### Examples
 
 ##### Configuration
 ```json
+{
     "resolution": 1024,
     "resolution_type": "pixel",
     "crop": true,
     "crop_aspect": "random",
     "crop_aspect_buckets": [1.0, 0.5, 2.0],
     "max_upscale_threshold": null
+}
 ```
 
 ##### Outcome
-- सभी aspect buckets चयन के लिए उपलब्ध हैं
-- 256x256 image को 1024x1024 तक upscale किया जा सकता है (4x scaling)
-- बहुत छोटी images के लिए quality degradation हो सकती है
+- कॉन्फ़िगर किए गए तीनों बकेट उपलब्ध हैं। वर्गाकार बकेट चुने जाने पर 256×256 इमेज बढ़कर 1024×1024 हो जाती है।
 
 ##### Configuration
 ```json
+{
     "resolution": 1024,
     "resolution_type": "pixel",
     "crop": true,
     "crop_aspect": "random",
     "crop_aspect_buckets": [1.0, 0.5, 2.0],
     "max_upscale_threshold": 0.2
+}
 ```
 
 ##### Outcome
-- केवल वे aspect buckets उपलब्ध होंगे जिन्हें ≤20% upscaling चाहिए
-- 256x256 image को 1024x1024 तक बढ़ाने के लिए (4x = 300% upscaling) कोई bucket उपलब्ध नहीं होगा
-- 850x850 image सभी buckets उपयोग कर सकती है क्योंकि 1024/850 ≈ 1.2 (20% upscaling)
-- खराब upscaling वाली images को बाहर रखकर training quality बनाए रखने में मदद करता है
+- 850×850 इमेज के लिए हर लक्ष्य भुजा अधिकतम 1020 पिक्सेल हो सकती है। तीनों बकेट को 1024 पिक्सेल की ऊँचाई चाहिए, इसलिए SimpleTuner 1024×1024 का वर्गाकार क्रॉप इस्तेमाल करता है।
+- 854×854 इमेज के लिए हर लक्ष्य भुजा अधिकतम 1024.8 पिक्सेल हो सकती है। `1.0` (1024×1024) और `0.5` (512×1024) बकेट फ़िल्टर पार करते हैं। `2.0` (2048×1024) बकेट चौड़ाई की सीमा पार करता है।
 
 ---
 
@@ -795,8 +808,7 @@ effective_batch_size = dataset train_batch_size × num_gpus × gradient_accumula
 ```json
 {
   "id": "regularization-data",
-  "max_num_samples": 1000,
-  ...
+  "max_num_samples": 1000
 }
 ```
 
@@ -1180,7 +1192,7 @@ s/this/will be found and replaced/
       "id": "vae-embeds-example",
       "type": "local",
       "dataset_type": "image_embeds",
-      "disabled": false,
+      "disabled": false
   },
   {
       "id": "conditioning-embeds-example",
@@ -1243,12 +1255,15 @@ s/this/will be found and replaced/
 - `csv_cache_dir`
 - `caption_strategy: "csv"`
 
+इमेज के URL या स्थानीय फ़ाइल पथ वाले कॉलम का नाम JSON में `csv_url_column` में दें। CSV ब्लूप्रिंट में इसका नाम **asset column** है। डिफ़ॉल्ट `url` है। उदाहरण में CSV का हेडर `image_url` है।
+
 ```json
 [
     {
         "id": "csvtest",
         "type": "csv",
         "csv_caption_column": "caption",
+        "csv_url_column": "image_url",
         "csv_file": "/Volumes/ml/dataset/test_list.csv",
         "csv_cache_dir": "/Volumes/ml/cache/csv/test",
         "cache_dir_vae": "/Volumes/ml/cache/vae/sdxl",
@@ -1426,12 +1441,16 @@ Hugging Face dataset का उपयोग करने का एक बेस
   "id": "my-hf-dataset",
   "type": "huggingface",
   "dataset_name": "username/dataset-name",
+  "dataset_config": "english",
+  "split": "train",
   "caption_strategy": "huggingface",
   "metadata_backend": "huggingface",
   "caption_column": "caption",
   "image_column": "image"
 }
 ```
+
+Hub रिपॉज़िटरी का नामित सबसेट चुनने के लिए **Config** (`dataset_config`) सेट करें। उदाहरण में `dataset_name` वाली रिपॉज़िटरी में `english` सबसेट होना चाहिए। `split` उस सबसेट का डेटा विभाजन चुनता है और `revision` रिपॉज़िटरी की शाखा, टैग या कमिट चुनता है। रिपॉज़िटरी की डिफ़ॉल्ट कॉन्फ़िगरेशन के लिए `dataset_config` छोड़ दें।
 
 ### Webshart Datasets
 

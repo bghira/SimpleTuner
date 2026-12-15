@@ -60,19 +60,21 @@ CUDA attention विकल्प:
 ## 3) Dataloader: क्लिप्स को start frames के साथ जोड़ें
 
 - दो datasets बनाएँ:
-  - **Clips**: target videos + captions (edit निर्देश)। इन्हें `is_i2v: true` मार्क करें और `conditioning_data` को start‑frame dataset ID पर सेट करें।
+  - **Clips**: target videos + captions (edit निर्देश)। इन्हें `video.is_i2v: true` मार्क करें और `conditioning_data` को start‑frame dataset ID पर सेट करें।
   - **Start frames**: प्रति क्लिप एक इमेज, वही फ़ाइलनाम, कोई कैप्शन नहीं।
 - दोनों को 64px ग्रिड पर रखें (जैसे 480x832)। height/width 16 से विभाज्य होना चाहिए। frame counts को `(frames - 1) % 4 == 0` पूरा करना चाहिए; 93 पहले से मान्य है।
 - clips और start frames के लिए अलग VAE caches रखें।
 
 उदाहरण `multidatabackend.json`:
-```jsonc
+```json
 [
   {
     "id": "longcat-video-train",
     "type": "local",
     "dataset_type": "video",
-    "is_i2v": true,
+    "video": {
+      "is_i2v": true
+    },
     "instance_data_dir": "/data/video-clips",
     "caption_strategy": "textfile",
     "resolution": 480,

@@ -28,11 +28,7 @@ apt -y install python3.13 python3.13-venv
 
 #### Container image dependencies
 
-For Vast, RunPod, and TensorDock (among others), the following will work on a CUDA 12.2-12.8 image to enable compiling of CUDA extensions:
-
-```bash
-apt -y install nvidia-cuda-toolkit
-```
+If you need to compile CUDA extensions, follow the [CUDA toolchain setup](../INSTALL.md#cuda-extensions).
 
 ### Installation
 
@@ -108,7 +104,6 @@ Your config.json will look something like mine by the end:
 
 ```json
 {
-    "validation_torch_compile": "false",
     "validation_step_interval": 200,
     "validation_seed": 42,
     "validation_resolution": "1024x1024",
@@ -170,12 +165,12 @@ And a simple `config/lycoris_config.json` file:
     "factor": 16,
     "apply_preset": {
         "target_module": [
-            "Attention",
+            "Attention"
         ],
         "module_algo_map": {
             "Attention": {
                 "factor": 8
-            },
+            }
         }
     }
 }

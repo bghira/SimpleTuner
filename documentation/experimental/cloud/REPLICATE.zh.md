@@ -15,7 +15,8 @@ Replicate 是用于运行机器学习模型的云平台。SimpleTuner 使用 Rep
    simpletuner server
    ```
 3. 在 **Cloud → Replicate** 中，点击插头图标测试 API 连接。完成设置后，在 **Training defaults** 中选择默认 GPU 型号和数量。
-4. 选择 **Run → Replicate**，确认默认配置或仅为本次任务选择其他硬件。提交前请核对费用和要上传的数据。SimpleTuner 会在上传数据前检查所选的训练配置。如有错误，请修正后重新提交。仅有警告时，任务会继续。
+4. 选择 **Run → Replicate**。确认已保存的硬件配置，或为本次运行选择其他配置，然后点击 **Continue**。
+5. 检查预估费用、要上传的数据集和交付设置。在向导的最后一步点击 **Submit Job**，在 Quick 模式下点击 **Submit**。 SimpleTuner 会先验证所选训练配置，再上传数据。请修正错误后重新提交。如果只有警告，可以继续。
 
 要使用个人密钥，请在 **Cloud → Replicate → Account → My API Credentials** 中选择 **Replicate** 提供商并保存密钥。如果只有一个有效密钥，SimpleTuner 会自动使用它，无论其名称是什么。如果有多个 Replicate 密钥，请将要使用的密钥命名为 `api_token`。没有选定个人密钥时，SimpleTuner 仍可使用服务器的共享令牌。
 

@@ -22,11 +22,7 @@ apt -y install python3.13 python3.13-venv
 
 #### 容器镜像依赖
 
-对于 Vast、RunPod 和 TensorDock（以及其他平台），在 CUDA 12.2-12.8 镜像上可以使用以下命令启用 CUDA 扩展编译：
-
-```bash
-apt -y install nvidia-cuda-toolkit
-```
+如果需要编译 CUDA 扩展，请参阅 [CUDA 工具链配置](../INSTALL.zh.md#cuda-extensions)。
 
 ### 安装
 
@@ -91,7 +87,7 @@ popd
   "output_dir": "output/models",
   "validation_resolution": "1024x1024,1280x768",
   "validation_guidance": 3.4,
-  "use_gradient_checkpointing": true,
+  "gradient_checkpointing": true,
   "learning_rate": 1e-4
 }
 ```
@@ -105,7 +101,7 @@ popd
 - `VALIDATION_RESOLUTION` - 对于此示例，设置为 `1024x1024`。
   - 此外，Kolors 在多宽高比桶上进行了微调，可以使用逗号分隔指定其他分辨率：`1024x1024,1280x768`
 - `VALIDATION_GUIDANCE` - 使用您在推理时习惯使用的值。设置在 `4.2` 到 `6.4` 之间。
-- `USE_GRADIENT_CHECKPOINTING` - 除非您有大量 VRAM 并且愿意牺牲一些以加快速度，否则应该设置为 `true`。
+- `gradient_checkpointing` - 除非您有大量 VRAM 并且愿意牺牲一些以加快速度，否则应该设置为 `true`。
 - `LEARNING_RATE` - `1e-4` 对于低秩网络相当常见，但如果您注意到任何"烧焦"或早期过拟合，`1e-5` 可能是更保守的选择。
 
 如果使用 Mac M 系列机器，还有一些额外设置：

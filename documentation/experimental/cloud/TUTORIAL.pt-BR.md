@@ -25,9 +25,9 @@ Com seu provedor configurado:
 
 1. Abra `http://localhost:8001` e va para a aba **Cloud**
 2. Abra **Replicate → Account** para verificar a chave de API.
-3. Configure seu treinamento nas abas Model/Training/Dataloader
-4. Clique em **Run → Replicate**
-5. Revise o resumo de upload e clique em **Submit**
+3. Configure o job em **Model**, **Training** e **Dataset**.
+4. Escolha **Run → Replicate**. Confirme o perfil de hardware salvo ou escolha outro para esta execução e selecione **Continue**.
+5. Revise a estimativa de custo, os dados que serão enviados e o destino do modelo. Selecione **Submit Job** na última etapa do assistente ou **Submit** no modo Quick.
 
 **Limite de upload (Replicate):** Arquivos empacotados devem ter 100 MiB ou menos. Uploads maiores sao bloqueados antes do envio.
 
@@ -65,12 +65,14 @@ Faça upload para qualquer endpoint compativel com S3 (AWS S3, MinIO, Backblaze 
 
 ### Enviando jobs
 
-1. **Configure seu treinamento** nas abas Model/Training/Dataloader
-2. **Navegue para a aba Cloud** e selecione seu provedor
-3. **Clique em Run → Replicate** para abrir o dialogo pre-envio
-4. **Revise o resumo de upload** — datasets locais serao empacotados e enviados
-5. **Opcionalmente defina um run name** para tracking
-6. **Clique em Submit**
+1. Configure o job em **Model**, **Training** e **Dataset**.
+2. Escolha **Run → Replicate**. Confirme o perfil de hardware salvo ou escolha outro para esta execução e selecione **Continue**.
+3. Na revisão, você também pode definir um nome para acompanhar a execução.
+4. Revise a estimativa de custo, os dados que serão enviados e o destino do modelo. Selecione **Submit Job** na última etapa do assistente ou **Submit** no modo Quick.
+
+**Don’t ask again** usa o padrão salvo nas próximas execuções e ainda abre a revisão do job. Para voltar a confirmar o hardware, ative **Confirm hardware on Run** em **Cloud → Replicate → Training defaults**.
+
+Para usar a Vast.ai, [registre um worker de GPU da Vast.ai](README.md). Em seguida, selecione-o em **Run → GPU workers** e escolha **Review worker launch**.
 
 ### Monitorando jobs
 

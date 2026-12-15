@@ -83,7 +83,7 @@ ssh -L 8080:localhost:8080 user@remote-server
 > simpletuner server --ssl --port 8080 --env my-training-config
 > ```
 >
-> This is equivalent to starting the server and then manually clicking "Start Training" in the WebUI, but allows for unattended startup.
+> With `--env`, training starts when the server is ready. For an interactive launch, select the environment in the WebUI and click **Run**.
 
 ## First-time setup: Creating an admin account
 
@@ -289,7 +289,7 @@ If your images and captions aren't on the box yet, the dataset wizard now includ
 
 ##### Edit a worker’s dataset configuration
 
-In **Datasets**, the worker name identifies the read-only configuration. Choose **Pull locally** to copy it to the server.
+In **Dataset**, the worker name identifies the read-only configuration. Choose **Pull locally** to copy it to the server.
 
 [![Read-only configuration from studio-gpu with the Pull locally button](screenshots/worker-dataset-pull.png)](screenshots/worker-dataset-pull.png)
 
@@ -321,7 +321,7 @@ See [DATALOADER.md](../DATALOADER.md#multi-gpu-training-and-dataset-sizing) for 
 
 #### Memory optimisation presets
 
-Open **Model**. If Easy Mode is visible, dismiss it to see the full form. Under **Memory Optimisation**, choose **Load Presets**.
+Open **Model** and select **Full Form**. Under **Memory Optimisation**, choose **Load Presets**.
 
 [![Load Presets in the Model tab’s Memory Optimisation section](screenshots/model-memory-section.png)](screenshots/model-memory-section.png)
 
@@ -335,13 +335,13 @@ Check the summary. Use **Edit** to revisit a choice, then **Finish** to apply th
 
 [![Wizard summary with Edit and Finish controls](screenshots/wizard-review.png)](screenshots/wizard-review.png)
 
-Open **Environments** to manage saved configurations. Dismiss the introduction to see the environment list.
+Open **Environment → Configurations** to manage saved settings. Choose **Model**, **Dataloader**, **Webhook** or **LyCORIS** to filter the list. The **Active** badge marks the environment you are editing.
 
-[![Training Environments introduction and configuration categories](screenshots/training-environments.png)](screenshots/training-environments.png)
+[![Saved configurations with monet-512 marked Active](screenshots/training-environments.png)](screenshots/training-environments.png)
 
-The **Basic** tab opens in **Quick Start — Easy Mode**. Dismiss that panel for the full form, including **Use environment defaults** to inherit settings from the Default environment.
+In **Basic → Easy Mode**, review **Dataset and checkpoints**. To fill missing settings from the Default environment, switch to **Full Form**, expand **Advanced** under **Project Settings**, and enable **Use environment defaults**.
 
-[![Quick Start panel on the Basic tab](screenshots/basic-easy-mode.png)](screenshots/basic-easy-mode.png)
+[![Dataset and checkpoint settings in Easy Mode with the Full Form button at the top](screenshots/basic-easy-mode.png)](screenshots/basic-easy-mode.png)
 
 ### Monitor a training run
 

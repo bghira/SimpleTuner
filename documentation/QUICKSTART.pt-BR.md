@@ -323,7 +323,7 @@ Um travessão (—) indica um item não verificado.
 
 *`✓` = suportado, `✓*` = suportado mas normalmente requer DeepSpeed/FSDP2 para treinamento full-rank, `✗` = não suportado. Ref Inputs marca rotas existentes de condicionamento por referência/edição/I2V; `opt` significa opcional e `req` significa obrigatório para o flavour de edição/I2V.*
 
-*TwinFlow é nativo quando `twinflow_enabled=true`; modelos de difusão ainda exigem `diff2flow_enabled=true` e `twinflow_allow_diff2flow=true`. Self-Flow se refere ao suporte CREPA self-flow. Internal Guidance usa uma cabeça auxiliar em diffusion transformers. LayerSync marca backbones que expõem hidden states para alinhamento. NextLat usa hidden states capturados para o objetivo auxiliar next-latent. XM marca suporte a Explorative Modeling: seleção de candidatos de ruído para modelos de difusão e seleção de rota para modelos autorregressivos de tokens.*
+*No SimpleTuner 5.2.0, defina `twinflow_enabled=true` em um modelo de flow matching compatível. A ponte TwinFlow para modelos de difusão é interna. Self-Flow se refere ao suporte CREPA self-flow. Internal Guidance usa uma cabeça auxiliar em diffusion transformers. LayerSync marca backbones que expõem hidden states para alinhamento. NextLat usa hidden states capturados para o objetivo auxiliar next-latent. XM marca suporte a Explorative Modeling: seleção de candidatos de ruído para modelos de difusão e seleção de rota para modelos autorregressivos de tokens.*
 
 ### Caminhos rápidos: Z-Image Turbo e Flux Schnell
 

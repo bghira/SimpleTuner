@@ -66,7 +66,7 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 
 | モデル | パラメータ | ライセンス | 商用利用 | ガイド |
 | ------- | ------------ | --- | :---: | ------- |
-| **Wan Video** | 1.3-14B | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) | はい | [Wan ガイド](WAN.md) |
+| **Wan Video** | 1.3-14B | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) | はい | [Wan ガイド](WAN.ja.md) · [Wan 2.2 S2V](WAN_S2V.ja.md) |
 | **InfiniteTalk** | 14B | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) | はい | [InfiniteTalk ガイド](INFINITETALK.ja.md) |
 | **LTX Video** | 5B | [LTX Video OpenRAIL-M](https://huggingface.co/Lightricks/LTX-Video-0.9.5/blob/main/ltx-video-2b-v0.9.5.license.txt) | 条件付き<sup>10</sup> | [LTX ガイド](LTXVIDEO.md) |
 | **LTX Video 2** | 19B | [LTX-2 Community](https://ltx.io/model/license) | 条件付き<sup>10</sup> | [LTX Video 2 ガイド](LTXVIDEO2.md) |

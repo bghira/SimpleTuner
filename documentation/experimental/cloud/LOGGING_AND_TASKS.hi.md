@@ -287,20 +287,6 @@ Update queue on terminal statuses (completed, failed, cancelled)
 
 </details>
 
-<details>
-<summary>Auto-enable logic</summary>
-
-अगर कोई webhook URL कॉन्फ़िगर नहीं है, तो polling worker अपने आप शुरू हो जाता है:
-
-```python
-# In background_tasks.py
-async def _should_auto_enable_polling(self) -> bool:
-    config = await store.get_config("replicate")
-    return not config.get("webhook_url")  # Enable if no webhook
-```
-
-</details>
-
 ### Queue Processing Worker
 
 Queue priority और concurrency limits के आधार पर job scheduling और dispatch संभालता है।
@@ -349,53 +335,17 @@ Mark approval requests as expired
 
 ### Configuration Options
 
-#### Environment Variable
+पोलिंग की सेटिंग **Job Queue → Scheduler → Operations → Background polling** में है। चालू होने पर मानक सर्वर हर 30 सेकंड में Replicate जॉब की स्थिति देखता है। कोई प्राथमिकता सेव न होने पर, Replicate की webhook URL न होने पर पोलिंग अपने आप चालू होती है। वैकल्पिक एंटरप्राइज़ इंटीग्रेशन अपना अंतराल दे सकते हैं।
 
 ```bash
-# Set custom polling interval (seconds)
-export SIMPLETUNER_JOB_POLL_INTERVAL="60"
+curl -sS http://localhost:8001/api/cloud/polling/status
+
+curl -sS -X PUT http://localhost:8001/api/cloud/polling/setting \
+  -H 'Content-Type: application/json' \
+  -d '{"enabled": true}'
 ```
 
-<details>
-<summary>Enterprise configuration file</summary>
-
-`simpletuner-enterprise.yaml` बनाएं:
-
-```yaml
-background:
-  job_status_polling:
-    enabled: true
-    interval_seconds: 30
-  queue_processing:
-    enabled: true
-    interval_seconds: 5
-```
-
-</details>
-
-#### Configuration Properties
-
-| Property | Default | Description |
-|----------|---------|-------------|
-| `job_polling_enabled` | false (no webhook पर auto) | explicit polling enable करें |
-| `job_polling_interval` | 30 seconds | Polling interval |
-| Queue processing | Always enabled | Disable नहीं किया जा सकता |
-| Approval expiration | Always enabled | हर 5 मिनट में चेक करता है |
-
-<details>
-<summary>Accessing configuration programmatically</summary>
-
-```python
-from simpletuner.simpletuner_sdk.server.config.enterprise import get_enterprise_config
-
-config = get_enterprise_config()
-
-if config.job_polling_enabled:
-    interval = config.job_polling_interval
-    print(f"Polling enabled with {interval}s interval")
-```
-
-</details>
+स्टेटस के जवाब में `is_active` और `preference` मिलते हैं। पोलिंग बंद करने के लिए `false` या अपने आप पोलिंग तय करने के लिए `null` भेजें।
 
 ---
 
@@ -507,8 +457,7 @@ scrape_configs:
    - JSON output enable है या नहीं, चेक करें
 
 3. **Polling काम नहीं कर रहा?**
-   - चेक करें कि webhook URL कॉन्फ़िगर है (auto-polling बंद कर देता है)
-   - explicit polling इस्तेमाल कर रहे हों तो enterprise config सत्यापित करें
+   - अगर क्लाउड जॉब की स्थिति अपडेट होना बंद हो जाए, तो **Job Queue → Scheduler → Operations → Background polling** देखें और जाँचें कि Replicate की webhook URL सेट है या नहीं।
    - "Starting job status polling" log message देखें
 
 4. **Queue processing नहीं चल रही?**
