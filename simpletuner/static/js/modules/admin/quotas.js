@@ -51,6 +51,19 @@ window.adminQuotaMethods = {
         return user ? (user.display_name || user.username) : `User #${this.quotaLookupUserId}`;
     },
 
+    formatQuotaReason(reason) {
+        for (const {quota_type} of this.quotaLookupResult.statuses) {
+            reason = reason.replaceAll(quota_type, this.getQuotaTypeName(quota_type).toLowerCase());
+        }
+        return reason;
+    },
+
+    quotaPolicyLabel({source, action}) {
+        const sources = {global: 'Global', level: 'Level', user: 'User', team: 'Team', org: 'Organization'};
+        const actions = {block: 'Block', warn: 'Warn', notify: 'Notify', require_approval: 'Require approval'};
+        return sources[source] + ' · ' + actions[action];
+    },
+
     formatQuotaValue(value, quotaType) {
         if (value == null) return '-';
         const type = (quotaType || '').toLowerCase();
