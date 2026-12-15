@@ -492,7 +492,8 @@ body[data-theme="dark"] .tab-fragment .btn-primary:is(:hover, :focus-visible) {
     font-weight: 600;
     font-size: 0.95rem;
     border-radius: var(--radius-md-lg);
-    transition: all 0.2s ease;
+    transition-property: color, background-color, border-color, box-shadow, opacity, transform;
+    transition-duration: 0.2s;
     border: none;
     position: relative;
     overflow: hidden;
@@ -501,22 +502,18 @@ body[data-theme="dark"] .tab-fragment .btn-primary:is(:hover, :focus-visible) {
     gap: var(--spacing-sm);
 }
 
-.btn::before {
+.btn:where(:not(.header-actions *))::before {
     content: '';
     position: absolute;
-    top: 50%;
-    left: 50%;
-    width: 0;
-    height: 0;
-    border-radius: 50%;
+    inset: 0;
+    pointer-events: none;
     background: var(--white-10);
-    transform: translate(-50%, -50%);
-    transition: width 0.6s, height 0.6s;
+    clip-path: circle(0);
+    transition: clip-path 0.3s ease;
 }
 
-.btn:hover::before {
-    width: 300px;
-    height: 300px;
+.btn:where(:not(.header-actions *)):hover::before {
+    clip-path: circle(75%);
 }
 
 .btn-primary {
