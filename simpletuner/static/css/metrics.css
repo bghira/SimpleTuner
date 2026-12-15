@@ -927,7 +927,7 @@
     padding: 1.25rem;
     border: 1px dashed rgba(148, 163, 184, 0.35);
     border-radius: 0.5rem;
-    color: #94a3b8;
+    color: var(--text-secondary);
 }
 
 .training-metrics-empty > i {
@@ -940,7 +940,7 @@
 }
 
 .training-metrics-empty strong {
-    color: #e2e8f0;
+    color: var(--text-heading);
 }
 
 .training-run-summary {

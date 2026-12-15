@@ -1,66 +1,61 @@
 <!-- Quota Form Modal -->
-<div class="modal fade" :class="{ 'show d-block': quotaFormOpen }" tabindex="-1"
-     x-show="quotaFormOpen" @keydown.escape="quotaFormOpen = false">
-    <div class="modal-dialog modal-dialog-centered">
-        <div class="modal-content bg-dark">
-            <div class="modal-header border-secondary py-2">
-                <h6 class="modal-title" x-text="editingQuota ? 'Edit Quota' : 'Create Quota'"></h6>
-                <button type="button" class="btn-close btn-close-white" @click="quotaFormOpen = false"></button>
+<dialog class="admin-editor" aria-labelledby="quota-form-title"
+        x-effect="quotaFormOpen ? $el.showModal() : $el.close()" @close="quotaFormOpen = false">
+    <div class="modal-header border-secondary py-2 px-3">
+        <h6 class="modal-title" id="quota-form-title" x-text="editingQuota ? 'Edit Quota' : 'Create Quota'"></h6>
+        <button type="button" class="btn-close btn-close-white" aria-label="Close" @click="quotaFormOpen = false"></button>
+    </div>
+    <div class="modal-body p-3">
+        <div class="mb-3">
+            <label class="form-label small" for="quota-type">Quota Type</label>
+            <select class="form-select form-select-sm bg-dark text-light border-secondary" id="quota-type" autofocus x-model="quotaForm.quota_type" :disabled="!!editingQuota">
+                <option value="cost_monthly">Monthly Cost ($)</option>
+                <option value="cost_daily">Daily Cost ($)</option>
+                <option value="concurrent_jobs">Concurrent Jobs</option>
+                <option value="jobs_per_day">Jobs per Day</option>
+                <option value="jobs_per_hour">Jobs per Hour</option>
+            </select>
+        </div>
+        <div class="row mb-3">
+            <div class="col-6">
+                <label class="form-label small" for="quota-scope">Target</label>
+                <select class="form-select form-select-sm bg-dark text-light border-secondary" id="quota-scope" x-model="quotaForm.target_type" :disabled="!!editingQuota" @change="quotaForm.target_id = null">
+                    <option value="global">Global (all users)</option>
+                    <option value="level">Per Level</option>
+                    <option value="user">Per User</option>
+                </select>
             </div>
-            <div class="modal-body">
-                <div class="mb-3">
-                    <label class="form-label small">Quota Type</label>
-                    <select class="form-select form-select-sm bg-dark text-light border-secondary" x-model="quotaForm.quota_type" :disabled="!!editingQuota">
-                        <option value="cost_monthly">Monthly Cost ($)</option>
-                        <option value="cost_daily">Daily Cost ($)</option>
-                        <option value="concurrent_jobs">Concurrent Jobs</option>
-                        <option value="jobs_per_day">Jobs per Day</option>
-                        <option value="jobs_per_hour">Jobs per Hour</option>
-                    </select>
-                </div>
-                <div class="row mb-3">
-                    <div class="col-6">
-                        <label class="form-label small">Target</label>
-                        <select class="form-select form-select-sm bg-dark text-light border-secondary" x-model="quotaForm.target_type" :disabled="!!editingQuota" @change="quotaForm.target_id = null">
-                            <option value="global">Global (all users)</option>
-                            <option value="level">Per Level</option>
-                            <option value="user">Per User</option>
-                        </select>
-                    </div>
-                    <div class="col-6">
-                        <label class="form-label small">Limit Value</label>
-                        <input type="number" class="form-control form-control-sm bg-dark text-light border-secondary"
-                               x-model.number="quotaForm.limit_value" min="0.01" step="any">
-                    </div>
-                </div>
-                <div class="mb-3" x-show="quotaForm.target_type !== 'global'">
-                    <label class="form-label small" for="quota-target">Applies to</label>
-                    <select id="quota-target" class="form-select form-select-sm bg-dark text-light border-secondary"
-                            x-model.number="quotaForm.target_id" :disabled="!!editingQuota">
-                        <option value="">Choose a target</option>
-                        <template x-for="item in (quotaForm.target_type === 'user' ? users : levels)" :key="quotaForm.target_type + item.id">
-                            <option :value="item.id" x-text="item.username || item.name"></option>
-                        </template>
-                    </select>
-                </div>
-                <div class="mb-3">
-                    <label class="form-label small">Action When Exceeded</label>
-                    <select class="form-select form-select-sm bg-dark text-light border-secondary" x-model="quotaForm.action">
-                        <option value="warn">Warn (allow with warning)</option>
-                        <option value="notify">Notify configured recipients</option>
-                        <option value="block">Block (reject submission)</option>
-                        <option value="require_approval">Require Approval</option>
-                    </select>
-                </div>
-            </div>
-            <div class="modal-footer border-secondary py-2">
-                <button type="button" class="btn btn-secondary btn-sm" @click="quotaFormOpen = false">Cancel</button>
-                <button type="button" class="btn btn-primary btn-sm" @click="saveQuota()" :disabled="saving || !(quotaForm.limit_value > 0) || (quotaForm.target_type !== 'global' && !quotaForm.target_id)">
-                    <i class="fas fa-spinner fa-spin me-1" x-show="saving"></i>
-                    <span x-text="editingQuota ? 'Update' : 'Create'"></span>
-                </button>
+            <div class="col-6">
+                <label class="form-label small" for="quota-limit">Limit Value</label>
+                <input type="number" class="form-control form-control-sm bg-dark text-light border-secondary"
+                       id="quota-limit" x-model.number="quotaForm.limit_value" min="0.01" step="any">
             </div>
         </div>
+        <div class="mb-3" x-show="quotaForm.target_type !== 'global'">
+            <label class="form-label small" for="quota-target">Applies to</label>
+            <select id="quota-target" class="form-select form-select-sm bg-dark text-light border-secondary"
+                    x-model.number="quotaForm.target_id" :disabled="!!editingQuota">
+                <option value="">Choose a target</option>
+                <template x-for="item in (quotaForm.target_type === 'user' ? users : levels)" :key="quotaForm.target_type + item.id">
+                    <option :value="item.id" x-text="item.username || item.name"></option>
+                </template>
+            </select>
+        </div>
+        <div class="mb-3">
+            <label class="form-label small" for="quota-action">Action When Exceeded</label>
+            <select class="form-select form-select-sm bg-dark text-light border-secondary" id="quota-action" x-model="quotaForm.action">
+                <option value="warn">Warn (allow with warning)</option>
+                <option value="notify">Notify configured recipients</option>
+                <option value="block">Block (reject submission)</option>
+                <option value="require_approval">Require Approval</option>
+            </select>
+        </div>
     </div>
-</div>
-<div class="modal-backdrop fade show" x-show="quotaFormOpen" @click="quotaFormOpen = false"></div>
+    <div class="modal-footer border-secondary p-2 gap-2">
+        <button type="button" class="btn btn-secondary btn-sm" @click="quotaFormOpen = false">Cancel</button>
+        <button type="button" class="btn btn-primary btn-sm" @click="saveQuota()" :disabled="saving || !(quotaForm.limit_value > 0) || (quotaForm.target_type !== 'global' && !quotaForm.target_id)">
+            <i class="fas fa-spinner fa-spin me-1" x-show="saving"></i>
+            <span x-text="editingQuota ? 'Update' : 'Create'"></span>
+        </button>
+    </div>
+</dialog>

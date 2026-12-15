@@ -1,3 +1,4 @@
+{% from 'macros/workspace_header.html' import workspace_header %}
 <!-- templates/ui_settings_tab.html - WebUI preferences tab -->
 <!-- CSS auto cache-busted by autoCacheBustCSS() on HTMX load -->
 <link rel="stylesheet" href="/static/css/form-sections.css" id="css-form-sections-ui">
@@ -744,11 +745,8 @@ if (!window.uiSettingsTabComponent) {
      data-tab-name="ui_settings"
      x-data='uiSettingsTabComponent({{ ui_context | tojson | safe }})'
      x-on:webui-defaults-updated.window="syncDefaults($event.detail)">
+    {{ workspace_header('UI Settings', 'sliders-h') }}
     <div class="card">
-        <div class="card-header">
-            <h5 class="mb-1"><i class="fas fa-sliders-h me-2"></i>WebUI Preferences</h5>
-            <p class="text-muted mb-0">Adjust the appearance and behaviour of the training studio interface.</p>
-        </div>
         <div class="card-body">
             <div class="row g-4">
                 <div class="col-xl-6">
@@ -774,12 +772,13 @@ if (!window.uiSettingsTabComponent) {
                                     <button type="button"
                                             class="theme-tile"
                                             :class="{ 'active': settings.theme === option.value }"
+                                            :aria-pressed="settings.theme === option.value"
                                             @click="selectTheme(option.value)">
                                         <div class="theme-tile-body">
                                             <div class="d-flex justify-content-between align-items-center">
                                                 <div class="theme-title">
-                                                    <i class="fas fa-circle me-2"
-                                                       :class="settings.theme === option.value ? 'text-success' : 'text-muted'"></i>
+                                                    <i class="fas me-2" aria-hidden="true"
+                                                       :class="settings.theme === option.value ? 'fa-check-circle text-success' : 'fa-circle text-muted'"></i>
                                                     <span x-text="option.label"></span>
                                                 </div>
                                                 <span class="badge"
@@ -1388,12 +1387,12 @@ if (!window.uiSettingsTabComponent) {
                 </div>
             </div>
         </div>
-        <div class="card-footer d-flex justify-content-between align-items-center">
-            <div>
+        <div class="card-footer d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div role="status" x-show="successMessage || errorMessage">
                 <span class="text-success small" x-show="successMessage" x-text="successMessage"></span>
                 <span class="text-danger small" x-show="errorMessage" x-text="errorMessage"></span>
             </div>
-            <div class="d-flex gap-2">
+            <div class="preference-actions">
                 <button type="button"
                         class="btn btn-outline-secondary btn-sm"
                         :disabled="saving || !hasChanges"
@@ -1413,34 +1412,64 @@ if (!window.uiSettingsTabComponent) {
 </div>
 
 <style>
+.preference-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-sm);
+    margin-inline-start: auto;
+}
+
+.preference-actions .btn {
+    flex: auto;
+    justify-content: center;
+}
+
+@media (max-width: 30rem) {
+    #ui-settings-tab-content .preference-card .btn {
+        white-space: normal;
+    }
+
+    .preference-actions {
+        width: 100%;
+    }
+
+    .preference-actions .btn {
+        flex-basis: 100%;
+    }
+
+    #ui-settings-tab-content .preference-card {
+        padding: var(--spacing-md);
+    }
+}
+
 .preference-card {
     padding: 1.25rem;
-    border: 1px solid rgba(255, 255, 255, 0.06);
+    border: 1px solid var(--border-subtle);
     border-radius: 0.75rem;
-    background-color: rgba(15, 23, 42, 0.35);
+    background-color: var(--card-bg);
     backdrop-filter: blur(6px);
     min-height: 100%;
 }
 
 .theme-tile {
     width: 100%;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--field-border);
     border-radius: 0.75rem;
     padding: 0;
-    background: rgba(15, 23, 42, 0.3);
-    color: #e2e8f0;
+    background: var(--field-bg);
+    color: var(--text-primary);
     transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .theme-tile:hover {
     transform: translateY(-2px);
-    border-color: rgba(129, 140, 248, 0.6);
-    box-shadow: 0 8px 20px rgba(79, 70, 229, 0.25);
+    border-color: var(--indigo-400);
+    box-shadow: var(--shadow-sm);
 }
 
 .theme-tile.active {
-    border-color: rgba(129, 140, 248, 0.95);
-    box-shadow: 0 12px 28px rgba(99, 102, 241, 0.35);
+    border-color: var(--indigo-400);
+    box-shadow: 0 0 0 2px var(--indigo-border);
 }
 
 .theme-tile-body {
@@ -1466,25 +1495,25 @@ if (!window.uiSettingsTabComponent) {
 
 #ui-settings-tab-content input.form-control,
 #ui-settings-tab-content select.form-select {
-    background-color: rgba(15, 23, 42, 0.6);
-    border-color: rgba(148, 163, 184, 0.25);
-    color: #e2e8f0;
+    background-color: var(--field-bg);
+    border-color: var(--field-border);
+    color: var(--text-primary);
 }
 
 #ui-settings-tab-content input.form-control:focus,
 #ui-settings-tab-content select.form-select:focus {
-    border-color: rgba(129, 140, 248, 0.7);
-    box-shadow: 0 0 0 0.25rem rgba(129, 140, 248, 0.15);
+    border-color: var(--indigo-400);
+    box-shadow: 0 0 0 0.25rem var(--focus-ring-color);
 }
 
 .gpu-device-list .list-group-item {
-    background: rgba(15, 23, 42, 0.45);
-    color: #e2e8f0;
+    background: var(--field-bg);
+    color: var(--text-primary);
     border-color: rgba(255, 255, 255, 0.05);
 }
 
 .gpu-device-list .list-group-item:hover {
-    background: rgba(129, 140, 248, 0.12);
+    background: var(--card-bg-hover);
 }
 
 .gpu-device-list .form-check-input {

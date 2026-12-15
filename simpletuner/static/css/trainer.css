@@ -166,6 +166,28 @@ body {
     opacity: 0.75;
 }
 
+body[data-theme="dark"] .sidebar-header h1 {
+    background: none;
+    -webkit-text-fill-color: var(--text-heading);
+}
+
+body[data-theme="dark"] .wizard-launch-btn {
+    background: var(--indigo-bg-active);
+    border: 1px solid var(--indigo-border);
+    color: var(--text-heading);
+    box-shadow: none;
+}
+
+body[data-theme="dark"] .tab-fragment .btn-primary {
+    background: var(--indigo-300);
+    color: var(--dark-bg);
+    border-color: transparent;
+}
+
+body[data-theme="dark"] .tab-fragment .btn-primary:is(:hover, :focus-visible) {
+    background: var(--indigo-200);
+}
+
 /* Sidebar navigation */
 .sidebar-nav {
     flex: 1;

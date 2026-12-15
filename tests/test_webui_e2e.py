@@ -401,6 +401,15 @@ class ConfigureWorkerTestCase(WebUITestCase):
             driver.get(f"{self.base_url}/web/trainer#workers")
             wait = WebDriverWait(driver, 15)
             wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, '[aria-controls="worker-remote-access"]')))
+            wait.until(EC.visibility_of_element_located((By.CLASS_NAME, "worker-empty")))
+            driver.execute_script(
+                """
+                const page = Alpine.$data(document.getElementById('workers-tab-content'));
+                page.stopWorkerAutoRefresh();
+                page.workers = [{worker_id: 'first', name: 'First GPU', status: 'idle'}];
+                page.updateWorkerStats();
+                """
+            )
             self.dismiss_onboarding(driver)
             if "collapsed" not in driver.find_element(By.CLASS_NAME, "event-dock").get_attribute("class").split():
                 driver.find_element(By.CSS_SELECTOR, '[aria-label="Toggle events panel"]').click()
@@ -5384,9 +5393,6 @@ class RemoteWorkerCheckpointsTestCase(_TrainingWorkerFixture, WebUITestCase):
                 driver.get(f"{self.base_url}/web/trainer#checkpoints")
                 wait.until(EC.presence_of_element_located((By.ID, "checkpoints-tab-content")))
                 self.dismiss_onboarding(driver)
-                wait.until(
-                    EC.element_to_be_clickable((By.CSS_SELECTOR, "#checkpoints-tab-content .hero-dismiss-btn"))
-                ).click()
                 remote_card = wait.until(EC.element_to_be_clickable(card))
                 wait.until(EC.text_to_be_present_in_element(grid, "Step 20"))
                 self.assertNotIn("Step 10", driver.find_element(*grid).text)
@@ -5514,7 +5520,6 @@ class LocalCheckpointGalleryTestCase(WebUITestCase):
             wait = WebDriverWait(driver, 15)
             driver.get(f"{self.base_url}/web/trainer#checkpoints")
             self.dismiss_onboarding(driver)
-            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "#checkpoints-tab-content .hero-dismiss-btn"))).click()
             titles = (By.CSS_SELECTOR, ".checkpoint-title")
 
             def select_step(step):
@@ -5623,7 +5628,6 @@ class PageTabsTestCase(WebUITestCase):
             driver.execute_script(
                 """
                 localStorage.setItem('storage_hero_dismissed', 'true');
-                localStorage.setItem('st_environments_hints', JSON.stringify({hero_dismissed: true}));
                 """
             )
             wait = WebDriverWait(driver, 15)
@@ -7601,7 +7605,6 @@ class WebShartConnectionTestCase(_TrainerPageMixin, WebUITestCase):
                 driver.execute_script("arguments[0].scrollIntoView({block: 'center'})", button)
                 button.click()
 
-            click((By.CSS_SELECTOR, "#datasets-tab-content .hero-dismiss-btn"))
             click((By.CSS_SELECTOR, '#dataloaderSection button[title="Grid view"]'))
             selector = '.dataset-grid-card[data-dataset-id="{}"] button[title="Test connection"]'
             local = selector.format("local-webshart")
@@ -7919,7 +7922,7 @@ class RemoteWorkerDatasetsTestCase(_TrainingWorkerFixture, _TrainerPageMixin, We
             )
             self.dismiss_onboarding(driver)
             wait.until(EC.presence_of_element_located((By.ID, "datasets-tab-content")))
-            driver.execute_script("document.querySelector('#datasets-tab-content .hero-dismiss-btn')?.click()")
+            driver.execute_script("document.querySelector('#open-dataset-builder')?.click()")
             builder = wait.until(
                 EC.element_to_be_clickable((By.CSS_SELECTOR, "#dataloaderSection .mode-switcher button:nth-child(1)"))
             )
@@ -9478,7 +9481,6 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             self.dismiss_onboarding(driver)
             driver.execute_script(
                 """
-                document.querySelector('#datasets-tab-content .hero-dismiss-btn')?.click();
                 document.querySelector('#dataloaderSection button[title="List view"]')?.click();
                 """
             )
@@ -9577,7 +9579,6 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             trainer_page.wait_for_tab("datasets")
             driver.execute_script(
                 """
-                document.querySelector('#datasets-tab-content .hero-dismiss-btn')?.click();
                 const toggle = document.querySelector('[data-dataset-id="text-aws"] .list-item-toggle');
                 if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
                 """
@@ -9661,7 +9662,6 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             trainer_page.wait_for_tab("datasets")
             driver.execute_script(
                 """
-                document.querySelector('#datasets-tab-content .hero-dismiss-btn').click();
                 const toggle = document.querySelector('[data-dataset-id="webshart-captions"] .list-item-toggle');
                 if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
             """
@@ -9772,7 +9772,6 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             wait = WebDriverWait(driver, 10)
             driver.execute_script(
                 """
-                document.querySelector('#datasets-tab-content .hero-dismiss-btn')?.click();
                 const toggle = document.querySelector('[data-dataset-id="sidecars"] .list-item-toggle');
                 if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
 
@@ -9825,7 +9824,6 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             trainer_page.wait_for_tab("datasets")
             driver.execute_script(
                 """
-                document.querySelector('#datasets-tab-content .hero-dismiss-btn')?.click();
                 const row = document.querySelector('[data-dataset-id="repacked"]');
                 if (row.querySelector('.list-item-toggle').getAttribute('aria-expanded') !== 'true')
                     row.querySelector('.list-item-toggle').click();
@@ -9901,7 +9899,6 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             trainer_page.wait_for_tab("datasets")
             driver.execute_script(
                 """
-                document.querySelector('#datasets-tab-content .hero-dismiss-btn').click();
                 const toggle = document.querySelector('[data-dataset-id="webshart-parquet"] .list-item-toggle');
                 if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
             """
@@ -10156,7 +10153,7 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             trainer_page.switch_to_datasets_tab()
             trainer_page.wait_for_tab("datasets")
 
-            driver.execute_script("document.querySelector('#datasets-tab-content .hero-dismiss-btn')?.click()")
+            driver.execute_script("document.querySelector('#open-dataset-builder')?.click()")
             datasets_tab.add_dataset("image")
 
             # Open modal via JavaScript
@@ -10201,7 +10198,6 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
                 self.dismiss_onboarding(driver)
                 trainer.switch_to_datasets_tab()
                 trainer.wait_for_tab("datasets")
-                driver.execute_script("document.querySelector('#datasets-tab-content .hero-dismiss-btn')?.click()")
                 toggle = wait.until(
                     EC.presence_of_element_located((By.CSS_SELECTOR, '[data-dataset-id="sizes"] .list-item-toggle'))
                 )
@@ -10252,7 +10248,6 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
                 "if (store) { store.hasUnsavedChanges = false; }"
             )
 
-            driver.execute_script("document.querySelector('#datasets-tab-content .hero-dismiss-btn')?.click()")
             datasets_tab.open_dataset_modal_by_js(dataset_index)
             datasets_tab.switch_modal_tab("sampling")
             WebDriverWait(driver, 10).until(
@@ -10711,7 +10706,6 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             trainer_page.wait_for_tab("datasets")
             driver.execute_script(
                 """
-                document.querySelector('#datasets-tab-content .hero-dismiss-btn').click();
                 const toggle = document.querySelector('[data-dataset-id="generated-captions"] .list-item-toggle');
                 if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
             """
@@ -11315,9 +11309,7 @@ class DatasetWizardUiSmokeTestCase(_TrainerPageMixin, WebUITestCase):
 
     def open_guided_setup(self, driver):
         wait = WebDriverWait(driver, 15)
-        launch = wait.until(
-            EC.element_to_be_clickable((By.CSS_SELECTOR, "#dataset-panel-configuration .hero-actions .btn-primary"))
-        )
+        launch = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".dataset-setup-actions .btn-primary")))
         driver.execute_script("arguments[0].scrollIntoView({block: 'center', behavior: 'instant'})", launch)
         launch.click()
         wait.until(EC.element_to_be_clickable((By.ID, "dataset-guided-setup"))).click()
@@ -14263,15 +14255,15 @@ class EnterpriseSpendingFormsTestCase(_TrainerPageMixin, WebUITestCase):
             click("#quotas-tab-content button.btn-primary")
             Select(field("select[x-model='quotaForm.target_type']")).select_by_value("user")
             Select(field("#quota-target")).select_by_value("7")
-            fill("#quotas-tab-content .modal.show input[type=number]", "18")
-            click("#quotas-tab-content .modal.show .btn-primary")
+            fill("#quotas-tab-content .admin-editor[open] input[type=number]", "18")
+            click("#quotas-tab-content .admin-editor[open] .btn-primary")
             self.assertEqual(
                 saved(1), ["/api/quotas", "POST", dict(quota_type="cost_monthly", user_id=7, limit_value=18, action="warn")]
             )
             click("#quotas-tab-content button[title=Edit]")
             self.assertFalse(field("#quota-target").is_enabled())
-            fill("#quotas-tab-content .modal.show input[type=number]", "20")
-            click("#quotas-tab-content .modal.show .btn-primary")
+            fill("#quotas-tab-content .admin-editor[open] input[type=number]", "20")
+            click("#quotas-tab-content .admin-editor[open] .btn-primary")
             self.assertEqual(saved(2)[2]["user_id"], 7)
             self.assertEqual(saved(2)[2]["limit_value"], 20)
             click("#quotas-tab-content button[title=Delete]")
@@ -15969,12 +15961,6 @@ class EnvironmentInventoryTestCase(WebUITestCase):
 
     def open_inventory(self, driver):
         driver.set_window_size(1242, 1100)
-        driver.get(self.base_url + "/health")
-        driver.execute_script(
-            """
-            localStorage.setItem('st_environments_hints', JSON.stringify({hero_dismissed:true, default_env_dismissed:true}));
-            """
-        )
         driver.get(self.base_url + "/web/trainer#environments")
         wait = WebDriverWait(driver, 15)
         wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".env-item")))
@@ -16127,7 +16113,6 @@ class EnvironmentExampleFilterTestCase(_TrainerPageMixin, WebUITestCase):
             page.wait_for_tab("basic")
             self.dismiss_onboarding(driver)
             page.switch_to_environments_tab()
-            driver.execute_script("Alpine.$data(document.querySelector('#environments-tab-content')).dismissHeroCTA();")
             button = WebDriverWait(driver, 15).until(
                 EC.element_to_be_clickable((By.CSS_SELECTOR, "button[aria-label='Create Environment']"))
             )
@@ -17646,8 +17631,7 @@ print(json.dumps(result))
             self.assertEqual(launcher.get_attribute("title"), "Chat with agent")
             self.assertFalse(launcher.text.strip())
             self.assertTrue(launcher.find_element(By.CSS_SELECTOR, ".fa-robot").is_displayed())
-            self.assertEqual(launcher.size, {"width": 44, "height": 44})
-            self.assertEqual(launcher.value_of_css_property("border-top-left-radius"), "50%")
+            self.assertEqual(launcher.find_element(By.XPATH, "..").get_attribute("class"), "event-dock-actions")
             click(launcher)
             wait.until(EC.url_contains("agents=configuration#agents"))
             easy = control("agent-easy-launcher-toggle")
@@ -18244,8 +18228,15 @@ print(json.dumps({{"type":"result", "subtype":"success", "is_error":False, "resu
                 return driver.execute_script(
                     """
                     const rect = arguments[0].getBoundingClientRect(), bar = document.querySelector('.event-dock').getBoundingClientRect();
-                    const button = document.querySelector('[aria-label="Toggle events panel"]'), b = button.getBoundingClientRect();
-                    return rect.bottom <= bar.top + 1 && button.contains(document.elementFromPoint(b.x+b.width/2, b.y+b.height/2));
+                    const button = document.querySelector('[aria-label="Toggle events panel"]');
+                    const reachable = el => {
+                        const r = el.getBoundingClientRect();
+                        return el.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
+                    };
+                    if (arguments[0].id === 'agent-launcher-button') {
+                        return rect.top >= bar.top && rect.bottom <= bar.bottom && reachable(arguments[0]) && reachable(button);
+                    }
+                    return rect.bottom <= bar.top + 1 && reachable(button);
                 """,
                     element,
                 )

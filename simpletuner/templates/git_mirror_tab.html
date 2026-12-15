@@ -1,19 +1,13 @@
 <!-- templates/git_mirror_tab.html - Git integration tab -->
-{% from 'partials/hero_cta.html' import hero_cta %}
+{% from 'macros/workspace_header.html' import workspace_header %}
 <!-- CSS auto cache-busted by autoCacheBustCSS() on HTMX load -->
 <link rel="stylesheet" href="/static/css/form-sections.css" id="css-form-sections-git">
-<link rel="stylesheet" href="/static/css/hero-cta.css" id="css-hero-cta-git">
 
 <script>
 if (!window.gitMirrorTabComponent) {
     window.gitMirrorTabComponent = function(initialDefaults) {
         const defaults = initialDefaults || {};
         return {
-            // Hero CTA state (using HintMixin)
-            ...window.HintMixin.createSingleHint({
-                useApi: true,
-                hintKey: 'git_mirror_hero',
-            }),
             loaded: false,
 
             status: null,
@@ -42,8 +36,6 @@ if (!window.gitMirrorTabComponent) {
                     return;
                 }
 
-                // Load hero CTA dismissed state
-                await this.loadHeroCTAState();
                 await this.loadStatus();
                 this.loaded = true;
 
@@ -325,52 +317,26 @@ if (!window.gitMirrorTabComponent) {
 </script>
 
 <div class="tab-fragment" id="git-mirror-tab" x-data='gitMirrorTabComponent({{ webui_defaults | tojson | safe }})'>
-    <!-- Hero CTA for first-time users -->
-    {{ hero_cta(
-        theme='green',
-        icon_class='fa-code-branch',
-        icon_shape='circle',
-        title='Git Version Control',
-        description='Track every configuration change with Git. Push to remote repositories, sync across machines, and never lose your training setup.',
-        features=[
-            {'icon': 'fa-history', 'color': 'text-success', 'label': 'Version history'},
-            {'icon': 'fa-cloud-upload-alt', 'color': 'text-info', 'label': 'Remote sync'},
-            {'icon': 'fa-magic', 'color': 'text-warning', 'label': 'Auto-commit'},
-        ],
-        show_condition='showHeroCTA',
-        dismiss_method='dismissHeroCTA()',
-        tip_text='Initialize a repository to start tracking. Connect a remote to sync your configs across machines.'
-    ) }}
+    {% call workspace_header('Git Mirror', 'code-branch') %}
+        <span class="badge bg-secondary" x-text="statusBadge()"></span>
+        <button class="btn btn-outline-secondary btn-sm" type="button" @click="loadStatus()" :disabled="loading">
+            <i class="fas fa-sync" :class="{ 'fa-spin': loading }"></i> Refresh
+        </button>
+        <button class="btn btn-sm btn-primary" type="button" x-show="loaded && status && !status.repo_present" x-cloak
+                @click="initRepo()" :disabled="loading">
+            <i class="fas fa-plus" aria-hidden="true"></i> Initialize repository
+        </button>
+    {% endcall %}
 
-    <div class="card mb-4" x-show="!showHeroCTA || loaded" x-cloak>
-        <div class="card-header d-flex justify-content-between align-items-center">
-            <div>
-                <h5 class="mb-1"><i class="fas fa-code-branch me-2"></i>Git Mirror</h5>
-                <p class="text-muted mb-0">Track configuration changes, inspect status, and control remote sync.</p>
-            </div>
-            <div class="d-flex align-items-center gap-2">
-                <button class="btn btn-sm btn-outline-secondary"
-                        x-show="!showHeroCTA"
-                        @click="restoreHeroCTA()"
-                        title="Show getting started guide">
-                    <i class="fas fa-question-circle me-1"></i>Help
-                </button>
-                <span class="badge bg-secondary" x-text="statusBadge()"></span>
-            </div>
-        </div>
+    <div class="card mb-4" x-show="loaded" x-cloak>
         <div class="card-body" :class="{ 'opacity-50': loading }">
             <div class="row g-4">
                 <div class="col-xl-7">
                     <div class="border rounded p-3 h-100">
-                            <div class="d-flex justify-content-between align-items-center mb-2">
-                                <div>
-                                    <strong>Repository</strong>
-                                    <p class="text-muted small mb-0" x-text="sanitizeDisplay(status?.repo_root || 'Not initialized')"></p>
-                                    <p class="text-muted small mb-0" x-text="status?.config_dir ? 'Configs: ' + sanitizeDisplay(status.config_dir) : ''"></p>
-                                </div>
-                            <button class="btn btn-outline-secondary btn-sm" type="button" @click="loadStatus()">
-                                <i class="fas fa-sync" :class="{ 'fa-spin': loading }"></i> Refresh
-                            </button>
+                        <div class="mb-2" style="overflow-wrap: anywhere;">
+                            <strong>Repository</strong>
+                            <p class="text-muted small mb-0" x-text="sanitizeDisplay(status?.repo_root || 'Not initialized')"></p>
+                            <p class="text-muted small mb-0" x-text="status?.config_dir ? 'Configs: ' + sanitizeDisplay(status.config_dir) : ''"></p>
                         </div>
 
                         <template x-if="!status || !status.repo_present">
@@ -390,8 +356,8 @@ if (!window.gitMirrorTabComponent) {
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label">Branch</label>
-                                <div class="input-group">
-                                    <input type="text" class="form-control" x-model="branchName" placeholder="main">
+                                <div class="input-group flex-wrap">
+                                    <input type="text" style="min-width: 5rem;" class="form-control" x-model="branchName" placeholder="main">
                                     <button class="btn btn-outline-secondary" type="button" @click="switchBranch(false)" :disabled="loading">Switch</button>
                                     <button class="btn btn-outline-primary" type="button" @click="switchBranch(true)" :disabled="loading">Create</button>
                                 </div>
@@ -399,9 +365,6 @@ if (!window.gitMirrorTabComponent) {
                         </div>
 
                         <div class="d-flex gap-2 mt-3 flex-wrap">
-                            <button class="btn btn-primary" type="button" @click="initRepo()" :disabled="loading">
-                                <i class="fas fa-play"></i> Init
-                            </button>
                             <button class="btn btn-outline-secondary" type="button" @click="setRemote()" :disabled="loading">
                                 <i class="fas fa-plug"></i> Update Remote
                             </button>

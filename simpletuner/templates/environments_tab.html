@@ -1,9 +1,7 @@
 {% from 'macros/page_tabs.html' import section_tabs %}
 <!-- templates/environments_tab.html - Configuration management tab -->
-{% from 'partials/hero_cta.html' import hero_cta %}
 <!-- CSS auto cache-busted by autoCacheBustCSS() on HTMX load -->
 <link rel="stylesheet" href="/static/css/form-sections.css" id="css-form-sections-environments">
-<link rel="stylesheet" href="/static/css/hero-cta.css" id="css-hero-cta-environments">
 <script>
 window.__promptLibraries = {{ (prompt_libraries or []) | tojson | safe }};
 </script>
@@ -175,17 +173,7 @@ window.environmentsTabComponent = function environmentsTabComponent() {
          configsLoading: false,
          configsError: false,
 
-         // Unified Hint Management (includes hero CTA and inline hints)
-         ...window.HintMixin.createMultiHint({
-             useApi: false,
-             storageKey: 'st_environments_hints',
-             hintKeys: ['hero', 'default_env']
-         }),
-         // Convenience methods for hero CTA compatibility
-         // Note: Must use method, not getter - getters are evaluated once when spread
-         showHeroCTA() { return this.hints.hero; },
-         dismissHeroCTA() { this.dismissHint('hero'); },
-         restoreHeroCTA() { this.showHint('hero'); },
+         showConfigHelp: false,
          dataloaderModal: {
              open: false,
              environment: '',
@@ -2062,110 +2050,20 @@ window.environmentsTabComponent = function environmentsTabComponent() {
      id="environments-tab-content"
      data-tab-name="environments"
      x-data="environmentsTabComponent()"
-     x-init="loadHints(); loadConfigs(); loadTemplates(); registerPromptLibraryListener(); loadGitStatus()">
-
-    <!-- Hero CTA - Full page introduction -->
-    {% call hero_cta(
-        theme='indigo',
-        icon_class='fa-layer-group',
-        icon_shape='rounded',
-        title='Training Environments',
-        description='The welcome wizard helped you create your first environment. This page lets you manage all your environments, dataloaders, prompt libraries, and caption filters.',
-        features=[
-            {'icon': 'fa-cog', 'color': 'text-primary', 'label': 'Model Configs'},
-            {'icon': 'fa-database', 'color': 'text-success', 'label': 'Dataloaders'},
-            {'icon': 'fa-book', 'color': 'text-warning', 'label': 'Prompt Libraries'},
-            {'icon': 'fa-filter', 'color': 'text-info', 'label': 'Caption Filters'},
-        ],
-        show_condition='showHeroCTA()',
-        dismiss_method='dismissHeroCTA()',
-        cta_primary={'label': 'Dismiss', 'icon': 'fa-check', 'action': 'dismissHeroCTA()'},
-        tip_text='The <strong>Default</strong> environment provides base settings inherited by other environments when "Merge defaults" is enabled.'
-    ) %}
-    <div class="hero-details mt-4">
-        <div class="row g-3">
-            <div class="col-md-6">
-                <div class="hero-detail-card">
-                    <h6><i class="fas fa-cog text-primary me-2"></i>Model Configurations</h6>
-                    <p class="small text-muted mb-0">
-                        Define which base model to fine-tune (SDXL, Flux, SD3, etc.), training parameters like
-                        learning rate and batch size, LoRA/LyCORIS settings, and optimizer configurations.
-                    </p>
-                </div>
-            </div>
-            <div class="col-md-6">
-                <div class="hero-detail-card">
-                    <h6><i class="fas fa-database text-success me-2"></i>Dataloader Configs</h6>
-                    <p class="small text-muted mb-0">
-                        Configure your training datasets, including image paths, caption handling, bucketing
-                        strategies, and preprocessing options. Each environment can have its own dataloader.
-                    </p>
-                </div>
-            </div>
-            <div class="col-md-6">
-                <div class="hero-detail-card">
-                    <h6><i class="fas fa-book text-warning me-2"></i>Prompt Libraries</h6>
-                    <p class="small text-muted mb-0">
-                        Create reusable collections of prompts for validation during training. Libraries can
-                        be shared across environments and used for consistent quality checks.
-                    </p>
-                </div>
-            </div>
-            <div class="col-md-6">
-                <div class="hero-detail-card">
-                    <h6><i class="fas fa-filter text-info me-2"></i>Caption Filters</h6>
-                    <p class="small text-muted mb-0">
-                        Define text processing rules for captions - remove unwanted phrases, replace terms,
-                        or apply regex patterns. Filters are applied during dataloader preprocessing.
-                    </p>
-                </div>
-            </div>
-        </div>
-    </div>
-    {% endcall %}
-
-    <!-- Main Content (hidden when hero CTA is shown) -->
-    <template x-if="!showHeroCTA()">
-    <div>
+     x-init="loadConfigs(); loadTemplates(); registerPromptLibraryListener(); loadGitStatus()">
 
     {{ section_tabs('Environment tools', 'environment', [
         ('configs', 'Configurations'), ('filters', 'Caption Filters'), ('promptLibraries', 'Prompt Libraries')
     ], 'activePanel', 'switchPanel') }}
 
     <div class="card mb-4">
-        <!-- Default Environment Hint -->
-        <div class="cta-hint"
-             x-show="activePanel === 'configs' && configType === 'model' && hints.default_env"
-             x-transition
-             x-cloak>
-            <div class="cta-hint-content">
-                <div class="d-flex justify-content-between align-items-start">
-                    <div class="d-flex gap-3">
-                        <i class="fas fa-info-circle text-info mt-1" style="font-size: 1.2rem;"></i>
-                        <div>
-                            <h6 class="mb-1 text-white">Default Environment Inheritance</h6>
-                            <p class="small mb-0 text-muted" style="line-height: 1.5;">
-                                The <strong>Default</strong> environment provides base settings that are optionally inherited by other environments.
-                                When <em>"Merge active environment defaults"</em> is enabled in Basic Config → Project Settings, values from the Default
-                                environment are used as fallbacks for any settings not explicitly configured in the active environment.
-                            </p>
-                        </div>
-                    </div>
-                    <button type="button"
-                            class="cta-hint-close"
-                            @click="dismissHint('default_env')"
-                            title="Dismiss hint">
-                        <i class="fas fa-times"></i>
-                    </button>
-                </div>
-            </div>
-        </div>
-
         <div class="card-body">
             <div id="environment-panel-configs" role="tabpanel" aria-labelledby="environment-tab-configs"
                  x-show="activePanel === 'configs'">
+                {% include 'partials/environment_inventory.html' %}
+
                 <!-- Templates Section -->
-                <div class="mb-4" x-show="configType === 'model' && templates.length > 0">
+                <div class="mt-4" x-show="configType === 'model' && templates.length > 0">
                     <h6 class="text-muted mb-3">
                         <i class="fas fa-magic"></i> Quick Start Templates
                     </h6>
@@ -2187,7 +2085,6 @@ window.environmentsTabComponent = function environmentsTabComponent() {
                     </div>
                 </div>
 
-                {% include 'partials/environment_inventory.html' %}
             </div><!-- /configs panel -->
 
     <!-- Filters Panel -->
@@ -3063,10 +2960,6 @@ window.environmentsTabComponent = function environmentsTabComponent() {
     </div>
 
 </div>
-
-    </div>
-    </template>
-    <!-- End main content template -->
 
 <!-- End tab fragment -->
 </div>

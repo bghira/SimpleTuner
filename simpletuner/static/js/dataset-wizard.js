@@ -64,6 +64,12 @@
                 storageKey: 'st_datasets_hints',
                 hintKeys: ['hero']
             }),
+            get showDatasetSetup() {
+                const trainer = this.$store.trainer;
+                return this.showHeroCTA() && !trainer.datasetsLoading && !trainer.datasetLoadFailed &&
+                    !trainer.remoteDatasetConfig && !trainer.workerDatasetCopy && !trainer.hasUnsavedChanges &&
+                    trainer.datasets.every(dataset => dataset.dataset_type === 'text_embeds');
+            },
             showHeroCTA() { return this.hints.hero; },
             dismissHeroCTA() { this.dismissHint('hero'); },
             restoreHeroCTA() { this.showHint('hero'); },

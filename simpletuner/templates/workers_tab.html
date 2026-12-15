@@ -1,3 +1,4 @@
+{% from 'macros/workspace_header.html' import workspace_header %}
 <!-- templates/workers_tab.html - GPU Workers Management Page -->
 <!-- CSS auto cache-busted by autoCacheBustCSS() on HTMX load -->
 <link rel="stylesheet" href="/static/css/form-sections.css" id="css-form-sections-workers">
@@ -10,13 +11,16 @@
      @worker-registered.window="loadWorkers()">
 
     <div class="worker-overview">
-        <header class="admin-header worker-toolbar">
-            <div>
-                <h4 class="mb-1"><i class="fas fa-server me-2"></i>GPU Workers</h4>
-                <p class="text-muted small mb-0">Manage distributed GPU workers for training jobs</p>
-            </div>
-            <div class="worker-tools">
-                {% include 'partials/admin/worker_network_tests.html' %}
+        {% call workspace_header('GPU Workers', 'server', 'worker-toolbar') %}
+            <div class="worker-tools" x-data="{ more: false }" @keydown.escape="if (more) { more = false; $refs.more.focus() }">
+                <button type="button" class="btn btn-sm btn-outline-secondary" x-ref="more"
+                        x-show="!workers.length" :aria-expanded="more" aria-controls="worker-diagnostics"
+                        @click="more = !more" aria-label="More worker tools" title="Network tests">
+                    <i class="fas fa-ellipsis-h" aria-hidden="true"></i>
+                </button>
+                <div id="worker-diagnostics" x-show="workers.length || more" x-cloak>
+                    {% include 'partials/admin/worker_network_tests.html' %}
+                </div>
                 <div x-data="remoteAccessSettings()" x-show="visible" x-cloak>
                     <button type="button" class="btn btn-sm btn-outline-secondary" aria-haspopup="dialog"
                             aria-controls="worker-remote-access" @click="$refs.panel.showModal()">
@@ -33,17 +37,19 @@
                         {% include "components/remote_access.html" %}
                     </dialog>
                 </div>
-                <button type="button" class="btn btn-sm btn-primary" @click="showAddWorkerModal()">
-                    <i class="fas fa-plus me-1"></i>Add Worker
-                </button>
+                <template x-if="workers.length">
+                    <button type="button" class="btn btn-sm btn-primary" @click="showAddWorkerModal()">
+                        <i class="fas fa-plus me-1" aria-hidden="true"></i>Add Worker
+                    </button>
+                </template>
             </div>
             <button type="button" class="btn btn-sm btn-outline-secondary" @click="loadWorkers()"
                     :disabled="workersLoading" title="Refresh workers" aria-label="Refresh workers">
                 <i class="fas" :class="workersLoading ? 'fa-spinner fa-spin' : 'fa-sync'" aria-hidden="true"></i>
             </button>
-        </header>
+        {% endcall %}
 
-        <div class="worker-counts">
+        <div class="worker-counts" x-show="workers.length" x-cloak>
             {% for key, label, icon, color in [
                 ('total', 'Total Workers', 'server', 'text-muted'),
                 ('idle', 'Idle', 'check-circle', 'text-success'),
@@ -71,7 +77,7 @@
     <!-- Workers Table -->
     <div class="admin-table-container worker-inventory">
         <table class="table table-hover mb-0">
-            <thead>
+            <thead x-show="workers.length" x-cloak>
                 <tr>
                     <th>Name</th>
                     <th>Status</th>
@@ -95,8 +101,13 @@
                 </template>
                 <template x-if="workerUptimeLoadedAt !== null && workers.length === 0">
                     <tr>
-                        <td colspan="9" class="text-center py-4 text-muted">
-                            <i class="fas fa-server me-2"></i>No workers registered. Add a worker to get started.
+                        <td colspan="10" class="worker-empty text-center">
+                            <i class="fas fa-network-wired" aria-hidden="true"></i>
+                            <h3>No workers registered</h3>
+                            <p>Connect a GPU machine here, then select it when you launch a training run.</p>
+                            <button type="button" class="btn btn-primary" @click="showAddWorkerModal()">
+                                <i class="fas fa-plus me-1" aria-hidden="true"></i>Add Worker
+                            </button>
                         </td>
                     </tr>
                 </template>
@@ -168,13 +179,13 @@
                                         title="Configure Worker" :aria-label="'Configure ' + worker.name">
                                     <i class="fas fa-cog" aria-hidden="true"></i>
                                 </button>
-                                <button class="btn btn-outline-warning"
+                                <button type="button" class="btn btn-outline-warning"
                                         x-show="canConfigureWorker(worker) && worker.status !== 'stopping'" @click="drainWorker(worker)"
                                         :title="worker.status === 'draining' ? 'Resume scheduling' : 'Drain worker'"
                                         :aria-label="(worker.status === 'draining' ? 'Resume scheduling on ' : 'Drain ') + worker.name">
                                     <i class="fas" :class="worker.status === 'draining' ? 'fa-play' : 'fa-pause'" aria-hidden="true"></i>
                                 </button>
-                                <button class="btn btn-outline-info"
+                                <button type="button" class="btn btn-outline-info"
                                         @click="rotateWorkerToken(worker)"
                                         title="Rotate token" :aria-label="'Rotate token for ' + worker.name">
                                     <i class="fas fa-key"></i>

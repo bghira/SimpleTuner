@@ -1,3 +1,27 @@
+.dataset-setup-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-sm);
+}
+
+@media (max-width: 48rem) {
+    #datasets-tab-content > .nav-tabs .nav-link {
+        flex: 1 0 auto;
+        font-size: var(--typography-font-size-sm);
+        padding-inline: var(--spacing-xs);
+        transition-property: color, background-color, border-color;
+    }
+
+    .dataset-setup .card-body {
+        padding: var(--spacing-md) !important;
+    }
+
+    .dataset-setup .btn {
+        flex: 1 1 100%;
+        justify-content: center;
+    }
+}
+
 /* Dataset Creation Wizard Styles */
 
 .dataset-wizard-modal .wizard-progress {

@@ -1,10 +1,8 @@
 {% from 'macros/page_tabs.html' import section_tabs %}
 <!-- templates/checkpoints_tab.html - Training Checkpoints Management -->
-{% from 'partials/hero_cta.html' import hero_cta %}
 <!-- CSS auto cache-busted by autoCacheBustCSS() on HTMX load -->
 <link rel="stylesheet" href="/static/css/form-sections.css" id="css-form-sections-checkpoints">
 <link rel="stylesheet" href="/static/css/checkpoints.css" id="css-checkpoints">
-<link rel="stylesheet" href="/static/css/hero-cta.css" id="css-hero-cta-checkpoints">
 
 <div class="tab-fragment"
      id="checkpoints-tab-content"
@@ -17,55 +15,6 @@
 
     <section id="checkpoint-panel-checkpoints" role="tabpanel" aria-labelledby="checkpoint-tab-checkpoints"
              x-show="section === 'checkpoints'" x-cloak>
-        {% call hero_cta(
-            theme='amber',
-            icon_class='fa-save',
-            icon_shape='rounded',
-            title='Training Checkpoints',
-            description='This page displays checkpoints saved during training runs. Checkpoints are snapshots of your model at specific training steps, allowing you to resume training or use intermediate versions.',
-            features=[
-                {'icon': 'fa-history', 'color': 'text-warning', 'label': 'Version History'},
-                {'icon': 'fa-cloud-upload-alt', 'color': 'text-info', 'label': 'HuggingFace Upload'},
-                {'icon': 'fa-broom', 'color': 'text-success', 'label': 'Retention Cleanup'},
-            ],
-            show_condition='showHeroCTA()',
-            dismiss_method='dismissHeroCTA()',
-            cta_primary={'label': 'Dismiss', 'icon': 'fa-check', 'action': 'dismissHeroCTA()'},
-            tip_text='Configure checkpoint frequency and retention limits in the <strong>Checkpointing</strong> section on the <strong>Training</strong> tab.'
-        ) %}
-        <div class="hero-details mt-4">
-            <div class="row g-3">
-                <div class="col-md-4">
-                    <div class="hero-detail-card">
-                        <h6><i class="fas fa-clock text-warning me-2"></i>When Checkpoints Appear</h6>
-                        <p class="small text-muted mb-0">
-                            Checkpoints are saved at intervals you configure (e.g., every 500 steps). They appear here
-                            once training has run long enough to trigger a save.
-                        </p>
-                    </div>
-                </div>
-                <div class="col-md-4">
-                    <div class="hero-detail-card">
-                        <h6><i class="fas fa-sliders-h text-info me-2"></i>Configuring Saves</h6>
-                        <p class="small text-muted mb-0">
-                            Set <em>Checkpointing Steps</em> and <em>Checkpoints to Keep</em> on the Training tab
-                            to control how often saves occur and how many are retained.
-                        </p>
-                    </div>
-                </div>
-                <div class="col-md-4">
-                    <div class="hero-detail-card">
-                        <h6><i class="fas fa-cloud text-success me-2"></i>Publishing</h6>
-                        <p class="small text-muted mb-0">
-                            Upload checkpoints directly to HuggingFace Hub. Configure your credentials on the
-                            Publishing tab to enable one-click uploads.
-                        </p>
-                    </div>
-                </div>
-            </div>
-        </div>
-        {% endcall %}
-
         <!-- Checkpoint List Section -->
         <div class="card mb-4">
             <div class="card-header">
@@ -75,11 +24,6 @@
                         <p class="text-muted mb-0">Training checkpoints for <strong x-text="environment"></strong> and files received from cloud jobs.</p>
                     </div>
                     <div class="d-flex flex-wrap gap-2 align-items-center justify-content-end">
-                        <button class="btn btn-sm btn-outline-secondary"
-                                @click="restoreHeroCTA()"
-                                title="Show introduction">
-                            <i class="fas fa-question-circle me-1"></i>Help
-                        </button>
                         <button type="button"
                                 class="btn btn-sm"
                                 x-show="checkpointSource === 'local'"
@@ -91,7 +35,7 @@
                             Upload All
                         </button>
                         <select class="form-select form-select-sm"
-                                x-model="sortBy"
+                                aria-label="Sort checkpoints" x-model="sortBy"
                                 @change="sortCheckpoints()"
                                 style="width: auto;">
                             <option value="step-desc">Step (Newest First)</option>
@@ -162,7 +106,8 @@
                 <div x-show="checkpointSource && !inventoryLoading && !checkpointsError && !cloudOutputsError && !checkpoints.length && !cloudOutputs.length" class="empty-state text-center py-5">
                     <i class="fas fa-box-open fa-3x text-muted mb-3"></i>
                     <h6 class="text-muted">No checkpoints or cloud outputs</h6>
-                    <p class="text-muted small mb-0">Saved checkpoints and returned cloud files will appear here.</p>
+                    <p class="text-muted small mb-0">Saved checkpoints and returned cloud files will appear here.
+                        Set the save interval and retention limit in <a href="#training">Training</a>.</p>
                 </div>
 
                 <!-- Checkpoint Grid -->

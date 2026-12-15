@@ -323,8 +323,6 @@ window.agentLauncher = function () {
             if (this.opened) {
                 const cap = Math.max(56, bottom - chatTop - reservedHeight - gap);
                 this.layout.style.setProperty('--agent-events-height-cap', Math.floor(cap) + 'px');
-            } else if (this.visible && bottom - top < 560) {
-                this.layout.style.setProperty('--agent-events-height-cap', Math.max(56, bottom - top - 44 - gap) + 'px');
             } else {
                 this.layout.style.removeProperty('--agent-events-height-cap');
             }
@@ -334,8 +332,6 @@ window.agentLauncher = function () {
             const usableBottom = eventTop - gap;
             const widthAvailable = Math.max(1, right - workspaceLeft - 2 * gap);
             const heightAvailable = Math.max(1, usableBottom - chatTop);
-            const launcherRight = layoutWidth - right + gap;
-            const launcherTop = Math.max(top, usableBottom - 44);
             const dockWidth = Math.min(400, Math.round((right - workspaceLeft) * 0.45));
             if (this.dockActive) this.layout.style.setProperty('--agent-docked-width', dockWidth + 'px');
             else this.layout.style.removeProperty('--agent-docked-width');
@@ -358,19 +354,13 @@ window.agentLauncher = function () {
                 x = Math.max(workspaceLeft + gap, Math.min(right - width - gap, requested.x ?? right));
                 y = Math.max(chatTop, Math.min(usableBottom - height, requested.y ?? usableBottom));
             }
-            this.geometry = { x, y, width, height, launcherRight, launcherTop, widthAvailable };
+            this.geometry = { x, y, width, height };
         },
 
         get panelStyle() {
             if (!this.geometry) return {};
             const { x, y, width, height } = this.geometry;
             return { left: x + 'px', top: y + 'px', width: width + 'px', height: height + 'px' };
-        },
-
-        get launcherStyle() {
-            if (!this.geometry) return {};
-            const { launcherRight, launcherTop, widthAvailable } = this.geometry;
-            return { right: launcherRight + 'px', top: launcherTop + 'px', maxWidth: widthAvailable + 'px' };
         },
 
         startGesture(event, kind) {

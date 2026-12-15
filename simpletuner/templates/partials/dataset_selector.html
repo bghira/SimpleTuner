@@ -37,8 +37,8 @@
                 aria-haspopup="dialog" @click="openNewConfigModal()">
             <i class="fas fa-plus me-1"></i> New configuration
         </button>
-        <button type="button" class="btn btn-outline-secondary btn-sm" @click="restoreHeroCTA()" title="Show introduction">
-            <i class="fas fa-question-circle me-1"></i> Help
-        </button>
+        <a class="btn btn-outline-secondary btn-sm" href="{{ docs_url('DATALOADER.md') }}" target="_blank" rel="noopener">
+            <i class="fas fa-question-circle me-1" aria-hidden="true"></i> Help
+        </a>
     </div>
 </div>
