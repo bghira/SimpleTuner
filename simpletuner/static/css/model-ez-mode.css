@@ -536,16 +536,6 @@
     color: var(--text-body);
 }
 
-.ez-mode-footer .btn-outline-light {
-    color: var(--text-heading);
-    border-color: rgba(148, 163, 184, 0.35);
-}
-
-.ez-mode-footer .btn-outline-light:hover {
-    background: var(--slate-border);
-    color: var(--text-bright);
-}
-
 /* Persistent form navigation */
 .form-mode-header,
 .form-mode-header h2,
