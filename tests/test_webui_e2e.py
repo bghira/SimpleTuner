@@ -14229,7 +14229,18 @@ class JobQueueApprovalsTestCase(_TrainerPageMixin, WebUITestCase):
             action = (By.CSS_SELECTOR, ".filter-approval")
             badge = (By.CSS_SELECTOR, ".filter-approval .queue-count")
             wait.until(EC.text_to_be_present_in_element(badge, "23"))
+            page.click_element(By.CSS_SELECTOR, "[x-ref='filters']")
+            search = wait.until(EC.visibility_of_element_located((By.ID, "queue-search")))
+            search.send_keys("training 23")
+            wait.until(lambda d: d.find_element(*badge).text == "1")
+            search.send_keys("0")
+            wait.until(EC.invisibility_of_element_located(badge))
+            page.click_element(By.XPATH, "//div[@id='queue-filters']//button[normalize-space()='Reset']")
+            Select(driver.find_element(By.ID, "queue-status")).select_by_value("completed")
+            self.assertFalse(any(el.is_displayed() for el in driver.find_elements(By.CLASS_NAME, "queue-count")))
+            page.click_element(By.CSS_SELECTOR, "#queue-filters .btn-primary")
             page.click_element(*action)
+            wait.until(EC.text_to_be_present_in_element(badge, "23"))
             section = wait.until(EC.visibility_of_element_located((By.CLASS_NAME, "job-queue-list")))
             self.assertIn("Review training 1", section.text)
             self.assertEqual(len(section.find_elements(By.CLASS_NAME, "job-queue-item")), 23)
@@ -14250,6 +14261,39 @@ class JobQueueApprovalsTestCase(_TrainerPageMixin, WebUITestCase):
             self.assertEqual(driver.execute_script("return location.hash"), "#job_queue")
 
         self.for_each_browser("queue_pending_approvals", scenario)
+
+    def test_mobile_queue_filters_stay_above_the_event_dock_and_restore_focus(self):
+        def scenario(driver, browser):
+            if browser == "chrome":
+                driver.execute_cdp_cmd(
+                    "Emulation.setDeviceMetricsOverride",
+                    {"width": 320, "height": 640, "deviceScaleFactor": 1, "mobile": False},
+                )
+                self.addCleanup(driver.execute_cdp_cmd, "Emulation.clearDeviceMetricsOverride", {})
+            else:
+                original = driver.get_window_size()
+                self.addCleanup(driver.set_window_size, original["width"], original["height"])
+                driver.set_window_size(320, 780)
+            driver.get(f"{self.base_url}/web/trainer#job_queue")
+            wait = WebDriverWait(driver, 15)
+            wait.until(EC.visibility_of_element_located((By.CLASS_NAME, "job-queue-filters")))
+            self.dismiss_onboarding(driver)
+            driver.execute_script(
+                "Alpine.$data(document.querySelector('.dashboard-wrapper')).eventDockCollapsed = false;"
+                "Alpine.$data(document.getElementById('job-queue-tab-content')).showHeroCTA = false;"
+            )
+            filters = driver.find_element(By.CSS_SELECTOR, "[x-ref='filters']")
+            filters.click()
+            Select(driver.find_element(By.ID, "queue-source")).select_by_value("local")
+            wait.until(EC.visibility_of_element_located((By.ID, "queue-execution-filter")))
+            driver.find_element(By.CSS_SELECTOR, "#queue-filters .btn-primary").click()
+            wait.until(lambda d: d.switch_to.active_element == filters)
+            scheduler = driver.find_element(By.CSS_SELECTOR, "[x-ref='queueToggle']")
+            scheduler.click()
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".queue-back"))).click()
+            wait.until(lambda d: d.switch_to.active_element == scheduler)
+
+        self.for_each_browser("queue_mobile_filters", scenario)
 
     def test_scheduler_refresh_preserves_edits_and_cleanup_reports_deleted_count(self):
         self.with_sample_environment()

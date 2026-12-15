@@ -112,7 +112,7 @@ window.cloudQueueMethods = {
     toggleQueuePanel() {
         if (this.showQueuePanel) {
             if (!this.leaveScheduler()) return;
-            this.$refs.queueToggle.focus();
+            this.$nextTick(() => this.$refs.queueToggle.focus());
             return;
         }
         this.showQueuePanel = true;
