@@ -1,3 +1,4 @@
+{% from 'macros/workspace_header.html' import form_mode_selector %}
 {% set shared_fields = tab_name in ('hardware', 'publishing') %}
 {% from 'partials/easy_mode_field.html' import easy_mode_field with context %}
 {% from 'partials/optimizer_preset_selector.html' import optimizer_preset_selector %}
@@ -346,14 +347,7 @@ window.sharedFormMode = function(tab) {
     <header class="form-mode-header">
         <h2><i class="{{ tab_config.icon }}" aria-hidden="true"></i>{{ tab_config.title }}</h2>
         <div class="form-mode-actions">
-            <div class="form-mode-selector" role="group" aria-label="{{ tab_config.title }} view">
-                <button type="button" data-mode="easy" :aria-pressed="hints.ez_mode.toString()" @click="setMode(true)">
-                    <i class="fas fa-check" aria-hidden="true"></i>Easy Mode
-                </button>
-                <button type="button" data-mode="full" x-ref="fullMode" :aria-pressed="(!hints.ez_mode).toString()" @click="setMode(false)">
-                    <i class="fas fa-check" aria-hidden="true"></i>Full Form
-                </button>
-            </div>
+            {{ form_mode_selector(tab_config.title, 'hints.ez_mode') }}
             <div class="btn-group btn-group-sm" role="group" x-show="!hints.ez_mode" x-cloak aria-label="Sections">
                 <button type="button" class="btn btn-outline-secondary" id="collapse-all-{{ tab_name }}" title="Collapse all sections" aria-label="Collapse all sections">
                     <i class="fas fa-compress-alt"></i>

@@ -28,11 +28,11 @@
 {% endmacro %}
 <div class="{{ 'agents-chat-compact-host' if compact }}" x-effect="$store.agentChat.open()">
     <template x-if="$store.agentChat.conversation">
-        <section class="{{ 'agents-chat agents-chat-compact' if compact else 'notifications-card agents-chat' }}"
+        <section class="{{ 'agents-chat agents-chat-compact' if compact else 'card agents-chat' }}"
                  data-agent-chat="{{ chat_surface }}" aria-labelledby="{{ chat_id }}-title"
                  x-data="agentInteract()"
                  {% if not compact %}@scroll.window.passive="positionJumpButton()" @resize.window="positionJumpButton()"{% endif %}>
-            <div class="notifications-card-header d-flex flex-wrap gap-2 justify-content-between align-items-center">
+            <div class="card-header d-flex flex-wrap gap-2 justify-content-between align-items-center">
                 <div class="agents-chat-heading">
                     <h5 class="mb-0" id="{{ chat_id }}-title">Chat with <span x-text="chatBackendLabel"></span></h5>
                     <button type="button" class="agents-session-title" x-show="chat.sessionId" :disabled="chat.busy || chat.historyChange"
@@ -94,7 +94,7 @@
                     <button type="button" class="btn btn-sm btn-primary" :disabled="chat.busy || !nameDraft.trim()" @click="saveSessionName()">Save name</button>
                 </div>
             </dialog>
-            <div class="notifications-card-body">
+            <div class="card-body">
                 {% if compact %}
                     <details class="agents-chat-options">
                         <summary>Chat options <span class="text-muted" x-text="chat.provideInfo ? '(environment context on)' : '(environment context off)'"></span></summary>

@@ -16305,6 +16305,46 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         }
         (self.state_dir / "onboarding.json").write_text(json.dumps({"steps": steps}), encoding="utf-8")
 
+    def test_agent_configuration_header_and_keyboard_modes(self):
+        self._prepare_browser_state()
+
+        def scenario(driver, _):
+            driver.execute_cdp_cmd(
+                "Emulation.setDeviceMetricsOverride", {"width": 320, "height": 640, "deviceScaleFactor": 1, "mobile": False}
+            )
+            self.addCleanup(driver.execute_cdp_cmd, "Emulation.clearDeviceMetricsOverride", {})
+            driver.get(f"{self.base_url}/web/trainer?agents=configuration#agents")
+            wait = WebDriverWait(driver, 15)
+            root = wait.until(EC.visibility_of_element_located((By.ID, "agents-tab-content")))
+            setup = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "#agents-tab-content [x-ref=setupStart]")))
+            self.assertEqual(root.find_element(By.CSS_SELECTOR, ".workspace-header h2").text, "Agents")
+            easy, full = root.find_elements(By.CSS_SELECTOR, ".workspace-header .form-mode-selector button")
+            self.assertEqual([easy.text, full.text], ["Easy Mode", "Full Form"])
+            self.assertEqual(easy.get_attribute("aria-pressed"), "true")
+            self.assertLessEqual(
+                setup.rect["y"] + setup.rect["height"], driver.find_element(By.CLASS_NAME, "event-dock").rect["y"]
+            )
+            setup.send_keys(Keys.ENTER)
+            provider = wait.until(EC.visibility_of_element_located((By.ID, "agent-setup-provider")))
+            easy.send_keys(Keys.SPACE)
+            self.assertTrue(provider.is_displayed())
+            full.send_keys(Keys.ENTER)
+            wait.until(EC.visibility_of_element_located((By.ID, "agents-enabled")))
+            self.assertEqual(driver.switch_to.active_element, full)
+            self.assertEqual(full.get_attribute("aria-pressed"), "true")
+            self.assertLessEqual(root.get_property("scrollWidth"), root.get_property("clientWidth"))
+            root.find_element(By.ID, "agents-tab-templates").click()
+            wait.until(EC.invisibility_of_element(full))
+            root.find_element(By.ID, "agents-tab-configuration").click()
+            wait.until(EC.visibility_of(full))
+            self.assertEqual(full.get_attribute("aria-pressed"), "true")
+            easy.send_keys(Keys.SPACE)
+            wait.until(EC.visibility_of(setup))
+            self.assertEqual(driver.switch_to.active_element, easy)
+            self.assertFalse(driver.execute_script("return Alpine.store('trainer').formDirty"))
+
+        self.for_each_browser("agent_configuration_header", scenario)
+
     def test_configuration_templates_and_manual_run(self):
         """Test the browser wiring with a fixture that never executes an agent CLI."""
         self._prepare_browser_state()
@@ -16494,7 +16534,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
             EC.visibility_of_element_located((By.XPATH, "//*[@id='agents-tab-content']//h5[text()='Prompt templates']"))
         )
         click_element(driver.find_element(By.CSS_SELECTOR, f"{root} nav a[href*='agents=configuration']"))
-        wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, f"{root} .hero-cta")))
+        wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, f"{root} .agents-easy-form")))
         self.assertFalse(driver.find_elements(By.ID, "notifications-tab-content"))
         links = driver.find_elements(By.CSS_SELECTOR, f"{root} nav a")
         self.assertEqual([link.text for link in links], ["Interact", "Runs", "Configuration", "Templates"])
@@ -16505,7 +16545,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
             EC.visibility_of_element_located((By.XPATH, "//*[@id='agents-tab-content']//h5[text()='Prompt templates']"))
         )
         driver.forward()
-        wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, f"{root} .hero-cta")))
+        wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, f"{root} .agents-easy-form")))
         click_button("Set up an agent")
         driver.execute_cdp_cmd(
             "Emulation.setDeviceMetricsOverride", {"width": 375, "height": 820, "deviceScaleFactor": 1, "mobile": False}
@@ -16515,8 +16555,8 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         self.assertTrue(
             driver.execute_script(
                 """
-            const hero = document.querySelector('#agents-tab-content .hero-cta');
-            return hero.scrollWidth <= hero.clientWidth + 1 && hero.getBoundingClientRect().right <= innerWidth + 1;
+            const form = document.querySelector('#agents-tab-content .agents-easy-form');
+            return form.scrollWidth <= form.clientWidth + 1 && form.getBoundingClientRect().right <= innerWidth + 1;
         """
             )
         )
@@ -16540,7 +16580,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         Select(field("agent-setup-model")).select_by_value("local-coder")
         click_button("Continue")
         wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, root), "(local-coder)"))
-        click_button("Advanced settings")
+        click_button("Full Form")
         self.assertEqual(Select(field("agents-backend")).first_selected_option.get_attribute("value"), "ollama")
         self.assertEqual(field("agents-model").get_attribute("value"), "local-coder")
         click_button("Easy Mode")
@@ -16563,6 +16603,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, root), "turn on automatic repairs later"))
         click_button("Enable agents")
         status("Agent settings saved.")
+        wait.until(lambda browser: browser.switch_to.active_element.text == "Change tool")
         config = driver.execute_script("return JSON.parse(sessionStorage.agentsTest).config")
         self.assertEqual((config["model"], config["max_context_tokens"]), ("fixture-coder", 8192))
         click_button("Change tool")
@@ -16618,6 +16659,10 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         click_button("Cancel", "agents-manual-run")
         self.assertIn("agents=configuration", driver.current_url)
         click_button("Manage automatic runs")
+        click_element(field("agent-easy-auto-enable"))
+        click_button("Cancel")
+        wait.until(lambda browser: browser.switch_to.active_element.text == "Manage automatic runs")
+        click_button("Manage automatic runs")
         switch = field("agent-easy-auto-enable")
         self.assertFalse(switch.is_selected())
         click_element(switch)
@@ -16636,13 +16681,13 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         status("Automatic repair settings saved.")
         click_button("Turn agents off")
         status("Agent settings saved.")
-        click_button("Advanced settings")
+        click_button("Full Form")
         driver.refresh()
         field("agents-enabled")
         click_button("Easy Mode")
         click_button("Set up an agent")
         Select(field("agent-setup-provider")).select_by_value("custom")
-        click_button("Advanced settings")
+        click_button("Full Form")
         self.assertEqual(Select(field("agents-backend")).first_selected_option.get_attribute("value"), "custom")
         enabled = field("agents-enabled")
         self.assertFalse(enabled.is_selected())
@@ -16659,6 +16704,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         self.assertEqual(template_link.get_dom_attribute("href"), f"{self.base_url}/web/trainer?agents=templates#agents")
         click_element(template_link)
         wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, f"{root} .list-group"), "Triggers off"))
+        self.assertNotIn("Agent settings saved.", driver.find_element(By.CSS_SELECTOR, root).text)
         click_button("New template")
         field("agents-template-name").send_keys("Investigation")
         Select(field("agents-template-type")).select_by_visible_text("Built-in")
@@ -16805,6 +16851,8 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
             wait.until(
                 lambda d: d.execute_script("return document.querySelector('.sidebar').getBoundingClientRect().right <= 1;")
             )
+            page = driver.find_element(By.CSS_SELECTOR, root)
+            self.assertLessEqual(page.get_property("scrollWidth"), page.get_property("clientWidth"))
             cards = driver.execute_script(
                 """
                 return Array.from(document.querySelectorAll(arguments[0] + ' .agent-run-viewer > :is(div, section)'))
@@ -17157,7 +17205,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                 )
 
             driver.get(f"{self.base_url}/web/trainer?agents=configuration#agents")
-            click(button("Advanced settings"))
+            click(button("Full Form"))
             enabled = field("agents-enabled")
             response = requests.get(config_url, timeout=10)
             response.raise_for_status()
@@ -17774,7 +17822,7 @@ print(json.dumps(result))
             self.assertEqual(control("agent-easy-launcher-toggle").text, "Show chat button")
             self.assertFalse(driver.find_element(By.ID, "agents-launcher-visible").is_displayed())
             wait.until(EC.invisibility_of_element_located((By.ID, "agent-launcher-button")))
-            advanced = (By.XPATH, "//*[@id='agents-tab-content']//button[normalize-space()='Advanced settings']")
+            advanced = (By.XPATH, "//*[@id='agents-tab-content']//button[normalize-space()='Full Form']")
             click(wait.until(EC.element_to_be_clickable(advanced)))
             self.assertFalse(control("agents-launcher-visible").is_selected())
             click(control("agents-launcher-visible"))
@@ -18523,7 +18571,7 @@ print(json.dumps({{"type":"result", "subtype":"success", "is_error":False, "resu
             driver.find_element(By.CSS_SELECTOR, '[aria-label="Toggle events panel"]').click()
             # Exercise both launcher destinations after setup.
             driver.get(f"{self.base_url}/web/trainer?agents=configuration#agents")
-            advanced = (By.XPATH, "//*[@id='agents-tab-content']//button[normalize-space()='Advanced settings']")
+            advanced = (By.XPATH, "//*[@id='agents-tab-content']//button[normalize-space()='Full Form']")
             wait.until(EC.element_to_be_clickable(advanced)).click()
             destination = wait.until(EC.visibility_of_element_located((By.ID, "agents-launcher-destination")))
             Select(destination).select_by_value("interact")
