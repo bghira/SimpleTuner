@@ -89,6 +89,49 @@ class WorkspaceTestCase(WebUITestCase):
 
         self.for_each_browser("worker_registration", scenario)
 
+    def test_theme_preview_ends_on_discard_or_navigation(self):
+        self.with_sample_environment()
+
+        def scenario(driver, _browser):
+            wait = self.open_tab(driver, "ui_settings", ".theme-tile")
+            save = driver.find_element(By.CSS_SELECTOR, ".preference-actions .btn-primary")
+
+            def select(label):
+                tile = (By.XPATH, f"//button[contains(@class,'theme-tile')][.//span[text()='{label}']]")
+                wait.until(EC.element_to_be_clickable(tile)).send_keys(Keys.ENTER)
+                wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".preference-actions .btn-primary")))
+
+            def check_theme(label):
+                wait.until(
+                    EC.text_to_be_present_in_element((By.CSS_SELECTOR, ".theme-tile[aria-pressed=true] .theme-title"), label)
+                )
+                self.assertEqual(driver.execute_script("return document.body.dataset.theme"), label.lower())
+                self.assertEqual(driver.execute_script("return document.documentElement.dataset.theme"), label.lower())
+
+            check_theme("Dark")
+            select("Light")
+            check_theme("Light")
+            driver.find_element(By.CSS_SELECTOR, ".preference-actions .btn-outline-secondary").send_keys(Keys.ENTER)
+            check_theme("Dark")
+            self.assertFalse(save.is_enabled())
+
+            select("Tron")
+            save.send_keys(Keys.ENTER)
+            wait.until(lambda _: not save.is_enabled() and save.text == "Save Preferences")
+            driver.refresh()
+            wait.until(EC.visibility_of_element_located((By.CLASS_NAME, "theme-tile")))
+            self.dismiss_onboarding(driver)
+            check_theme("Tron")
+
+            select("Light")
+            driver.find_element(By.CSS_SELECTOR, ".tab-btn[data-tab=basic]").click()
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-tab-name=basic]")))
+            self.assertEqual(driver.execute_script("return document.body.dataset.theme"), "tron")
+            driver.find_element(By.CSS_SELECTOR, ".tab-btn[data-tab=ui_settings]").click()
+            check_theme("Tron")
+
+        self.for_each_browser("theme_preview", scenario)
+
     def test_preferences_title_and_footer_fit_above_the_dock(self):
         def scenario(driver, browser):
             self.narrow_screen(driver, browser)
