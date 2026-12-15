@@ -536,44 +536,113 @@
     color: var(--text-body);
 }
 
-.ez-mode-footer .btn-outline-light {
+/* Persistent form navigation */
+.form-mode-header,
+.form-mode-header h2,
+.form-mode-actions,
+.form-mode-selector {
+    display: flex;
+    align-items: center;
+}
+
+.form-mode-header {
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 1rem;
+    margin-bottom: 1.25rem;
+    padding-bottom: 1rem;
+    border-bottom: 1px solid var(--panel-border);
+}
+
+.form-mode-header h2 {
+    gap: .75rem;
+    margin: 0;
     color: var(--text-heading);
-    border-color: rgba(148, 163, 184, 0.35);
+    font-size: 1.5rem;
+    font-weight: 600;
 }
 
-.ez-mode-footer .btn-outline-light:hover {
-    background: var(--slate-border);
-    color: var(--text-bright);
+.form-mode-header h2 i {
+    display: grid;
+    place-items: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    background: var(--indigo-bg-active);
+    border: 1px solid var(--indigo-border);
+    border-radius: .625rem;
+    font-size: 1.1rem;
 }
 
-/* ========================================
-   Hero Header Adjustments
-   ======================================== */
-.model-ez-mode-hero .hero-cta {
-    text-align: left;
-    padding: 1.75rem 2rem 1.5rem;
+.form-mode-actions {
+    gap: .5rem;
+    flex-wrap: wrap;
 }
 
-.model-ez-mode-hero .hero-content {
-    max-width: none;
+.form-mode-selector {
+    padding: .2rem;
+    background: var(--field-bg);
+    border: 1px solid var(--field-border);
+    border-radius: .6rem;
 }
 
-.model-ez-mode-hero .hero-icon {
-    width: 52px;
-    height: 52px;
-    font-size: 1.35rem;
-    margin: 0;
-}
-
-.model-ez-mode-hero .hero-title {
-    font-size: 1.15rem;
-    margin-bottom: 0.35rem;
-}
-
-.model-ez-mode-hero .hero-description {
-    font-size: 0.85rem;
-    margin: 0;
+.form-mode-selector button {
+    padding: .35rem .625rem;
     color: var(--text-secondary);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: .4rem;
+    font-size: .875rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.form-mode-selector button:hover {
+    background: var(--indigo-bg-hover);
+}
+
+.form-mode-selector button[aria-pressed="true"] {
+    color: var(--text-heading);
+    background: var(--indigo-bg-active);
+    border-color: var(--indigo-400);
+}
+
+.form-mode-selector button:focus-visible {
+    outline: 2px solid var(--focus-ring-color);
+    outline-offset: 2px;
+}
+
+.form-mode-selector i {
+    margin-right: .4rem;
+}
+
+.form-mode-selector button:not([aria-pressed="true"]) i {
+    display: none;
+}
+
+@media (max-width: 640px) {
+    .form-mode-header {
+        gap: .625rem;
+        margin-bottom: .75rem;
+        padding-bottom: .75rem;
+    }
+
+    .form-mode-header h2 {
+        font-size: 1.25rem;
+    }
+
+    .form-mode-header h2 i {
+        width: 2rem;
+        height: 2rem;
+    }
+
+    .form-mode-selector button {
+        padding-inline: .45rem;
+    }
+
+    .ez-step-content,
+    .ez-step-header {
+        padding: .75rem;
+    }
 }
 
 /* ========================================
@@ -673,4 +742,77 @@
 /* Loading spinner */
 .model-ez-mode-hero .spinner-border {
     color: var(--violet-400) !important;
+}
+
+/* Easy Mode uses the same controls and leaves Full Form collapse preferences intact. */
+.form-easy [data-full-only],
+.form-easy .section-toggle,
+.form-easy:not(:has(#push_to_hub:checked)) #section-repository {
+    display: none !important;
+}
+
+.form-easy .form-section > .row.collapse {
+    display: flex;
+}
+
+.form-easy > .card-body {
+    padding: 0;
+}
+
+.form-easy.card {
+    background: transparent;
+    border: 0;
+}
+
+.form-easy .form-section,
+.form-mode-overrides {
+    background: var(--card-bg);
+    border: 1px solid var(--panel-border);
+    border-radius: var(--border-radius-lg);
+    overflow-wrap: anywhere;
+}
+
+.form-mode-overrides {
+    padding: .75rem 1rem;
+    font-size: .875rem;
+    color: var(--text-secondary);
+}
+
+.form-easy .form-section .section-title {
+    text-transform: none;
+    letter-spacing: normal;
+    font-size: 1.05rem;
+    color: var(--text-heading);
+}
+
+.form-easy .form-section .form-text {
+    color: var(--text-secondary);
+}
+
+.form-easy .form-check-input {
+    appearance: auto;
+    accent-color: var(--accent-purple);
+}
+
+.form-easy .form-check .form-check-label {
+    margin-left: 0;
+}
+
+.form-easy .form-label {
+    color: var(--text-heading);
+}
+
+.form-easy .worker-selection-intro {
+    gap: .5rem;
+    flex-wrap: wrap;
+}
+
+.form-easy .form-section:last-of-type {
+    margin-bottom: 0 !important;
+}
+
+@media (max-width: 640px) {
+    .form-easy .form-section {
+        padding: .75rem;
+    }
 }

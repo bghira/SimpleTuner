@@ -13,6 +13,9 @@
      x-on:input="$store.trainer.markFormDirty()"
      x-on:change="$store.trainer.markFormDirty()"
      data-field-name="{{ field.name }}"
+     {% if field.easy_mode is defined and not field.easy_mode %}
+     data-full-only data-default='{{ field.default_value | tojson }}'
+     {% endif %}
      {% if field_name in ['num_machines', 'machine_rank', 'main_process_ip'] %}
      :class="{'d-none': $store.trainer.usesWorkerGroup}"
      {% endif %}

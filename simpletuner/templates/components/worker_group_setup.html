@@ -1,7 +1,12 @@
 <section class="col-12 worker-selection" x-data="hardwareWorkerGroup()"
          x-init="$watch('$store.trainer.activeEnvironment', () => { workerQuery = ''; refresh() }); if ($store.trainer.activeEnvironment) refresh()"
          @config-saved.window="refresh()" aria-label="{{ section.title }}">
-    <div class="worker-selection-intro">
+    <div class="worker-selection-intro" x-show="hints.ez_mode">
+        <span x-show="!workers.length &amp;&amp; !loading &amp;&amp; !error">No registered workers.</span>
+        <span>Choose the launch destination in Run. <a href="#workers">Manage GPU workers</a></span>
+    </div>
+    <div x-show="!hints.ez_mode || workers.length || selected.length || loading || error">
+    <div class="worker-selection-intro" x-show="!hints.ez_mode">
         <span>Test datasets on individual workers or save a group of two or more for
             <strong x-text="$store.trainer.activeEnvironment || 'default'"></strong>.</span>
         <a href="{{ docs_url('experimental/server/WORKERS.md') }}" target="_blank" rel="noopener">Worker setup
@@ -110,5 +115,6 @@
                 </template></ul>
             </div>
         </template>
+    </div>
     </div>
 </section>

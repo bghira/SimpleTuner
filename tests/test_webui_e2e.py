@@ -2792,8 +2792,8 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                 driver.get(f"{self.base_url}/web/trainer#hardware")
                 self.dismiss_onboarding(driver)
                 section = "section[aria-label='Worker selection & multi-node setup']"
-                hero = (By.CSS_SELECTOR, "#hardware-tab-content .hero-cta")
-                dismiss = "#hardware-tab-content .hero-dismiss-btn"
+                easy = "#hardware-tab-content [data-mode='easy']"
+                full = "#hardware-tab-content [data-mode='full']"
 
                 def click(selector):
                     el = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, selector)))
@@ -2807,9 +2807,7 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                     )
                     el.click()
 
-                wait.until(EC.visibility_of_element_located(hero))
-                self.assertFalse(driver.find_element(By.CSS_SELECTOR, section).is_displayed())
-                click(dismiss)
+                click(full)
                 wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, section)))
                 panel = (By.CSS_SELECTOR, f"#hardware-tab-content .tab-fields #content-multi_node_setup {section}")
                 self.assertTrue(driver.find_element(*panel).is_displayed())
@@ -2873,11 +2871,13 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                 wait.until(lambda _: saved() == ids[::-1])
                 driver.refresh()
                 wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, section)))
-                self.assertFalse(driver.find_element(*hero).is_displayed())
-                click("#hardware-tab-content button[aria-label='Show introduction']")
-                wait.until(EC.visibility_of_element_located(hero))
-                self.assertFalse(driver.find_element(By.CSS_SELECTOR, section).is_displayed())
-                click(dismiss)
+                self.assertEqual(driver.find_element(By.CSS_SELECTOR, full).get_attribute("aria-pressed"), "true")
+                click(easy)
+                self.assertTrue(driver.find_element(By.CSS_SELECTOR, section).is_displayed())
+                self.assertEqual(
+                    len(driver.find_elements(By.CSS_SELECTOR, section + " .worker-group-list input:checked")), 2
+                )
+                click(full)
                 for environment, count in [("other-env", 0), ("test-config", 2)]:
                     wait.until(lambda d: d.execute_script("return !!window.Alpine?.store('trainer')?.activeEnvironment"))
                     driver.execute_async_script(
@@ -3011,13 +3011,9 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
 
                 driver.get(f"{self.base_url}/web/trainer#hardware")
                 self.dismiss_onboarding(driver)
-                dismiss = (By.CSS_SELECTOR, "#hardware-tab-content .hero-dismiss-btn")
                 panel_visible = EC.visibility_of_element_located(
                     (By.CSS_SELECTOR, "[aria-label='Worker selection & multi-node setup']")
                 )
-                wait.until(EC.any_of(panel_visible, EC.element_to_be_clickable(dismiss)))
-                if not panel_visible(driver):
-                    click(driver.find_element(*dismiss))
                 panel = wait.until(panel_visible)
                 button = panel.find_element(By.XPATH, ".//button[normalize-space()='Test datasets']")
                 self.assertFalse(button.is_enabled())
@@ -3038,7 +3034,7 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                     };
                     """
                 )
-                click(button)
+                wait.until(EC.element_to_be_clickable(button)).send_keys(Keys.SPACE)
                 request = wait.until(lambda d: d.execute_script("return window.datasetPreflightRequests[0] || null"))
                 self.assertEqual(request, {"environment": "test-config", "worker_ids": [f"worker-{host}" for host in hosts]})
                 lines = streams[1].iter_lines(chunk_size=1)
@@ -3165,15 +3161,12 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                         timeout=5,
                     ).raise_for_status()
                 driver.get(f"{self.base_url}/web/trainer#hardware")
-                dismiss = (By.CSS_SELECTOR, "#hardware-tab-content .hero-dismiss-btn")
                 panel_visible = EC.visibility_of_element_located(
                     (By.CSS_SELECTOR, "[aria-label='Worker selection & multi-node setup']")
                 )
-                wait.until(EC.any_of(panel_visible, EC.element_to_be_clickable(dismiss)))
-                self.dismiss_onboarding(driver)
-                if not panel_visible(driver):
-                    driver.find_element(*dismiss).click()
                 panel = wait.until(panel_visible)
+                wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".worker-group-list input")))
+                self.dismiss_onboarding(driver)
                 mixed = panel.find_element(By.CSS_SELECTOR, ".worker-mixed-models input")
                 driver.execute_script("arguments[0].scrollIntoView({block:'center'})", mixed)
                 mixed.click()
@@ -6871,6 +6864,16 @@ class EventDockUptimeTestCase(_TrainerPageMixin, WebUITestCase):
 class PublishingCheckpointFlowTestCase(_TrainerPageMixin, WebUITestCase):
     MAX_BROWSERS = 1
 
+    def wait_for_publishing(self, driver, page):
+        page.wait_for_tab("publishing")
+        WebDriverWait(driver, 15).until(
+            lambda d: d.execute_script(
+                "const t = Alpine.store('trainer');"
+                "return t.activeEnvironment === 'test-config' && t.activeEnvironmentConfig && !t._suppressDirtyTracking"
+            )
+        )
+        self.dismiss_onboarding(driver)
+
     def test_return_worker_outputs_saves_and_reloads(self):
         self.with_sample_environment()
         config_path = self.config_dir / "test-config" / "config.json"
@@ -6887,9 +6890,7 @@ class PublishingCheckpointFlowTestCase(_TrainerPageMixin, WebUITestCase):
                 element.click()
 
             driver.get(f"{self.base_url}/web/trainer#publishing")
-            page.wait_for_tab("publishing")
-            self.dismiss_onboarding(driver)
-            click((By.CSS_SELECTOR, "#publishing-tab-content .hero-dismiss-btn"))
+            self.wait_for_publishing(driver, page)
             self.assertFalse(wait.until(EC.visibility_of_element_located(checkbox)).is_selected())
             for expected in (True, False):
                 click(checkbox)
@@ -6901,8 +6902,7 @@ class PublishingCheckpointFlowTestCase(_TrainerPageMixin, WebUITestCase):
                 )
                 wait.until(lambda d: not d.find_element(*save_button).is_enabled())
                 driver.refresh()
-                page.wait_for_tab("publishing")
-                self.dismiss_onboarding(driver)
+                self.wait_for_publishing(driver, page)
                 wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
                 self.assertEqual(wait.until(EC.visibility_of_element_located(checkbox)).is_selected(), expected)
 
@@ -6930,8 +6930,7 @@ class PublishingCheckpointFlowTestCase(_TrainerPageMixin, WebUITestCase):
                     driver.refresh()
                 else:
                     driver.get(f"{self.base_url}/web/trainer#publishing")
-                trainer_page.wait_for_tab("publishing")
-                self.dismiss_onboarding(driver)
+                self.wait_for_publishing(driver, trainer_page)
 
             def save():
                 click(save_button)
@@ -6942,7 +6941,7 @@ class PublishingCheckpointFlowTestCase(_TrainerPageMixin, WebUITestCase):
 
             root_only = checkbox("hub_checkpoint_root_only")
             load_publishing_tab()
-            click((By.CSS_SELECTOR, "#publishing-tab-content .hero-dismiss-btn"))
+            click((By.CSS_SELECTOR, "#publishing-tab-content [data-mode='full']"))
             wait.until(EC.invisibility_of_element_located(root_only))
 
             click(checkbox("push_to_hub"))
@@ -9123,10 +9122,7 @@ class DatasetCredentialPublishingTestCase(_TrainerPageMixin, WebUITestCase):
             page.navigate_to_trainer()
             self.dismiss_onboarding(driver)
             page.click_element(By.CSS_SELECTOR, ".tab-btn[data-tab='publishing']")
-            hero = WebDriverWait(driver, 10).until(
-                EC.element_to_be_clickable((By.CSS_SELECTOR, "#publishing-tab-content .hero-dismiss-btn"))
-            )
-            hero.click()
+            page.click_element(By.CSS_SELECTOR, "#publishing-tab-content [data-mode='full']")
             root = WebDriverWait(driver, 15).until(
                 EC.visibility_of_element_located((By.CSS_SELECTOR, "[x-data='datasetHubCredentials()']"))
             )
@@ -15574,7 +15570,7 @@ class EasyModeOptimizerSyncTestCase(_TrainerPageMixin, WebUITestCase):
             choice = next(o for o in Select(optimizer).options if o.get_property("value") and not o.is_selected())
             value = choice.get_property("value")
             Select(optimizer).select_by_value(value)
-            driver.find_element(By.CSS_SELECTOR, '[aria-label="Show Easy Mode"]').send_keys(Keys.ENTER)
+            driver.find_element(By.CSS_SELECTOR, '[data-mode="easy"]').send_keys(Keys.ENTER)
             restored = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".ez-mode-form #optimizer")))
             self.assertEqual(restored, optimizer)
             self.assertEqual(optimizer.get_property("value"), value)
@@ -15614,7 +15610,7 @@ class EasyModeOptimizerSyncTestCase(_TrainerPageMixin, WebUITestCase):
             driver.find_element(By.CSS_SELECTOR, ".ez-mode-footer button:last-child").send_keys(Keys.ENTER)
             wait.until(EC.element_to_be_clickable((By.ID, "expand-all-training"))).send_keys(Keys.ENTER)
             self._edit(driver, "[data-search-full-form] #checkpoints_total_limit", "6")
-            driver.find_element(By.CSS_SELECTOR, '[aria-label="Show Easy Mode"]').send_keys(Keys.ENTER)
+            driver.find_element(By.CSS_SELECTOR, '[data-mode="easy"]').send_keys(Keys.ENTER)
             page.switch_to_model_tab()
             page.switch_to_training_tab()
             retention = wait.until(

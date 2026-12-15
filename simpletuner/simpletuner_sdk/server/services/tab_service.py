@@ -370,8 +370,27 @@ class TabService:
         if tab_config.extra_context_handler:
             context = tab_config.extra_context_handler(context, fields, config_values)
 
+        if tab_name in ("hardware", "publishing"):
+            self._configure_easy_sections(context)
+
         # Render template
         return self.templates.TemplateResponse(request=context["request"], name=tab_config.template, context=context)
+
+    @staticmethod
+    def _configure_easy_sections(context: Dict[str, Any]) -> None:
+        """Keep the short and full views in the same reading and keyboard order."""
+        titles = {
+            "accelerate": "Local training",
+            "multi_node_setup": "GPU workers",
+            "publishing_controls": "Output destinations",
+            "authentication": "Hugging Face Hub",
+            "repository": "Repository",
+        }
+        sections = context["sections"]
+        for section in sections:
+            section["easy_title"] = titles.get(section["id"])
+        order = {key: index for index, key in enumerate(titles)}
+        sections.sort(key=lambda section: order.get(section["id"], len(order)))
 
     # Tab-specific context handlers
     def _validation_tab_context(

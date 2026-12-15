@@ -2,17 +2,17 @@
 {% if repo_field %}
 <div class="col-12">
     <div
-         x-data='hfRepoSelector.init("{{ repo_field.id }}", {{ repo_field.value | default('') | tojson }})'
+         x-data='hfRepoSelector.init("{{ repo_field.id }}", $store.trainer.formValueStore["{{ repo_field.arg_name }}"]?.value ?? {{ repo_field.value | default('') | tojson }})'
          x-init="initialize()"
          x-on:token-updated.window="loadNamespaces(true)">
         <input type="hidden"
                x-ref="hiddenField"
-               id="{{ repo_field.id }}"
+               id="{{ repo_field.id }}" data-search-target="repo-name-input"
                name="{{ repo_field.name }}"
                x-bind:value="fullRepo">
 
         <!-- Description -->
-        <div class="text-muted mb-3">
+        <div class="text-muted mb-3" data-full-only>
             {% if repo_field.description %}
                 {{ repo_field.description }}
             {% else %}
@@ -69,10 +69,10 @@
 
         <!-- Repository Preview -->
         <div class="mt-3 p-3 bg-dark bg-opacity-25 border border-secondary rounded">
-            <div class="d-flex align-items-center justify-content-between">
-                <div class="d-flex align-items-center">
+            <div class="d-flex flex-wrap gap-2 align-items-center justify-content-between">
+                <div class="d-flex flex-wrap align-items-center">
                     <span class="text-muted me-2">Full repository:</span>
-                    <code class="text-info fs-6" x-text="fullRepo || 'namespace/repository-name'"></code>
+                    <code class="text-info fs-6 text-break" x-text="fullRepo || 'namespace/repository-name'"></code>
                 </div>
                 <button type="button"
                         class="btn btn-sm btn-outline-info"
