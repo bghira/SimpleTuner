@@ -166,6 +166,28 @@ body {
     opacity: 0.75;
 }
 
+body[data-theme="dark"] .sidebar-header h1 {
+    background: none;
+    -webkit-text-fill-color: var(--text-heading);
+}
+
+body[data-theme="dark"] .wizard-launch-btn {
+    background: var(--indigo-bg-active);
+    border: 1px solid var(--indigo-border);
+    color: var(--text-heading);
+    box-shadow: none;
+}
+
+body[data-theme="dark"] .tab-fragment .btn-primary {
+    background: var(--indigo-300);
+    color: var(--dark-bg);
+    border-color: transparent;
+}
+
+body[data-theme="dark"] .tab-fragment .btn-primary:is(:hover, :focus-visible) {
+    background: var(--indigo-200);
+}
+
 /* Sidebar navigation */
 .sidebar-nav {
     flex: 1;
@@ -470,7 +492,8 @@ body {
     font-weight: 600;
     font-size: 0.95rem;
     border-radius: var(--radius-md-lg);
-    transition: all 0.2s ease;
+    transition-property: color, background-color, border-color, box-shadow, opacity, transform;
+    transition-duration: 0.2s;
     border: none;
     position: relative;
     overflow: hidden;
@@ -479,22 +502,19 @@ body {
     gap: var(--spacing-sm);
 }
 
-.btn::before {
+.btn:where(:not(.header-actions *))::before {
     content: '';
     position: absolute;
-    top: 50%;
-    left: 50%;
-    width: 0;
-    height: 0;
-    border-radius: 50%;
-    background: var(--white-10);
-    transform: translate(-50%, -50%);
-    transition: width 0.6s, height 0.6s;
+    inset: 0;
+    pointer-events: none;
+    background: currentColor;
+    opacity: 0.1;
+    clip-path: circle(0);
+    transition: clip-path 0.3s ease;
 }
 
-.btn:hover::before {
-    width: 300px;
-    height: 300px;
+.btn:where(:not(.header-actions *)):hover::before {
+    clip-path: circle(75%);
 }
 
 .btn-primary {

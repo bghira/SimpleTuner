@@ -3,27 +3,71 @@
  * Extracted from admin_tab.html for better maintainability.
  */
 
-/* Header */
-.admin-header {
-    padding: 1.25rem 1.5rem;
-    background: linear-gradient(135deg, rgba(251, 191, 36, 0.1) 0%, rgba(251, 191, 36, 0.02) 100%);
-    border-bottom: 1px solid rgba(251, 191, 36, 0.2);
-}
-
 .worker-overview {
     container: workers / inline-size;
 }
 
-.worker-toolbar {
-    display: grid;
-    grid-template-columns: 1fr auto auto;
-    align-items: center;
-    gap: .5rem;
+.worker-toolbar .workspace-actions {
+    flex: auto;
+    justify-content: end;
 }
 
 .worker-tools {
     display: flex;
     gap: .5rem;
+}
+
+#worker-diagnostics {
+    display: contents;
+}
+
+.worker-inventory:has(.worker-empty) {
+    border: 1px solid var(--panel-border);
+    border-radius: var(--border-radius-lg);
+}
+
+.worker-inventory .table .worker-empty {
+    padding: clamp(1rem, 5cqi, 3.25rem) 1rem;
+    border: none;
+}
+
+.worker-empty > i {
+    font-size: 1.5rem;
+    color: var(--indigo-300);
+}
+
+.worker-empty h3 {
+    font-size: var(--typography-font-size-xl);
+    font-weight: var(--typography-font-weight-semibold);
+    margin: 1rem 0 .5rem;
+}
+
+.worker-empty p {
+    max-width: 26rem;
+    margin: 0 auto 1.25rem;
+    color: var(--text-secondary);
+}
+
+@media (max-height: 44rem) {
+    .worker-inventory .table .worker-empty {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: .75rem;
+    }
+
+    .worker-empty > i {
+        display: none;
+    }
+
+    .worker-empty h3 {
+        margin: 0;
+    }
+
+    .worker-empty p {
+        order: 1;
+        margin: 0;
+    }
 }
 
 .worker-counts {
@@ -49,22 +93,23 @@
 }
 
 @container workers (max-width: 70rem) {
-    .worker-toolbar {
-        grid-template-columns: 1fr auto;
+    .worker-toolbar .workspace-actions {
+        display: contents;
     }
 
     .worker-tools {
-        grid-area: 2 / 1 / 3 / -1;
+        order: 1;
+        flex: 1 1 100%;
         flex-wrap: wrap;
     }
 
-    .worker-tools > * {
+    .worker-tools > *,
+    #worker-diagnostics > div {
         flex: 1 1 calc(25% - .375rem);
         min-width: 0;
     }
 
-    .worker-tools > .btn,
-    .worker-tools > div > .btn {
+    .worker-tools .btn:not(dialog *) {
         width: 100%;
         justify-content: center;
         padding-inline: .5rem !important;
@@ -72,11 +117,8 @@
 }
 
 @container workers (max-width: 43rem) {
-    .worker-toolbar {
-        padding-inline: 1rem;
-    }
-
-    .worker-tools > * {
+    .worker-tools > *,
+    #worker-diagnostics > div {
         flex-basis: calc(50% - .25rem);
     }
 
@@ -91,8 +133,7 @@
 }
 
 @container workers (max-width: 25rem) {
-    .worker-tools > .btn i,
-    .worker-tools > div > .btn i {
+    .worker-tools .btn:not(dialog *) i.me-1 {
         display: none;
     }
 
@@ -103,6 +144,25 @@
 
 .worker-config-dialog {
     width: min(30rem, calc(100% - 2rem));
+}
+
+.admin-editor {
+    width: min(32rem, calc(100% - 1.5rem));
+    max-height: calc(100dvh - 1.5rem);
+    color: var(--text-primary);
+    background: var(--panel-bg);
+    border: 1px solid var(--panel-border);
+    border-radius: var(--border-radius-lg);
+    padding: 0;
+}
+
+.admin-editor[open] {
+    display: flex;
+    flex-direction: column;
+}
+
+.admin-editor .modal-body {
+    overflow-y: auto;
 }
 
 .worker-settings {
@@ -119,6 +179,7 @@
     box-shadow: var(--shadow-panel);
 }
 
+.admin-editor::backdrop,
 .worker-settings::backdrop {
     background: var(--modal-backdrop);
 }
@@ -330,8 +391,9 @@
     display: flex;
     gap: 1.5rem;
     padding: 0.75rem 1.5rem;
-    background: rgba(0, 0, 0, 0.2);
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    background: var(--panel-bg);
+    border: 1px solid var(--panel-border);
+    border-radius: var(--border-radius-md);
     flex-wrap: wrap;
 }
 
@@ -344,14 +406,14 @@
 .stat-value {
     font-size: 1.25rem;
     font-weight: 600;
-    color: #e2e8f0;
+    color: var(--text-primary);
 }
 
 .stat-label {
     font-size: 0.65rem;
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    color: #64748b;
+    color: var(--text-secondary);
 }
 
 /* Tab Navigation */
@@ -862,10 +924,6 @@
 
 /* Mobile Responsive */
 @media (max-width: 768px) {
-    .admin-header {
-        padding: 1rem;
-    }
-
     .admin-toolbar {
         padding: 0.5rem 1rem;
     }

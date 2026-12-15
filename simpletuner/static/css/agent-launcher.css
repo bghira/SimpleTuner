@@ -1,21 +1,12 @@
-.agent-launcher-button,
+.event-dock-actions .agent-launcher-button {
+    background: var(--indigo-bg-active);
+    border-color: var(--indigo-border);
+    color: var(--indigo-300);
+}
+
 .agent-launcher-window {
     position: fixed;
     z-index: 1040;
-}
-
-.agent-launcher-button.btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 44px;
-    height: 44px;
-    padding: 0 !important;
-    border-radius: 50% !important;
-    box-shadow: var(--shadow-lg);
-}
-
-.agent-launcher-window {
     display: flex;
     flex-direction: column;
     min-width: 0;

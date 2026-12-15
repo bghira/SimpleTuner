@@ -6,16 +6,6 @@
 if (!window.checkpointsManager) {
     window.checkpointsManager = function() {
         return {
-            // Hero CTA hint management
-            ...window.HintMixin.createMultiHint({
-                useApi: false,
-                storageKey: 'st_checkpoints_hints',
-                hintKeys: ['hero']
-            }),
-            showHeroCTA() { return this.hints.hero; },
-            dismissHeroCTA() { this.dismissHint('hero'); },
-            restoreHeroCTA() { this.showHint('hero'); },
-
             // State
             section: 'checkpoints',
             disk: null,
@@ -136,9 +126,6 @@ if (!window.checkpointsManager) {
                 if (!canProceed) {
                     return;
                 }
-
-                // Load hint state first (non-blocking)
-                this.loadHints();
 
                 try {
                     await this.ensureEnvironment();

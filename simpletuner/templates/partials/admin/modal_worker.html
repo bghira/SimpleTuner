@@ -1,48 +1,43 @@
 <!-- Add Worker Modal -->
-<div class="modal fade" :class="{ 'show d-block': workerFormOpen }" tabindex="-1"
-     x-show="workerFormOpen" @keydown.escape="workerFormOpen = false">
-    <div class="modal-dialog modal-dialog-centered">
-        <div class="modal-content bg-dark">
-            <div class="modal-header border-secondary py-2">
-                <h6 class="modal-title">Add GPU Worker</h6>
-                <button type="button" class="btn-close btn-close-white" @click="workerFormOpen = false"></button>
-            </div>
-            <div class="modal-body">
-                <form @submit.prevent="createWorker()">
-                    <div class="mb-3">
-                        <label class="form-label small">Worker Name</label>
-                        <input type="text" class="form-control form-control-sm bg-dark text-light border-secondary"
-                               x-model="workerForm.name" required placeholder="e.g., gpu-server-1">
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label small">Worker Type</label>
-                        <select x-model="workerForm.worker_type" class="form-select form-select-sm bg-dark text-light border-secondary">
-                            <option value="persistent">Persistent (always-on)</option>
-                            <option value="ephemeral">Ephemeral (shutdown after job)</option>
-                        </select>
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label small">Labels (optional)</label>
-                        <input type="text" class="form-control form-control-sm bg-dark text-light border-secondary"
-                               x-model="workerForm.labels_str" placeholder="e.g., region=us-east,tier=premium">
-                        <div class="form-text small text-muted">Comma-separated key=value pairs</div>
-                    </div>
-                    <template x-if="workerFormOpen">
-                        {% from 'components/worker_storage_picker.html' import worker_storage_picker %}
-                        {{ worker_storage_picker('worker', 'workerForm.output') }}
-                    </template>
-                </form>
-            </div>
-            <div class="modal-footer border-secondary py-2">
-                <button type="button" class="btn btn-secondary btn-sm" @click="workerFormOpen = false">Cancel</button>
-                <button type="button" class="btn btn-primary btn-sm" @click="createWorker()" :disabled="saving || !workerForm.name">
-                    <i class="fas fa-spinner fa-spin me-1" x-show="saving"></i>Create Worker
-                </button>
-            </div>
-        </div>
+<dialog class="admin-editor" aria-labelledby="worker-form-title"
+        x-effect="workerFormOpen ? $el.showModal() : $el.close()" @close="workerFormOpen = false">
+    <div class="modal-header border-secondary py-2 px-3">
+        <h6 class="modal-title" id="worker-form-title">Add GPU Worker</h6>
+        <button type="button" class="btn-close btn-close-white" aria-label="Close" @click="workerFormOpen = false"></button>
     </div>
-</div>
-<div class="modal-backdrop fade show" x-show="workerFormOpen" @click="workerFormOpen = false"></div>
+    <div class="modal-body p-3">
+        <form @submit.prevent="createWorker()">
+            <div class="mb-3">
+                <label class="form-label small" for="worker-name">Worker Name</label>
+                <input type="text" class="form-control form-control-sm bg-dark text-light border-secondary"
+                       id="worker-name" autofocus x-model="workerForm.name" required placeholder="e.g., gpu-server-1">
+            </div>
+            <div class="mb-3">
+                <label class="form-label small" for="worker-type">Worker Type</label>
+                <select id="worker-type" x-model="workerForm.worker_type" class="form-select form-select-sm bg-dark text-light border-secondary">
+                    <option value="persistent">Persistent (always-on)</option>
+                    <option value="ephemeral">Ephemeral (shutdown after job)</option>
+                </select>
+            </div>
+            <div class="mb-3">
+                <label class="form-label small" for="worker-labels">Labels (optional)</label>
+                <input type="text" class="form-control form-control-sm bg-dark text-light border-secondary"
+                       id="worker-labels" x-model="workerForm.labels_str" placeholder="e.g., region=us-east,tier=premium">
+                <div class="form-text small text-muted">Comma-separated key=value pairs</div>
+            </div>
+            <template x-if="workerFormOpen">
+                {% from 'components/worker_storage_picker.html' import worker_storage_picker %}
+                {{ worker_storage_picker('worker', 'workerForm.output') }}
+            </template>
+        </form>
+    </div>
+    <div class="modal-footer border-secondary p-2 gap-2">
+        <button type="button" class="btn btn-secondary btn-sm" @click="workerFormOpen = false">Cancel</button>
+        <button type="button" class="btn btn-primary btn-sm" @click="createWorker()" :disabled="saving || !workerForm.name">
+            <i class="fas fa-spinner fa-spin me-1" x-show="saving"></i>Create Worker
+        </button>
+    </div>
+</dialog>
 
 {% macro worker_panel(name) -%}
 <section role="tabpanel" data-tab="{{ name }}" :hidden="workerConfig.tab !== '{{ name }}'"

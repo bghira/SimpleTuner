@@ -4,7 +4,7 @@
         <span class="env-count" x-text="filteredConfigs().length"></span>
     </h5>
     <div class="env-tools">
-        <button type="button" class="btn btn-sm btn-outline-secondary" @click="restoreAllHints()" title="Show getting started guide and hints" aria-label="Help">
+        <button type="button" class="btn btn-sm btn-outline-secondary" @click="showConfigHelp = !showConfigHelp" :aria-expanded="showConfigHelp" aria-controls="environment-help" aria-label="Help">
             <i class="fas fa-question-circle"></i><span>Help</span>
         </button>
         <button type="button" class="btn btn-sm btn-outline-secondary" @click="$refs.configImport.click()" aria-label="Import configuration" title="Import configuration">
@@ -25,6 +25,10 @@
         </button>
     </div>
 </div>
+<p id="environment-help" class="small text-muted" x-show="showConfigHelp" x-cloak>
+    Create or import an environment to save your training settings. Dataloaders, prompt libraries and caption filters can be shared.
+    Enable <strong>Merge active environment defaults</strong> in <a href="#basic">Basic</a> to inherit missing values from the Default environment.
+</p>
 <div class="env-toolbar">
     <div class="env-switch env-types" role="group" aria-label="Configuration type">
         {% for key, label in [('model', 'Model'), ('dataloader', 'Dataloader'), ('webhook', 'Webhook'), ('lycoris', 'LyCORIS')] %}
@@ -59,7 +63,7 @@
 </div>
 <div x-show="!configs.length && configsLoading" class="text-muted py-3" role="status">Loading configurations…</div>
 <div x-show="!configsLoading && !configsError && !filteredConfigs().length" class="text-center py-4 text-muted"
-     x-text="searchTerm ? 'No configurations match this search.' : 'No configurations found.'"></div>
+     x-text="searchTerm ? 'No configurations match this search.' : configType === 'model' ? 'Create or import your first environment to save training settings.' : 'No configurations found.'"></div>
 
 <div class="env-inventory" :class="{'env-list': viewMode === 'list', 'env-models': configType === 'model'}"
      x-show="filteredConfigs().length">

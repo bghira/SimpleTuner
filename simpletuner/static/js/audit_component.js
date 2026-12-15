@@ -42,11 +42,6 @@ if (!window.auditLogComponent) {
             verifyResult: null,
             verifying: false,
 
-            // UI state (using HintMixin for hero CTA)
-            ...(window.HintMixin?.createSingleHint({
-                useApi: true,
-                hintKey: 'audit_hero',
-            }) || { heroDismissed: false, loadHeroCTAState() {}, dismissHeroCTA() {}, restoreHeroCTA() {} }),
             selectedEntry: null,
 
             // Export configuration
@@ -68,8 +63,6 @@ if (!window.auditLogComponent) {
                     return;
                 }
 
-                // Load hero CTA dismissed state
-                await this.loadHeroCTAState();
                 // Load event types
                 await this.loadEventTypes();
                 // Load stats

@@ -1,5 +1,73 @@
 /* trainer-core.css - Core styles extracted from trainer_htmx.html inline styles */
 
+.workspace-header,
+.workspace-actions,
+.workspace-header > h2 {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+}
+
+.workspace-header {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: var(--spacing-lg);
+    padding-block-end: var(--spacing-lg);
+    border-bottom: 1px solid var(--panel-border);
+    margin-block-end: var(--spacing-lg-xl);
+}
+
+.workspace-actions {
+    flex-wrap: wrap;
+}
+
+.workspace-header > h2 {
+    gap: var(--spacing-md);
+    color: var(--text-primary);
+    font-size: var(--typography-font-size-2xl);
+    font-weight: var(--typography-font-weight-bold);
+    margin: 0;
+}
+
+.workspace-header > h2 > i {
+    display: inline-grid;
+    place-items: center;
+    inline-size: 2.5rem;
+    block-size: 2.5rem;
+    font-size: var(--typography-font-size-lg);
+    color: var(--indigo-300);
+    background: var(--indigo-bg-active);
+    border: 1px solid var(--indigo-border);
+    border-radius: var(--border-radius-lg);
+}
+
+@media (max-width: 48rem) {
+    .workspace-header {
+        gap: var(--spacing-sm);
+        padding-block-end: var(--spacing-md);
+        margin-block-end: var(--spacing-md);
+    }
+
+    .tab-fragment:has(.workspace-header) .card-body {
+        padding: var(--spacing-md) !important;
+    }
+
+    .workspace-actions > .btn,
+    .workspace-actions > .dropdown > .btn {
+        padding-inline: var(--spacing-md) !important;
+    }
+
+    .workspace-header > h2 {
+        font-size: var(--typography-font-size-xl);
+    }
+
+    .workspace-header > h2 > i {
+        inline-size: 2rem;
+        block-size: 2rem;
+        font-size: var(--typography-font-size-base);
+    }
+}
+
 .tab-fragment .card {
     background: var(--panel-bg);
     border: 1px solid var(--panel-border);
@@ -309,7 +377,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: var(--spacing-md) var(--spacing-lg);
+    padding: var(--spacing-sm) var(--spacing-lg);
     background: var(--glass-bg);
     border-bottom: 1px solid var(--glass-border);
     border-radius: 12px 12px 0 0;
@@ -632,7 +700,7 @@
     }
 
     .event-dock-sysstat .sysstat-items {
-        gap: var(--spacing-sm);
+        gap: var(--spacing-xs);
     }
 
     .event-dock-actions {
@@ -720,11 +788,19 @@
     }
 
     .event-dock-sysstat {
-        flex-basis: 9rem;
+        flex-basis: 8rem;
     }
 
     .event-dock-actions {
         margin-inline-start: auto;
+    }
+
+    .event-dock-actions .manual-action .dock-compact-label {
+        position: absolute;
+        clip-path: inset(50%);
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
     }
 }
 
@@ -975,6 +1051,27 @@
 
 .onboarding-modal--hero .onboarding-actions .btn-outline-secondary {
     min-width: 100px;
+}
+
+@media (max-width: 36rem) {
+    .onboarding-overlay,
+    .onboarding-modal--hero,
+    .onboarding-modal--hero .onboarding-form-section {
+        padding: var(--spacing-md);
+    }
+
+    .onboarding-modal--hero .form-hint > div {
+        min-width: 0;
+    }
+
+    .onboarding-modal--hero .form-hint code {
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
+    .onboarding-modal--hero .onboarding-actions {
+        flex-wrap: wrap;
+    }
 }
 
 /* Accelerate section styling */

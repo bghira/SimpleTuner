@@ -3661,7 +3661,7 @@ function trainerComponent() {
          })(),
          eventDockCollapsed: (() => {
              const stored = localStorage.getItem('eventDockCollapsed');
-             return stored === 'true';
+             return stored === null ? window.matchMedia('(max-width: 48rem)').matches : stored === 'true';
          })(),
          eventDockIsResizing: false,
          toggleEventDock() {

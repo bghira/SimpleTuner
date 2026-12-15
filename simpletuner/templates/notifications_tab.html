@@ -1,3 +1,4 @@
+{% from 'macros/workspace_header.html' import workspace_header %}
 <!-- templates/notifications_tab.html - Notification Channels Configuration -->
 <!-- CSS auto cache-busted by autoCacheBustCSS() on HTMX load -->
 <link rel="stylesheet" href="/static/css/form-sections.css" id="css-form-sections-notifications">
@@ -8,41 +9,28 @@
      data-tab-name="notifications"
      x-data="notificationsComponent()">
 
-    <!-- Page Header -->
-    <div class="notifications-header">
-        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
-            <div>
-                <h4 class="mb-1"><i class="fas fa-bell me-2"></i>Notifications</h4>
-                <p class="text-muted small mb-0">Configure email, webhook, and Slack alerts for job events</p>
-            </div>
-            <div class="d-flex gap-2 align-items-center">
-                <button class="btn btn-sm btn-outline-primary"
-                        @click="showChannelModal()"
-                        :disabled="loading">
-                    <i class="fas fa-plus me-1"></i>Add Channel
+    {% call workspace_header('Notifications', 'bell') %}
+        <button type="button" class="btn btn-sm btn-primary" x-show="!showHeroCTA || channels.length"
+                @click="showChannelModal()" :disabled="loading">
+            <i class="fas fa-plus me-1" aria-hidden="true"></i>Add Channel
+        </button>
+    {% endcall %}
+
+    <section class="card mb-3" x-show="showHeroCTA && !channels.length" x-cloak>
+        <div class="card-body">
+            <h3 class="h5">Choose a channel</h3>
+            <p class="small text-muted mb-2">Get alerts for jobs, approvals and spending limits.</p>
+            <div class="d-flex flex-wrap gap-2">
+                {% for key, icon, title in [('email', 'fas fa-envelope', 'Email'), ('slack', 'fab fa-slack', 'Slack'), ('webhook', 'fas fa-plug', 'Webhook')] %}
+                <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="loading"
+                        @click="showChannelModal('{{ key }}')">
+                    <i class="{{ icon }} me-1" aria-hidden="true"></i>{{ title }}
                 </button>
+                {% endfor %}
+                <button type="button" class="btn btn-sm btn-link" @click="skipNotifications()">Skip for now</button>
             </div>
         </div>
-    </div>
-
-    <!-- Hero CTA for first-time users -->
-    {% from 'partials/hero_cta.html' import hero_cta %}
-    {{ hero_cta(
-        theme='indigo',
-        icon_class='fa-bell',
-        icon_shape='rounded',
-        title='Stay Informed About Your Training Jobs',
-        description='Get notified when jobs complete, fail, need approval, or approach spending limits. Configure email, Slack, or custom webhooks.',
-        features=[
-            {'icon': 'fa-envelope', 'color': 'text-primary', 'label': 'Email Alerts'},
-            {'icon': 'fa-slack fab', 'color': 'text-info', 'label': 'Slack Integration'},
-            {'icon': 'fa-plug', 'color': 'text-success', 'label': 'Custom Webhooks'},
-        ],
-        show_condition='showHeroCTA && channels.length === 0',
-        dismiss_method='dismissHeroCTA()',
-        cta_primary={'label': 'Configure Email', 'icon': 'fa-envelope', 'action': "showChannelModal('email')"},
-        cta_secondary={'label': 'Skip for Now', 'action': 'skipNotifications()'}
-    ) }}
+    </section>
 
     <!-- Main Content (shown when hero is dismissed or channels exist) -->
     <template x-if="!showHeroCTA || channels.length > 0">
@@ -75,11 +63,6 @@
                         <div class="notifications-card-header">
                             <div class="d-flex justify-content-between align-items-center">
                                 <h6 class="mb-0"><i class="fas fa-broadcast-tower me-2"></i>Notification Channels</h6>
-                                <button class="btn btn-sm btn-outline-primary"
-                                        @click="showChannelModal()"
-                                        :disabled="loading">
-                                    <i class="fas fa-plus"></i>
-                                </button>
                             </div>
                         </div>
                         <div class="notifications-card-body p-0">
@@ -95,7 +78,7 @@
                                     <i class="fas fa-bell-slash"></i>
                                 </div>
                                 <p class="small text-muted mb-2">No notification channels configured</p>
-                                <button class="btn btn-sm btn-primary" @click="showChannelModal()">
+                                <button type="button" class="btn btn-sm btn-primary" @click="showChannelModal()">
                                     <i class="fas fa-plus me-1"></i>Add First Channel
                                 </button>
                             </div>
@@ -115,24 +98,24 @@
                                             </div>
                                         </div>
                                         <div class="channel-actions">
-                                            <button class="btn btn-sm btn-outline-info"
+                                            <button type="button" class="btn btn-sm btn-outline-info"
                                                     @click="testChannel(channel.id)"
                                                     :disabled="testingChannelId === channel.id"
                                                     title="Test connection">
                                                 <i class="fas" :class="testingChannelId === channel.id ? 'fa-spinner fa-spin' : 'fa-vial'"></i>
                                             </button>
-                                            <button class="btn btn-sm btn-outline-secondary"
+                                            <button type="button" class="btn btn-sm btn-outline-secondary"
                                                     @click="editChannel(channel)"
                                                     title="Edit">
                                                 <i class="fas fa-edit"></i>
                                             </button>
-                                            <button class="btn btn-sm"
+                                            <button type="button" class="btn btn-sm"
                                                     :class="channel.is_enabled ? 'btn-outline-warning' : 'btn-outline-success'"
                                                     @click="toggleChannel(channel)"
                                                     :title="channel.is_enabled ? 'Disable' : 'Enable'">
                                                 <i class="fas" :class="channel.is_enabled ? 'fa-pause' : 'fa-play'"></i>
                                             </button>
-                                            <button class="btn btn-sm btn-outline-danger"
+                                            <button type="button" class="btn btn-sm btn-outline-danger"
                                                     @click="confirmDeleteChannel(channel)"
                                                     title="Delete">
                                                 <i class="fas fa-trash"></i>
@@ -149,7 +132,7 @@
                         <div class="notifications-card-header">
                             <div class="d-flex justify-content-between align-items-center">
                                 <h6 class="mb-0"><i class="fas fa-history me-2"></i>Recent Deliveries</h6>
-                                <button class="btn btn-sm btn-outline-secondary"
+                                <button type="button" class="btn btn-sm btn-outline-secondary"
                                         @click="loadHistory()"
                                         :disabled="historyLoading">
                                     <i class="fas" :class="historyLoading ? 'fa-spinner fa-spin' : 'fa-sync'"></i>
@@ -233,7 +216,7 @@
                             <p class="small text-muted mb-3">Use a preset for popular email providers:</p>
                             <div class="preset-list">
                                 <template x-for="preset in presets" :key="preset.id">
-                                    <button class="btn btn-sm btn-outline-secondary preset-btn"
+                                    <button type="button" class="btn btn-sm btn-outline-secondary preset-btn"
                                             @click="applyPreset(preset.id)">
                                         <i class="fas fa-envelope me-1"></i>
                                         <span x-text="preset.name"></span>
@@ -248,7 +231,7 @@
         </div>
     </template>
 
-    <!-- Channel Modal -->
+    <template x-teleport="body">
     <div class="modal fade" id="channelModal" tabindex="-1" x-ref="channelModal">
         <div class="modal-dialog modal-lg">
             <div class="modal-content bg-dark text-light">
@@ -257,24 +240,24 @@
                         <i class="fas me-2" :class="editingChannel ? 'fa-edit' : 'fa-plus'"></i>
                         <span x-text="editingChannel ? 'Edit Channel' : 'Add Notification Channel'"></span>
                     </h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
                     <!-- Channel Type Selection (only for new channels) -->
                     <div class="mb-3" x-show="!editingChannel">
                         <label class="form-label">Channel Type</label>
                         <div class="channel-type-options">
-                            <button class="channel-type-btn" :class="{ 'active': channelForm.channel_type === 'email' }"
+                            <button type="button" class="channel-type-btn" :class="{ 'active': channelForm.channel_type === 'email' }"
                                     @click="channelForm.channel_type = 'email'">
                                 <i class="fas fa-envelope"></i>
                                 <span>Email (SMTP)</span>
                             </button>
-                            <button class="channel-type-btn" :class="{ 'active': channelForm.channel_type === 'webhook' }"
+                            <button type="button" class="channel-type-btn" :class="{ 'active': channelForm.channel_type === 'webhook' }"
                                     @click="channelForm.channel_type = 'webhook'">
                                 <i class="fas fa-plug"></i>
                                 <span>Webhook</span>
                             </button>
-                            <button class="channel-type-btn" :class="{ 'active': channelForm.channel_type === 'slack' }"
+                            <button type="button" class="channel-type-btn" :class="{ 'active': channelForm.channel_type === 'slack' }"
                                     @click="channelForm.channel_type = 'slack'">
                                 <i class="fab fa-slack"></i>
                                 <span>Slack</span>
@@ -427,14 +410,15 @@
             </div>
         </div>
     </div>
+    </template>
 
-    <!-- Delete Confirmation Modal -->
+    <template x-teleport="body">
     <div class="modal fade" id="deleteChannelModal" tabindex="-1" x-ref="deleteModal">
         <div class="modal-dialog modal-sm">
             <div class="modal-content bg-dark text-light">
                 <div class="modal-header">
                     <h5 class="modal-title"><i class="fas fa-trash me-2"></i>Delete Channel</h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
                     <p>Are you sure you want to delete <strong x-text="deletingChannel?.name"></strong>?</p>
@@ -450,4 +434,5 @@
             </div>
         </div>
     </div>
+    </template>
 </div>

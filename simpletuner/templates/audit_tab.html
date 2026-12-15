@@ -1,5 +1,5 @@
 <!-- templates/audit_tab.html - Audit Log Page -->
-{% from 'partials/hero_cta.html' import hero_cta, integration_card %}
+{% from 'macros/workspace_header.html' import workspace_header %}
 <!-- CSS auto cache-busted by autoCacheBustCSS() on HTMX load -->
 <link rel="stylesheet" href="/static/css/form-sections.css" id="css-form-sections-audit">
 <link rel="stylesheet" href="/static/css/audit.css" id="css-audit">
@@ -7,70 +7,61 @@
 <div class="tab-fragment"
      id="audit-tab-content"
      data-tab-name="audit"
-     x-data="auditLogComponent()"
-     x-init="init()">
+     x-data="auditLogComponent()">
 
-    <!-- Page Header -->
-    <div class="audit-header">
-        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
-            <div>
-                <h4 class="mb-1"><i class="fas fa-scroll me-2"></i>Audit Log</h4>
-                <p class="text-muted small mb-0">Security events, user actions, and system activity</p>
-            </div>
-            <div class="d-flex gap-2 align-items-center">
-                <button class="btn btn-sm btn-outline-secondary"
-                        x-show="!showHeroCTA"
-                        @click="restoreHeroCTA()"
-                        title="Show getting started guide">
-                    <i class="fas fa-question-circle me-1"></i>Help
-                </button>
-                <div class="audit-chain-status" x-show="chainVerified !== null">
-                    <span class="badge" :class="chainVerified ? 'bg-success' : 'bg-danger'">
-                        <i class="fas me-1" :class="chainVerified ? 'fa-link' : 'fa-unlink'"></i>
-                        <span x-text="chainVerified ? 'Chain Valid' : 'Chain Broken'"></span>
-                    </span>
-                </div>
-            </div>
+    {% call workspace_header('Audit Log', 'scroll') %}
+        <div class="audit-chain-status" x-show="chainVerified !== null" x-cloak>
+            <span class="badge" :class="chainVerified ? 'bg-success' : 'bg-danger'">
+                <i class="fas me-1" :class="chainVerified ? 'fa-link' : 'fa-unlink'"></i>
+                <span x-text="chainVerified ? 'Chain Valid' : 'Chain Broken'"></span>
+            </span>
         </div>
-    </div>
+        <!-- Export Button -->
+        <div class="dropdown">
+            <button class="btn btn-sm btn-outline-info dropdown-toggle"
+                    type="button" aria-label="Export"
+                    data-bs-toggle="dropdown"
+                    aria-expanded="false">
+                <i class="fas fa-download me-1"></i>
+                <span class="d-none d-md-inline">Export</span>
+            </button>
+            <ul class="dropdown-menu dropdown-menu-dark dropdown-menu-end">
+                <li>
+                    <button type="button" class="dropdown-item" @click="exportLogs('json')">
+                        <i class="fas fa-file-code me-2"></i>Export JSON
+                    </button>
+                </li>
+                <li>
+                    <button type="button" class="dropdown-item" @click="exportLogs('csv')">
+                        <i class="fas fa-file-csv me-2"></i>Export CSV
+                    </button>
+                </li>
+                <li><hr class="dropdown-divider"></li>
+                <li>
+                    <button type="button" class="dropdown-item" @click="showExportModal()">
+                        <i class="fas fa-cog me-2"></i>Configure SIEM Export
+                    </button>
+                </li>
+            </ul>
+        </div>
 
-    <!-- Hero CTA for first-time users -->
-    {% call hero_cta(
-        theme='amber',
-        icon_class='fa-shield-alt',
-        icon_shape='circle',
-        title='Security Audit Log',
-        description='Track every action in your training environment. View login attempts, permission changes, job submissions, and system events with cryptographic chain verification.',
-        features=[
-            {'icon': 'fa-fingerprint', 'color': 'text-warning', 'label': 'Tamper-proof chain'},
-            {'icon': 'fa-search', 'color': 'text-info', 'label': 'Advanced filtering'},
-            {'icon': 'fa-file-export', 'color': 'text-success', 'label': 'Export to SIEM'},
-        ],
-        show_condition='showHeroCTA',
-        dismiss_method='dismissHeroCTA()',
-        tip_text='Each audit entry is cryptographically linked to prevent tampering. Use "Verify Chain" to validate integrity.'
-    ) %}
-        <div class="hero-integrations">
-            {{ integration_card(
-                icon='fa-database',
-                title='Elasticsearch / Kibana',
-                description='Forward audit logs to your ELK stack for centralized monitoring and dashboards.',
-                link_url=docs_url('experimental/cloud/AUDIT.md'),
-                link_text='Setup Guide'
-            ) }}
-            {{ integration_card(
-                icon='fa-cloud-upload-alt',
-                title='SIEM Integration',
-                description='Export logs in JSON format for Splunk, Datadog, or your preferred security platform.',
-                button_text='Configure Export',
-                button_action="showExportModal(); dismissHeroCTA();"
-            ) }}
-        </div>
+        <!-- Verify Chain -->
+        <button type="button" class="btn btn-sm btn-outline-success"
+                aria-label="Verify chain" title="Verify chain" @click="verifyChain()"
+                :disabled="verifying">
+            <i class="fas" :class="verifying ? 'fa-spinner fa-spin' : 'fa-link'"></i>
+            <span class="ms-1 d-none d-md-inline">Verify Chain</span>
+        </button>
+
+        <!-- Refresh -->
+        <button type="button" class="btn btn-sm btn-outline-primary"
+                aria-label="Refresh events" title="Refresh events" @click="loadEntries()"
+                :disabled="loading">
+            <i class="fas" :class="loading ? 'fa-spinner fa-spin' : 'fa-sync'"></i>
+        </button>
     {% endcall %}
 
-    <!-- Main Dashboard -->
-    <div class="audit-dashboard" x-show="!showHeroCTA || loaded" x-cloak>
-
+    <div class="audit-dashboard" x-show="loaded" x-cloak>
         <!-- Stats Bar -->
         <div class="audit-stats-bar">
             <div class="stat-item">
@@ -81,14 +72,14 @@
                 <span class="stat-value" x-text="stats.last_24h || 0"></span>
                 <span class="stat-label">24h Activity</span>
             </div>
-            <div class="stat-item clickable"
+            <button type="button" class="stat-item clickable" :aria-pressed="securityOnly"
                  :class="{ 'active': securityOnly }"
                  @click="toggleSecurityOnly()"
                  title="Click to filter security events only">
                 <span class="stat-value" :class="{ 'text-danger': stats.security_events_24h > 0 }"
                       x-text="stats.security_events_24h || 0"></span>
                 <span class="stat-label">Security Events</span>
-            </div>
+            </button>
             <div class="stat-item" x-show="stats.failed_logins_24h > 0">
                 <span class="stat-value text-warning" x-text="stats.failed_logins_24h"></span>
                 <span class="stat-label">Failed Logins</span>
@@ -105,7 +96,7 @@
                 <!-- Event Type Filter -->
                 <select class="form-select form-select-sm bg-dark text-light border-secondary"
                         style="max-width: 180px;"
-                        x-model="filters.event_type"
+                        aria-label="Event type" x-model="filters.event_type"
                         @change="applyFilters()">
                     <option value="">All Event Types</option>
                     <template x-for="et in eventTypes" :key="et.value">
@@ -121,7 +112,7 @@
                     <input type="text"
                            class="form-control bg-dark text-light border-secondary"
                            placeholder="Actor / Username..."
-                           x-model="filters.actor"
+                           aria-label="Actor or username" x-model="filters.actor"
                            @keyup.enter="applyFilters()"
                            @keyup.debounce.500ms="applyFilters()">
                 </div>
@@ -134,7 +125,7 @@
                     <input type="text"
                            class="form-control bg-dark text-light border-secondary"
                            placeholder="Target ID..."
-                           x-model="filters.target_id"
+                           aria-label="Target ID" x-model="filters.target_id"
                            @keyup.enter="applyFilters()"
                            @keyup.debounce.500ms="applyFilters()">
                 </div>
@@ -146,78 +137,33 @@
                     </span>
                     <input type="date"
                            class="form-control bg-dark text-light border-secondary"
-                           x-model="filters.since"
+                           aria-label="Start date" x-model="filters.since"
                            @change="applyFilters()">
                 </div>
                 <span class="text-muted small">to</span>
                 <input type="date"
                        class="form-control form-control-sm bg-dark text-light border-secondary"
                        style="max-width: 140px;"
-                       x-model="filters.until"
+                       aria-label="End date" x-model="filters.until"
                        @change="applyFilters()">
 
                 <!-- Security Toggle -->
-                <button class="btn btn-sm"
+                <button type="button" class="btn btn-sm"
                         :class="securityOnly ? 'btn-warning' : 'btn-outline-warning'"
                         @click="toggleSecurityOnly()"
-                        title="Show security events only">
+                        title="Show security events only" :aria-pressed="securityOnly" aria-label="Show security events only">
                     <i class="fas fa-shield-alt me-1"></i>
                     <span class="d-none d-md-inline">Security</span>
                 </button>
 
                 <!-- Clear Filters -->
-                <button class="btn btn-sm btn-outline-secondary"
+                <button type="button" class="btn btn-sm btn-outline-secondary"
                         @click="clearFilters()"
                         title="Clear all filters"
                         x-show="hasActiveFilters()">
                     <i class="fas fa-times"></i>
                 </button>
 
-                <div class="ms-auto d-flex gap-2">
-                    <!-- Export Button -->
-                    <div class="dropdown">
-                        <button class="btn btn-sm btn-outline-info dropdown-toggle"
-                                type="button"
-                                data-bs-toggle="dropdown"
-                                aria-expanded="false">
-                            <i class="fas fa-download me-1"></i>
-                            <span class="d-none d-md-inline">Export</span>
-                        </button>
-                        <ul class="dropdown-menu dropdown-menu-dark dropdown-menu-end">
-                            <li>
-                                <button class="dropdown-item" @click="exportLogs('json')">
-                                    <i class="fas fa-file-code me-2"></i>Export JSON
-                                </button>
-                            </li>
-                            <li>
-                                <button class="dropdown-item" @click="exportLogs('csv')">
-                                    <i class="fas fa-file-csv me-2"></i>Export CSV
-                                </button>
-                            </li>
-                            <li><hr class="dropdown-divider"></li>
-                            <li>
-                                <button class="dropdown-item" @click="showExportModal()">
-                                    <i class="fas fa-cog me-2"></i>Configure SIEM Export
-                                </button>
-                            </li>
-                        </ul>
-                    </div>
-
-                    <!-- Verify Chain -->
-                    <button class="btn btn-sm btn-outline-success"
-                            @click="verifyChain()"
-                            :disabled="verifying">
-                        <i class="fas" :class="verifying ? 'fa-spinner fa-spin' : 'fa-link'"></i>
-                        <span class="ms-1 d-none d-md-inline">Verify Chain</span>
-                    </button>
-
-                    <!-- Refresh -->
-                    <button class="btn btn-sm btn-outline-primary"
-                            @click="loadEntries()"
-                            :disabled="loading">
-                        <i class="fas" :class="loading ? 'fa-spinner fa-spin' : 'fa-sync'"></i>
-                    </button>
-                </div>
             </div>
         </div>
 
@@ -232,7 +178,7 @@
                         <span class="small ms-2" x-show="verifyResult?.entries_checked"
                               x-text="'(' + (verifyResult?.entries_checked || 0) + ' entries checked)'"></span>
                     </div>
-                    <button class="btn btn-sm btn-link" @click="verifyResult = null">
+                    <button type="button" class="btn btn-sm btn-link" @click="verifyResult = null">
                         <i class="fas fa-times"></i>
                     </button>
                 </div>
@@ -303,7 +249,7 @@
                                 </template>
                             </td>
                             <td>
-                                <button class="btn btn-sm btn-link p-0"
+                                <button type="button" class="btn btn-sm btn-link p-0"
                                         @click="showEntryDetails(entry)"
                                         title="View details"
                                         x-show="entry.details && Object.keys(entry.details).length > 0">
@@ -324,12 +270,12 @@
                     <span x-show="hasMore"> of many</span>
                 </div>
                 <div class="btn-group">
-                    <button class="btn btn-sm btn-outline-secondary"
+                    <button type="button" class="btn btn-sm btn-outline-secondary"
                             :disabled="offset === 0"
                             @click="prevPage()">
                         <i class="fas fa-chevron-left"></i> Previous
                     </button>
-                    <button class="btn btn-sm btn-outline-secondary"
+                    <button type="button" class="btn btn-sm btn-outline-secondary"
                             :disabled="!hasMore"
                             @click="nextPage()">
                         Next <i class="fas fa-chevron-right"></i>
@@ -339,7 +285,7 @@
         </div>
     </div>
 
-    <!-- Entry Details Modal -->
+    <template x-teleport="body">
     <div class="modal fade" id="auditEntryDetailsModal" tabindex="-1" x-ref="detailsModal">
         <div class="modal-dialog modal-lg modal-dialog-centered">
             <div class="modal-content bg-dark">
@@ -347,7 +293,7 @@
                     <h5 class="modal-title">
                         <i class="fas fa-info-circle me-2"></i>Audit Entry Details
                     </h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body" x-show="selectedEntry">
                     <div class="row g-3">
@@ -403,8 +349,9 @@
             </div>
         </div>
     </div>
+    </template>
 
-    <!-- Export Options Modal -->
+    <template x-teleport="body">
     <div class="modal fade" id="auditExportOptionsModal" tabindex="-1" x-ref="exportModal">
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content bg-dark">
@@ -412,12 +359,13 @@
                     <h5 class="modal-title">
                         <i class="fas fa-cloud-upload-alt me-2"></i>Configure SIEM Export
                     </h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
                     <div class="alert alert-info py-2 small">
                         <i class="fas fa-info-circle me-2"></i>
-                        Configure automatic forwarding of audit logs to external systems.
+                        Forward audit logs to Elasticsearch, Splunk or another SIEM.
+                        <a href="{{ docs_url('experimental/cloud/AUDIT.md') }}" target="_blank" rel="noopener">Setup guide</a>
                     </div>
 
                     <div class="mb-3">
@@ -464,4 +412,5 @@
             </div>
         </div>
     </div>
+    </template>
 </div>

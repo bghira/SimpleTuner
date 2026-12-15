@@ -1,0 +1,10 @@
+{% macro workspace_header(title, icon, classes='') %}
+<header class="workspace-header{% if classes %} {{ classes }}{% endif %}">
+    <h2><i class="fas fa-{{ icon }}" aria-hidden="true"></i>{{ title }}</h2>
+    {% if caller %}
+    <div class="workspace-actions">
+        {{ caller() }}
+    </div>
+    {% endif %}
+</header>
+{% endmacro %}
