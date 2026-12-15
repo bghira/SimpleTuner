@@ -15,7 +15,7 @@
     padding: 0.75rem 1.5rem;
     font-weight: 500;
     position: relative;
-    transition: all 0.3s ease;
+    transition: color 0.3s ease, background-color 0.3s ease, border-color 0.3s ease;
 }
 
 .nav-tabs .nav-link:hover {
@@ -104,6 +104,27 @@
 
     .nav-tabs .nav-link i {
         display: none;
+    }
+}
+
+@media (max-width: 32rem) {
+    nav.nav-tabs[role="tablist"] {
+        overflow-y: hidden;
+    }
+
+    nav.nav-tabs[role="tablist"] > .nav-link {
+        flex: 1 1 auto;
+        white-space: normal;
+        text-wrap: balance;
+        font-size: var(--typography-font-size-sm);
+        padding-inline: var(--spacing-xs);
+    }
+}
+
+@media (max-width: 21rem) {
+    nav.nav-tabs[role="tablist"]:has(> :nth-child(4 of .nav-link)) {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }
 

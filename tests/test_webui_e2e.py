@@ -5637,12 +5637,13 @@ class PageTabsTestCase(WebUITestCase):
                 tabs = row.find_elements(By.CSS_SELECTOR, '[role="tab"]:not(:disabled, [aria-disabled="true"])')
                 self.assertGreaterEqual(len(tabs), 2, page)
                 self.assertEqual([tab for tab in tabs if tab.get_attribute("tabindex") == "0"], [selected], page)
-                for width in (1440, 390):
+                for width in (1440, 390, 320):
                     driver.set_window_size(width, 900)
                     self.assertTrue(
                         driver.execute_script("return arguments[0].getBoundingClientRect().right <= window.innerWidth", row),
                         (page, width),
                     )
+                    self.assertLessEqual(row.get_property("scrollWidth"), row.get_property("clientWidth"), (page, width))
                     styles = driver.execute_script(
                         """
                         const [row, tab] = arguments;
