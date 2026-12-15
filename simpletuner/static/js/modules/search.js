@@ -694,15 +694,18 @@ function searchComponent() {
         },
 
         scrollToElement(element) {
-            element.scrollIntoView({
-                behavior: 'smooth',
-                block: 'center'
-            });
+            // Center in the space left by the fixed toolbar and resizable event dock.
+            const top = document.querySelector('.topbar').offsetHeight;
+            const bottom = document.querySelector('.event-dock').offsetHeight;
+            const previousMargin = element.style.scrollMarginBlock;
+            element.style.scrollMarginBlock = `${top}px ${bottom}px`;
+            element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            element.style.scrollMarginBlock = previousMargin;
         },
 
         focusField(element) {
             if (element.tagName === 'INPUT' || element.tagName === 'TEXTAREA' || element.tagName === 'SELECT') {
-                element.focus();
+                element.focus({ preventScroll: true });
 
                 // For text-based inputs, move cursor to end (only if selection is supported)
                 const textInputTypes = ['text', 'email', 'password', 'search', 'tel', 'url'];
