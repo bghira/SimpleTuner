@@ -28,7 +28,9 @@ from typing import Any, Optional, Tuple
 import torch
 import torch.distributed as dist
 
-from simpletuner.helpers.training.multi_process import should_log
+from simpletuner.helpers.training.multi_process import broadcast_object_from_main, should_log
+
+from .shard_availability import format_batch_error
 
 logger = logging.getLogger("ContextParallelSync")
 if should_log():
@@ -473,15 +475,20 @@ class ContextParallelBatchSynchronizer:
 
     def agree_on_batch_count(self, count: int, *, batch_error: Exception | None = None) -> int:
         """Return the shortest ready prefix. A fetch error takes precedence over exhaustion."""
-        count = -1 if batch_error is not None else count
         if dist.is_available() and dist.is_initialized() and self.accelerator.num_processes > 1:
+            # A negative count selects one failing rank for the traceback broadcast.
+            if batch_error is not None:
+                count = -1 - dist.get_rank()
             ready = torch.tensor(count, device=self.accelerator.device, dtype=torch.int32)
             dist.all_reduce(ready, op=dist.ReduceOp.MIN)
             count = int(ready.item())
-        if count < 0:
-            if batch_error is not None:
-                raise batch_error
-            raise RuntimeError("Another training rank failed while fetching its batch.")
+            if count < 0:
+                trace = format_batch_error(batch_error) if batch_error is not None else None
+                origin = broadcast_object_from_main(trace, src=-1 - count)
+                if batch_error is None:
+                    raise RuntimeError(f"Another training rank failed while fetching its batch.\n{origin}")
+        if batch_error is not None:
+            raise batch_error
         return count
 
     def fetch_training_batch(self, iterator_fn, iterator_args, step):
