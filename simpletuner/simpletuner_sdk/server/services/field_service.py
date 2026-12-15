@@ -1272,6 +1272,15 @@ class FieldService:
             "order": getattr(field, "order", 0),
             "documentation": getattr(field, "documentation", None),
         }
+        if field.tab in ("hardware", "publishing"):
+            field_dict["easy_mode"] = field.name in {
+                "num_processes",
+                "push_to_hub",
+                "return_worker_outputs",
+                "push_checkpoints_to_hub",
+                "hub_model_id",
+                "model_card_private",
+            }
         # Preserve CLI arg name for downstream consumers that still need it
         field_dict["arg_name"] = getattr(field, "arg_name", field.name)
         # Include location metadata for downstream grouping

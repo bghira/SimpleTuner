@@ -368,6 +368,16 @@ class DependencyManager {
 // Create singleton instance
 window.dependencyManager = new DependencyManager();
 
+// Draft restoration sets control values without dispatching user input events.
+window.addEventListener('trainer-form-values-applied', () => {
+    const manager = window.dependencyManager;
+    for (const [name, state] of manager.fieldStates) {
+        if (!state.element.isConnected) continue;
+        const value = manager.getFieldValue(state.element);
+        if (state.value !== value) manager.fieldChanged(name, value);
+    }
+});
+
 // Export for module usage
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = DependencyManager;
