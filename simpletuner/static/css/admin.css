@@ -309,6 +309,7 @@
 }
 
 .worker-settings .worker-image-actions select,
+.tab-fragment select.worker-image-profile,
 .tab-fragment select.worker-storage,
 .storage-panel select.form-select {
     min-width: 0;

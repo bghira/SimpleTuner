@@ -38,4 +38,4 @@ jobs:
             exit 1
           fi
           cog login --token "$REPLICATE_API_TOKEN"
-          cog push "${TARGET_IMAGE:-r8.im/simpletuner/z-image}"
+          scripts/deploy_cog.sh --target "${TARGET_IMAGE:-r8.im/simpletuner/z-image}"

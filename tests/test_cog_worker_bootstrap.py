@@ -52,6 +52,25 @@ class CogWorkerBootstrapTests(unittest.TestCase):
                     spec = PathFinder.find_spec("simpletuner", path)
                     self.assertEqual(Path(spec.origin), root / "simpletuner" / "__init__.py")
 
+    def test_worker_bootstrap_does_not_initialize_training(self):
+        script = """
+import os, sys
+from unittest.mock import patch
+from predict import Predictor
+
+predictor = Predictor()
+predictor.setup()
+with patch("subprocess.Popen") as spawn:
+    spawn.return_value.wait.return_value = 0
+    predictor._run_worker("https://orchestrator.example", "test-token", None, None)
+    assert spawn.call_args.kwargs["env"]["SIMPLETUNER_SKIP_TORCH"] == "1"
+assert "SIMPLETUNER_SKIP_TORCH" not in os.environ
+assert not {"simpletuner.cog", "torch", "diffusers"}.intersection(sys.modules)
+"""
+        env = os.environ.copy()
+        env.pop("SIMPLETUNER_SKIP_TORCH", None)
+        subprocess.run([sys.executable, "-c", script], cwd=Path(__file__).resolve().parents[1], env=env, check=True)
+
     def test_worker_mode_and_validation(self):
         from cog import Secret
 
@@ -80,13 +99,21 @@ class CogWorkerBootstrapTests(unittest.TestCase):
         from predict import Predictor
 
         predictor = Predictor()
-        predictor.runner = Mock()
-        predictor.runner.run.return_value = {"output_dir": "outputs"}
+        runner = Mock()
+        runner.return_value.run.return_value = {"output_dir": "outputs"}
         receiver = MagicMock()
         receiver.return_value.__enter__.return_value.url = "http://127.0.0.1:9999"
         receiver.build_webhook_config.return_value = {"url": "http://127.0.0.1:9999"}
-        with patch("simpletuner.cog.CogWebhookReceiver", receiver), patch.object(predictor, "_run_worker") as run_worker:
+        with (
+            patch("simpletuner.cog.CogWebhookReceiver", receiver),
+            patch("simpletuner.cog.SimpleTunerCogRunner", runner),
+            patch.object(predictor, "_run_worker") as run_worker,
+        ):
+            predictor.setup()
+            runner.assert_not_called()
             result = predict(predictor, config_json='{"model_family":"sdxl"}', max_train_steps=5, return_logs=False)
+            self.assertIs(predictor.runner, runner.return_value)
+            runner.assert_called_once_with()
         run_worker.assert_not_called()
         self.assertEqual(result, "Training complete. Output: outputs")
         self.assertEqual(predictor.runner.run.call_args.kwargs["base_config_dict"], {"model_family": "sdxl"})

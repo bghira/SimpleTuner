@@ -1,0 +1,14 @@
+{% macro worker_image_picker(model, disabled, change='') %}
+<label class="d-block mt-2 mb-2 small">
+    Image profile
+    <select class="form-select form-select-sm worker-image-profile mt-1" aria-label="Image profile"
+            x-model="{{ model }}" :disabled="{{ disabled }}"
+            @change.stop="{{ change }}" @input.stop>
+        <option value="standard">Standard</option>
+        <option value="devel">Development</option>
+    </select>
+</label>
+<p class="worker-hint small mb-2" x-show="{{ model }} === 'devel'">
+    Includes Nsight Systems, Nsight Compute, CUDA-GDB and Compute Sanitizer. May take longer to download.
+</p>
+{% endmacro %}

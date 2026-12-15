@@ -13,6 +13,17 @@ if [[ ${2:-} == --gpu ]]; then
 fi
 
 docker run --rm "${options[@]}" "$image" simpletuner worker --help >/dev/null
+docker run --rm -i "${options[@]}" -e IMAGE_VARIANT="${IMAGE_VARIANT:-standard}" "$image" bash -eu <<'SH'
+cd /tmp
+echo '__global__ void probe() {} int main() { probe<<<1,1>>>(); return 0; }' > probe.cu
+nvcc -arch=sm_89 -cudart shared probe.cu -o l40s
+nvcc -arch=sm_90 probe.cu -o h100
+if [[ "$IMAGE_VARIANT" == devel ]]; then
+    for tool in nsys ncu cuda-gdb compute-sanitizer; do
+        "$tool" --version
+    done
+fi
+SH
 docker run --rm -i "${options[@]}" "$image" python - <<'PY'
 import os
 from importlib.resources import files

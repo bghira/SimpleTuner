@@ -7,15 +7,19 @@
 Docker から NVIDIA GPU を利用できる Linux x86-64 ホストで次のコマンドを実行すると、CUDA 13.2 イメージを取得して WebUI を起動できます。
 
 ```bash
-docker pull ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
-docker run --gpus all -p 127.0.0.1:8001:8001 ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
+docker pull ghcr.io/bghira/simpletuner:5.2.0-cu132-vast.1
+docker run --gpus all -p 127.0.0.1:8001:8001 ghcr.io/bghira/simpletuner:5.2.0-cu132-vast.1
 ```
 
 Docker ホストで [WebUI](http://localhost:8001) を開きます。公開されているタグは [GitHub Container Registry](https://ghcr.io/bghira/simpletuner) で確認できます。
 
+Vast.ai ワーカーの登録時、または **GPU Workers → Configure Worker → Storage → Image profile** で **Development** を選びます。確定前にバージョンを確認してください。コンテナを再構築すると、マウントしたボリュームの外にあるファイルは削除されます。インスタンスがすでに削除されている場合は、次のレンタル時に適用されます。
+
+`ghcr.io/bghira/simpletuner-devel:5.2.0-cu132-vast.1` — この最初のタグでは両方のリポジトリが同じ完全版イメージを提供します。以降のリリースでは標準イメージが小さくなります。
+
 ## コンテナの特徴
 
-- **CUDA 有効のベースイメージ**: GPU 対応のため `nvidia/cuda:13.2.1-devel-ubuntu24.04` をベースに構築しています。
+- Standard には学習用拡張機能に必要な CUDA コンパイラが含まれます。Development にはさらに Nsight Systems、Nsight Compute、CUDA-GDB、Compute Sanitizer が含まれます。
 - Git、Git LFS、FFmpeg、SSH と CUDA 拡張に必要なコンパイラを収録。
 - Python 3.12 と、プロジェクトの CUDA extra と同じ CUDA 13.2 向け PyTorch 依存関係を使用します。ビルド時点のチェックアウトをインストールします。
 - Hugging Face と W&B の認証情報は実行時に環境変数から読み込みます。
@@ -33,6 +37,7 @@ Docker ホストで [WebUI](http://localhost:8001) を開きます。公開さ�
 
 ```bash
 docker build --platform linux/amd64 -t simpletuner .
+docker build --platform linux/amd64 --build-arg IMAGE_VARIANT=devel -t simpletuner-devel .
 ```
 
 ### 2. コンテナの実行

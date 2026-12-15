@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 from contextlib import contextmanager, suppress
+from functools import cached_property
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import unquote, urlparse
 
@@ -16,6 +17,9 @@ sys.path.insert(0, str(_SOURCE_ROOT))
 
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 os.environ.setdefault("FAISS_OPT_LEVEL", "generic")
+if pathlib.Path("/usr/local/cuda/bin/nvcc").is_file():
+    os.environ.setdefault("CUDA_HOME", "/usr/local/cuda")
+    os.environ["PATH"] = os.pathsep.join((os.environ["CUDA_HOME"] + "/bin", os.environ["PATH"]))
 
 from cog import BasePredictor, Input, Path, Secret
 
@@ -44,12 +48,12 @@ def output_credentials(access, secret):
 
 
 class Predictor(BasePredictor):
-    def setup(self) -> None:
-        """Initialise reusable runner state for Cog."""
-        # Lazy import to avoid colored output during Cog introspection
+    @cached_property
+    def runner(self):
+        """Only direct training predictions need a trainer in the Cog process."""
         from simpletuner.cog import SimpleTunerCogRunner
 
-        self.runner = SimpleTunerCogRunner()
+        return SimpleTunerCogRunner()
 
     def _parse_json_or_path(self, value: str, param_name: str) -> Tuple[Optional[pathlib.Path], Optional[dict]]:
         """Parse a string as either inline JSON or a file path.
@@ -101,8 +105,6 @@ class Predictor(BasePredictor):
 
     @staticmethod
     def _run_worker(orchestrator_url: str, token: str, name: str | None, address: str | None) -> str:
-        from simpletuner.worker_protocol import normalize_worker_address
-
         parsed = urlparse(orchestrator_url)
         if (
             parsed.scheme not in {"https", "http"}
@@ -112,7 +114,6 @@ class Predictor(BasePredictor):
             or parsed.fragment
         ):
             raise ValueError("worker_orchestrator_url must be an HTTP(S) endpoint without credentials or query parameters.")
-        address = normalize_worker_address(address)
         env = os.environ.copy()
         for key in (
             "SIMPLETUNER_WORKER_TOKEN_FILE",
@@ -122,12 +123,15 @@ class Predictor(BasePredictor):
             "SIMPLETUNER_WORKER_ADDRESS",
         ):
             env.pop(key, None)
+        env["SIMPLETUNER_SKIP_TORCH"] = "1"
         env["SIMPLETUNER_ORCHESTRATOR_URL"] = orchestrator_url.rstrip("/")
         env["SIMPLETUNER_WORKER_TOKEN"] = token
         if name:
             env["SIMPLETUNER_WORKER_NAME"] = name
         if address:
-            env["SIMPLETUNER_WORKER_ADDRESS"] = address
+            from simpletuner.worker_protocol import normalize_worker_address
+
+            env["SIMPLETUNER_WORKER_ADDRESS"] = normalize_worker_address(address)
         env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(_SOURCE_ROOT), env.get("PYTHONPATH"))))
         with tempfile.TemporaryDirectory(prefix="simpletuner-cog-worker-") as directory:
             process = subprocess.Popen(

@@ -409,8 +409,13 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             if request.url.host == "ghcr.io":
                 if request.url.path == "/token":
                     self.assertNotIn("authorization", request.headers)
+                    if request.url.params["scope"] == "repository:bghira/simpletuner-devel:pull":
+                        return httpx.Response(200, json={"token": "devel"})
                     self.assertEqual(request.url.params["scope"], "repository:bghira/simpletuner:pull")
                     return httpx.Response(200, json={"token": "public"})
+                if request.url.path == "/v2/bghira/simpletuner-devel/tags/list":
+                    self.assertEqual(request.headers["authorization"], "Bearer devel")
+                    return httpx.Response(200, json={"tags": [target, "latest"]})
                 self.assertEqual(request.headers["authorization"], "Bearer public")
                 self.assertEqual(request.url.path, "/v2/bghira/simpletuner/tags/list")
                 return httpx.Response(
@@ -452,6 +457,7 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
                 {
                     "instance_id": 42,
                     "current": current,
+                    "current_variant": "standard",
                     "tags": [target, "5.1.0-cu132-vast.10", "5.1.0-cu132-vast.2", current],
                     "blocked": None,
                     "connection_error": None,
@@ -472,6 +478,20 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 repo.update_worker.await_args.args[1]["vast_rental"]["image"], "ghcr.io/bghira/simpletuner:" + target
             )
+
+            versions = await self.client.get(self.base + "/images/devel")
+            self.assertEqual(versions.json(), {"tags": [target]})
+            change = {"current": target, "tag": target, "variant": "devel"}
+            for invalid in ({"variant": "third-party"}, {"tag": current}):
+                self.assertEqual((await self.client.put(path, json={**change, **invalid})).status_code, 422)
+            self.assertEqual((await self.client.put(path, json=change)).status_code, 200)
+            self.assertEqual(recycled[-1], "ghcr.io/bghira/simpletuner-devel:" + target)
+            self.assertEqual(repo.update_worker.await_args.args[1]["vast_rental"]["image"], recycled[-1])
+            self.assertEqual((await self.client.get(path)).json()["current_variant"], "devel")
+            self.assertEqual((await self.client.put(path, json=change)).status_code, 409)
+            switch_back = {"current": target, "tag": target, "current_variant": "devel"}
+            self.assertEqual((await self.client.put(path, json=switch_back)).status_code, 200)
+            self.assertEqual(recycled[-1], "ghcr.io/bghira/simpletuner:" + target)
 
     async def test_worker_image_requires_owned_inactive_standalone_instance(self):
         worker = Worker(
@@ -514,7 +534,7 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
         ):
             response = await self.client.get(path)
             self.assertTrue(response.json()["missing"])
-            self.assertEqual(vast.VAST_IMAGE_PREFIX + response.json()["current"], vast.VAST_WORKER_IMAGE)
+            self.assertEqual(response.json()["current"], vast.VAST_WORKER_TAG)
 
     async def test_instance_inventory_only_exposes_hardware_and_state(self):
         os.environ["VAST_API_KEY"] = "test-key"
@@ -594,7 +614,7 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
                     },
                 )
             self.assertTrue(request.url.path.endswith("/asks/12/"))
-            self.assertEqual(payload["image"], "ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1")
+            self.assertEqual(payload["image"], vast.VAST_WORKER_IMAGE)
             self.assertEqual(payload["target_state"], "stopped")
             self.assertEqual(payload["disk"], 240)
             self.assertEqual(payload["env"]["SIMPLETUNER_ORCHESTRATOR_URL"], "https://example.test")
@@ -638,7 +658,7 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             update = repo.update_worker.await_args.args[1]
             self.assertEqual(update["status"], "offline")
             self.assertEqual(update["labels"]["vast_instance"], "42")
-            self.assertEqual(update["vast_rental"]["image"], "ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1")
+            self.assertEqual(update["vast_rental"]["image"], vast.VAST_WORKER_IMAGE)
             self.assertTrue(update["vast_rental"]["delete_stopped"])
             self.assertEqual(update["vast_rental"]["account"], 9)
             self.assertEqual(update["vast_rental"]["hourly"], 0.3)
@@ -733,6 +753,14 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(
                     rentals[-1]["volume_info"], {"volume_id": 12, "mount_path": str(VAST_MOUNT), "create_new": False}
                 )
+            body.update(request_id=str(uuid4()), image_variant="devel", volume_data=True)
+            with patch.object(vast, "_worker_tags", return_value=[]) as tags:
+                self.assertEqual((await self.client.post(path, json=body)).status_code, 422)
+                tags.assert_awaited_once_with("devel")
+                self.assertEqual(len(rentals), 2)
+                tags.return_value = [vast.VAST_WORKER_TAG]
+                self.assertEqual((await self.client.post(path, json=body)).status_code, 201)
+                self.assertEqual(rentals[-1]["image"], vast.VAST_DEVEL_IMAGE)
         self.assertEqual(rentals[0]["args"], volume_worker_args())
         self.assertIn(str(VAST_DATA), rentals[0]["args"])
         self.assertEqual(rentals[0]["image"], vast.VAST_VOLUME_IMAGE)

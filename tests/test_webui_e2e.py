@@ -816,6 +816,9 @@ class ConfigureWorkerTestCase(WebUITestCase):
                 window.imageLoads = 0;
                 window.fetch = async (url, options) => {
                     if (url === '/api/admin/workers') return Response.json({workers: [worker]});
+                    if (url === '/api/cloud/providers/vast/images/devel') {
+                        return Response.json({tags: ['5.2.0-cu132-vast.1']});
+                    }
                     if (url === '/api/cloud/providers/vast/workers/vast-7-test/image') {
                         if (options.method === 'PUT') {
                             window.imageUpdates.push(JSON.parse(options.body));
@@ -829,9 +832,10 @@ class ConfigureWorkerTestCase(WebUITestCase):
                             }
                             return Response.json({instance_id:42, missing:true,
                                 current:window.savedImage?.tag || '5.1.1-cu132-vast.1',
+                                current_variant:window.savedImage?.variant || 'standard',
                                 tags:['5.2.0-cu132-vast.1', '5.1.1-cu132-vast.1', '5.1.0-cu132-vast.1']});
                         }
-                        return Response.json({instance_id: 42, current: '5.1.0-cu132-vast.1', connection_error: window.connectionIssue, blocked: window.blocked,
+                        return Response.json({instance_id: 42, current: '5.1.0-cu132-vast.1', current_variant: 'standard', connection_error: window.connectionIssue, blocked: window.blocked,
                                               tags: window.connectionIssue ? [] : ['5.1.1-cu132-vast.1']});
                     }
                     return fetch(url, options);
@@ -950,6 +954,26 @@ class ConfigureWorkerTestCase(WebUITestCase):
             versions = Select(wait.until(EC.element_to_be_clickable((By.NAME, "vast_image_tag"))))
             self.assertEqual(versions.first_selected_option.text, "5.2.0-cu132-vast.1 (configured)")
             self.assertEqual(versions.options[0].text, versions.first_selected_option.text)
+
+            # A queued close from the previous dialog can arrive after reopening.
+            driver.execute_script("document.querySelector('dialog.worker-settings[open]').dispatchEvent(new Event('close'))")
+            profile = Select(driver.find_element(By.CSS_SELECTOR, 'dialog[open] [aria-label="Image profile"]'))
+            self.assertEqual(profile.first_selected_option.text, "Standard")
+            profile.select_by_value("devel")
+            wait.until(lambda _: len(versions.options) == 1 and versions.first_selected_option.text == "5.2.0-cu132-vast.1")
+            self.assertIn("Nsight", driver.find_element(By.CSS_SELECTOR, "dialog[open]").text)
+            wait.until(EC.element_to_be_clickable((By.XPATH, "//dialog//button[normalize-space()='Save image']"))).click()
+            wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, "dialog[open]"), "Saved Development"))
+            self.assertEqual(
+                driver.execute_script("return window.savedImage"),
+                {
+                    "current": "5.2.0-cu132-vast.1",
+                    "tag": "5.2.0-cu132-vast.1",
+                    "previous_instance_id": 42,
+                    "current_variant": "standard",
+                    "variant": "devel",
+                },
+            )
 
         self.for_each_browser("configure_vast_image", scenario)
 
@@ -13337,6 +13361,11 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             click(".vast-offer button")
             click(".vast-offer-details .btn-primary")
             check_dialog_theme(".vast-worker-dialog")
+            profile_selector = '.vast-worker-dialog [aria-label="Image profile"]'
+            profile = Select(wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, profile_selector))))
+            self.assertEqual(profile.first_selected_option.text, "Standard")
+            profile.select_by_value("devel")
+            wait.until(EC.text_to_be_present_in_element((By.CLASS_NAME, "vast-worker-dialog"), "simpletuner-devel:"))
             select = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".vast-worker-dialog .worker-storage")))
             Select(select).select_by_value("@return")
             self.assertIsNone(driver.execute_script("return window.vastWorker"))
@@ -13349,6 +13378,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             click(".vast-worker-dialog fieldset button")
             wait.until(EC.text_to_be_present_in_element((By.CLASS_NAME, "vast-worker-dialog"), "Vast instance #99"))
             body = driver.execute_script("return window.vastWorker")
+            self.assertEqual(body["image_variant"], "devel")
             self.assertEqual(body["disk_gb"], 258)
             self.assertFalse(body["delete_stopped"])
             self.assertEqual(body["output_destination"], "@return")
@@ -13358,6 +13388,8 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             wait.until(EC.text_to_be_present_in_element(connection, "Worker offline"))
             click(".vast-worker-dialog button")
             click(".vast-offer-details .btn-primary")
+            profile = Select(wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, profile_selector))))
+            self.assertEqual(profile.first_selected_option.text, "Standard")
             click(".vast-worker-dialog fieldset button")
             wait.until(EC.text_to_be_present_in_element(connection, "Waiting for the worker"))
             self.assertEqual(driver.execute_script("return window.vastWorker.deployment"), "running")

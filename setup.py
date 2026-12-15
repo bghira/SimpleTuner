@@ -103,7 +103,6 @@ def get_cuda_dependencies(pytorch_dependencies=CUDA_PYTORCH_DEPENDENCIES):
         "deepspeed>=0.20.0",
         TORCHAO_DEPENDENCY,
         "nvidia-ml-py>=12.555",
-        "lm-eval>=0.4.4",
     ]
 
 
@@ -220,7 +219,6 @@ base_deps = [
     "pypinyin>=0.50.0",
     "sentencepiece>=0.2.0",
     "tiktoken>=0.13.0",
-    "spacy>=3.7.4",
     "hangul-romanize>=0.1.0",
     "optimum-quanto>=0.2.7",
     "lycoris-lora>=4.1.3",
@@ -228,7 +226,6 @@ base_deps = [
     "torch-optimi>=0.2.1",
     "librosa>=0.10.2",
     "faiss-cpu>=1.13.0,<2",
-    "onnxruntime>=1.24.4,<2; platform_system != 'Windows'",
     "onnxruntime-directml>=1.24.4,<2; platform_system == 'Windows'",
     "praat-parselmouth>=0.4.5,<1",
     "scikit-learn>=1.6.0,<2",

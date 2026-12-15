@@ -435,6 +435,7 @@ window.cloudVastMarketplace = function() {
         workerOffer: null,
         workerPoolName: null,
         workerOutput: '',
+        imageVariant: 'standard',
         workerResult: null,
         workerError: '',
         workerBusy: false,
@@ -667,6 +668,7 @@ window.cloudVastMarketplace = function() {
             this.workerOffer = offer;
             this.workerPoolName = pool;
             this.workerOutput = '';
+            this.imageVariant = 'standard';
             this.workerRequestId = newWorkerRequestId();
             this.workerError = '';
             this.storageOnly = false;
@@ -690,6 +692,7 @@ window.cloudVastMarketplace = function() {
             try {
                 this.workerResult = await this.requestVastWorker(this.workerOffer, {
                     output_destination: this.workerOutput || undefined,
+                    image_variant: this.imageVariant,
                     request_id: this.workerRequestId, deployment,
                     add_to_pool: this.workerPoolName || undefined,
                     delete_stopped: deployment === 'manual' ? undefined : this.deleteStopped,

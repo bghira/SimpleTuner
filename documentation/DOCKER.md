@@ -7,15 +7,19 @@ This Docker configuration provides a comprehensive environment for running the S
 The following commands download the CUDA 13.2 image and start the WebUI on a Linux x86-64 host with NVIDIA GPU support in Docker.
 
 ```bash
-docker pull ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
-docker run --gpus all -p 127.0.0.1:8001:8001 ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
+docker pull ghcr.io/bghira/simpletuner:5.2.0-cu132-vast.1
+docker run --gpus all -p 127.0.0.1:8001:8001 ghcr.io/bghira/simpletuner:5.2.0-cu132-vast.1
 ```
 
 Open [the WebUI](http://localhost:8001) on the Docker host. For other published tags, see [GitHub Container Registry](https://ghcr.io/bghira/simpletuner).
 
+Select **Development** when registering a Vast.ai worker or under **GPU Workers → Configure Worker → Storage → Image profile**. Check the version before confirming. Rebuilding an existing container erases files outside attached volumes. If the instance is gone, the choice applies to its next rental.
+
+`ghcr.io/bghira/simpletuner-devel:5.2.0-cu132-vast.1` — Both repositories serve the same full image for this first tag. Subsequent releases use a smaller standard image.
+
 ## Container Features
 
-- **CUDA-enabled Base Image**: Built from `nvidia/cuda:13.2.1-devel-ubuntu24.04` to support GPU-accelerated applications.
+- Standard keeps the CUDA compiler for training extensions. Development adds Nsight Systems, Nsight Compute, CUDA-GDB and Compute Sanitizer.
 - Git, Git LFS, FFmpeg, SSH, and the compiler needed for CUDA extensions.
 - Python 3.12 and the same CUDA 13.2 PyTorch dependencies as the project's CUDA extra. The build installs the current checkout.
 - Hugging Face and W&B credentials are read from environment variables at runtime.
@@ -33,6 +37,7 @@ Clone the repository and navigate to the directory containing the Dockerfile. Bu
 
 ```bash
 docker build --platform linux/amd64 -t simpletuner .
+docker build --platform linux/amd64 --build-arg IMAGE_VARIANT=devel -t simpletuner-devel .
 ```
 
 ### 2. Running the Container

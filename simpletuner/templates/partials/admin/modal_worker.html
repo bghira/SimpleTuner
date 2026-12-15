@@ -47,7 +47,7 @@
 {%- endmacro %}
 
 <dialog x-ref="workerConfigDialog" aria-label="Configure Worker" class="worker-settings"
-        @cancel="if (workerConfig?.saving) $event.preventDefault()" @close="workerConfig = null">
+        @cancel="if (workerConfig?.saving) $event.preventDefault()" @close="if (!$el.open) workerConfig = null">
     <template x-if="workerConfig">
         <form @submit.prevent="saveWorkerConfiguration($el)" novalidate
               x-id="['worker-tab', 'worker-panel', 'worker-address-help']">

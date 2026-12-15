@@ -18,6 +18,7 @@ async function fetchVastWorkerImage(workerId) {
     }
     return {
         url, instanceId: data.instance_id, current: data.current, selected: data.current,
+        currentVariant: data.current_variant, variant: data.current_variant,
         tags: [...new Set([...data.tags, data.current])],
         missing: !!data.missing, blocked: data.blocked, connectionError: data.connection_error,
     };
@@ -26,12 +27,16 @@ async function fetchVastWorkerImage(workerId) {
 async function confirmVastImageUpdate(name, image) {
     const repair = !!image.connectionError;
     const body = {current: image.current, tag: image.selected};
+    if (image.variant === 'devel' || image.currentVariant === 'devel') {
+        Object.assign(body, {variant: image.variant, current_variant: image.currentVariant});
+    }
     if (image.missing) {
         body.previous_instance_id = image.instanceId;
     } else {
+        const target = (image.variant === 'devel' ? 'Development ' : 'Standard ') + image.selected;
         const action = repair
-            ? `Repair ${name} using ${image.selected} and replace its worker token?`
-            : `Rebuild ${name} using ${image.selected}?`;
+            ? `Repair ${name} using ${target} and replace its worker token?`
+            : `Rebuild ${name} using ${target}?`;
         if (!confirm(`${action} Vast.ai will recreate container #${image.instanceId} and erase files outside attached volumes. Back up your files first.`)) return false;
         Object.assign(body, {repair, recycle_instance_id: image.instanceId});
     }
@@ -529,6 +534,27 @@ window.adminWorkerMethods = {
                 return;
             }
             Object.assign(image, settings);
+        } catch (error) {
+            image.error = error.message;
+        } finally {
+            image.loading = false;
+        }
+    },
+
+    async changeVastImageVariant(variant) {
+        const image = this.workerConfig.image;
+        image.loading = true;
+        image.error = '';
+        image.tags = [];
+        try {
+            const response = await fetch('/api/cloud/providers/vast/images/' + variant, {cache: 'no-store'});
+            const data = await response.json();
+            if (!response.ok) throw new Error(window.UIHelpers.extractErrorMessage(data, 'Could not load image versions.'));
+            const tags = data.tags;
+            if (variant === image.currentVariant && !tags.includes(image.current)) tags.push(image.current);
+            if (!tags.length) throw new Error('No versions are published for this image.');
+            image.tags = tags;
+            if (!tags.includes(image.selected)) image.selected = tags[0];
         } catch (error) {
             image.error = error.message;
         } finally {

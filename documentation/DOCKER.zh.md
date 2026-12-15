@@ -7,15 +7,19 @@
 在 Docker 可以使用 NVIDIA GPU 的 Linux x86-64 主机上，运行以下命令即可拉取 CUDA 13.2 镜像并启动 WebUI。
 
 ```bash
-docker pull ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
-docker run --gpus all -p 127.0.0.1:8001:8001 ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
+docker pull ghcr.io/bghira/simpletuner:5.2.0-cu132-vast.1
+docker run --gpus all -p 127.0.0.1:8001:8001 ghcr.io/bghira/simpletuner:5.2.0-cu132-vast.1
 ```
 
 在运行 Docker 的主机上打开 [WebUI](http://localhost:8001)。已发布的标签见 [GitHub Container Registry](https://ghcr.io/bghira/simpletuner)。
 
+注册 Vast.ai 工作节点时可选择 **Development**，也可在 **GPU Workers → Configure Worker → Storage → Image profile** 中切换。确认前请检查版本。重建容器会删除已挂载卷之外的文件。如果实例已不存在，选择将在下次租用时生效。
+
+`ghcr.io/bghira/simpletuner-devel:5.2.0-cu132-vast.1` — 两个仓库的首个同名标签指向同一个完整镜像。后续版本的标准镜像更小。
+
 ## 容器特性
 
-- **CUDA 基础镜像**：基于 `nvidia/cuda:13.2.1-devel-ubuntu24.04` 构建，支持 GPU 加速。
+- Standard 保留了编译训练扩展所需的 CUDA 编译器。Development 还包含 Nsight Systems、Nsight Compute、CUDA-GDB 和 Compute Sanitizer。
 - 包含 Git、Git LFS、FFmpeg、SSH 和构建 CUDA 扩展所需的编译器。
 - 使用 Python 3.12 及与项目 CUDA extra 相同的 CUDA 13.2 PyTorch 依赖。构建时安装当前检出的代码。
 - Hugging Face 和 W&B 凭据在运行时从环境变量读取。
@@ -33,6 +37,7 @@ docker run --gpus all -p 127.0.0.1:8001:8001 ghcr.io/bghira/simpletuner:5.1.1-cu
 
 ```bash
 docker build --platform linux/amd64 -t simpletuner .
+docker build --platform linux/amd64 --build-arg IMAGE_VARIANT=devel -t simpletuner-devel .
 ```
 
 ### 2. 运行容器
