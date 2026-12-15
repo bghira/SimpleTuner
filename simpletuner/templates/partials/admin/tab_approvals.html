@@ -1,164 +1,140 @@
-<!-- Admin - Approvals Tab -->
-<div x-show="activeTab === 'approvals'" x-transition>
-    <!-- Approvals Hint -->
-    <div class="admin-hint admin-hint-inline" x-show="hints.approvals" x-transition>
-        <div class="d-flex justify-content-between align-items-start">
-            <div class="small">
-                <div class="d-flex align-items-start mb-2">
-                    <i class="fas fa-lightbulb text-warning me-2 mt-1"></i>
-                    <strong>Approval Workflows</strong>
+<div x-show="activeTab === 'approvals'">
+    <section class="pending-approvals-section" aria-labelledby="pending-approvals-title" :aria-busy="pendingApprovalsLoading">
+        <header class="approval-bar">
+            <div class="me-auto">
+                <h3 class="h5 mb-1" id="pending-approvals-title">Pending requests</h3>
+                <div class="small text-muted" role="status" x-show="pendingApprovals.length">
+                    <span x-text="pendingApprovals.length"></span>
+                    <span x-show="pendingApprovalCount > pendingApprovals.length" x-text="'of ' + pendingApprovalCount"></span>
+                    <span x-text="pendingApprovalCount === 1 ? 'job' : 'jobs'"></span>
+                    · <strong x-text="'$' + pendingApprovalCost.toFixed(2)"></strong> estimated
                 </div>
-                <p class="mb-2">
-                    Require manager approval for certain jobs. Approvers are users with the specified <strong>required level</strong>.
-                    Pending requests auto-expire after 24 hours.
-                </p>
-                <div class="mb-1"><strong>Available Triggers:</strong></div>
-                <ul class="mb-0 ps-3">
-                    <li><code>cost_exceeds</code> - Jobs over $X threshold</li>
-                    <li><code>hardware_type</code> - Specific GPU types</li>
-                    <li><code>provider</code> - Specific cloud providers</li>
-                    <li><code>user_level</code> - Users below threshold level</li>
-                    <li><code>daily_jobs_exceed</code> - Rate limiting</li>
-                    <li><code>first_job</code> - New users' first job</li>
-                    <li><code>config_pattern</code> - Config name matching</li>
-                </ul>
             </div>
-            <button type="button" class="btn btn-sm btn-link text-muted p-0 ms-2" @click="dismissHint('approvals')"><i class="fas fa-times"></i></button>
-        </div>
-    </div>
-
-    <!-- Pending Approvals Panel -->
-    <div class="pending-approvals-section mx-3 mt-3" x-show="pendingApprovals.length > 0" x-transition>
-        <div class="card bg-dark border-warning">
-            <div class="card-header bg-warning bg-opacity-25 d-flex justify-content-between align-items-center">
-                <div class="d-flex align-items-center gap-2">
-                    <h6 class="mb-0">
-                        <i class="fas fa-clock text-warning me-2"></i>
-                        Pending Approvals (<span x-text="pendingApprovals.length"></span>)
-                    </h6>
-                    <!-- Bulk selection indicator -->
-                    <template x-if="selectedApprovalIds.length > 0">
-                        <span class="badge bg-info ms-2">
-                            <span x-text="selectedApprovalIds.length"></span> selected
-                        </span>
-                    </template>
-                </div>
-                <div class="d-flex gap-2">
-                    <!-- Bulk actions -->
-                    <template x-if="selectedApprovalIds.length > 0">
-                        <div class="btn-group btn-group-sm">
-                            <button type="button" class="btn btn-success" @click="bulkApproveRequests()" :disabled="bulkProcessing">
-                                <i class="fas" :class="bulkProcessing ? 'fa-spinner fa-spin' : 'fa-check-double'"></i>
-                                <span class="ms-1">Approve All</span>
-                            </button>
-                            <button type="button" class="btn btn-danger" @click="bulkRejectRequests()" :disabled="bulkProcessing">
-                                <i class="fas" :class="bulkProcessing ? 'fa-spinner fa-spin' : 'fa-times'"></i>
-                                <span class="ms-1">Reject All</span>
-                            </button>
+            <button type="button" id="refresh-approvals" class="btn btn-sm btn-outline-secondary"
+                    @click="loadPendingApprovals()" :disabled="pendingApprovalsLoading">
+                <i class="fas fa-sync-alt me-1" :class="{'fa-spin': pendingApprovalsLoading}" aria-hidden="true"></i>Refresh
+            </button>
+        </header>
+        <p class="mx-3 text-danger" role="alert" x-show="pendingApprovalsError" x-text="pendingApprovalsError"></p>
+        <template x-if="!pendingApprovalsLoading && !pendingApprovalsError && !pendingApprovals.length">
+            <p class="mx-3 text-muted" id="approvals-empty">No jobs are waiting for approval.</p>
+        </template>
+        <fieldset :disabled="pendingApprovalsLoading" x-show="pendingApprovals.length" aria-label="Pending jobs">
+            <div class="approval-bar approval-selection">
+                <label class="d-flex align-items-center gap-2 me-auto mb-0" id="select-approvals-label">
+                    <input type="checkbox" class="form-check-input m-0"
+                           :checked="selectedApprovalIds.length === pendingApprovals.length"
+                           x-effect="$el.indeterminate = selectedApprovalIds.length > 0 && selectedApprovalIds.length < pendingApprovals.length"
+                           @change="selectedApprovalIds = $event.target.checked ? pendingApprovals.map(req => req.id) : []">
+                    <span x-text="selectedApprovalIds.length ? selectedApprovalIds.length + ' selected' : 'Select all on this page'"></span>
+                </label>
+                <template x-if="selectedApprovalIds.length">
+                    <div class="approval-actions approval-bulk">
+                        <button type="button" class="btn btn-sm btn-success" @click="reviewApprovals('approve')">Approve selected</button>
+                        <button type="button" class="btn btn-sm btn-outline-danger" @click="reviewApprovals('reject')">Reject selected</button>
+                    </div>
+                </template>
+            </div>
+            <template x-for="req in pendingApprovals" :key="req.id">
+                <div class="approval-request">
+                    <input type="checkbox" class="form-check-input m-0" :id="'approval-' + req.id"
+                           :value="req.id" x-model.number="selectedApprovalIds">
+                    <div class="approval-description">
+                        <label class="fw-semibold mb-0" :for="'approval-' + req.id" x-text="req.config_name || req.job_id"></label>
+                        <span class="small text-muted" x-text="'by ' + approvalRequester(req)"></span>
+                        <div class="small text-muted" x-text="req.reason"></div>
+                    </div>
+                    <div class="approval-provider small">
+                        <span x-text="approvalProvider(req)"></span>
+                        <span class="text-muted" x-text="req.hardware_type"></span>
+                    </div>
+                    <div class="approval-price">
+                        <strong x-text="'$' + req.estimated_cost.toFixed(2)"></strong>
+                        <div class="approval-share" x-show="pendingApprovalCost > 0" :title="pendingApprovalCost && (100 * req.estimated_cost / pendingApprovalCost).toFixed(1) + '% of estimated cost on this page'">
+                            <span :style="{width: (pendingApprovalCost ? 100 * req.estimated_cost / pendingApprovalCost : 0) + '%'}"></span>
                         </div>
-                    </template>
-                    <button type="button" class="btn btn-sm btn-outline-light" @click="loadPendingApprovals()" :disabled="pendingApprovalsLoading">
-                        <i class="fas fa-sync-alt" :class="{ 'fa-spin': pendingApprovalsLoading }"></i>
-                    </button>
-                </div>
-            </div>
-            <div class="card-body p-0">
-                <!-- Select All header -->
-                <div class="list-group-item bg-dark border-secondary d-flex align-items-center py-2"
-                     x-show="pendingApprovals.length > 1">
-                    <div class="form-check">
-                        <input type="checkbox" class="form-check-input"
-                               :checked="selectedApprovalIds.length === pendingApprovals.length && pendingApprovals.length > 0"
-                               @change="toggleSelectAllApprovals()">
-                        <label class="form-check-label small text-muted">Select All</label>
+                    </div>
+                    <div class="approval-actions">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" title="Approve"
+                                :aria-label="'Approve ' + (req.config_name || req.job_id)" @click="reviewApprovals('approve', req)">
+                            <i class="fas fa-check me-1" aria-hidden="true"></i>Approve</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" title="Reject"
+                                :aria-label="'Reject ' + (req.config_name || req.job_id)" @click="reviewApprovals('reject', req)">
+                            <i class="fas fa-times me-1" aria-hidden="true"></i>Reject</button>
                     </div>
                 </div>
-                <div class="list-group list-group-flush">
-                    <template x-for="req in pendingApprovals" :key="req.id">
-                        <div class="list-group-item bg-dark border-secondary d-flex justify-content-between align-items-center">
-                            <div class="d-flex align-items-center gap-3">
-                                <div class="form-check">
-                                    <input type="checkbox" class="form-check-input"
-                                           :value="req.id"
-                                           :checked="selectedApprovalIds.includes(req.id)"
-                                           @change="toggleApprovalSelection(req.id)">
-                                </div>
-                                <div>
-                                    <div class="fw-medium">
-                                        <span class="badge bg-info me-2" x-text="req.job_name || 'Job #' + req.job_id"></span>
-                                        <span class="text-muted small" x-text="'by ' + (req.user_email || 'User #' + req.user_id)"></span>
-                                    </div>
-                                    <div class="small mt-1">
-                                        <span class="badge bg-secondary me-2" x-text="req.provider"></span>
-                                        <code class="text-warning" x-text="req.reason"></code>
-                                        <span class="text-muted ms-2" x-text="'Est. cost: $' + req.estimated_cost.toFixed(2)"></span>
-                                    </div>
-                                </div>
+            </template>
+        </fieldset>
+    </section>
+
+    <dialog x-ref="requestReview" class="admin-editor" aria-labelledby="approval-review-title"
+            @cancel="if (approvalReview.saving) $event.preventDefault()">
+        <template x-if="approvalReview">
+            <div class="modal-body p-3">
+                <h2 class="h5" id="approval-review-title"
+                    x-text="(approvalReview.action === 'approve' ? 'Approve ' : 'Reject ') + (approvalReview.requests.length === 1 ? 'job?' : approvalReview.requests.length + ' jobs?')"></h2>
+                <ul class="list-unstyled mb-2">
+                    <template x-for="req in approvalReview.requests" :key="req.id">
+                        <li class="d-flex gap-2 justify-content-between border-bottom py-2">
+                            <div class="text-break">
+                                <strong x-text="req.config_name || req.job_id"></strong>
+                                <div class="small" x-text="approvalRequester(req) + ' · ' + approvalProvider(req)"></div>
+                                <div class="text-muted small" x-show="req.config_name" x-text="req.job_id"></div>
                             </div>
-                            <div class="btn-group btn-group-sm">
-                                <button type="button" class="btn btn-success" @click="approveRequest(req.id)" title="Approve">
-                                    <i class="fas fa-check me-1"></i>Approve
-                                </button>
-                                <button type="button" class="btn btn-danger" @click="rejectRequest(req.id, prompt('Rejection reason:'))" title="Reject">
-                                    <i class="fas fa-times me-1"></i>Reject
-                                </button>
-                            </div>
-                        </div>
+                            <span x-text="'$' + req.estimated_cost.toFixed(2)"></span>
+                        </li>
                     </template>
+                </ul>
+                <div class="d-flex justify-content-between fw-semibold mb-3">
+                    Estimated total <span x-text="'$' + approvalTotal(approvalReview.requests).toFixed(2)"></span>
+                </div>
+                <label class="form-label" for="review-notes"
+                       x-text="approvalReview.action === 'reject' ? 'Rejection reason (required)' : 'Notes (optional)'"></label>
+                <textarea id="review-notes" class="form-control" rows="2" x-model="approvalReview.notes"
+                          :disabled="approvalReview.saving" @input.stop @change.stop></textarea>
+                <p class="text-danger mt-2 mb-0" role="alert" x-show="approvalReview.error" x-text="approvalReview.error"></p>
+            </div>
+        </template>
+        <div class="modal-footer gap-2 p-3">
+            <button type="button" class="btn btn-secondary" autofocus @click="$refs.requestReview.close()"
+                    :disabled="approvalReview?.saving">Cancel</button>
+            <button type="button" class="btn" @click="submitApprovalReview()"
+                    :class="approvalReview?.action === 'approve' ? 'btn-success' : 'btn-danger'"
+                    :disabled="approvalReview?.saving || (approvalReview?.action === 'reject' && !approvalReview.notes.trim())"
+                    x-text="approvalReview?.action === 'approve' ? 'Approve' : 'Reject'"></button>
+        </div>
+    </dialog>
+
+    <section class="approval-rules mt-4" aria-labelledby="approval-rules-title">
+        <div class="approval-bar">
+            <h3 class="h5 mb-0 me-auto" id="approval-rules-title">Approval rules</h3>
+            <button type="button" class="btn btn-sm btn-primary" @click="showCreateApprovalRuleForm()">
+                <i class="fas fa-plus me-1" aria-hidden="true"></i>Add Approval Rule
+            </button>
+        </div>
+        <p x-show="approvalRulesLoading" class="mx-3 text-muted" role="status">Loading rules…</p>
+        <p x-show="!approvalRulesLoading && !approvalRules.length" class="mx-3 text-muted">No approval rules configured.</p>
+        <template x-for="rule in approvalRules" :key="rule.id">
+            <div class="approval-rule">
+                <div>
+                    <strong x-text="rule.name"></strong>
+                    <div class="text-muted small">
+                        <span x-text="getTriggerTypeName(rule.condition)"></span>
+                        <span x-show="rule.threshold" x-text="(rule.condition === 'cost_exceeds' ? '$' : '') + rule.threshold"></span>
+                    </div>
+                </div>
+                <span class="small">Approver · <strong x-text="rule.required_approver_level"></strong></span>
+                <span class="small">
+                    <i class="fas me-1" aria-hidden="true" :class="rule.is_active ? 'fa-check-circle text-success' : 'fa-pause-circle text-muted'"></i>
+                    <span x-text="rule.is_active ? 'Active' : 'Disabled'"></span>
+                </span>
+                <div class="approval-actions">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" @click="showEditApprovalRuleForm(rule)"
+                            title="Edit" :aria-label="'Edit ' + rule.name">Edit</button>
+                    <button type="button" class="btn btn-sm btn-outline-danger" @click="deleteApprovalRule(rule)"
+                            title="Delete" :aria-label="'Delete ' + rule.name"><i class="fas fa-trash" aria-hidden="true"></i></button>
                 </div>
             </div>
-        </div>
-    </div>
-
-    <div class="admin-toolbar">
-        <button type="button" class="btn btn-sm btn-primary" @click="showCreateApprovalRuleForm()">
-            <i class="fas fa-plus me-1"></i>Add Approval Rule
-        </button>
-    </div>
-
-    <div class="admin-table-container">
-        <table class="table table-dark table-hover mb-0">
-            <thead>
-                <tr>
-                    <th>Rule</th>
-                    <th>Trigger</th>
-                    <th>Value</th>
-                    <th>Approver Level</th>
-                    <th style="width: 80px;">Status</th>
-                    <th style="width: 100px;">Actions</th>
-                </tr>
-            </thead>
-            <tbody>
-                <template x-if="approvalRulesLoading">
-                    <tr><td colspan="6" class="text-center py-4"><i class="fas fa-spinner fa-spin me-2"></i>Loading...</td></tr>
-                </template>
-                <template x-if="!approvalRulesLoading && approvalRules.length === 0">
-                    <tr>
-                        <td colspan="6" class="text-center py-4 text-muted">
-                            <i class="fas fa-check-double me-2"></i>No approval rules configured
-                            <div class="mt-2 small">Jobs will be submitted without approval</div>
-                        </td>
-                    </tr>
-                </template>
-                <template x-for="rule in approvalRules" :key="rule.id">
-                    <tr :class="{ 'opacity-50': !rule.is_active }">
-                        <td><span class="fw-medium" x-text="rule.name"></span></td>
-                        <td><span class="badge bg-info" x-text="getTriggerTypeName(rule.condition)"></span></td>
-                        <td><code class="small" x-text="rule.threshold"></code></td>
-                        <td><span class="badge bg-primary" x-text="rule.required_approver_level"></span></td>
-                        <td>
-                            <span class="badge" :class="rule.is_active ? 'bg-success' : 'bg-secondary'"
-                                  x-text="rule.is_active ? 'Active' : 'Disabled'"></span>
-                        </td>
-                        <td>
-                            <div class="btn-group btn-group-sm">
-                                <button type="button" class="btn btn-outline-primary" @click="showEditApprovalRuleForm(rule)" title="Edit"><i class="fas fa-edit"></i></button>
-                                <button type="button" class="btn btn-outline-danger" @click="deleteApprovalRule(rule)" title="Delete"><i class="fas fa-trash"></i></button>
-                            </div>
-                        </td>
-                    </tr>
-                </template>
-            </tbody>
-        </table>
-    </div>
+        </template>
+    </section>
 </div>

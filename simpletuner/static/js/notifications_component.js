@@ -76,6 +76,12 @@ window.notificationsComponent = function() {
                 if (typeof bootstrap !== 'undefined') {
                     if (this.$refs.channelModal) {
                         this.channelModal = new bootstrap.Modal(this.$refs.channelModal);
+                        const url = new URL(window.location.href);
+                        if (url.searchParams.get('add-channel') === 'email') {
+                            url.searchParams.delete('add-channel');
+                            window.history.replaceState(window.history.state, '', url);
+                            this.showChannelModal('email');
+                        }
                     }
                     if (this.$refs.deleteModal) {
                         this.deleteModal = new bootstrap.Modal(this.$refs.deleteModal);

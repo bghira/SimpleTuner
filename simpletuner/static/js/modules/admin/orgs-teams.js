@@ -116,7 +116,13 @@ window.adminOrgTeamMethods = {
 
     async openOrgTeams(org) {
         this.selectedOrg = org;
+        this.teams = [];
         await this.loadTeams(org.id);
+        if (this.selectedOrg?.id === org.id) {
+            await this.$nextTick();
+            this.$refs.teamsHeading.focus({ preventScroll: true });
+            this.$refs.teamsHeading.scrollIntoView({ block: 'center' });
+        }
     },
 
     async openOrgQuotas(org) {
@@ -133,12 +139,12 @@ window.adminOrgTeamMethods = {
             const response = await fetch(`/api/orgs/${orgId}/teams`);
             if (response.ok) {
                 const data = await response.json();
-                this.teams = data.teams || [];
+                if (this.selectedOrg?.id === orgId) this.teams = data.teams;
             }
         } catch (error) {
             console.error('Failed to load teams:', error);
         } finally {
-            this.teamsLoading = false;
+            if (this.selectedOrg?.id === orgId) this.teamsLoading = false;
         }
     },
 
@@ -284,7 +290,6 @@ window.adminOrgTeamMethods = {
                 if (window.showToast) window.showToast('Member added to team', 'success');
                 await this.loadTeamMembers(this.selectedTeam.id);
                 await this.loadAvailableTeamUsers();
-                await this.loadTeams(this.selectedOrg.id); // Refresh member counts
                 this.addMemberUserId = null;
             } else {
                 const data = await response.json();
@@ -300,7 +305,7 @@ window.adminOrgTeamMethods = {
 
     async removeTeamMember(member) {
         if (!this.selectedTeam || !this.selectedOrg) return;
-        if (!confirm(`Remove ${member.display_name || member.username} from ${this.selectedTeam.name}?`)) return;
+        if (!confirm(`Remove ${member.display_name || member.username} (${member.email}) from ${this.selectedTeam.name}?`)) return;
 
         try {
             const response = await fetch(`/api/orgs/${this.selectedOrg.id}/teams/${this.selectedTeam.id}/members/${member.id}`, {
@@ -310,7 +315,6 @@ window.adminOrgTeamMethods = {
                 if (window.showToast) window.showToast('Member removed from team', 'success');
                 await this.loadTeamMembers(this.selectedTeam.id);
                 await this.loadAvailableTeamUsers();
-                await this.loadTeams(this.selectedOrg.id); // Refresh member counts
             } else {
                 if (window.showToast) window.showToast('Failed to remove member', 'error');
             }

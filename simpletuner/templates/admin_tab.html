@@ -1,4 +1,5 @@
 {% from 'macros/workspace_header.html' import workspace_header %}
+{% from 'macros/page_tabs.html' import page_tabs %}
 <!-- templates/admin_tab.html - Administration Panel -->
 <!-- CSS auto cache-busted by autoCacheBustCSS() on HTMX load -->
 <link rel="stylesheet" href="/static/css/form-sections.css" id="css-form-sections-admin">
@@ -23,166 +24,58 @@
     <div x-show="setupState && !setupState.needsSetup && !setupState.loading" x-cloak>
 
     {% call workspace_header('Manage Users', 'users-cog') %}
-        <button type="button" class="btn btn-sm btn-outline-secondary"
-                x-show="anyHintsDismissed"
-                @click="restoreAllHints()"
-                title="Show all hints">
-            <i class="fas fa-question-circle me-1"></i>Show Hints
+        <span class="admin-user-info small text-muted text-truncate" x-show="currentUser">
+            <i class="fas fa-user-shield me-1" aria-hidden="true"></i>
+            <span x-text="currentUser?.username"></span>
+        </span>
+        <button type="button" class="btn btn-sm btn-outline-secondary" :aria-expanded="showAdminHelp"
+                aria-controls="admin-help" @click="showAdminHelp = !showAdminHelp">
+            <i class="fas fa-question-circle me-1" aria-hidden="true"></i>Help
         </button>
-        <div class="admin-user-info" x-show="currentUser">
-            <span class="badge bg-warning">
-                <i class="fas fa-crown me-1"></i>
-                <span x-text="currentUser?.username"></span>
-            </span>
-        </div>
     {% endcall %}
 
-    <div class="admin-stats-bar" x-show="!shouldShowEnterpriseOnboarding()">
-        <div class="stat-item">
-            <span class="stat-value" x-text="stats.userCount"></span>
-            <span class="stat-label">Users</span>
-        </div>
-        <div class="stat-item" x-show="stats.externalUserCount > 0">
-            <span class="stat-value" x-text="stats.externalUserCount"></span>
-            <span class="stat-label">External</span>
-        </div>
-        <div class="stat-item">
-            <span class="stat-value" x-text="stats.levelCount"></span>
-            <span class="stat-label">Levels</span>
-        </div>
-        <div class="stat-item">
-            <span class="stat-value" x-text="stats.ruleCount"></span>
-            <span class="stat-label">Rules</span>
-        </div>
-        <div class="stat-item" x-show="stats.pendingApprovals > 0">
-            <span class="stat-value text-warning" x-text="stats.pendingApprovals"></span>
-            <span class="stat-label">Pending</span>
-        </div>
+    <div id="admin-help" class="admin-hint small mb-3" x-show="showAdminHelp" x-cloak>
+        <p class="mb-1">Add local accounts in Users or connect single sign-on in Auth Providers.
+            Assign permissions in Levels and restrict access to specific resources in Rules.</p>
+        <p class="mb-0">Use Approvals to review jobs before they run. Organizations and teams can share spending limits.</p>
+        <button type="button" class="btn btn-sm btn-outline-secondary mt-2" x-show="anyHintsDismissed"
+                @click="restoreAllHints()">Restore dismissed hints</button>
     </div>
 
-    <!-- Overview Hint -->
-    <details class="admin-hint" x-show="hints.overview">
-        <summary>User management help</summary>
-        <div class="admin-hint-content">
-            <div class="d-flex justify-content-between align-items-start">
-                <div>
-                    <h6 class="mb-2"><i class="fas fa-info-circle text-info me-2"></i>User Management</h6>
-                    <p class="small mb-2">
-                        Manage multi-user access to SimpleTuner. You can skip this if you're the only user.
-                    </p>
-                    <div class="row g-3 small">
-                        <div class="col-md-4">
-                            <strong><i class="fas fa-users me-1"></i>Users</strong>
-                            <p class="text-muted mb-0">
-                                Create local accounts (username/password) or configure SSO via <strong>Auth Providers</strong> tab.
-                                Users log in at <code>/login</code> and can generate API keys (<code>st_</code> prefix) for automation.
-                            </p>
-                        </div>
-                        <div class="col-md-4">
-                            <strong><i class="fas fa-layer-group me-1"></i>Levels & Rules</strong>
-                            <p class="text-muted mb-0">Define access levels (viewer, researcher, lead) and what resources each can access</p>
-                        </div>
-                        <div class="col-md-4">
-                            <strong><i class="fas fa-check-double me-1"></i>Approvals</strong>
-                            <p class="text-muted mb-0">Configure approval workflows for expensive jobs or specific users</p>
-                        </div>
-                    </div>
-                </div>
-                <button type="button" class="btn btn-sm btn-link text-muted" @click="dismissHint('overview')" title="Dismiss">
-                    <i class="fas fa-times"></i>
-                </button>
-            </div>
-        </div>
-    </details>
-
-    <!-- Enterprise Onboarding CTA (Progressive Disclosure) -->
     {% include 'partials/admin_enterprise_cta.html' %}
 
-    <!-- Main Admin Content (hidden while enterprise onboarding is active) -->
     <template x-if="!shouldShowEnterpriseOnboarding()">
         <div class="admin-main-content">
-
-    <!-- Tab Navigation -->
-    <div class="admin-tabs">
-        <ul class="nav nav-tabs border-0">
-            <li class="nav-item">
-                <button type="button" class="nav-link" :class="{ active: activeTab === 'users' }"
-                        @click="activeTab = 'users'">
-                    <i class="fas fa-users me-1"></i>Users
-                </button>
-            </li>
-            <li class="nav-item">
-                <button type="button" class="nav-link" :class="{ active: activeTab === 'levels' }"
-                        @click="activeTab = 'levels'">
-                    <i class="fas fa-layer-group me-1"></i>Levels
-                </button>
-            </li>
-            <li class="nav-item">
-                <button type="button" class="nav-link" :class="{ active: activeTab === 'rules' }"
-                        @click="activeTab = 'rules'">
-                    <i class="fas fa-shield-alt me-1"></i>Rules
-                </button>
-            </li>
-            <li class="nav-item">
-                <button type="button" class="nav-link" :class="{ active: activeTab === 'approvals' }"
-                        @click="activeTab = 'approvals'">
-                    <i class="fas fa-check-double me-1"></i>Approvals
-                    <span class="badge bg-warning ms-1" x-show="stats.pendingApprovals > 0" x-text="stats.pendingApprovals"></span>
-                </button>
-            </li>
-            <li class="nav-item">
-                <button type="button" class="nav-link" :class="{ active: activeTab === 'orgs' }"
-                        @click="activeTab = 'orgs'">
-                    <i class="fas fa-building me-1"></i>Orgs
-                </button>
-            </li>
-            <li class="nav-item">
-                <button type="button" class="nav-link" :class="{ active: activeTab === 'auth' }"
-                        @click="activeTab = 'auth'">
-                    <i class="fas fa-key me-1"></i>Auth Providers
-                </button>
-            </li>
-            <li class="nav-item">
-                <button type="button" class="nav-link" :class="{ active: activeTab === 'registration' }"
-                        @click="activeTab = 'registration'">
-                    <i class="fas fa-user-plus me-1"></i>Registration
-                </button>
-            </li>
-        </ul>
+            <div class="admin-tabs">
+                {% call page_tabs('Manage Users') %}
+                    {% for key, label, count in [('users', 'Users', 'users.length'), ('levels', 'Levels', 'levels.length'),
+                        ('rules', 'Rules', 'rules.length'), ('approvals', 'Approvals', 'pendingApprovalCount'),
+                        ('orgs', 'Orgs', 'orgs.length'), ('auth', 'Auth Providers', 'authProviders.length'),
+                        ('registration', 'Registration', '')] %}
+                        <button type="button" role="tab" class="nav-link" id="admin-tab-{{ key }}" aria-controls="admin-panel"
+                                :class="{ active: activeTab === '{{ key }}' }" :aria-selected="activeTab === '{{ key }}'"
+                                :tabindex="activeTab === '{{ key }}' ? 0 : -1" @click="activeTab = '{{ key }}'">
+                            {% if key == 'approvals' %}<i class="fas fa-check-double" aria-hidden="true"></i>{% endif %}
+                            {{ label }}
+                            {% if count %}
+                                <span class="admin-count" x-show="{{ count }}" x-text="{{ count }}"
+                                      {% if key == 'approvals' %}:aria-label="pendingApprovalCount + ' pending'"{% endif %}></span>
+                            {% endif %}
+                        </button>
+                    {% endfor %}
+                {% endcall %}
+            </div>
+            <div class="admin-content" role="tabpanel" id="admin-panel" :aria-labelledby="'admin-tab-' + activeTab">
+                {% include 'partials/admin/tab_users.html' %}
+                {% include 'partials/admin/tab_levels.html' %}
+                {% include 'partials/admin/tab_rules.html' %}
+                {% include 'partials/admin/tab_approvals.html' %}
+                {% include 'partials/admin/tab_orgs.html' %}
+                {% include 'partials/admin/tab_auth.html' %}
+                {% include 'partials/admin/tab_registration.html' %}
+            </div>
+            {% include 'partials/admin/modals.html' %}
+        </div>
+    </template>
     </div>
-
-    <!-- Tab Content -->
-    <div class="admin-content">
-
-        <!-- Users Tab -->
-        {% include 'partials/admin/tab_users.html' %}
-
-        <!-- Levels Tab -->
-        {% include 'partials/admin/tab_levels.html' %}
-
-        <!-- Rules Tab -->
-        {% include 'partials/admin/tab_rules.html' %}
-
-        <!-- Approvals Tab -->
-        {% include 'partials/admin/tab_approvals.html' %}
-
-        <!-- Organizations Tab -->
-        {% include 'partials/admin/tab_orgs.html' %}
-
-        <!-- Auth Providers Tab -->
-        {% include 'partials/admin/tab_auth.html' %}
-
-        <!-- Registration Settings Tab -->
-        {% include 'partials/admin/tab_registration.html' %}
-
-    </div>
-
-    <!-- Modals -->
-    {% include 'partials/admin/modals.html' %}
-
-        </div><!-- /.admin-main-content -->
-    </template><!-- End of main content wrapper (shown after enterprise onboarding) -->
-
-    </div><!-- End of normal UI wrapper (hidden during first-run setup) -->
-
-</div><!-- /.tab-fragment -->
+</div>

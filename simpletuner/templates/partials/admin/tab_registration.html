@@ -1,123 +1,63 @@
-<!-- Admin - Registration Settings Tab -->
-<div x-show="activeTab === 'registration'" x-transition>
-    <!-- Registration Hint -->
-    <div class="admin-hint admin-hint-inline" x-show="hints.registration" x-transition>
-        <div class="d-flex justify-content-between align-items-start">
-            <div class="small">
-                <div class="d-flex align-items-start mb-2">
-                    <i class="fas fa-lightbulb text-warning me-2 mt-1"></i>
-                    <strong>Public Registration Settings</strong>
-                </div>
-                <p class="mb-2">
-                    Control whether new users can create accounts themselves. When disabled, only administrators
-                    can create user accounts manually. When enabled, anyone can register via the login page.
-                </p>
-                <div class="row g-3">
-                    <div class="col-md-6">
-                        <strong>Recommended:</strong>
-                        <ul class="mb-0 ps-3 mt-1">
-                            <li>Keep disabled for private/internal deployments</li>
-                            <li>Configure email before enabling (for password reset)</li>
-                            <li>Set appropriate default permission level</li>
-                        </ul>
-                    </div>
-                    <div class="col-md-6">
-                        <strong>Admin User Creation:</strong>
-                        <ul class="mb-0 ps-3 mt-1">
-                            <li>Admins can always create users manually</li>
-                            <li>Use the "Add User" button in the Users tab</li>
-                            <li>Assign specific levels and permissions</li>
-                        </ul>
-                    </div>
-                </div>
-            </div>
-            <button class="btn btn-sm btn-link text-muted p-0 ms-2" @click="dismissHint('registration')"><i class="fas fa-times"></i></button>
+<section id="registration-panel" class="card mt-3" x-show="activeTab === 'registration'" aria-labelledby="registration-heading">
+    <div class="card-body">
+        <h3 id="registration-heading" class="h5">Public registration</h3>
+        <p x-show="registrationLoading" role="status" class="text-muted mb-0">Loading registration settings…</p>
+        <div x-show="registrationError && !registrationSettings" class="alert alert-danger mb-0">
+            <div role="alert" x-text="registrationError"></div>
+            <button type="button" class="btn btn-sm btn-outline-danger mt-2" @click="loadRegistrationSettings()">Try again</button>
         </div>
+        <template x-if="registrationSettings">
+            <form @submit.prevent="saveRegistrationSettings()">
+                <p id="registration-status" role="status" class="text-muted"
+                   x-text="registrationSettings.enabled
+                       ? 'Registration is open. New accounts receive ' + registrationSettings.default_level + ' access.'
+                       : 'Registration is closed. Only administrators can create accounts.'"></p>
+                <fieldset :disabled="registrationSaving" @change="registrationError = ''">
+                    <div class="row g-3 align-items-center">
+                        <div class="col-md-6">
+                            <label for="registrationEnabled" class="form-label">Who can create accounts?</label>
+                            <select id="registrationEnabled" class="form-select" x-model.boolean="registrationDraft.enabled">
+                                <option value="false">Administrators only</option>
+                                <option value="true">Anyone on the login page</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="registration-level" class="form-label">Default access level</label>
+                            <select id="registration-level" class="form-select" x-model="registrationDraft.default_level"
+                                    :disabled="!registrationDraft.enabled || levelsLoading || !levels.length" required>
+                                <template x-for="level in levels" :key="level.name">
+                                    <option :value="level.name" x-text="level.name"></option>
+                                </template>
+                            </select>
+                            <div class="small text-danger mt-1" x-show="registrationDraft.enabled && !levelsLoading && !levels.length">
+                                No access levels available.
+                                <button type="button" class="btn btn-sm btn-outline-secondary" @click="loadLevels()">Try again</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="d-flex flex-wrap align-items-center gap-2 my-3">
+                        <span class="small" :class="registrationSettings.email_configured ? 'text-muted' : 'text-warning'">
+                            <i class="fas me-1" :class="registrationSettings.email_configured ? 'fa-circle-check' : 'fa-triangle-exclamation'" aria-hidden="true"></i>
+                            <span x-text="registrationSettings.email_configured
+                                ? 'Email is configured.'
+                                : 'Password reset and email verification need an email channel.'"></span>
+                        </span>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="registration-email"
+                                x-show="!registrationSettings.email_configured" aria-haspopup="dialog" @click="configureRegistrationEmail()">
+                            Configure email
+                        </button>
+                    </div>
+                    <p role="alert" x-show="registrationError" class="text-danger" x-text="registrationError"></p>
+                    <div class="d-flex align-items-center flex-wrap gap-2">
+                        <button type="submit" class="btn btn-primary"
+                                :disabled="!registrationChanged() || (registrationDraft.enabled && (levelsLoading || !levels.length))"
+                                x-text="registrationSaving ? 'Saving…' : 'Save changes'"></button>
+                        <button type="button" class="btn btn-outline-secondary" x-show="registrationChanged()"
+                                @click="resetRegistrationDraft()">Discard changes</button>
+                        <span role="status" class="small text-muted" x-show="registrationChanged() && !registrationSaving">Unsaved changes</span>
+                    </div>
+                </fieldset>
+            </form>
+        </template>
     </div>
-
-    <!-- Registration Settings Card -->
-    <div class="card bg-dark border-secondary m-3">
-        <div class="card-header border-secondary py-2">
-            <h6 class="mb-0"><i class="fas fa-user-plus me-2"></i>Public Registration</h6>
-        </div>
-        <div class="card-body">
-            <!-- Loading state -->
-            <div class="text-center py-3" x-show="registrationLoading">
-                <i class="fas fa-spinner fa-spin me-2"></i>Loading settings...
-            </div>
-
-            <div x-show="!registrationLoading">
-                <!-- Email Warning -->
-                <div class="alert alert-warning py-2 small mb-3" x-show="registrationSettings.email_required_warning">
-                    <i class="fas fa-exclamation-triangle me-2"></i>
-                    <span x-text="registrationSettings.email_required_warning"></span>
-                    <a href="#" @click.prevent="activeTab = 'notifications'" class="alert-link ms-1">Configure email</a>
-                </div>
-
-                <!-- Main Toggle -->
-                <div class="row g-4">
-                    <div class="col-md-6">
-                        <div class="form-check form-switch mb-3">
-                            <input type="checkbox" class="form-check-input" id="registrationEnabled"
-                                   x-model="registrationSettings.enabled"
-                                   @change="saveRegistrationSettings()">
-                            <label class="form-check-label" for="registrationEnabled">
-                                <strong>Enable Public Registration</strong>
-                            </label>
-                        </div>
-                        <p class="small text-muted mb-0">
-                            <template x-if="registrationSettings.enabled">
-                                <span class="text-success">
-                                    <i class="fas fa-check-circle me-1"></i>
-                                    Anyone can create an account via the login page
-                                </span>
-                            </template>
-                            <template x-if="!registrationSettings.enabled">
-                                <span class="text-warning">
-                                    <i class="fas fa-lock me-1"></i>
-                                    Only administrators can create user accounts
-                                </span>
-                            </template>
-                        </p>
-                    </div>
-
-                    <div class="col-md-6">
-                        <label class="form-label small">Default Permission Level</label>
-                        <select class="form-select form-select-sm bg-dark text-light border-secondary"
-                                x-model="registrationSettings.default_level"
-                                @change="saveRegistrationSettings()"
-                                :disabled="!registrationSettings.enabled">
-                            <template x-for="level in levels" :key="level.name">
-                                <option :value="level.name" x-text="level.name"></option>
-                            </template>
-                        </select>
-                        <div class="form-text text-muted small">
-                            New users will be assigned this level automatically
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Status Info -->
-                <div class="mt-4 pt-3 border-top border-secondary">
-                    <div class="row g-3 small">
-                        <div class="col-md-4">
-                            <span class="text-muted">Email System:</span>
-                            <span class="ms-2" :class="registrationSettings.email_configured ? 'text-success' : 'text-warning'">
-                                <i class="fas" :class="registrationSettings.email_configured ? 'fa-check-circle' : 'fa-exclamation-circle'"></i>
-                                <span x-text="registrationSettings.email_configured ? 'Configured' : 'Not configured'"></span>
-                            </span>
-                        </div>
-                        <div class="col-md-4">
-                            <span class="text-muted">Registration Endpoint:</span>
-                            <code class="ms-2">POST /api/auth/register</code>
-                        </div>
-                        <div class="col-md-4">
-                            <span class="text-muted">Status Check:</span>
-                            <code class="ms-2">GET /api/auth/setup/status</code>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
+</section>
