@@ -53,10 +53,9 @@ simpletuner configure config/foo/config.json
 
 ### `--model_type`
 
-- **内容**：选择 LoRA 或全量微调。
-- **选项**：lora, full.
-- **默认**：lora
-  - 若使用 lora，`--lora_type` 决定使用 PEFT 还是 LyCORIS。部分模型（PixArt）仅支持 LyCORIS 适配器。
+必须在训练配置或命令行中显式设置此选项。使用 `lora` 训练适配器，或使用 `full` 微调模型权重。WebUI 字段的初始值为 `full`，所选预设或已保存的配置可覆盖该值。LoRA 预设显式选择 `lora`。
+
+若使用 lora，`--lora_type` 决定使用 PEFT 还是 LyCORIS。部分模型（PixArt）仅支持 LyCORIS 适配器。
 
 ### `--model_family`
 
@@ -89,6 +88,10 @@ simpletuner configure config/foo/config.json
 
 HDiT+ 使用默认的 logit-normal 分布训练时，此选项指定每个样本从 CosMap 分布抽取时间步的概率。设为 `0.01` 表示混入 1%，设为 `0`（默认值）则使用原采样器。两种分布均使用数据集的时间步偏移和配置的流偏移。验证调度器单独配置。
 
+### `--lora_type`
+
+使用 `lora_type: "standard"` 时，通过 `lora_rank` 设置适配器容量（默认 `16`），通过 `lora_alpha` 设置缩放（通常与秩相同），通过 `lora_dropout` 设置正则化（默认 `0.1`）。使用 `lora_type: "lycoris"` 时，将 `lycoris_config` 指向适配器的 JSON 配置文件。网络设置与示例见 [LyCORIS 指南](LYCORIS.zh.md)。
+
 ### `--lora_format`
 
 - **内容**：选择 LoRA 检查点的加载/保存键格式。
@@ -96,6 +99,10 @@ HDiT+ 使用默认的 logit-normal 分布训练时，此选项指定每个样本
 - **说明**：
   - `diffusers` 为标准 PEFT/Diffusers 格式。
   - `comfyui` 会转换为 ComfyUI 风格键（`diffusion_model.*`，含 `lora_A/lora_B` 与 `.alpha` 张量）。Flux、Flux2、Lumina2、Z-Image 即便保持 `diffusers` 也会自动识别 ComfyUI 输入，但若希望保存时强制 ComfyUI 输出，请设为 `comfyui`。
+
+### `--minimax_h3_reference_mode` {#-minimax_h3_reference_mode}
+
+选择 MiniMax-H3 处理参考输入的方式。`vanilla`（默认）使用标准的打包注意力。`cached_kv` 仅用于无梯度实验性推理，它保持文本和参考条件固定，并复用相应的键和值投影。
 
 ### `--minimax_h3_target_mode`
 
@@ -147,6 +154,10 @@ HDiT+ 使用默认的 logit-normal 分布训练时，此选项指定每个样本
   - Transformer/UNet 在加载后立即删除。
   - 多节点环境下，仅每个节点的 local-rank 0 执行删除。为处理共享网络存储中的竞态，删除失败会被静默忽略。
   - 不影响训练检查点，仅影响预训练基础模型缓存。
+
+### `--text_encoder_batch_size` {#-text_encoder_batch_size}
+
+预计算文本嵌入时，每次前向传播处理的未缓存描述数量。默认值为 `1`。较大的批次可以提高吞吐量，也会增加峰值显存占用。
 
 ### `--text_embed_full_cache`
 
@@ -384,6 +395,10 @@ HDiT+ 使用默认的 logit-normal 分布训练时，此选项指定每个样本
 - FP32 可以保留在 BF16 中因舍入而丢失的小幅更新，但会增加适配器、梯度和优化器状态的内存占用。前向计算的混合精度仍由 `--mixed_precision` 控制。
 - 需要 `--model_type=lora` 和支持 FP32 参数的优化器，如 `torch-adamw` 或 `optimi-adamw`。不兼容 `adamw_bf16`。此选项不会量化适配器。
 
+### `--text_encoder_1_precision`
+
+使用 `--text_encoder_1_precision`、`--text_encoder_2_precision`、`--text_encoder_3_precision` 或 `--text_encoder_4_precision` 设置所选模型使用的各个文本编码器的精度。默认值均为 `no_change`。使用受支持的量化精度可降低编码器的内存占用。对于 Z-Image 等单编码器模型，请设置 `--text_encoder_1_precision`。
+
 ### `--base_model_precision`
 
 - **内容**：降低模型精度并用更少内存训练。支持三种量化后端：BitsAndBytes（pipeline）、TorchAO（pipeline 或手动）、Optimum Quanto（pipeline 或手动）。
@@ -463,16 +478,16 @@ TorchAO 提供通用 4bit/8bit 优化器：`ao-adamw8bit`、`ao-adamw4bit`
 
 ##### SDNQ Native Matmul 选项
 
-- `--sdnq_weights_dtype` - 覆盖 SDNQ 存储 dtype，例如 `float8_e4m3fn`、`int8` 或 `uint4`。
-- `--sdnq_quantized_matmul_dtype` - Matmul dtype：`auto`、`int8`、`float8_e4m3fn`、`fp8`、`float16` 或 `fp16`。
-- `--sdnq_group_size` - 量化 group size。`-1` 表示整张量 static matmul；`fp8-sdnq` 默认使用 `-1`。
-- `--sdnq_use_quantized_matmul` - 启用或禁用 SDNQ quantized matmul。未设置时，`fp8-sdnq` 仅在 SDNQ compile 模式和 FP8 matmul 支持都可用时使用原生 FP8 matmul；其他 preset 跟随 SDNQ compile 可用性。
-- `--sdnq_compile_mode` - `auto`、`compile` 或 `eager`。控制 SDNQ 内部 `torch.compile` 的使用。目前 SDNQ quantized matmul 需要 compile 模式；eager 模式使用 dequantized matmul。
-- `--sdnq_use_static_quantization`、`--sdnq_use_stochastic_rounding`、`--sdnq_dequantize_fp32` - 覆盖 SDNQ 训练量化默认值。
-- `--sdnq_use_svd`、`--sdnq_svd_rank`、`--sdnq_svd_steps` - 配置低 bit SDNQ preset 的 SVDQuant。
-- `--sdnq_use_hadamard`、`--sdnq_hadamard_group_size` - 启用并配置 SDNQ Hadamard rotation。
-- `--sdnq_modules_to_not_convert`、`--sdnq_modules_to_not_use_matmul` - JSON 数组、文件路径或逗号分隔的 module pattern。
-- `--sdnq_modules_dtype_dict`、`--sdnq_modules_quant_config` - 用于逐模块 dtype/quantization 覆盖的 JSON 对象或文件路径。
+- `--sdnq_weights_dtype`{#-sdnq_weights_dtype} - 覆盖 SDNQ 存储 dtype，例如 `float8_e4m3fn`、`int8` 或 `uint4`。
+- `--sdnq_quantized_matmul_dtype`{#-sdnq_quantized_matmul_dtype} - Matmul dtype：`auto`、`int8`、`float8_e4m3fn`、`fp8`、`float16` 或 `fp16`。
+- `--sdnq_group_size`{#-sdnq_group_size} - 量化 group size。`-1` 表示整张量 static matmul；`fp8-sdnq` 默认使用 `-1`。
+- `--sdnq_use_quantized_matmul`{#-sdnq_use_quantized_matmul} - 启用或禁用 SDNQ quantized matmul。未设置时，`fp8-sdnq` 仅在 SDNQ compile 模式和 FP8 matmul 支持都可用时使用原生 FP8 matmul；其他 preset 跟随 SDNQ compile 可用性。
+- `--sdnq_compile_mode`{#-sdnq_compile_mode} - `auto`、`compile` 或 `eager`。控制 SDNQ 内部 `torch.compile` 的使用。目前 SDNQ quantized matmul 需要 compile 模式；eager 模式使用 dequantized matmul。
+- `--sdnq_use_static_quantization`{#-sdnq_use_static_quantization}、`--sdnq_use_stochastic_rounding`{#-sdnq_use_stochastic_rounding}、`--sdnq_dequantize_fp32`{#-sdnq_dequantize_fp32} - 覆盖 SDNQ 训练量化默认值。
+- `--sdnq_use_svd`{#-sdnq_use_svd}、`--sdnq_svd_rank`{#-sdnq_svd_rank}、`--sdnq_svd_steps`{#-sdnq_svd_steps} - 配置低 bit SDNQ preset 的 SVDQuant。
+- `--sdnq_use_hadamard`{#-sdnq_use_hadamard}、`--sdnq_hadamard_group_size`{#-sdnq_hadamard_group_size} - 启用并配置 SDNQ Hadamard rotation。
+- `--sdnq_modules_to_not_convert`{#-sdnq_modules_to_not_convert}、`--sdnq_modules_to_not_use_matmul`{#-sdnq_modules_to_not_use_matmul} - JSON 数组、文件路径或逗号分隔的 module pattern。
+- `--sdnq_modules_dtype_dict`{#-sdnq_modules_dtype_dict}、`--sdnq_modules_quant_config`{#-sdnq_modules_quant_config} - 用于逐模块 dtype/quantization 覆盖的 JSON 对象或文件路径。
 
 ##### SDNQ 优化器
 
@@ -674,16 +689,20 @@ TRAINING_DYNAMO_BACKEND=inductor
 
 **示例（字符串）**：
 ```json
-"modelspec_comment": "在我的自定义数据集 v2.1 上训练"
+{
+  "modelspec_comment": "在我的自定义数据集 v2.1 上训练"
+}
 ```
 
 **示例（数组，多行）**：
 ```json
-"modelspec_comment": [
-  "训练运行：experiment-42",
-  "数据集：custom-portraits-v2",
-  "备注：{env:TRAINING_NOTES}"
-]
+{
+  "modelspec_comment": [
+    "训练运行：experiment-42",
+    "数据集：custom-portraits-v2",
+    "备注：{env:TRAINING_NOTES}"
+  ]
+}
 ```
 
 ### `--disable_benchmark`
@@ -830,6 +849,10 @@ TRAINING_DYNAMO_BACKEND=inductor
 - **内容**：输入图像分辨率（短边像素长度）
 - **默认**：1024
 - **说明**：若数据集未设置分辨率，该值为全局默认。
+
+### 验证调度与提示词
+
+`validation_step_interval`（别名为 `validation_steps`）指定每训练 N 步运行一次验证（默认 `100`）。也可通过 `validation_epoch_interval` 按已完成的轮次调度。设置 `validation_disable: true` 跳过样本生成。通过 `validation_prompt` 使用固定提示词，通过 `num_validation_images` 指定每个提示词的样本数量（默认 `1`）。
 
 ### `--validation_resolution`
 
@@ -1197,25 +1220,37 @@ Flux Kontext 的验证也始终走这条基于条件的路径。使用 `--eval_d
 
 请预留额外系统内存和预处理时间。扩写模型与文本编码器轮流使用 GPU，生成的嵌入会在训练中复用。SimpleTuner 将扩写嵌入与原始嵌入分别保存，再次选择相同参考图时可复用缓存结果。
 
+<a id="-moss_image_auto_json"></a>
+
 ### `--moss_image_auto_json` {#--moss_image_auto_json}
 
 使用 MOSS-Image 原生 `summary`/`items` JSON 布局格式编码正向描述。默认值：**false**。普通描述会封装为 JSON，不会凭空添加物体位置；现有布局会被验证并序列化。空提示词和负向提示词保持不变。
+
+<a id="-moss_image_prompt_upsample"></a>
 
 ### `--moss_image_prompt_upsample` {#--moss_image_prompt_upsample}
 
 在缓存文本嵌入前，使用视觉语言模型将正向描述扩写为详细的原生 JSON 布局。默认值：**false**。根据训练图像生成描述和边界框，并使用实际分桶尺寸。验证提示词也会扩写，同时启用原生 JSON 转换。
 
+<a id="-moss_image_prompt_upsampler_model_id"></a>
+
 ### `--moss_image_prompt_upsampler_model_id` {#--moss_image_prompt_upsampler_model_id}
 
 描述模型的仓库或本地路径。默认值：**Qwen/Qwen3.5-27B**。与 `moss_image_prompt_upsample` 配合使用。默认模型需要 80 GB GPU 和额外系统内存，与文本编码器轮流使用 GPU。更换模型或启用 JSON 后会使用独立的嵌入缓存。
+
+<a id="-moss_image_validation_shift"></a>
 
 ### `--moss_image_validation_shift` {#--moss_image_validation_shift}
 
 MOSS-Image 验证时的推理流偏移，默认 **5.0**。偏移仅应用一次，基础网格从噪声均匀下降到零；偏移为 1 的四步网格为 `[1, 0.75, 0.5, 0.25, 0]`，与 AnyFlow 训练轨迹一致。训练使用未偏移的 1,000 点网格，以及[技术报告附录 A.2](https://github.com/OpenMOSS/MOSS-Image/blob/main/paper/MOSS_Image_Technical_Report.pdf)中的截断、重新缩放 logit-normal 分布和 1% 均匀混合。`flow_sigmoid_scale` 乘以原生标准差 0.95；设为零时使用点质量分布加均匀混合。仍可显式选择均匀、beta、三次密度或自定义时间步方案。
 
+<a id="-moss_image_uncond_skip_layers"></a>
+
 ### `--moss_image_uncond_skip_layers` {#--moss_image_uncond_skip_layers}
 
 在 MOSS-Image 负向 CFG 分支跳过的 Transformer 层 JSON 列表，层号从零开始，范围为 0 至 41。默认值：**[22]**，遵循项目采样配方。设为 `[]` 使用标准 CFG。正向分支通过 `validation_guidance_skip_layers` 和 `validation_guidance_skip_scale` 单独配置。
+
+<a id="-krea2_reference_latents"></a>
 
 ### `--krea2_reference_latents` {#--krea2_reference_latents}
 
@@ -1226,12 +1261,26 @@ MOSS-Image 验证时的推理流偏移，默认 **5.0**。偏移仅应用一次�
 
 ### LTX-2 验证选项
 
-- **`--ltx2_validation_pipeline_mode`**：选择 LTX-2 validation 只运行 trained model（`trained-stage`），还是运行两阶段 spatial upscaler validation pipeline（`spatial-upscale`）。
-- **`--ltx2_validation_spatial_upsampler_model`**：LTX-2 spatial latent upsampler 的 Hugging Face repo、本地目录或本地 `.safetensors` 文件。默认 `Lightricks/LTX-2.3`。
-- **`--ltx2_validation_spatial_upsampler_filename`**：当 model 选项指向 repo 或目录时使用的 upsampler 文件名。默认 `ltx-2.3-spatial-upscaler-x2-1.1.safetensors`。
-- **`--ltx2_validation_audio_guidance`**：验证时用于 LTX-2 音频 latents 的可选独立 CFG guidance scale。未设置时复用 `--validation_guidance`；需要 Comfy 风格 dual CFG 的视频/音频独立 scale 时设置它。
+#### `--ltx2_validation_pipeline_mode` {#-ltx2_validation_pipeline_mode}
+
+选择 LTX-2 validation 只运行 trained model（`trained-stage`），还是运行两阶段 spatial upscaler validation pipeline（`spatial-upscale`）。
+
 - **spatial-upscale 的行为**：Stage 1 以请求的验证分辨率一半生成 video latents，spatial upsampler 将 latents 放大 2 倍，stage 2 使用 LTX-2 stage-2 sigma schedule 在请求分辨率重新去噪。
 - **限制**：Spatial-upscale validation 只用于 video；`--validation_audio_only` 会保持常规单阶段 validation 路径。
+
+#### `--ltx2_validation_spatial_upsampler_model` {#-ltx2_validation_spatial_upsampler_model}
+
+LTX-2 spatial latent upsampler 的 Hugging Face repo、本地目录或本地 `.safetensors` 文件。默认 `Lightricks/LTX-2.3`。
+
+#### `--ltx2_validation_spatial_upsampler_filename` {#-ltx2_validation_spatial_upsampler_filename}
+
+当 model 选项指向 repo 或目录时使用的 upsampler 文件名。默认 `ltx-2.3-spatial-upscaler-x2-1.1.safetensors`。
+
+#### `--ltx2_validation_audio_guidance` {#-ltx2_validation_audio_guidance}
+
+验证时用于 LTX-2 音频 latents 的可选独立 CFG guidance scale。未设置时复用 `--validation_guidance`；需要 Comfy 风格 dual CFG 的视频/音频独立 scale 时设置它。
+
+<a id="ltx-2-intrinsic-and-reference-conditioning"></a>
 
 ### LTX-2 条件选项
 
@@ -1544,6 +1593,8 @@ CREPA 是一种用于视频扩散模型微调的正则化技术，通过将隐�
 - **原因**：控制对齐正则对训练的影响强度。论文对 CogVideoX 使用 0.5，对 Hunyuan Video 使用 1.0。
 - **默认**：`0.5`
 
+<a id="-crepa_cumulative_neighbors"></a>
+
 ### `--crepa_adjacent_distance`
 
 - **内容**：邻帧对齐距离 `d`。
@@ -1555,14 +1606,6 @@ CREPA 是一种用于视频扩散模型微调的正则化技术，通过将隐�
 - **内容**：指数距离权重的温度系数。
 - **原因**：通过 $e^{-|k-f|/\tau}$ 控制对齐权重随帧距的衰减速度。值越小越强调近邻帧。
 - **默认**：`1.0`
-
-### `--crepa_cumulative_neighbors`
-
-- **内容**：使用累计模式而非邻接模式。
-- **原因**：
-  - **邻接模式（默认）**：仅与距离正好为 `d` 的帧对齐（对应论文的 $K = \{f-d, f+d\}$）
-  - **累计模式**：与距离 1 到 `d` 的所有帧对齐，梯度更平滑
-- **默认**：`false`
 
 ### `--crepa_normalize_neighbour_sum`
 
@@ -1582,12 +1625,22 @@ CREPA 是一种用于视频扩散模型微调的正则化技术，通过将隐�
 - **原因**：DiT 隐藏状态与 DINOv2 特征可能具有不同空间分辨率。启用后使用双线性插值对齐，禁用则回退到全局池化。
 - **默认**：`true`
 
-### `--crepa_model`
+<a id="-crepa_model"></a>
+
+### `--crepa_encoder` {#-crepa_encoder}
 
 - **内容**：用于特征提取的预训练编码器。
 - **原因**：论文使用 DINOv2-g（ViT-Giant）。更小的 DINO 变体占用更少内存，而 Qwen-VL 教师可提供更强的语义视觉特征。
 - **默认**：`dinov2_vitg14`
 - **选项**：`dinov2_vitg14`, `dinov2_vitb14`, `dinov2_vits14`, `qwen3-vl-4b`, `qwen2.5-vl-7b`，或 Hugging Face Qwen-VL 模型 ID。
+
+### `--crepa_drop_vae_encoder` {#-crepa_drop_vae_encoder}
+
+如果 CREPA 只需解码潜变量，可释放 VAE 编码器以节省内存。仅在所需潜变量全部可用且训练无需编码像素时启用。默认值为 `false`。
+
+### `--crepa_use_tae` {#-crepa_use_tae}
+
+在 Wan 等受支持的模型系列上用 Tiny AutoEncoder 解码帧。它可降低内存开销，可能提升速度，但重建质量会下降。默认值为 `false`。
 
 ### `--crepa_encoder_frames_batch_size`
 
@@ -1698,11 +1751,10 @@ crepa_block_index = 8          # 根据模型调整
 crepa_lambda = 0.5
 crepa_adjacent_distance = 1
 crepa_adjacent_tau = 1.0
-crepa_cumulative_neighbors = false
 crepa_normalize_neighbour_sum = false
 crepa_normalize_by_frames = true
 crepa_spatial_align = true
-crepa_model = "dinov2_vitg14"  # 或使用 "qwen3-vl-4b" 获取 Qwen-VL 视觉特征
+crepa_encoder = "dinov2_vitg14"  # 或使用 "qwen3-vl-4b" 获取 Qwen-VL 视觉特征
 crepa_encoder_frames_batch_size = -1
 crepa_use_backbone_features = false
 # crepa_teacher_block_index = 16
@@ -1841,10 +1893,24 @@ urepa_use_tae = false
 
 ## 🔄 检查点与恢复
 
+<a id="-checkpoint_step_interval"></a>
+
 ### `--checkpoint_step_interval`（别名：`--checkpointing_steps`）
 
 - **内容**：保存训练状态检查点的间隔（步数）。
 - **原因**：有助于恢复训练与推理。每 *n* 次迭代会通过 Diffusers 文件布局保存 `.safetensors` 部分检查点。
+
+---
+
+## TwinFlow
+
+### `--twinflow_enabled` {#-twinflow_enabled}
+
+启用基于递归一致性梯度匹配（RCGM）的实验性少步生成一致性训练。默认值为 `false`。流匹配配置示例和扩散模型的要求见 [TwinFlow 指南](distillation/TWINFLOW.zh.md)。
+
+### `--twinflow_target_step_count` {#-twinflow_target_step_count}
+
+设置 TwinFlow 验证时的采样步数。默认值为 `1`，常用范围为 `1` 到 `4`。
 
 ---
 
@@ -2078,6 +2144,7 @@ JPEG XL 需要安装 `simpletuner[jxl]` 可选依赖，并使用支持 `image/jx
 上述选项大多适用于 `config.json`，但有些条目必须在 `config.env` 中设置。
 
 - `TRAINING_NUM_PROCESSES` 应设置为系统中的 GPU 数量。多数场景下已足够启用 DistributedDataParallel（DDP）。如果不想使用 `config.env`，可在 `config.json` 中设置 `num_processes`。
+- 通过 `accelerate_config` 指定 Accelerate 配置文件。分片和上下文并行选项（包括 `fsdp_enable`、`context_parallel_size` 和 `context_parallel_comm_strategy`）见 [FSDP2 指南](FSDP2.zh.md)。
 - 在 WebUI 中，**Hardware → Training GPUs (process count)** 控制单机使用的 GPU 数量。勾选 **Use global defaults** 可继承 **Settings → GPU Workers** 中的本地 GPU 设置。取消勾选后可为当前环境指定数量或本地 GPU ID。工作节点组根据成员确定拓扑。显式指定的 Accelerate 配置文件优先。 要在同一组中使用不同型号的 CUDA GPU，请启用 [Allow mixed GPU models](experimental/server/WORKERS.zh.md)。
 - `TRAINING_DYNAMO_BACKEND` 默认 `no`，但可设置为任意支持的 torch.compile 后端（例如 `inductor`, `aot_eager`, `cudagraphs`），并与 `--dynamo_mode`、`--dynamo_fullgraph` 或 `--dynamo_use_regional_compilation` 配合微调。
 - 在每台主机上设置 `SIMPLETUNER_RANK_LOCAL_INDUCTOR_CACHE_ROOT`，即可让每个本地训练进程在 `rank-<LOCAL_RANK>` 下使用独立的 TorchInductor 缓存。

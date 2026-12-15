@@ -24,6 +24,7 @@ Hugging Face データセットを使用するには、データローダで `"t
   "id": "my-hf-dataset",
   "type": "huggingface",
   "dataset_name": "username/dataset-name",
+  "dataset_config": "english",
   "split": "train",
   "caption_strategy": "huggingface",
   "metadata_backend": "huggingface",
@@ -42,8 +43,9 @@ Hugging Face データセットを使用するには、データローダで `"t
 
 ### 任意項目
 
-- `split`: 使用するデータセット分割（既定: "train"）
-- `revision`: 特定のデータセットリビジョン
+- `dataset_config`: リポジトリ内の名前付き設定またはサブセットです。例では `english` を使います。WebUI では **Config** で指定します。省略すると、リポジトリの既定の設定が使われます。
+- `split`: 選択した設定で読み込む分割（既定値は `train`）。
+- `revision`: 読み込む Hub リポジトリのブランチ、タグ、またはコミット。
 - `image_column`: 画像列（既定: "image"）
 - `caption_column`: キャプション列
 - `cache_dir`: データセットファイルのローカルキャッシュディレクトリ

@@ -48,7 +48,6 @@ Cross-frame Representation Alignment (CREPA) वीडियो मॉडल्�
 - `crepa_normalize_by_frames`: clip लंबाइयों के साथ loss scale को स्थिर रखता है (डिफ़ॉल्ट)। लंबे clips का योगदान बढ़ाना हो तो बंद करें।
 - `crepa_drop_vae_encoder`: यदि आप केवल latents **decode** करते हैं तो मेमोरी बचाता है (यदि आपको pixels encode करने हैं तो unsafe)।
 - `crepa_adjacent_distance=0`: per-frame REPA* जैसा व्यवहार (कोई neighbour सहायता नहीं); distance decay के लिए `crepa_adjacent_tau` के साथ जोड़ें।
-- `crepa_cumulative_neighbors=true` (केवल config): सिर्फ nearest neighbours की जगह सभी offsets `1..d` उपयोग करें।
 - `crepa_use_backbone_features=true`: external encoder छोड़कर deeper transformer block के साथ align करें; teacher चुनने के लिए `crepa_teacher_block_index` सेट करें।
 - Encoder size: VRAM कम हो तो `dinov2_vits14` + `224` पर जाएँ; सर्वोत्तम गुणवत्ता के लिए `dinov2_vitg14` + `518` रखें।
 

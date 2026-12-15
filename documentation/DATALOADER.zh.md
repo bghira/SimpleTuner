@@ -41,6 +41,8 @@
 ]
 ```
 
+如果示例仅列出正在说明的设置，请将其键合并到配置数组中对应的数据集对象。
+
 在 `simpletuner config [CONFIG_FILE]` 中使用 **Dataset Plan** 添加、编辑或移除数据集。保存数据集方案后，使用 **Review & Save** 将其 `data_backend_config` 引用写入模型配置。数据集方案的相对路径以当前工作目录为基准。
 
 ## 配置选项
@@ -180,12 +182,14 @@
 音频后端支持专用 `audio` 块，使元数据与分桶计算基于时长进行处理。示例：
 
 ```json
-"audio": {
-  "max_duration_seconds": 90,
-  "channels": 2,
-  "bucket_strategy": "duration",
-  "duration_interval": 15,
-  "truncation_mode": "beginning"
+{
+  "audio": {
+    "max_duration_seconds": 90,
+    "channels": 2,
+    "bucket_strategy": "duration",
+    "duration_interval": 15,
+    "truncation_mode": "beginning"
+  }
 }
 ```
 
@@ -241,9 +245,11 @@ LTX-2 使用原生纯音频分支；MiniMax-H3 在打包序列中为每个 laten
 ### 音频字幕（Hugging Face）
 对 Hugging Face 音频数据集，可以指定哪些列用于组成字幕（提示词），以及哪一列包含歌词：
 ```json
-"config": {
-    "audio_caption_fields": ["prompt", "tags"],
-    "lyrics_column": "lyrics"
+{
+  "config": {
+      "audio_caption_fields": ["prompt", "tags"],
+      "lyrics_column": "lyrics"
+  }
 }
 ```
 *   `audio_caption_fields`: 合并多个列形成文本提示词（供文本编码器使用）。
@@ -398,7 +404,7 @@ LTX-2 使用原生纯音频分支；MiniMax-H3 在打包序列中为每个 laten
 - `crop`: 启用或禁用图像裁剪。
 - `crop_style`: 选择裁剪方式（`random`、`center`、`corner`、`face`）。
 - `crop_aspect`: 选择裁剪纵横比（`closest`、`random`、`square` 或 `preserve`）。
-- `crop_aspect_buckets`: 当 `crop_aspect` 为 `closest` 或 `random` 时，从该列表中选择桶。默认可用全部桶（允许无限放大）。如需限制放大请使用 `max_upscale_threshold`。
+- `crop_aspect_buckets`: 当 `crop_aspect` 为 `closest` 或 `random` 时，从该列表中选择桶。默认可用全部桶（允许无限放大）。只有在从浮点数比例列表中以 `random` 方式选择时，才会使用 `max_upscale_threshold` 筛选候选桶。
 
 ### `resolution`
 
@@ -619,9 +625,11 @@ LTX-2 使用原生纯音频分支；MiniMax-H3 在打包序列中为每个 laten
 
 ##### Configuration
 ```json
+{
     "minimum_image_size": 1024,
     "resolution": 1024,
     "resolution_type": "pixel"
+}
 ```
 ##### Outcome
 - 短边小于 **1024px** 的图像会被完全排除出训练。
@@ -630,9 +638,11 @@ LTX-2 使用原生纯音频分支；MiniMax-H3 在打包序列中为每个 laten
 
 ##### Configuration
 ```json
+{
     "minimum_image_size": 1024,
     "resolution": 1024,
-    "resolution_type": "pixel_area" # different from the above configuration, which is 'pixel'
+    "resolution_type": "pixel_area"
+}
 ```
 ##### Outcome
 - 图像的总面积（宽 * 高）小于最小面积（1024 * 1024）时会被排除。
@@ -641,11 +651,15 @@ LTX-2 使用原生纯音频分支；MiniMax-H3 在打包序列中为每个 laten
 
 ##### Configuration
 ```json
-    "minimum_image_size": 0, # or completely unset, not present in the config
+{
+    "minimum_image_size": 0,
     "resolution": 1024,
     "resolution_type": "pixel",
     "crop": false
+}
 ```
+
+也可以省略 `minimum_image_size`。
 
 ##### Outcome
 - 图像将保持纵横比并缩放到短边 1024px。
@@ -664,12 +678,14 @@ LTX-2 使用原生纯音频分支；MiniMax-H3 在打包序列中为每个 laten
 
 ##### Configuration
 ```json
+{
     "resolution_type": "pixel_area",
     "resolution": 1024,
     "maximum_image_size": 1536,
     "target_downsample_size": 1280,
     "crop": true,
     "crop_aspect": "square"
+}
 ```
 
 ##### Outcome
@@ -679,45 +695,42 @@ LTX-2 使用原生纯音频分支；MiniMax-H3 在打包序列中为每个 laten
 
 ### `max_upscale_threshold`
 
-默认情况下，SimpleTuner 会将小图放大到目标分辨率，可能造成质量下降。`max_upscale_threshold` 可用于限制这种放大行为。
+启用 `crop`、将 `crop_aspect` 设为 `random`，并提供由浮点数构成的纵横比列表时，SimpleTuner 会筛选候选桶。目标宽度和高度分别不超过原始对应尺寸的 `1 + max_upscale_threshold` 倍时，才会保留该桶。设为 `0.2` 允许每个方向最多放大 20%。默认值 `null` 保留所有候选桶。
 
-- **默认值**: `null`（允许无限放大）
-- **设置后**: 过滤掉需要超过阈值放大的纵横比桶
-- **取值范围**: 0 到 1（例如 `0.2` 表示最多允许 20% 放大）
-- **适用范围**: 当 `crop_aspect` 为 `closest` 或 `random` 时的纵横比桶选择
+加权随机桶、`closest` 和其他裁剪模式会跳过此筛选。有有效的裁剪元数据时，SimpleTuner 会复用这些数据。如果筛选后没有候选桶，SimpleTuner 会改用方形裁剪，仍可能超过阈值。
 
 #### 示例
 
 ##### Configuration
 ```json
+{
     "resolution": 1024,
     "resolution_type": "pixel",
     "crop": true,
     "crop_aspect": "random",
     "crop_aspect_buckets": [1.0, 0.5, 2.0],
     "max_upscale_threshold": null
+}
 ```
 
 ##### Outcome
-- 所有纵横比桶都可选
-- 256x256 图像可以放大到 1024x1024（4 倍）
-- 对非常小的图像可能导致质量下降
+- 配置的三个桶都可供选择。如果选中方形桶，256×256 的图像会放大至 1024×1024。
 
 ##### Configuration
 ```json
+{
     "resolution": 1024,
     "resolution_type": "pixel",
     "crop": true,
     "crop_aspect": "random",
     "crop_aspect_buckets": [1.0, 0.5, 2.0],
     "max_upscale_threshold": 0.2
+}
 ```
 
 ##### Outcome
-- 仅允许需要 ≤20% 放大的纵横比桶
-- 256x256 图像尝试放大到 1024x1024（4 倍 = 300% 放大）将没有可用桶
-- 850x850 图像可使用所有桶，因为 1024/850 ≈ 1.2（20% 放大）
-- 通过排除劣质放大的图像来帮助保持训练质量
+- 对于 850×850 的图像，目标各边最多为 1020 像素。三个桶都要求高度为 1024 像素，因此 SimpleTuner 会改用 1024×1024 的方形裁剪。
+- 对于 854×854 的图像，目标各边最多为 1024.8 像素。`1.0`（1024×1024）和 `0.5`（512×1024）两个桶能通过筛选。`2.0`（2048×1024）超过宽度上限。
 
 ---
 
@@ -794,8 +807,7 @@ effective_batch_size = 数据集 train_batch_size × num_gpus × gradient_accumu
 ```json
 {
   "id": "regularization-data",
-  "max_num_samples": 1000,
-  ...
+  "max_num_samples": 1000
 }
 ```
 
@@ -1180,7 +1192,7 @@ s/this/will be found and replaced/
       "id": "vae-embeds-example",
       "type": "local",
       "dataset_type": "image_embeds",
-      "disabled": false,
+      "disabled": false
   },
   {
       "id": "conditioning-embeds-example",
@@ -1243,12 +1255,15 @@ s/this/will be found and replaced/
 - `csv_cache_dir`
 - `caption_strategy: "csv"`
 
+在 JSON 中，用 `csv_url_column` 指定包含图像 URL 或本地文件路径的列名。CSV 蓝图中的字段名为 **asset column**。默认值为 `url`。示例 CSV 使用 `image_url` 作为列标题。
+
 ```json
 [
     {
         "id": "csvtest",
         "type": "csv",
         "csv_caption_column": "caption",
+        "csv_url_column": "image_url",
         "csv_file": "/Volumes/ml/dataset/test_list.csv",
         "csv_cache_dir": "/Volumes/ml/cache/csv/test",
         "cache_dir_vae": "/Volumes/ml/cache/vae/sdxl",
@@ -1426,12 +1441,16 @@ SimpleTuner 现在支持直接从 Hugging Face Hub 加载数据集，无需完�
   "id": "my-hf-dataset",
   "type": "huggingface",
   "dataset_name": "username/dataset-name",
+  "dataset_config": "english",
+  "split": "train",
   "caption_strategy": "huggingface",
   "metadata_backend": "huggingface",
   "caption_column": "caption",
   "image_column": "image"
 }
 ```
+
+使用 **Config**（`dataset_config`）选择 Hub 仓库中的命名子集。本例中，`dataset_name` 指定的仓库必须包含 `english` 子集。`split` 选择该子集中的数据划分，`revision` 选择仓库的分支、标签或提交。省略 `dataset_config` 时使用仓库的默认配置。
 
 ### Webshart 数据集 { #webshart-datasets }
 

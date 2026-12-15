@@ -41,6 +41,8 @@ Here is the most basic example of a dataloader configuration file, as `multidata
 ]
 ```
 
+Where an example shows only the settings being discussed, merge those keys into the corresponding dataset object in your configuration array.
+
 Use **Dataset Plan** in `simpletuner config [CONFIG_FILE]` to add, edit, or remove datasets. Save the dataset plan, then use **Review & Save** to write its `data_backend_config` reference to the model configuration. Relative dataset plan paths are interpreted from the working directory.
 
 ## Configuration Options
@@ -180,12 +182,14 @@ Set this on a source dataset to the `id` of its `text_embeds` store. Omitting th
 Audio backends support a dedicated `audio` block so metadata and bucket math stays duration-aware. Example:
 
 ```json
-"audio": {
-  "max_duration_seconds": 90,
-  "channels": 2,
-  "bucket_strategy": "duration",
-  "duration_interval": 15,
-  "truncation_mode": "beginning"
+{
+  "audio": {
+    "max_duration_seconds": 90,
+    "channels": 2,
+    "bucket_strategy": "duration",
+    "duration_interval": 15,
+    "truncation_mode": "beginning"
+  }
 }
 ```
 
@@ -244,9 +248,11 @@ This automatically creates a `my-videos_audio` dataset and links it via `s2v_dat
 ### Audio Captions (Hugging Face)
 For Hugging Face audio datasets, you can specify which columns form the caption (prompt) and which column contains the lyrics:
 ```json
-"config": {
-    "audio_caption_fields": ["prompt", "tags"],
-    "lyrics_column": "lyrics"
+{
+  "config": {
+      "audio_caption_fields": ["prompt", "tags"],
+      "lyrics_column": "lyrics"
+  }
 }
 ```
 *   `audio_caption_fields`: Joins multiple columns to form the text prompt (used by the text encoder).
@@ -401,7 +407,7 @@ The first tag "dog" stays fixed while the remaining tags are shuffled.
 - `crop`: Enables or disables image cropping.
 - `crop_style`: Selects the cropping style (`random`, `center`, `corner`, `face`).
 - `crop_aspect`: Chooses the cropping aspect (`closest`, `random`, `square` or `preserve`).
-- `crop_aspect_buckets`: When `crop_aspect` is set to `closest` or `random`, a bucket from this list will be selected. By default, all buckets are available (allowing unlimited upscaling). Use `max_upscale_threshold` to limit upscaling if needed.
+- `crop_aspect_buckets`: When `crop_aspect` is set to `closest` or `random`, a bucket from this list will be selected. By default, all buckets are available (allowing unlimited upscaling). Only `random` selection from a list of floating-point ratios uses `max_upscale_threshold` to filter candidates.
 
 ### `resolution`
 
@@ -622,9 +628,11 @@ This configuration will create buckets like `1280x720@100`, `1920x1080@125`, `64
 
 ##### Configuration
 ```json
+{
     "minimum_image_size": 1024,
     "resolution": 1024,
     "resolution_type": "pixel"
+}
 ```
 ##### Outcome
 - Any images with a shorter edge less than **1024px** will be completely excluded from training.
@@ -633,9 +641,11 @@ This configuration will create buckets like `1280x720@100`, `1920x1080@125`, `64
 
 ##### Configuration
 ```json
+{
     "minimum_image_size": 1024,
     "resolution": 1024,
-    "resolution_type": "pixel_area" # different from the above configuration, which is 'pixel'
+    "resolution_type": "pixel_area"
+}
 ```
 ##### Outcome
 - The image's total area (width * height) being less than the minimum area (1024 * 1024) will result in it being excluded from training.
@@ -644,11 +654,15 @@ This configuration will create buckets like `1280x720@100`, `1920x1080@125`, `64
 
 ##### Configuration
 ```json
-    "minimum_image_size": 0, # or completely unset, not present in the config
+{
+    "minimum_image_size": 0,
     "resolution": 1024,
     "resolution_type": "pixel",
     "crop": false
+}
 ```
+
+You can also leave `minimum_image_size` unset.
 
 ##### Outcome
 - Images will be resized so their shorter edge is 1024px while maintaining their aspect ratio
@@ -667,12 +681,14 @@ Images are not resized before cropping **unless** `maximum_image_size` and `targ
 
 ##### Configuration
 ```json
+{
     "resolution_type": "pixel_area",
     "resolution": 1024,
     "maximum_image_size": 1536,
     "target_downsample_size": 1280,
     "crop": true,
     "crop_aspect": "square"
+}
 ```
 
 ##### Outcome
@@ -682,45 +698,42 @@ Images are not resized before cropping **unless** `maximum_image_size` and `targ
 
 ### `max_upscale_threshold`
 
-By default, SimpleTuner will upscale small images to meet the target resolution, which can result in quality degradation. The `max_upscale_threshold` option allows you to limit this upscaling behavior.
+When `crop` is enabled and `crop_aspect` is `random` with a list of floating-point ratios, SimpleTuner filters the candidate buckets. It keeps a bucket if both target dimensions are at most the corresponding original dimensions multiplied by `1 + max_upscale_threshold`. Use `0.2` to allow up to 20% growth on each axis. The default, `null`, leaves every candidate available.
 
-- **Default**: `null` (allows unlimited upscaling)
-- **When set**: Filters out aspect buckets that would require upscaling beyond the specified threshold
-- **Value range**: Between 0 and 1 (e.g., `0.2` = allow up to 20% upscaling)
-- **Applies to**: Aspect bucket selection when `crop_aspect` is set to `closest` or `random`
+Weighted random buckets, `closest` and other crop modes skip this filter. When valid crop metadata is available, SimpleTuner reuses it. If the filter removes every candidate, SimpleTuner uses a square crop, which can still exceed the threshold.
 
 #### Examples
 
 ##### Configuration
 ```json
+{
     "resolution": 1024,
     "resolution_type": "pixel",
     "crop": true,
     "crop_aspect": "random",
     "crop_aspect_buckets": [1.0, 0.5, 2.0],
     "max_upscale_threshold": null
+}
 ```
 
 ##### Outcome
-- All aspect buckets are available for selection
-- A 256x256 image can be upscaled to 1024x1024 (4x scaling)
-- May result in quality degradation for very small images
+- All three configured buckets are available. If the square bucket is selected, a 256×256 image scales to 1024×1024.
 
 ##### Configuration
 ```json
+{
     "resolution": 1024,
     "resolution_type": "pixel",
     "crop": true,
     "crop_aspect": "random",
     "crop_aspect_buckets": [1.0, 0.5, 2.0],
     "max_upscale_threshold": 0.2
+}
 ```
 
 ##### Outcome
-- Only aspect buckets requiring ≤20% upscaling are available
-- A 256x256 image trying to scale to 1024x1024 (4x = 300% upscaling) would have no available buckets
-- An 850x850 image can use all buckets since 1024/850 ≈ 1.2 (20% upscaling)
-- Helps maintain training quality by excluding poorly-upscaled images
+- For an 850×850 image, each target edge can be at most 1020 pixels. All three buckets require a height of 1024, so SimpleTuner uses the square fallback at 1024×1024.
+- For an 854×854 image, each target edge can be at most 1024.8 pixels. The `1.0` (1024×1024) and `0.5` (512×1024) buckets pass. The `2.0` bucket (2048×1024) exceeds the width limit.
 
 ---
 
@@ -797,8 +810,7 @@ This is particularly useful when:
 ```json
 {
   "id": "regularization-data",
-  "max_num_samples": 1000,
-  ...
+  "max_num_samples": 1000
 }
 ```
 
@@ -1085,7 +1097,7 @@ The `.bbox` file supports three formats:
 ```
 
 **JSON lines (one object per line):**
-```json
+```jsonl
 {"label": "woman in red dress", "bbox": [0.1, 0.2, 0.5, 0.8]}
 {"label": "man in blue suit", "bbox": [0.5, 0.1, 0.9, 0.9]}
 ```
@@ -1235,7 +1247,7 @@ In order, the lines behave as follows:
       "id": "vae-embeds-example",
       "type": "local",
       "dataset_type": "image_embeds",
-      "disabled": false,
+      "disabled": false
   },
   {
       "id": "conditioning-embeds-example",
@@ -1265,6 +1277,8 @@ In order, the lines behave as follows:
   }
 ]
 ```
+
+<a id="csv-datasets"></a>
 
 ## Train directly from CSV URL list
 
@@ -1298,12 +1312,15 @@ Required keys:
 - `csv_cache_dir`
 - `caption_strategy: "csv"`
 
+Set `csv_url_column` in JSON to the column containing image URLs or local image paths. The CSV blueprint calls this field **asset column**. The default is `url`. The example uses a CSV with an `image_url` header.
+
 ```json
 [
     {
         "id": "csvtest",
         "type": "csv",
         "csv_caption_column": "caption",
+        "csv_url_column": "image_url",
         "csv_file": "/Volumes/ml/dataset/test_list.csv",
         "csv_cache_dir": "/Volumes/ml/cache/csv/test",
         "cache_dir_vae": "/Volumes/ml/cache/vae/sdxl",
@@ -1481,12 +1498,16 @@ For a basic example of how to use a Hugging Face dataset, set `"type": "huggingf
   "id": "my-hf-dataset",
   "type": "huggingface",
   "dataset_name": "username/dataset-name",
+  "dataset_config": "english",
+  "split": "train",
   "caption_strategy": "huggingface",
   "metadata_backend": "huggingface",
   "caption_column": "caption",
   "image_column": "image"
 }
 ```
+
+Set **Config** (`dataset_config`) to select a named subset of the Hub repository. In this example, the repository (`dataset_name`) must offer the `english` subset. The `split` selects a partition within that subset, and `revision` selects a repository branch, tag, or commit. Omit `dataset_config` to use the repository's default configuration.
 
 ### Webshart Datasets
 

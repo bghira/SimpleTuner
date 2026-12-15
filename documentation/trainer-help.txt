@@ -1,5 +1,5 @@
 usage: train.py [-h]
-                --model_family {ace_step,anima,auraflow,boogu_image,chroma,cosmos,cosmos3,deepfloyd,ernie,flux,flux2,flux3_image,hdit_plus,heartmula,hidream,hunyuanvideo,ideogram,infinitetalk,kandinsky5_image,kandinsky5_video,kolors,krea2,longcat_image,longcat_video,ltxvideo,ltxvideo2,lumina2,mageflow,minimaxh3,moss_image,omnigen,pixart,qwen_image,sana,sanavideo,sd1x,sd3,sdxl,stable_cascade,wan,wan_s2v,z_image,zlab_i1}
+                --model_family {ace_step,anima,auraflow,boogu_image,chroma,cosmos,cosmos3,deepfloyd,ernie,flux,flux2,flux3_image,hdit_plus,heartmula,hidream,hunyuanvideo,ideogram,infinitetalk,kandinsky5_image,kandinsky5_video,kandinsky6_video,kolors,krea2,longcat_image,longcat_video,ltxvideo,ltxvideo2,lumina2,mageflow,minimaxh3,moss_image,omnigen,pixart,qwen_image,sana,sanavideo,sd1x,sd3,sdxl,stable_cascade,wan,wan_s2v,z_image,zlab_i1}
                 [--model_flavour MODEL_FLAVOUR]
                 [--hdit_coarse_loops HDIT_COARSE_LOOPS]
                 [--hdit_expert_routing {learned,fixed}]
@@ -203,6 +203,7 @@ usage: train.py [-h]
                 [--diff2flow_enabled [DIFF2FLOW_ENABLED]]
                 [--diff2flow_loss [DIFF2FLOW_LOSS]]
                 [--scheduled_sampling_max_step_offset SCHEDULED_SAMPLING_MAX_STEP_OFFSET]
+                [--scheduled_sampling_step_stride SCHEDULED_SAMPLING_STEP_STRIDE]
                 [--scheduled_sampling_strategy {uniform,biased_early,biased_late}]
                 [--scheduled_sampling_probability SCHEDULED_SAMPLING_PROBABILITY]
                 [--scheduled_sampling_prob_start SCHEDULED_SAMPLING_PROB_START]
@@ -415,6 +416,7 @@ usage: train.py [-h]
                 [--optimizer_release_gradients [OPTIMIZER_RELEASE_GRADIENTS]]
                 [--hf_dataset_token_names HF_DATASET_TOKEN_NAMES]
                 [--push_to_hub [PUSH_TO_HUB]]
+                [--return_worker_outputs [RETURN_WORKER_OUTPUTS]]
                 [--publishing_config PUBLISHING_CONFIG]
                 [--post_checkpoint_script POST_CHECKPOINT_SCRIPT]
                 [--post_upload_script POST_UPLOAD_SCRIPT]
@@ -444,7 +446,7 @@ usage: train.py [-h]
                 [--seed_for_each_device [SEED_FOR_EACH_DEVICE]]
                 [--snr_weight SNR_WEIGHT] [--webhook_config WEBHOOK_CONFIG]
                 [--webhook_reporting_interval WEBHOOK_REPORTING_INTERVAL]
-                [--distillation_method {lcm,dcm,dmd,perflow,flow_dpo,anyflow,assistant_lora,h3_drift,self_transcendence}]
+                [--distillation_method {lcm,dcm,dmd,perflow,flow_dpo,anyflow,anyflow2,assistant_lora,h3_drift,self_transcendence}]
                 [--distillation_config DISTILLATION_CONFIG]
                 [--ema_validation {none,ema_only,comparison}]
                 [--local_rank LOCAL_RANK]
@@ -548,7 +550,7 @@ The following SimpleTuner command-line options are available:
 
 options:
   -h, --help            show this help message and exit
-  --model_family {ace_step,anima,auraflow,boogu_image,chroma,cosmos,cosmos3,deepfloyd,ernie,flux,flux2,flux3_image,hdit_plus,heartmula,hidream,hunyuanvideo,ideogram,infinitetalk,kandinsky5_image,kandinsky5_video,kolors,krea2,longcat_image,longcat_video,ltxvideo,ltxvideo2,lumina2,mageflow,minimaxh3,moss_image,omnigen,pixart,qwen_image,sana,sanavideo,sd1x,sd3,sdxl,stable_cascade,wan,wan_s2v,z_image,zlab_i1}
+  --model_family {ace_step,anima,auraflow,boogu_image,chroma,cosmos,cosmos3,deepfloyd,ernie,flux,flux2,flux3_image,hdit_plus,heartmula,hidream,hunyuanvideo,ideogram,infinitetalk,kandinsky5_image,kandinsky5_video,kandinsky6_video,kolors,krea2,longcat_image,longcat_video,ltxvideo,ltxvideo2,lumina2,mageflow,minimaxh3,moss_image,omnigen,pixart,qwen_image,sana,sanavideo,sd1x,sd3,sdxl,stable_cascade,wan,wan_s2v,z_image,zlab_i1}
                         The overall architecture to train: SD 1.5, SDXL, Flux,
                         Cosmos, HunyuanVideo, etc. Each family has different
                         capabilities, requirements, and compatible tools.
@@ -879,8 +881,8 @@ options:
   --init_lora_ema INIT_LORA_EMA
                         Load a raw SimpleTuner EMA state alongside init_lora
   --assistant_lora_path ASSISTANT_LORA_PATH
-                        Frozen assistant LoRA applied during training (Flux
-                        schnell / FLUX.3 Klein / Z-Image turbo / ERNIE turbo).
+                        Frozen assistant LoRA applied during training.
+                        Kandinsky 6 requires an explicit adapter path.
   --assistant_lora_strength ASSISTANT_LORA_STRENGTH
                         Scale applied to the assistant adapter during
                         training.
@@ -904,8 +906,7 @@ options:
   --resolution_type {pixel,area,pixel_area}
                         How to interpret the resolution value
   --data_backend_config DATA_BACKEND_CONFIG
-                        Select a saved dataset configuration (managed in
-                        Datasets & Environments tabs)
+                        Select a saved dataset configuration.
   --caption_strategy {filename,textfile,instance_prompt,parquet}
                         How to load captions for images
   --conditioning_multidataset_sampling {combined,random}
@@ -1123,6 +1124,9 @@ options:
   --scheduled_sampling_max_step_offset SCHEDULED_SAMPLING_MAX_STEP_OFFSET
                         Maximum additional reverse steps to roll out from a
                         noisier source timestep during training.
+  --scheduled_sampling_step_stride SCHEDULED_SAMPLING_STEP_STRIDE
+                        Training ticks per rollout step. The maximum offset
+                        still limits the number of forwards.
   --scheduled_sampling_strategy {uniform,biased_early,biased_late}
                         Distribution for choosing rollout offsets.
   --scheduled_sampling_probability SCHEDULED_SAMPLING_PROBABILITY
@@ -1143,15 +1147,14 @@ options:
                         Curve used to interpolate probability from start to
                         end.
   --scheduled_sampling_sampler {unipc,euler,dpm}
-                        Solver used for short reverse rollouts during
-                        scheduled sampling.
+                        Solver for discrete diffusion rollouts. Flow and EDM
+                        use Euler in noise fraction.
   --scheduled_sampling_order SCHEDULED_SAMPLING_ORDER
                         Order for the chosen solver (UniPC up to 9; DPM/Euler
                         ignore >3/1).
   --scheduled_sampling_reflexflow [SCHEDULED_SAMPLING_REFLEXFLOW]
-                        Apply ReflexFlow anti-drift and frequency-compensation
-                        weighting during scheduled sampling for flow-matching
-                        models.
+                        Apply ReflexFlow to rolled examples. Flow models
+                        enable it by default. Diffusion models can opt in.
   --scheduled_sampling_reflexflow_alpha SCHEDULED_SAMPLING_REFLEXFLOW_ALPHA
                         Scaling for exposure-bias-based loss reweighting
                         (frequency compensation) during ReflexFlow.
@@ -1810,6 +1813,10 @@ options:
   --push_to_hub [PUSH_TO_HUB]
                         Automatically upload the trained model to your Hugging
                         Face Hub repository.
+  --return_worker_outputs [RETURN_WORKER_OUTPUTS]
+                        Return completed GPU worker outputs when Storage has
+                        no destination selected. Vast.ai always requires
+                        durable storage.
   --publishing_config PUBLISHING_CONFIG
                         Optional JSON list/dict or path to a JSON file
                         describing extra publishing providers (S3-compatible,
@@ -1897,7 +1904,7 @@ options:
                         tab)
   --webhook_reporting_interval WEBHOOK_REPORTING_INTERVAL
                         Interval for webhook reports (seconds)
-  --distillation_method {lcm,dcm,dmd,perflow,flow_dpo,anyflow,assistant_lora,h3_drift,self_transcendence}
+  --distillation_method {lcm,dcm,dmd,perflow,flow_dpo,anyflow,anyflow2,assistant_lora,h3_drift,self_transcendence}
                         Method for model distillation
   --distillation_config DISTILLATION_CONFIG
                         Path to distillation configuration file

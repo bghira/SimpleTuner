@@ -500,7 +500,7 @@ def register_loss_fields(registry: "FieldRegistry") -> None:
             tooltip="Use DINOv2 ids like dinov2_vitg14 or Qwen-VL aliases like qwen3-vl-4b and qwen2.5-vl-7b.",
             importance=ImportanceLevel.EXPERIMENTAL,
             order=13,
-            documentation="OPTIONS.md#--crepa_model",
+            documentation="OPTIONS.md#--crepa_encoder",
         )
     )
 

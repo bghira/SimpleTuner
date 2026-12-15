@@ -41,6 +41,8 @@ Aqui está o exemplo mais básico de um arquivo de configuração do dataloader,
 ]
 ```
 
+Quando o exemplo mostrar apenas as configurações descritas, inclua essas chaves no objeto do dataset correspondente dentro da lista de configuração.
+
 Use **Dataset Plan** em `simpletuner config [CONFIG_FILE]` para adicionar, editar ou remover datasets. Salve o plano e use **Review & Save** para gravar a referência `data_backend_config` na configuração do modelo. Os caminhos relativos do plano são interpretados a partir do diretório de trabalho.
 
 ## Opções de configuração
@@ -180,12 +182,14 @@ No dataset de origem, informe o `id` do armazenamento `text_embeds`. Omitir o ca
 Backends de áudio suportam um bloco `audio` dedicado para que metadados e cálculo de buckets levem em conta a duração. Exemplo:
 
 ```json
-"audio": {
-  "max_duration_seconds": 90,
-  "channels": 2,
-  "bucket_strategy": "duration",
-  "duration_interval": 15,
-  "truncation_mode": "beginning"
+{
+  "audio": {
+    "max_duration_seconds": 90,
+    "channels": 2,
+    "bucket_strategy": "duration",
+    "duration_interval": 15,
+    "truncation_mode": "beginning"
+  }
 }
 ```
 
@@ -242,9 +246,11 @@ Isso cria automaticamente um dataset `my-videos_audio` e o vincula via `s2v_data
 ### Captions de áudio (Hugging Face)
 Para datasets de áudio do Hugging Face, você pode especificar quais colunas formam a caption (prompt) e qual coluna contém as letras:
 ```json
-"config": {
-    "audio_caption_fields": ["prompt", "tags"],
-    "lyrics_column": "lyrics"
+{
+  "config": {
+      "audio_caption_fields": ["prompt", "tags"],
+      "lyrics_column": "lyrics"
+  }
 }
 ```
 *   `audio_caption_fields`: Junta múltiplas colunas para formar o prompt de texto (usado pelo text encoder).
@@ -399,7 +405,7 @@ A primeira tag "dog" permanece fixa enquanto as tags restantes são embaralhadas
 - `crop`: Habilita ou desabilita o corte de imagem.
 - `crop_style`: Seleciona o estilo de corte (`random`, `center`, `corner`, `face`).
 - `crop_aspect`: Escolhe o aspecto do corte (`closest`, `random`, `square` ou `preserve`).
-- `crop_aspect_buckets`: Quando `crop_aspect` é definido como `closest` ou `random`, um bucket desta lista será selecionado. Por padrão, todos os buckets estão disponíveis (permitindo upscaling ilimitado). Use `max_upscale_threshold` para limitar o upscaling se necessário.
+- `crop_aspect_buckets`: Quando `crop_aspect` é definido como `closest` ou `random`, um bucket desta lista será selecionado. Por padrão, todos os buckets estão disponíveis (permitindo upscaling ilimitado). Somente a seleção `random` em uma lista de proporções de ponto flutuante usa `max_upscale_threshold` para filtrar os candidatos.
 
 ### `resolution`
 
@@ -620,9 +626,11 @@ Essa configuração criará buckets como `1280x720@100`, `1920x1080@125`, `640x4
 
 ##### Configuração
 ```json
+{
     "minimum_image_size": 1024,
     "resolution": 1024,
     "resolution_type": "pixel"
+}
 ```
 ##### Resultado
 - Qualquer imagem com lado menor inferior a **1024px** será completamente excluída do treinamento.
@@ -631,9 +639,11 @@ Essa configuração criará buckets como `1280x720@100`, `1920x1080@125`, `640x4
 
 ##### Configuração
 ```json
+{
     "minimum_image_size": 1024,
     "resolution": 1024,
-    "resolution_type": "pixel_area" # diferente da configuração acima, que é 'pixel'
+    "resolution_type": "pixel_area"
+}
 ```
 ##### Resultado
 - A área total da imagem (largura * altura) sendo menor que a área mínima (1024 * 1024) resultará na exclusão do treinamento.
@@ -642,11 +652,15 @@ Essa configuração criará buckets como `1280x720@100`, `1920x1080@125`, `640x4
 
 ##### Configuração
 ```json
-    "minimum_image_size": 0, # ou completamente não definido, ausente na configuração
+{
+    "minimum_image_size": 0,
     "resolution": 1024,
     "resolution_type": "pixel",
     "crop": false
+}
 ```
+
+Você também pode omitir `minimum_image_size`.
 
 ##### Resultado
 - As imagens serão redimensionadas para que o lado menor seja 1024px mantendo a proporção
@@ -665,12 +679,14 @@ As imagens não são redimensionadas antes do corte **a menos que** `maximum_ima
 
 ##### Configuração
 ```json
+{
     "resolution_type": "pixel_area",
     "resolution": 1024,
     "maximum_image_size": 1536,
     "target_downsample_size": 1280,
     "crop": true,
     "crop_aspect": "square"
+}
 ```
 
 ##### Resultado
@@ -680,45 +696,42 @@ As imagens não são redimensionadas antes do corte **a menos que** `maximum_ima
 
 ### `max_upscale_threshold`
 
-Por padrão, o SimpleTuner fará upscaling de imagens pequenas para atender à resolução alvo, o que pode resultar em degradação de qualidade. A opção `max_upscale_threshold` permite limitar esse comportamento de upscaling.
+Com `crop` ativado, `crop_aspect` definido como `random` e uma lista de proporções em ponto flutuante, o SimpleTuner filtra os buckets candidatos. Ele mantém o bucket se a largura e a altura de destino forem, no máximo, as dimensões originais correspondentes multiplicadas por `1 + max_upscale_threshold`. Use `0.2` para permitir até 20% de ampliação em cada eixo. O padrão, `null`, mantém todos os candidatos disponíveis.
 
-- **Padrão:** `null` (permite upscaling ilimitado)
-- **Quando definido:** Filtra buckets de aspecto que exigiriam upscaling além do limite especificado
-- **Faixa de valor:** Entre 0 e 1 (ex.: `0.2` = permitir até 20% de upscaling)
-- **Aplica-se a:** Seleção de bucket de aspecto quando `crop_aspect` é definido como `closest` ou `random`
+Buckets aleatórios com pesos, `closest` e os demais modos de recorte pulam esse filtro. Quando há metadados de recorte válidos, o SimpleTuner os reutiliza. Se o filtro remover todos os candidatos, o SimpleTuner usa um recorte quadrado, que ainda pode ultrapassar o limite.
 
 #### Exemplos
 
 ##### Configuração
 ```json
+{
     "resolution": 1024,
     "resolution_type": "pixel",
     "crop": true,
     "crop_aspect": "random",
     "crop_aspect_buckets": [1.0, 0.5, 2.0],
     "max_upscale_threshold": null
+}
 ```
 
 ##### Resultado
-- Todos os buckets de aspecto estão disponíveis para seleção
-- Uma imagem 256x256 pode ser ampliada para 1024x1024 (escala 4x)
-- Pode resultar em degradação de qualidade para imagens muito pequenas
+- Os três buckets configurados ficam disponíveis. Se o bucket quadrado for escolhido, uma imagem de 256×256 é ampliada para 1024×1024.
 
 ##### Configuração
 ```json
+{
     "resolution": 1024,
     "resolution_type": "pixel",
     "crop": true,
     "crop_aspect": "random",
     "crop_aspect_buckets": [1.0, 0.5, 2.0],
     "max_upscale_threshold": 0.2
+}
 ```
 
 ##### Resultado
-- Apenas buckets de aspecto que exigem ≤20% de upscaling estão disponíveis
-- Uma imagem 256x256 tentando escalar para 1024x1024 (4x = 300% de upscaling) não teria buckets disponíveis
-- Uma imagem 850x850 pode usar todos os buckets, já que 1024/850 ≈ 1.2 (20% de upscaling)
-- Ajuda a manter a qualidade do treinamento ao excluir imagens muito ampliadas
+- Em uma imagem de 850×850, cada lado de destino pode ter no máximo 1020 pixels. Os três buckets exigem 1024 pixels de altura, então o SimpleTuner usa o recorte quadrado de 1024×1024.
+- Em uma imagem de 854×854, cada lado de destino pode ter no máximo 1024,8 pixels. Os buckets `1.0` (1024×1024) e `0.5` (512×1024) passam. O bucket `2.0` (2048×1024) ultrapassa o limite de largura.
 
 ---
 
@@ -795,8 +808,7 @@ Isso é particularmente útil quando:
 ```json
 {
   "id": "regularization-data",
-  "max_num_samples": 1000,
-  ...
+  "max_num_samples": 1000
 }
 ```
 
@@ -1180,7 +1192,7 @@ Em ordem, as linhas se comportam da seguinte forma:
       "id": "vae-embeds-example",
       "type": "local",
       "dataset_type": "image_embeds",
-      "disabled": false,
+      "disabled": false
   },
   {
       "id": "conditioning-embeds-example",
@@ -1243,12 +1255,15 @@ Chaves obrigatórias:
 - `csv_cache_dir`
 - `caption_strategy: "csv"`
 
+No JSON, defina `csv_url_column` com o nome da coluna que contém as URLs ou os caminhos locais das imagens. No modelo de configuração de CSV, o campo aparece como **asset column**. O padrão é `url`. O exemplo usa um CSV com o cabeçalho `image_url`.
+
 ```json
 [
     {
         "id": "csvtest",
         "type": "csv",
         "csv_caption_column": "caption",
+        "csv_url_column": "image_url",
         "csv_file": "/Volumes/ml/dataset/test_list.csv",
         "csv_cache_dir": "/Volumes/ml/cache/csv/test",
         "cache_dir_vae": "/Volumes/ml/cache/vae/sdxl",
@@ -1426,12 +1441,16 @@ Para um exemplo básico de como usar um dataset do Hugging Face, defina `"type":
   "id": "my-hf-dataset",
   "type": "huggingface",
   "dataset_name": "username/dataset-name",
+  "dataset_config": "english",
+  "split": "train",
   "caption_strategy": "huggingface",
   "metadata_backend": "huggingface",
   "caption_column": "caption",
   "image_column": "image"
 }
 ```
+
+Use **Config** (`dataset_config`) para selecionar um subconjunto do repositório no Hub. O repositório do exemplo (`dataset_name`) precisa oferecer o subconjunto `english`. `split` seleciona uma partição desse subconjunto e `revision` seleciona um branch, uma tag ou um commit do repositório. Omita `dataset_config` para usar a configuração padrão do repositório.
 
 ### Datasets Webshart { #webshart-datasets }
 

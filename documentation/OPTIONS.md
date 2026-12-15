@@ -53,10 +53,9 @@ Where `foo` is your config environment - or just use `config/config.json` if you
 
 ### `--model_type`
 
-- **What**: Select whether a LoRA or full fine-tune are created.
-- **Choices**: lora, full.
-- **Default**: lora
-  - If lora is used, `--lora_type` dictates whether PEFT or LyCORIS are in use. Some models (PixArt) work only with LyCORIS adapters.
+Set this required option explicitly in your training configuration or on the command line. Use `lora` to train an adapter or `full` to fine-tune model weights. The WebUI field starts at `full` unless the selected preset or saved configuration supplies a value. LoRA presets explicitly select `lora`.
+
+If lora is used, `--lora_type` dictates whether PEFT or LyCORIS are in use. Some models (PixArt) work only with LyCORIS adapters.
 
 ### `--model_family`
 
@@ -89,6 +88,10 @@ For a whole-denoiser MoE checkpoint, `fixed` selects the expert by its saved sig
 
 Sets the per-example probability of drawing a CosMap timestep when HDiT+ uses its default logit-normal training schedule. Use `0.01` for a 1% mixture or `0` (default) for the original sampler. Both components use the dataset timestep offset and the configured flow shift. The validation scheduler is configured separately.
 
+### `--lora_type`
+
+With `lora_type: "standard"`, set `lora_rank` for adapter capacity (default: `16`), `lora_alpha` for scaling (typically equal to rank), and `lora_dropout` to regularize training (default: `0.1`). With `lora_type: "lycoris"`, point `lycoris_config` at your adapter configuration JSON. See the [LyCORIS guide](LYCORIS.md) for network settings and examples.
+
 ### `--lora_format`
 
 - **What**: Select the LoRA checkpoint key format for load/save.
@@ -96,6 +99,10 @@ Sets the per-example probability of drawing a CosMap timestep when HDiT+ uses it
 - **Notes**:
   - `diffusers` is the standard PEFT/Diffusers layout.
   - `comfyui` converts to/from ComfyUI-style keys (`diffusion_model.*` with `lora_A/lora_B` and `.alpha` tensors). Flux, Flux2, Lumina2, and Z-Image will auto-detect ComfyUI inputs even if this is left at `diffusers`, but set it to `comfyui` to force ComfyUI output when saving.
+
+### `--minimax_h3_reference_mode` {#-minimax_h3_reference_mode}
+
+MiniMax-H3 reference handling. Use `vanilla` (default) for standard packed attention. Use `cached_kv` only for experimental inference without gradients, where text and reference conditioning are held fixed and their key/value projections are reused.
 
 ### `--minimax_h3_target_mode`
 
@@ -147,6 +154,10 @@ Sets the per-example probability of drawing a CosMap timestep when HDiT+ uses it
   - Transformer/UNet models are deleted immediately after loading.
   - On multi-node setups, only local-rank 0 on each node performs the deletion. Deletion failures are silently ignored to handle race conditions on shared network storage.
   - This does **not** affect saved training checkpoints — only the pre-trained base model cache.
+
+### `--text_encoder_batch_size` {#-text_encoder_batch_size}
+
+Number of uncached captions encoded per forward pass when precomputing text embeddings. The default is `1`. Larger batches can improve throughput and use more peak VRAM.
 
 ### `--text_embed_full_cache`
 
@@ -390,6 +401,10 @@ Sets the per-example probability of drawing a CosMap timestep when HDiT+ uses it
 - FP32 can preserve updates that would round away in BF16. It increases adapter, gradient, and optimizer-state memory; mixed-precision forward computation remains controlled by `--mixed_precision`.
 - Requires `--model_type=lora` and an optimizer that supports FP32 parameters, such as `torch-adamw` or `optimi-adamw`. `adamw_bf16` is incompatible. This option does not quantize adapters.
 
+### `--text_encoder_1_precision`
+
+Set `--text_encoder_1_precision`, `--text_encoder_2_precision`, `--text_encoder_3_precision`, or `--text_encoder_4_precision` for each text encoder the selected model uses. Each defaults to `no_change`. A supported quantized precision reduces text encoder memory use. For a single-encoder model such as Z-Image, set `--text_encoder_1_precision`.
+
 ### `--base_model_precision`
 
 - **What**: Reduce model precision and train using less memory. There are three supported quantisation backends: BitsAndBytes (pipeline), TorchAO (pipeline or manual), and Optimum Quanto (pipeline or manual).
@@ -467,16 +482,16 @@ It also provides two optimisers that are directed toward Hopper (H100 or better)
 
 ##### SDNQ Native Matmul Options
 
-- `--sdnq_weights_dtype` - Override the SDNQ storage dtype, e.g. `float8_e4m3fn`, `int8`, or `uint4`.
-- `--sdnq_quantized_matmul_dtype` - Matmul dtype: `auto`, `int8`, `float8_e4m3fn`, `fp8`, `float16`, or `fp16`.
-- `--sdnq_group_size` - Quantization group size. Use `-1` for whole-tensor/static matmul; `fp8-sdnq` defaults to `-1`, older SDNQ presets default to `32`.
-- `--sdnq_use_quantized_matmul` - Enable or disable SDNQ quantized matmul. If unset, `fp8-sdnq` uses native FP8 matmul only when SDNQ compile mode and FP8 matmul support are both available; other presets follow SDNQ compile availability.
-- `--sdnq_compile_mode` - `auto`, `compile`, or `eager`. Controls SDNQ's internal `torch.compile` use. SDNQ currently requires compile mode for quantized matmul; eager mode uses dequantized matmul.
-- `--sdnq_use_static_quantization`, `--sdnq_use_stochastic_rounding`, `--sdnq_dequantize_fp32` - Override SDNQ training quantization defaults.
-- `--sdnq_use_svd`, `--sdnq_svd_rank`, `--sdnq_svd_steps` - Override SVDQuant behavior for low-bit SDNQ presets.
-- `--sdnq_use_hadamard`, `--sdnq_hadamard_group_size` - Enable and configure SDNQ Hadamard rotation.
-- `--sdnq_modules_to_not_convert`, `--sdnq_modules_to_not_use_matmul` - JSON array, file path, or comma-separated module patterns.
-- `--sdnq_modules_dtype_dict`, `--sdnq_modules_quant_config` - JSON objects or file paths for SDNQ per-module dtype and quantization overrides.
+- `--sdnq_weights_dtype`{#-sdnq_weights_dtype} - Override the SDNQ storage dtype, e.g. `float8_e4m3fn`, `int8`, or `uint4`.
+- `--sdnq_quantized_matmul_dtype`{#-sdnq_quantized_matmul_dtype} - Matmul dtype: `auto`, `int8`, `float8_e4m3fn`, `fp8`, `float16`, or `fp16`.
+- `--sdnq_group_size`{#-sdnq_group_size} - Quantization group size. Use `-1` for whole-tensor/static matmul; `fp8-sdnq` defaults to `-1`, older SDNQ presets default to `32`.
+- `--sdnq_use_quantized_matmul`{#-sdnq_use_quantized_matmul} - Enable or disable SDNQ quantized matmul. If unset, `fp8-sdnq` uses native FP8 matmul only when SDNQ compile mode and FP8 matmul support are both available; other presets follow SDNQ compile availability.
+- `--sdnq_compile_mode`{#-sdnq_compile_mode} - `auto`, `compile`, or `eager`. Controls SDNQ's internal `torch.compile` use. SDNQ currently requires compile mode for quantized matmul; eager mode uses dequantized matmul.
+- `--sdnq_use_static_quantization`{#-sdnq_use_static_quantization}, `--sdnq_use_stochastic_rounding`{#-sdnq_use_stochastic_rounding}, `--sdnq_dequantize_fp32`{#-sdnq_dequantize_fp32} - Override SDNQ training quantization defaults.
+- `--sdnq_use_svd`{#-sdnq_use_svd}, `--sdnq_svd_rank`{#-sdnq_svd_rank}, `--sdnq_svd_steps`{#-sdnq_svd_steps} - Override SVDQuant behavior for low-bit SDNQ presets.
+- `--sdnq_use_hadamard`{#-sdnq_use_hadamard}, `--sdnq_hadamard_group_size`{#-sdnq_hadamard_group_size} - Enable and configure SDNQ Hadamard rotation.
+- `--sdnq_modules_to_not_convert`{#-sdnq_modules_to_not_convert}, `--sdnq_modules_to_not_use_matmul`{#-sdnq_modules_to_not_use_matmul} - JSON array, file path, or comma-separated module patterns.
+- `--sdnq_modules_dtype_dict`{#-sdnq_modules_dtype_dict}, `--sdnq_modules_quant_config`{#-sdnq_modules_quant_config} - JSON objects or file paths for SDNQ per-module dtype and quantization overrides.
 
 ##### SDNQ Optimisers
 
@@ -696,16 +711,20 @@ Before a GPU worker starts, the WebUI checks where the results will go. For Vast
 
 **Example (string)**:
 ```json
-"modelspec_comment": "Trained on my custom dataset v2.1"
+{
+  "modelspec_comment": "Trained on my custom dataset v2.1"
+}
 ```
 
 **Example (array for multi-line)**:
 ```json
-"modelspec_comment": [
-  "Training run: experiment-42",
-  "Dataset: custom-portraits-v2",
-  "Notes: {env:TRAINING_NOTES}"
-]
+{
+  "modelspec_comment": [
+    "Training run: experiment-42",
+    "Dataset: custom-portraits-v2",
+    "Notes: {env:TRAINING_NOTES}"
+  ]
+}
 ```
 
 ### `--disable_benchmark`
@@ -852,6 +871,10 @@ A lot of settings are instead set through the [dataloader config](DATALOADER.md)
 - **What**: Input image resolution expressed in pixel edge length
 - **Default**: 1024
 - **Note**: This is the global default, if a dataset does not have a resolution set.
+
+### Validation schedule and prompts
+
+`validation_step_interval` (alias: `validation_steps`) runs validation every N training steps (default: `100`). Set `validation_epoch_interval` to schedule by finished epochs as well. Set `validation_disable: true` to skip generation. Use `validation_prompt` for a fixed prompt and `num_validation_images` for the number of samples per prompt (default: `1`).
 
 ### `--validation_resolution`
 
@@ -1218,25 +1241,37 @@ Upsampling is off by default. When enabled, SimpleTuner downloads the separate Q
 
 Allow extra system RAM and preprocessing time. The upsampler and text encoder take turns on the GPU, and the resulting embeddings are reused during training. SimpleTuner keeps expanded and original prompt embeddings separate, and reuses cached results when the same references are selected again.
 
+<a id="-moss_image_auto_json"></a>
+
 ### `--moss_image_auto_json` {#--moss_image_auto_json}
 
 Encode positive captions using MOSS-Image’s native `summary`/`items` JSON layout schema. Default: **false**. Plain captions are wrapped without inventing object positions; existing layouts are validated and serialized. Empty and negative prompts are preserved.
+
+<a id="-moss_image_prompt_upsample"></a>
 
 ### `--moss_image_prompt_upsample` {#--moss_image_prompt_upsample}
 
 Use a vision-language model to expand positive captions into detailed native JSON layouts before caching text embeddings. Default: **false**. Training images ground the captions and bounding boxes, which use the actual bucket dimensions. Validation prompts are expanded as well. This also enables native JSON conversion.
 
+<a id="-moss_image_prompt_upsampler_model_id"></a>
+
 ### `--moss_image_prompt_upsampler_model_id` {#--moss_image_prompt_upsampler_model_id}
 
 Captioning model repository or local path. Default: **Qwen/Qwen3.5-27B**. Used with `moss_image_prompt_upsample`. The default model needs an 80 GB GPU and additional system RAM; it takes turns with the text encoder on the GPU. Changing this model or enabling JSON captions uses a separate embedding cache.
+
+<a id="-moss_image_validation_shift"></a>
 
 ### `--moss_image_validation_shift` {#--moss_image_validation_shift}
 
 Inference flow shift for MOSS-Image validation. Default: **5.0**. The shift is applied once to an evenly spaced grid from noise to zero; four steps at shift 1 use `[1, 0.75, 0.5, 0.25, 0]`, matching AnyFlow training rollouts. Training uses an unshifted 1,000-point grid with the native truncated, rescaled logit-normal distribution and a 1% uniform mixture from the [technical report, Appendix A.2](https://github.com/OpenMOSS/MOSS-Image/blob/main/paper/MOSS_Image_Technical_Report.pdf). `flow_sigmoid_scale` multiplies the native standard deviation of 0.95; zero selects a point mass plus the uniform mixture. Explicit uniform, beta, cubic, and custom timestep schedules remain available.
 
+<a id="-moss_image_uncond_skip_layers"></a>
+
 ### `--moss_image_uncond_skip_layers` {#--moss_image_uncond_skip_layers}
 
 JSON list of zero-based transformer layers skipped in MOSS-Image’s negative CFG branch. Default: **[22]**, following the project’s sampling recipe. Set `[]` for standard CFG. Layer indices range from 0 to 41. Positive-branch skip-layer guidance is configured separately with `validation_guidance_skip_layers` and `validation_guidance_skip_scale`.
+
+<a id="-krea2_reference_latents"></a>
 
 ### `--krea2_reference_latents` {#--krea2_reference_latents}
 
@@ -1247,12 +1282,26 @@ JSON list of zero-based transformer layers skipped in MOSS-Image’s negative CF
 
 ### LTX-2 validation options
 
-- **`--ltx2_validation_pipeline_mode`**: Choose whether LTX-2 validation runs only the trained model (`trained-stage`) or runs a two-stage spatial upscaler validation pipeline (`spatial-upscale`).
-- **`--ltx2_validation_spatial_upsampler_model`**: Hugging Face repo, local directory, or local `.safetensors` file for the LTX-2 spatial latent upsampler. Defaults to `Lightricks/LTX-2.3`.
-- **`--ltx2_validation_spatial_upsampler_filename`**: Upsampler filename when the model option points at a repo or directory. Defaults to `ltx-2.3-spatial-upscaler-x2-1.1.safetensors`.
-- **`--ltx2_validation_audio_guidance`**: Optional separate CFG guidance scale for LTX-2 audio latents during validation. Leave unset to reuse `--validation_guidance`; set it when you want Comfy-style dual CFG with separate video and audio scales.
+#### `--ltx2_validation_pipeline_mode` {#-ltx2_validation_pipeline_mode}
+
+Choose whether LTX-2 validation runs only the trained model (`trained-stage`) or runs a two-stage spatial upscaler validation pipeline (`spatial-upscale`).
+
 - **What spatial-upscale does**: Stage 1 generates video latents at half the requested validation resolution, the spatial upsampler doubles those latents, and stage 2 re-denoises at the requested resolution with the LTX-2 stage-2 sigma schedule.
 - **Limit**: Spatial-upscale validation is video-only; `--validation_audio_only` keeps the normal single-stage validation path.
+
+#### `--ltx2_validation_spatial_upsampler_model` {#-ltx2_validation_spatial_upsampler_model}
+
+Hugging Face repo, local directory, or local `.safetensors` file for the LTX-2 spatial latent upsampler. Defaults to `Lightricks/LTX-2.3`.
+
+#### `--ltx2_validation_spatial_upsampler_filename` {#-ltx2_validation_spatial_upsampler_filename}
+
+Upsampler filename when the model option points at a repo or directory. Defaults to `ltx-2.3-spatial-upscaler-x2-1.1.safetensors`.
+
+#### `--ltx2_validation_audio_guidance` {#-ltx2_validation_audio_guidance}
+
+Optional separate CFG guidance scale for LTX-2 audio latents during validation. Leave unset to reuse `--validation_guidance`; set it when you want Comfy-style dual CFG with separate video and audio scales.
+
+<a id="ltx-2-intrinsic-and-reference-conditioning"></a>
 
 ### LTX-2 conditioning options
 
@@ -1564,6 +1613,8 @@ CREPA is a regularization technique for fine-tuning video diffusion models that 
 - **Why**: Controls how strongly the alignment regularization influences training. The paper uses 0.5 for CogVideoX and 1.0 for Hunyuan Video.
 - **Default**: `0.5`
 
+<a id="-crepa_cumulative_neighbors"></a>
+
 ### `--crepa_adjacent_distance`
 
 - **What**: Distance `d` for neighbor frame alignment.
@@ -1575,14 +1626,6 @@ CREPA is a regularization technique for fine-tuning video diffusion models that 
 - **What**: Temperature coefficient for the exponential distance weighting.
 - **Why**: Controls how quickly alignment weight decays with frame distance via $e^{-|k-f|/\tau}$. Lower values focus more strongly on immediate neighbors.
 - **Default**: `1.0`
-
-### `--crepa_cumulative_neighbors`
-
-- **What**: Use cumulative mode instead of adjacent mode.
-- **Why**:
-  - **Adjacent mode (default)**: Only aligns with frames at exact distance `d` (matches paper's $K = \{f-d, f+d\}$)
-  - **Cumulative mode**: Aligns with all frames from distance 1 to `d`, providing smoother gradients
-- **Default**: `false`
 
 ### `--crepa_normalize_neighbour_sum`
 
@@ -1602,12 +1645,22 @@ CREPA is a regularization technique for fine-tuning video diffusion models that 
 - **Why**: DiT hidden states and DINOv2 features may have different spatial resolutions. When enabled, bilinear interpolation aligns them spatially. When disabled, falls back to global pooling.
 - **Default**: `true`
 
-### `--crepa_model`
+<a id="-crepa_model"></a>
+
+### `--crepa_encoder` {#-crepa_encoder}
 
 - **What**: Which pretrained encoder to use for feature extraction.
 - **Why**: The paper uses DINOv2-g (ViT-Giant). Smaller DINO variants use less memory, while Qwen-VL teachers can provide stronger semantic visual features.
 - **Default**: `dinov2_vitg14`
 - **Choices**: `dinov2_vitg14`, `dinov2_vitb14`, `dinov2_vits14`, `qwen3-vl-4b`, `qwen2.5-vl-7b`, or a Hugging Face Qwen-VL model id.
+
+### `--crepa_drop_vae_encoder` {#-crepa_drop_vae_encoder}
+
+Release the VAE encoder to save memory when CREPA only needs to decode latents. Enable this only when all required latents are already available and training will never need to encode pixels. Default: `false`.
+
+### `--crepa_use_tae` {#-crepa_use_tae}
+
+Decode frames with a Tiny AutoEncoder on supported model families such as Wan. This reduces memory use and can improve speed at the cost of reconstruction quality. Default: `false`.
 
 ### `--crepa_encoder_frames_batch_size`
 
@@ -1718,11 +1771,10 @@ crepa_block_index = 8          # Adjust based on your model
 crepa_lambda = 0.5
 crepa_adjacent_distance = 1
 crepa_adjacent_tau = 1.0
-crepa_cumulative_neighbors = false
 crepa_normalize_neighbour_sum = false
 crepa_normalize_by_frames = true
 crepa_spatial_align = true
-crepa_model = "dinov2_vitg14"  # or "qwen3-vl-4b" for Qwen-VL visual features
+crepa_encoder = "dinov2_vitg14"  # or "qwen3-vl-4b" for Qwen-VL visual features
 crepa_encoder_frames_batch_size = -1
 crepa_use_backbone_features = false
 # crepa_teacher_block_index = 16
@@ -1861,10 +1913,24 @@ urepa_use_tae = false
 
 ## 🔄 Checkpointing and Resumption
 
+<a id="-checkpoint_step_interval"></a>
+
 ### `--checkpoint_step_interval` (alias: `--checkpointing_steps`)
 
 - **What**: Interval at which training state checkpoints are saved (in steps).
 - **Why**: Useful for resuming training and for inference. Every *n* iterations, a partial checkpoint will be saved in the `.safetensors` format, via the Diffusers filesystem layout.
+
+---
+
+## TwinFlow
+
+### `--twinflow_enabled` {#-twinflow_enabled}
+
+Enable experimental few-step consistency training using recursive consistency gradient matching (RCGM). Default: `false`. See the [TwinFlow guide](distillation/TWINFLOW.md) for a flow-matching recipe and the requirements for diffusion models.
+
+### `--twinflow_target_step_count` {#-twinflow_target_step_count}
+
+Set the number of sampling steps TwinFlow uses in validation. Default: `1`; typical values are `1`–`4`.
 
 ---
 
@@ -2099,6 +2165,7 @@ JPEG XL requires the `simpletuner[jxl]` extra and a browser that supports `image
 The above options apply for the most part, to `config.json` - but some entries must be set inside `config.env` instead.
 
 - `TRAINING_NUM_PROCESSES` should be set to the number of GPUs in the system. For most use-cases, this is enough to enable DistributedDataParallel (DDP) training. Use `num_processes` inside `config.json` if you prefer to not use `config.env`.
+- Use `accelerate_config` to point to an Accelerate configuration file. See the [FSDP2 guide](FSDP2.md) for the sharding and context parallelism settings, including `fsdp_enable`, `context_parallel_size`, and `context_parallel_comm_strategy`.
 - In the WebUI, **Hardware → Training GPUs (process count)** controls how many GPUs a single host uses. Keep **Use global defaults** selected to inherit the local GPU selection from **Settings → GPU Workers**. Clear it to set this environment’s count or pin specific local GPU IDs. A worker group derives its topology from its workers. An explicit Accelerate config file takes precedence. To use different CUDA GPU models in one group, enable [Allow mixed GPU models](experimental/server/WORKERS.md).
 - `TRAINING_DYNAMO_BACKEND` defaults to `no` but can be set to any supported torch.compile backend (e.g. `inductor`, `aot_eager`, `cudagraphs`) and combined with `--dynamo_mode`, `--dynamo_fullgraph`, or `--dynamo_use_regional_compilation` for finer tuning
 - Set `SIMPLETUNER_RANK_LOCAL_INDUCTOR_CACHE_ROOT` on each host to give each local training rank its own TorchInductor cache under `rank-<LOCAL_RANK>`.

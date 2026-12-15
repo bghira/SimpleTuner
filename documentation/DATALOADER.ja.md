@@ -41,6 +41,8 @@
 ]
 ```
 
+説明に必要な設定のみを示した例では、対応するキーを設定配列内のデータセットオブジェクトに追加してください。
+
 `simpletuner config [CONFIG_FILE]` の **Dataset Plan** でデータセットを追加、編集、削除できます。データセットプランを保存してから、**Review & Save** で参照先の `data_backend_config` をモデル設定に保存します。データセットプランの相対パスは作業ディレクトリを基準に解決されます。
 
 ## 設定オプション
@@ -180,12 +182,14 @@ AWS の `text_embeds` バックエンドで `text_cache_use_listing` を `true` 
 音声バックエンドは専用の `audio` ブロックをサポートし、メタデータとバケット計算が再生時間に合わせて行われます。例:
 
 ```json
-"audio": {
-  "max_duration_seconds": 90,
-  "channels": 2,
-  "bucket_strategy": "duration",
-  "duration_interval": 15,
-  "truncation_mode": "beginning"
+{
+  "audio": {
+    "max_duration_seconds": 90,
+    "channels": 2,
+    "bucket_strategy": "duration",
+    "duration_interval": 15,
+    "truncation_mode": "beginning"
+  }
 }
 ```
 
@@ -242,9 +246,11 @@ frame ごとに 1 個の偽動画空間トークンを保持し、動画 loss �
 ### 音声キャプション（Hugging Face）
 Hugging Face の音声データセットでは、キャプション（プロンプト）を構成する列と歌詞を含む列を指定できます:
 ```json
-"config": {
-    "audio_caption_fields": ["prompt", "tags"],
-    "lyrics_column": "lyrics"
+{
+  "config": {
+      "audio_caption_fields": ["prompt", "tags"],
+      "lyrics_column": "lyrics"
+  }
 }
 ```
 *   `audio_caption_fields`: 複数の列を結合してテキストプロンプトを作成します（テキストエンコーダで使用）。
@@ -399,7 +405,7 @@ Hugging Face の音声データセットでは、キャプション（プロン�
 - `crop`: 画像クロップを有効/無効にします。
 - `crop_style`: クロップ方法を選択します（`random`、`center`、`corner`、`face`）。
 - `crop_aspect`: クロップのアスペクト比を選択します（`closest`、`random`、`square`、`preserve`）。
-- `crop_aspect_buckets`: `crop_aspect` が `closest` または `random` の場合、このリストからバケットが選択されます。既定ではすべてのバケットが利用可能です（無制限のアップスケールを許可）。必要に応じて `max_upscale_threshold` でアップスケールを制限します。
+- `crop_aspect_buckets`: `crop_aspect` が `closest` または `random` の場合、このリストからバケットが選択されます。既定ではすべてのバケットが利用可能です（無制限のアップスケールを許可）。`max_upscale_threshold` による候補の絞り込みは、浮動小数点数の比率のリストから `random` で選択する場合にのみ適用されます。
 
 ### `resolution`
 
@@ -620,9 +626,11 @@ Canny エッジ検出マップを生成します:
 
 ##### Configuration
 ```json
+{
     "minimum_image_size": 1024,
     "resolution": 1024,
     "resolution_type": "pixel"
+}
 ```
 ##### Outcome
 - 短辺が **1024px** 未満の画像はすべて学習から除外されます。
@@ -631,9 +639,11 @@ Canny エッジ検出マップを生成します:
 
 ##### Configuration
 ```json
+{
     "minimum_image_size": 1024,
     "resolution": 1024,
-    "resolution_type": "pixel_area" # different from the above configuration, which is 'pixel'
+    "resolution_type": "pixel_area"
+}
 ```
 ##### Outcome
 - 画像の総面積（幅 * 高さ）が最小面積（1024 * 1024）未満の場合、学習から除外されます。
@@ -642,11 +652,15 @@ Canny エッジ検出マップを生成します:
 
 ##### Configuration
 ```json
-    "minimum_image_size": 0, # or completely unset, not present in the config
+{
+    "minimum_image_size": 0,
     "resolution": 1024,
     "resolution_type": "pixel",
     "crop": false
+}
 ```
+
+`minimum_image_size` は省略することもできます。
 
 ##### Outcome
 - アスペクト比を維持したまま短辺が 1024px になるようにリサイズされます。
@@ -665,12 +679,14 @@ Canny エッジ検出マップを生成します:
 
 ##### Configuration
 ```json
+{
     "resolution_type": "pixel_area",
     "resolution": 1024,
     "maximum_image_size": 1536,
     "target_downsample_size": 1280,
     "crop": true,
     "crop_aspect": "square"
+}
 ```
 
 ##### Outcome
@@ -680,45 +696,42 @@ Canny エッジ検出マップを生成します:
 
 ### `max_upscale_threshold`
 
-既定では、SimpleTuner は小さな画像を目標解像度に合わせてアップスケールするため、画質劣化が起こり得ます。`max_upscale_threshold` オプションを使うと、このアップスケール動作を制限できます。
+`crop` が有効で、`crop_aspect` に `random`、アスペクト比に浮動小数点数のリストを指定したとき、SimpleTuner はバケットの候補を絞り込みます。出力の幅と高さがそれぞれ元の寸法の `1 + max_upscale_threshold` 倍以下であるバケットを残します。`0.2` にすると各軸で 20% まで拡大できます。既定値の `null` では、すべての候補が残ります。
 
-- **既定値**: `null`（無制限のアップスケールを許可）
-- **設定時**: 指定した閾値を超えるアップスケールが必要なアスペクトバケットを除外します
-- **値の範囲**: 0〜1（例: `0.2` = 最大 20% のアップスケールを許可）
-- **適用範囲**: `crop_aspect` が `closest` または `random` のときのアスペクトバケット選択
+重み付きのランダム選択、`closest`、その他のクロップモードでは、このフィルターを使いません。有効なクロップのメタデータがある場合はその内容を再利用します。フィルターで候補がなくなった場合は正方形にクロップするため、閾値を超えることがあります。
 
 #### 例
 
 ##### Configuration
 ```json
+{
     "resolution": 1024,
     "resolution_type": "pixel",
     "crop": true,
     "crop_aspect": "random",
     "crop_aspect_buckets": [1.0, 0.5, 2.0],
     "max_upscale_threshold": null
+}
 ```
 
 ##### Outcome
-- すべてのアスペクトバケットが選択可能
-- 256x256 の画像を 1024x1024 にアップスケール可能（4 倍）
-- 非常に小さな画像では画質劣化が起こり得ます
+- 設定した 3 つのバケットがすべて候補になります。正方形のバケットが選ばれた場合、256×256 の画像は 1024×1024 に拡大されます。
 
 ##### Configuration
 ```json
+{
     "resolution": 1024,
     "resolution_type": "pixel",
     "crop": true,
     "crop_aspect": "random",
     "crop_aspect_buckets": [1.0, 0.5, 2.0],
     "max_upscale_threshold": 0.2
+}
 ```
 
 ##### Outcome
-- 20% 以内のアップスケールが必要なアスペクトバケットのみ利用可能
-- 256x256 の画像を 1024x1024 に拡大しようとすると（4 倍 = 300% のアップスケール）、利用可能なバケットがありません
-- 850x850 の画像は 1024/850 ≈ 1.2（20% のアップスケール）のためすべてのバケットを使用可能
-- 低品質なアップスケール画像を除外し、学習品質の維持に役立ちます
+- 850×850 の画像で許容される各辺の長さは最大 1020 ピクセルです。3 つのバケットはいずれも高さ 1024 ピクセルが必要なため、SimpleTuner は 1024×1024 の正方形にクロップします。
+- 854×854 の画像で許容される各辺の長さは最大 1024.8 ピクセルです。`1.0`（1024×1024）と `0.5`（512×1024）は条件内です。`2.0`（2048×1024）は幅の上限を超えます。
 
 ---
 
@@ -795,8 +808,7 @@ effective_batch_size = データセットの train_batch_size × num_gpus × gra
 ```json
 {
   "id": "regularization-data",
-  "max_num_samples": 1000,
-  ...
+  "max_num_samples": 1000
 }
 ```
 
@@ -1181,7 +1193,7 @@ s/this/will be found and replaced/
       "id": "vae-embeds-example",
       "type": "local",
       "dataset_type": "image_embeds",
-      "disabled": false,
+      "disabled": false
   },
   {
       "id": "conditioning-embeds-example",
@@ -1244,12 +1256,15 @@ URL リストからデータを手動でダウンロードする代わりに、�
 - `csv_cache_dir`
 - `caption_strategy: "csv"`
 
+画像の URL またはローカルパスが入っている列の名前を JSON の `csv_url_column` に指定します。CSV ブループリントでの項目名は **asset column** です。既定値は `url` です。この例では CSV のヘッダーに `image_url` を使います。
+
 ```json
 [
     {
         "id": "csvtest",
         "type": "csv",
         "csv_caption_column": "caption",
+        "csv_url_column": "image_url",
         "csv_file": "/Volumes/ml/dataset/test_list.csv",
         "csv_cache_dir": "/Volumes/ml/cache/csv/test",
         "cache_dir_vae": "/Volumes/ml/cache/vae/sdxl",
@@ -1427,12 +1442,16 @@ Hugging Face データセットの基本的な使用例としては、データ�
   "id": "my-hf-dataset",
   "type": "huggingface",
   "dataset_name": "username/dataset-name",
+  "dataset_config": "english",
+  "split": "train",
   "caption_strategy": "huggingface",
   "metadata_backend": "huggingface",
   "caption_column": "caption",
   "image_column": "image"
 }
 ```
+
+Hub リポジトリ内の名前付きサブセットは **Config**（`dataset_config`）で選択します。この例では `dataset_name` で指定したリポジトリに `english` サブセットが必要です。`split` はサブセット内の分割を、`revision` はリポジトリのブランチ、タグ、またはコミットを選びます。`dataset_config` を省略すると、リポジトリの既定の設定が使われます。
 
 ### Webshart Datasets
 
