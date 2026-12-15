@@ -14328,6 +14328,15 @@ class EnterpriseSpendingFormsTestCase(_TrainerPageMixin, WebUITestCase):
                         quota_types:['concurrent_jobs','local_gpus'].map(value => ({value,description:value})),
                         actions:['warn','block'].map(value => ({value,description:value}))
                     });
+                    if (url === '/api/quotas/user/7') return Response.json({
+                        user_id:7,can_submit:false,blocking_reasons:['Job would exceed cost_daily limit'],
+                        statuses:[
+                            {quota_type:'cost_daily',current:15,limit:10,source:'team',action:'block',
+                             percent_used:150,is_exceeded:true,is_warning:false},
+                            {quota_type:'cost_daily',current:15,limit:5,source:'user',action:'warn',
+                             percent_used:300,is_exceeded:true,is_warning:false}
+                        ]
+                    });
                     if (url === '/api/orgs/9/quotas' && !options.body) return Response.json({quotas:[]});
                     if (url === '/api/orgs/9/quotas' && options.body) {
                         saves.push([url,options.method,JSON.parse(options.body)]);
@@ -14378,6 +14387,21 @@ class EnterpriseSpendingFormsTestCase(_TrainerPageMixin, WebUITestCase):
                 return driver.execute_script("return saves.at(-1)")
 
             tab("quotas")
+            wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, "#quota-lookup-user option[value='7']")))
+            Select(field("#quota-lookup-user")).select_by_value("7")
+            details = field("#quotas-tab-content button.btn-outline-info")
+            details.click()
+            status = field("#quota-status-dialog[open]")
+            self.assertIn("Quota status for riley", status.text)
+            self.assertIn("Submission blocked", status.text)
+            rows = status.find_elements(By.TAG_NAME, "li")
+            self.assertIn("Team · Block", rows[0].text)
+            self.assertIn("150% used", rows[0].text)
+            self.assertIn("User · Warn", rows[1].text)
+            self.assertIn("300% used", rows[1].text)
+            self.assertTrue(driver.execute_script("return arguments[0].contains(document.activeElement)", status))
+            driver.switch_to.active_element.send_keys(Keys.ESCAPE)
+            wait.until(lambda d: d.switch_to.active_element == details)
             click("#quotas-tab-content button.btn-primary")
             Select(field("select[x-model='quotaForm.target_type']")).select_by_value("user")
             Select(field("#quota-target")).select_by_value("7")
