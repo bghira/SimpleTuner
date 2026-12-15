@@ -53,6 +53,46 @@ class FormModeTestCase(WebUITestCase):
 
         self.for_each_browser("form_mode_keyboard", scenario)
 
+    def search_for_field(self, driver, wait, query, target):
+        search = driver.find_element(By.ID, "sidebar-search")
+        search.clear()
+        search.send_keys(query)
+        result = f"//div[contains(@class,'search-result-title') and contains(.,'{query}')]"
+        wait.until(EC.element_to_be_clickable((By.XPATH, result))).click()
+        wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, f"#{target}.search-highlighted-field-primary")))
+        wait.until(lambda d: d.switch_to.active_element.get_attribute("id") == target)
+
+    def test_search_keeps_training_edits_and_focus_above_expanded_event_dock(self):
+        def scenario(driver, _browser):
+            driver.set_window_size(1280, 800)
+            driver.get(f"{self.base_url}/health")
+            driver.execute_script("localStorage.setItem('eventDockHeight', '420')")
+            wait = self.open_tab(driver, "basic")
+            batch = driver.find_element(By.ID, "train_batch_size")
+            batch.clear()
+            batch.send_keys("7", Keys.TAB)
+            for query, target in (("Max Gradient Norm", "max_grad_norm"), ("Training Batch Size", "train_batch_size")):
+                with self.subTest(query=query):
+                    self.search_for_field(driver, wait, query, target)
+                    wait.until(
+                        lambda d: d.execute_script(
+                            """
+                            const field = document.activeElement;
+                            const rect = field.getBoundingClientRect();
+                            const top = document.querySelector('.topbar').getBoundingClientRect().bottom;
+                            const bottom = document.querySelector('.event-dock').getBoundingClientRect().top;
+                            return field.id === arguments[0] && rect.top >= top && rect.bottom <= bottom
+                                && document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === field;
+                            """,
+                            target,
+                        ),
+                        f"{query} must be visible between the topbar and the event dock",
+                    )
+            self.assertEqual(driver.find_element(By.ID, "train_batch_size").get_property("value"), "7")
+            self.assertTrue(driver.execute_script("return Alpine.store('trainer').formDirty"))
+
+        self.for_each_browser("form_mode_search_dock", scenario)
+
     def test_search_reveals_collapsed_advanced_and_composite_fields_without_saving_mode(self):
         def scenario(driver, _browser):
             wait = self.open_tab(driver, "basic")
@@ -63,15 +103,7 @@ class FormModeTestCase(WebUITestCase):
                 ("Max Gradient Norm", "max_grad_norm"),
             ):
                 with self.subTest(query=query):
-                    search = driver.find_element(By.ID, "sidebar-search")
-                    search.clear()
-                    search.send_keys(query)
-                    result = f"//div[contains(@class,'search-result-title') and contains(.,'{query}')]"
-                    wait.until(EC.element_to_be_clickable((By.XPATH, result))).click()
-                    wait.until(
-                        EC.visibility_of_element_located((By.CSS_SELECTOR, f"#{target}.search-highlighted-field-primary"))
-                    )
-                    wait.until(lambda d: d.switch_to.active_element.get_attribute("id") == target)
+                    self.search_for_field(driver, wait, query, target)
                     self.assertFalse(driver.execute_script("return Alpine.store('trainer').formDirty"))
                     driver.find_element(By.CSS_SELECTOR, ".tab-btn[data-tab='basic']").click()
                     wait.until(EC.visibility_of_element_located((By.ID, "basic-tab-content")))
