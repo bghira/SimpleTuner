@@ -9,14 +9,13 @@
      x-data="workersPageComponent()"
      @worker-registered.window="loadWorkers()">
 
-    <!-- Page Header -->
-    <div class="admin-header">
-        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+    <div class="worker-overview">
+        <header class="admin-header worker-toolbar">
             <div>
                 <h4 class="mb-1"><i class="fas fa-server me-2"></i>GPU Workers</h4>
                 <p class="text-muted small mb-0">Manage distributed GPU workers for training jobs</p>
             </div>
-            <div class="d-flex gap-2 align-items-center flex-wrap">
+            <div class="worker-tools">
                 {% include 'partials/admin/worker_network_tests.html' %}
                 <div x-data="remoteAccessSettings()" x-show="visible" x-cloak>
                     <button type="button" class="btn btn-sm btn-outline-secondary" aria-haspopup="dialog"
@@ -37,71 +36,35 @@
                 <button type="button" class="btn btn-sm btn-primary" @click="showAddWorkerModal()">
                     <i class="fas fa-plus me-1"></i>Add Worker
                 </button>
-                <button class="btn btn-sm btn-outline-secondary"
-                        @click="loadWorkers()"
-                        :disabled="workersLoading"
-                        title="Refresh workers">
-                    <i class="fas" :class="workersLoading ? 'fa-spinner fa-spin' : 'fa-sync'"></i>
-                </button>
             </div>
-        </div>
-    </div>
+            <button type="button" class="btn btn-sm btn-outline-secondary" @click="loadWorkers()"
+                    :disabled="workersLoading" title="Refresh workers" aria-label="Refresh workers">
+                <i class="fas" :class="workersLoading ? 'fa-spinner fa-spin' : 'fa-sync'" aria-hidden="true"></i>
+            </button>
+        </header>
 
-    <!-- Stats Summary -->
-    <div class="row g-3 mb-4">
-        <div class="col-md-3">
-            <div class="card bg-dark border-secondary">
-                <div class="card-body p-3">
-                    <div class="d-flex justify-content-between align-items-center">
-                        <div>
-                            <div class="text-muted small">Total Workers</div>
-                            <div class="h4 mb-0" x-text="workerStats.total">0</div>
-                            <small class="text-warning" x-show="workerStats.starting" x-text="workerStats.starting + ' starting'"></small>
-                        </div>
-                        <i class="fas fa-server fa-2x text-muted"></i>
+        <div class="worker-counts">
+            {% for key, label, icon, color in [
+                ('total', 'Total Workers', 'server', 'text-muted'),
+                ('idle', 'Idle', 'check-circle', 'text-success'),
+                ('busy', 'Busy', 'cog', 'text-info'),
+                ('offline', 'Offline', 'times-circle', 'text-secondary')
+            ] %}
+                <div>
+                    <div>
+                        <div class="small text-muted">{{ label }}</div>
+                        <strong class="h4 mb-0{% if key != 'total' %} {{ color }}{% endif %}" x-text="workerStats.{{ key }}">0</strong>
+                        {% if key == 'total' %}
+                            <small class="badge bg-warning text-dark" x-show="workerStats.starting" x-text="workerStats.starting + ' starting'"></small>
+                        {% endif %}
                     </div>
+                    {% if key == 'busy' %}
+                        <i class="fas fa-{{ icon }}" :class="workerStats.busy ? 'fa-spin {{ color }}' : 'text-muted'" aria-hidden="true"></i>
+                    {% else %}
+                        <i class="fas fa-{{ icon }} {{ color }}" aria-hidden="true"></i>
+                    {% endif %}
                 </div>
-            </div>
-        </div>
-        <div class="col-md-3">
-            <div class="card bg-dark border-secondary">
-                <div class="card-body p-3">
-                    <div class="d-flex justify-content-between align-items-center">
-                        <div>
-                            <div class="text-muted small">Idle</div>
-                            <div class="h4 mb-0 text-success" x-text="workerStats.idle">0</div>
-                        </div>
-                        <i class="fas fa-check-circle fa-2x text-success"></i>
-                    </div>
-                </div>
-            </div>
-        </div>
-        <div class="col-md-3">
-            <div class="card bg-dark border-secondary">
-                <div class="card-body p-3">
-                    <div class="d-flex justify-content-between align-items-center">
-                        <div>
-                            <div class="text-muted small">Busy</div>
-                            <div class="h4 mb-0 text-info" x-text="workerStats.busy">0</div>
-                        </div>
-                        <i class="fas fa-cog fa-spin fa-2x text-info" x-show="workerStats.busy > 0"></i>
-                        <i class="fas fa-cog fa-2x text-muted" x-show="workerStats.busy === 0"></i>
-                    </div>
-                </div>
-            </div>
-        </div>
-        <div class="col-md-3">
-            <div class="card bg-dark border-secondary">
-                <div class="card-body p-3">
-                    <div class="d-flex justify-content-between align-items-center">
-                        <div>
-                            <div class="text-muted small">Offline</div>
-                            <div class="h4 mb-0 text-secondary" x-text="workerStats.offline">0</div>
-                        </div>
-                        <i class="fas fa-times-circle fa-2x text-secondary"></i>
-                    </div>
-                </div>
-            </div>
+            {% endfor %}
         </div>
     </div>
 
