@@ -260,9 +260,10 @@ O treinador upstream do ACE-Step faz fine-tuning do embedder de letras junto com
 
 - Habilite: `lyrics_embedder_train: true`
 - Substituições opcionais (caso contrário, o otimizador/scheduler principal é reutilizado):
-  - `lyrics_embedder_lr`
   - `lyrics_embedder_optimizer`
   - `lyrics_embedder_lr_scheduler`
+
+No SimpleTuner 5.2.0, omita `lyrics_embedder_lr` para que o embedder use `learning_rate` como taxa de aprendizado inicial. O otimizador e o agendador opcionais abaixo continuam disponíveis. Nas versões que aceitam valores fracionários em `lyrics_embedder_lr`, use `5e-5` para definir uma taxa de aprendizado inicial diferente.
 
 Exemplo:
 
@@ -272,7 +273,6 @@ Exemplo:
 ```json
 {
   "lyrics_embedder_train": true,
-  "lyrics_embedder_lr": 5e-5,
   "lyrics_embedder_optimizer": "torch-adamw",
   "lyrics_embedder_lr_scheduler": "cosine_with_restarts"
 }

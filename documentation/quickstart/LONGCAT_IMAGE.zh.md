@@ -18,16 +18,12 @@ LongCat‑Image 是一个 6B 双语（zh/en）文生图模型，使用流匹配�
    ```bash
    python --version
    ```
-2. （Linux/CUDA）在全新镜像上安装常见构建工具链：
-   ```bash
-   apt -y update
-   apt -y install build-essential nvidia-cuda-toolkit
-   ```
+2. (Linux/CUDA) 如果需要编译 CUDA 扩展，请参阅 [CUDA 工具链配置](../INSTALL.zh.md#cuda-extensions)。
 3. 按你的硬件选择 extras 安装 SimpleTuner：
    ```bash
    pip install "simpletuner[cuda]" --extra-index-url https://download.pytorch.org/whl/cu132   # CUDA
    pip install "simpletuner[cuda13]" --extra-index-url https://download.pytorch.org/whl/cu132 # CUDA 13 / Blackwell (NVIDIA B-series GPUs)
-   pip install "simpletuner[mps]"    # Apple Silicon
+   pip install "simpletuner[apple]"    # Apple Silicon
    pip install "simpletuner[cpu]"    # CPU-only
    ```
 4. 量化已内置（`int8-quanto`, `int4-quanto`, `fp8-torchao`），通常无需额外手动安装。

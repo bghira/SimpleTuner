@@ -18,16 +18,12 @@ LongCat‑Image is a 6B bilingual (zh/en) text‑to‑image model that uses flow
    ```bash
    python --version
    ```
-2. (Linux/CUDA) On fresh images, install the usual build/toolchain bits:
-   ```bash
-   apt -y update
-   apt -y install build-essential nvidia-cuda-toolkit
-   ```
+2. (Linux/CUDA) If you need to compile CUDA extensions, follow the [CUDA toolchain setup](../INSTALL.md#cuda-extensions).
 3. Install SimpleTuner with the right extras for your backend:
    ```bash
    pip install "simpletuner[cuda]" --extra-index-url https://download.pytorch.org/whl/cu132   # CUDA
    pip install "simpletuner[cuda13]" --extra-index-url https://download.pytorch.org/whl/cu132 # CUDA 13 / Blackwell (NVIDIA B-series GPUs)
-   pip install "simpletuner[mps]"    # Apple Silicon
+   pip install "simpletuner[apple]"    # Apple Silicon
    pip install "simpletuner[cpu]"    # CPU-only
    ```
 4. Quantisation is built in (`int8-quanto`, `int4-quanto`, `fp8-torchao`) and does not need extra manual installs in normal setups.

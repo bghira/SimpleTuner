@@ -323,7 +323,7 @@ An em dash (—) marks an unverified entry.
 
 *`✓` = supported, `✓*` = supported but usually requires DeepSpeed/FSDP2 for full-rank training, `✗` = not supported. Ref Inputs marks existing reference/edit/I2V conditioning paths; `opt` means optional and `req` means the edit/I2V flavour requires it.*
 
-*TwinFlow support is native when `twinflow_enabled=true`; diffusion models still require `diff2flow_enabled=true` plus `twinflow_allow_diff2flow=true`. Self-Flow refers to CREPA self-flow support. Internal Guidance covers diffusion transformers with an auxiliary denoising head. LayerSync marks backbones that expose hidden states for alignment. NextLat uses captured hidden states for the auxiliary next-latent objective. XM marks Explorative Modeling support: noise-candidate selection for diffusion models and route selection for autoregressive token models.*
+*In SimpleTuner 5.2.0, set `twinflow_enabled=true` on a supported flow-matching model. The TwinFlow bridge for diffusion models is internal. Self-Flow refers to CREPA self-flow support. Internal Guidance covers diffusion transformers with an auxiliary denoising head. LayerSync marks backbones that expose hidden states for alignment. NextLat uses captured hidden states for the auxiliary next-latent objective. XM marks Explorative Modeling support: noise-candidate selection for diffusion models and route selection for autoregressive token models.*
 
 ### Fast paths: Z-Image Turbo & Flux Schnell
 

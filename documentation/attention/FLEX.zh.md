@@ -9,29 +9,28 @@ FlexAttention 是 PyTorch 2.5.0 中引入的块级注意力内核。它将 SDPA 
 ## 前置条件
 
 1. **Ampere+ GPU** – 支持 NVIDIA SM80（A100）、Ada（4090/L40S）或 Hopper（H100/H200）。旧卡会在内核注册时失败。
-2. **编译工具链** – 内核运行时用 `nvcc` 编译。请安装与 wheel 匹配的 `cuda-nvcc`（当前发行版为 CUDA 12.8），并确保 `$PATH` 中能找到 `nvcc`。
+2. 编译前请参阅 [CUDA 扩展](../INSTALL.zh.md#cuda-extensions)，并使用与 PyTorch wheel 匹配的工具链。
 
 ## 构建内核
 
-首次导入 `torch.nn.attention.flex_attention` 时会将 CUDA 扩展编译到 PyTorch 的惰性缓存中。你也可以提前执行以尽早暴露编译错误：
+PyTorch 会在运行已编译的注意力函数时编译内核。训练前，请在 CUDA 机器上的 SimpleTuner 环境中运行以下命令，检查是否有编译错误。
 
 ```bash
-python - <<'PY'
+python - <<'PYCODE'
 import torch
-from torch.nn.attention import flex_attention
+from torch.nn.attention.flex_attention import flex_attention
 
-assert torch.__version__ >= "2.5.0", torch.__version__
-flex_attention.build_flex_attention_kernels()  # no-op when already compiled
-print("FlexAttention kernels installed at", flex_attention.kernel_root)
-PY
+run_attention = torch.compile(flex_attention)
+sample = torch.randn(1, 1, 128, 64, device="cuda", dtype=torch.bfloat16)
+output = run_attention(sample, sample, sample)
+torch.cuda.synchronize()
+print(output.shape)
+PYCODE
 ```
-
-- 若出现 `AttributeError: flex_attention has no attribute build_flex_attention_kernels`，请升级 PyTorch（2.5.0+ 才有该辅助函数）。
-- 缓存在 `~/.cache/torch/kernels`。若升级 CUDA 需要强制重建，请删除该目录。
 
 ## 在 SimpleTuner 中启用 FlexAttention
 
-内核存在后，通过 `config.json` 选择后端：
+在 `config.json` 中选择此后端。
 
 ```json
 {
@@ -50,8 +49,8 @@ PY
 | 症状 | 解决办法 |
 | --- | --- |
 | `RuntimeError: Flex Attention backend 'flex' is not usable because of missing package` | PyTorch 版本 < 2.5 或不含 CUDA。安装新的 CUDA wheel。 |
-| `Could not compile flex_attention kernels` | 确保 `nvcc` 与 torch wheel 期望的 CUDA 版本一致（12.1+）。若安装器找不到头文件，请设置 `export CUDA_HOME=/usr/local/cuda-12.4`。 |
+| `Could not compile flex_attention kernels` | 编译前请参阅 [CUDA 扩展](../INSTALL.zh.md#cuda-extensions)，并使用与 PyTorch wheel 匹配的工具链。 |
 | `ValueError: Query, key, and value must be on a CUDA device` | FlexAttention 仅支持 CUDA。Apple/ROCm 运行时请移除该后端设置。 |
 | 训练始终未切换到该后端 | 请确认模型家族已使用 Diffusers 的 `dispatch_attention_fn`（Flux/Wan/LTXVideo）。标准 SD UNet 无论选择何种后端仍使用 PyTorch SDPA。 |
 
-更深入的内部机制与 API 标志请参考上游文档：[PyTorch FlexAttention docs](https://pytorch.org/docs/stable/nn.attention.html#flexattention)。
+更深入的内部机制与 API 标志请参考上游文档：[PyTorch FlexAttention docs](https://docs.pytorch.org/docs/stable/nn.attention.flex_attention.html)。

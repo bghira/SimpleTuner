@@ -41,6 +41,7 @@ SDXL LCM के लिए `config/config.json` बनाएं:
 {
   "model_type": "lora",
   "model_family": "sdxl",
+  "data_backend_config": "config/sdxl_lcm/multidatabackend.json",
   "output_dir": "output/sdxl-lcm",
   "pretrained_model_name_or_path": "stabilityai/stable-diffusion-xl-base-1.0",
 
@@ -59,14 +60,14 @@ SDXL LCM के लिए `config/config.json` बनाएं:
   "resolution": 1024,
   "resolution_type": "pixel",
   "validation_resolution": "1024x1024,1280x768,768x1280",
-  "aspect_bucket_rounding": 64,
-  "minimum_image_size": 0.5,
-  "maximum_image_size": 1.0,
+  "aspect_bucket_alignment": 64,
+  "aspect_bucket_rounding": 2,
 
   "learning_rate": 1e-4,
   "lr_scheduler": "constant_with_warmup",
   "lr_warmup_steps": 1000,
   "max_train_steps": 10000,
+  "num_train_epochs": 0,
   "train_batch_size": 1,
   "gradient_accumulation_steps": 4,
   "gradient_checkpointing": true,
@@ -128,7 +129,7 @@ SDXL LCM के लिए `config/config.json` बनाएं:
 
 ## 🎬 डेटासेट कॉन्फ़िगरेशन
 
-अपने output डायरेक्टरी में `multidatabackend.json` बनाएं:
+डेटासेट कॉन्फ़िगरेशन को `config/sdxl_lcm/multidatabackend.json` में सेव करें। ट्रेनर बकेट के आयामों को 64 पिक्सेल के गुणज में रखता है और आस्पेक्ट रेशियो को दो दशमलव स्थान तक राउंड करता है। नीचे के डेटासेट में इमेज आकार की सीमाएँ मेगापिक्सेल में हैं।
 
 ```json
 [

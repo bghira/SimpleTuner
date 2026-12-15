@@ -26,13 +26,13 @@ Usaremos dois scripts para preparar:
 
 ```bash
 huggingface-cli login
-huggingface-cli download --repo-type=dataset ProGamerGov/synthetic-dataset-1m-dalle3-high-quality-captions --local-dir=/home/user/training/data/dalle3
+huggingface-cli download --repo-type=dataset ProGamerGov/synthetic-dataset-1m-dalle3-high-quality-captions --local-dir=/datasets/dalle3/data/dalle3
 ```
 
 2. Entre no diretorio de dados do DALLE-3 e extraia todas as entradas:
 
 ```bash
-cd /home/user/training/data/dalle3
+cd /datasets/dalle3/data/dalle3
 mkdir data
 for tar_file_path in *.tar; do
     tar xf "$tar_file_path" -C data/
@@ -153,7 +153,7 @@ A entrada de configuracao a seguir vai localizar corretamente os nomes de arquiv
     {
         "id": "dalle3",
         "type": "local",
-        "instance_data_dir": "/home/user/training/data/dalle3/data",
+        "instance_data_dir": "/datasets/dalle3/data/dalle3/data",
         "resolution": 1.0,
         "maximum_image_size": 2.0,
         "minimum_image_size": 0.75,
@@ -163,14 +163,14 @@ A entrada de configuracao a seguir vai localizar corretamente os nomes de arquiv
         "caption_strategy": "textfile",
         "metadata_backend": "parquet",
         "parquet": {
-            "path": "/home/user/training/data/dalle3/dalle3.parquet",
+            "path": "/datasets/dalle3/data/dalle3/dalle3.parquet",
             "caption_column": "caption",
             "filename_column": "filename",
             "width_column": "width",
             "height_column": "height",
             "identifier_includes_extension": true
         }
-    },
+    }
 ```
 
 **Nota**: Voce pode pular o script `extract-captions.py` e usar apenas `caption_strategy=parquet` se quiser economizar inodes de disco.

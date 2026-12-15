@@ -60,19 +60,21 @@ Opciones de atención en CUDA:
 ## 3) Dataloader: emparejar clips con frames iniciales
 
 - Crea dos datasets:
-  - **Clips**: los videos objetivo + captions (instrucciones de edición). Márcalos `is_i2v: true` y configura `conditioning_data` al ID del dataset de frames iniciales.
+  - **Clips**: los videos objetivo + captions (instrucciones de edición). Márcalos `video.is_i2v: true` y configura `conditioning_data` al ID del dataset de frames iniciales.
   - **Frames iniciales**: una imagen por clip, mismos nombres de archivo, sin captions.
 - Mantén ambos en la cuadrícula de 64px (p. ej., 480x832). Alto/ancho deben ser divisibles por 16. Los recuentos de frames deben cumplir `(frames - 1) % 4 == 0`; 93 ya es válido.
 - Usa cachés VAE separados para clips vs frames iniciales.
 
 Ejemplo de `multidatabackend.json`:
-```jsonc
+```json
 [
   {
     "id": "longcat-video-train",
     "type": "local",
     "dataset_type": "video",
-    "is_i2v": true,
+    "video": {
+      "is_i2v": true
+    },
     "instance_data_dir": "/data/video-clips",
     "caption_strategy": "textfile",
     "resolution": 480,

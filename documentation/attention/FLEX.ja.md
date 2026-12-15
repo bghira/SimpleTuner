@@ -9,29 +9,28 @@ FlexAttention は PyTorch 2.5.0 で導入されたブロック単位の Attentio
 ## 前提条件
 
 1. **Ampere+ GPU** – NVIDIA SM80（A100）、Ada（4090/L40S）、Hopper（H100/H200）に対応しています。古いカードはカーネル登録時の能力チェックで失敗します。
-2. **コンパイラツールチェーン** – カーネルは `nvcc` により実行時コンパイルされます。ホイールと一致する `cuda-nvcc` を導入し（現行リリースは CUDA 12.8）、`nvcc` が `$PATH` にあることを確認してください。
+2. コンパイルの前提条件は [CUDA 拡張機能](../INSTALL.ja.md#cuda-extensions)を参照してください。PyTorch の wheel と一致するツールチェーンを使います。
 
 ## カーネルのビルド
 
-`torch.nn.attention.flex_attention` を最初に import すると、CUDA 拡張が PyTorch の遅延キャッシュにビルドされます。事前に実行して、ビルドエラーを早期に露出させることもできます:
+PyTorch はコンパイル対象のアテンション関数を初めて実行するときにカーネルをコンパイルします。CUDA マシンの SimpleTuner 環境で次のチェックを実行すると、学習前にコンパイラのエラーを確認できます。
 
 ```bash
-python - <<'PY'
+python - <<'PYCODE'
 import torch
-from torch.nn.attention import flex_attention
+from torch.nn.attention.flex_attention import flex_attention
 
-assert torch.__version__ >= "2.5.0", torch.__version__
-flex_attention.build_flex_attention_kernels()  # no-op when already compiled
-print("FlexAttention kernels installed at", flex_attention.kernel_root)
-PY
+run_attention = torch.compile(flex_attention)
+sample = torch.randn(1, 1, 128, 64, device="cuda", dtype=torch.bfloat16)
+output = run_attention(sample, sample, sample)
+torch.cuda.synchronize()
+print(output.shape)
+PYCODE
 ```
-
-- `AttributeError: flex_attention has no attribute build_flex_attention_kernels` が出る場合は PyTorch をアップグレードしてください（2.5.0+ で提供）。
-- キャッシュは `~/.cache/torch/kernels` にあります。CUDA を更新して再ビルドを強制したい場合は削除してください。
 
 ## SimpleTuner で FlexAttention を有効化
 
-カーネルが存在する状態で、`config.json` でバックエンドを選択します:
+`config.json` でバックエンドを選択します。
 
 ```json
 {
@@ -50,8 +49,8 @@ PY
 | 症状 | 対処 |
 | --- | --- |
 | `RuntimeError: Flex Attention backend 'flex' is not usable because of missing package` | PyTorch が 2.5 未満、または CUDA を含んでいません。新しい CUDA ホイールを導入してください。 |
-| `Could not compile flex_attention kernels` | `nvcc` が torch ホイールの期待する CUDA バージョン（12.1+）と一致しているか確認してください。インストーラがヘッダを見つけられない場合は `export CUDA_HOME=/usr/local/cuda-12.4` を設定します。 |
+| `Could not compile flex_attention kernels` | コンパイルの前提条件は [CUDA 拡張機能](../INSTALL.ja.md#cuda-extensions)を参照してください。PyTorch の wheel と一致するツールチェーンを使います。 |
 | `ValueError: Query, key, and value must be on a CUDA device` | FlexAttention は CUDA 専用です。Apple/ROCm ではバックエンド設定を外してください。 |
 | Training never switches to the backend | Diffusers の `dispatch_attention_fn` を既に使っているモデルファミリー（Flux/Wan/LTXVideo）であることを確認してください。標準 SD UNet はどのバックエンドを選んでも PyTorch SDPA を使い続けます。 |
 
-より詳細な内部仕様と API フラグは上流ドキュメントを参照してください: [PyTorch FlexAttention docs](https://pytorch.org/docs/stable/nn.attention.html#flexattention)。
+より詳細な内部仕様と API フラグは上流ドキュメントを参照してください: [PyTorch FlexAttention docs](https://docs.pytorch.org/docs/stable/nn.attention.flex_attention.html)。

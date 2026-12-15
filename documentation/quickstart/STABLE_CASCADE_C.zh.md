@@ -14,7 +14,7 @@
 ## 前提条件
 
 1. Python 3.13（与项目 `.venv` 一致）。
-2. CUDA 12.1+ 或 ROCm 5.7+ 用于 GPU 加速（或 Apple M 系列的 Metal，但 Stage C 主要在 CUDA 上测试）。
+2. 要使用 GPU 加速，请按[安装指南](../INSTALL.zh.md)选择适合硬件的软件包。Stage C 主要在 CUDA 上测试。
 3. `torchvision`（Stable Cascade 自动编码器所需）以及 `accelerate` 用于启动训练。
 
 检查 Python 版本：
@@ -64,11 +64,6 @@ cp config/config.json.example config/config.json
 | `gradient_checkpointing` | `true` | 节省约 3–4 GB VRAM |
 | `vae_batch_size` | `1` | Stage C 自动编码器很重，保持小 batch |
 | `validation_resolution` | `"1024x1024"` | 与下游解码器期望一致 |
-| `stable_cascade_use_decoder_for_validation` | `true` | 验证时使用 prior+decoder 管线 |
-| `stable_cascade_decoder_model_name_or_path` | `"stabilityai/stable-cascade"` | 可替换为本地 Stage B/C 解码器路径 |
-| `stable_cascade_validation_prior_num_inference_steps` | `20` | prior 去噪步数 |
-| `stable_cascade_validation_prior_guidance_scale` | `3.0–4.0` | prior 的 CFG |
-| `stable_cascade_validation_decoder_guidance_scale` | `0.0–0.5` | decoder CFG（0.0 写实，>0.0 更贴合提示词） |
 
 #### 示例 `config/config.json`
 
@@ -77,7 +72,7 @@ cp config/config.json.example config/config.json
 
 ```json
 {
-  "base_model_precision": "int8-torchao",
+  "base_model_precision": "no_change",
   "checkpoint_step_interval": 100,
   "data_backend_config": "config/stable_cascade/multidatabackend.json",
   "gradient_accumulation_steps": 2,
@@ -89,24 +84,19 @@ cp config/config.json.example config/config.json
   "lora_type": "standard",
   "lr_scheduler": "cosine",
   "max_train_steps": 30000,
+  "num_train_epochs": 0,
   "mixed_precision": "no",
   "model_family": "stable_cascade",
   "model_flavour": "stage-c",
   "model_type": "lora",
-  "optimizer": "adamw_bf16",
+  "optimizer": "torch-adamw",
   "output_dir": "output/stable_cascade_stage_c",
   "report_to": "wandb",
   "seed": 42,
-  "stable_cascade_decoder_model_name_or_path": "stabilityai/stable-cascade",
-  "stable_cascade_decoder_subfolder": "decoder_lite",
-  "stable_cascade_use_decoder_for_validation": true,
-  "stable_cascade_validation_decoder_guidance_scale": 0.0,
-  "stable_cascade_validation_prior_guidance_scale": 3.5,
-  "stable_cascade_validation_prior_num_inference_steps": 20,
   "train_batch_size": 4,
   "use_ema": true,
   "vae_batch_size": 1,
-  "validation_guidance": 4.0,
+  "validation_guidance": 3.5,
   "validation_negative_prompt": "ugly, blurry, low-res",
   "validation_num_inference_steps": 30,
   "validation_prompt": "a cinematic photo of a shiba inu astronaut",
@@ -119,7 +109,6 @@ cp config/config.json.example config/config.json
 
 - `model_flavour` 可用 `stage-c` 和 `stage-c-lite`。显存不足或希望使用蒸馏 prior 时选 lite。
 - `mixed_precision` 保持为 `"no"`。若强行改动，需设置 `i_know_what_i_am_doing=true` 并准备应对 NaN。
-- 启用 `stable_cascade_use_decoder_for_validation` 后，prior 输出会被送入 Stage B/C 解码器，验证画廊会显示真实图像而非 latent。
 
 ### 2. 配置数据后端
 
@@ -133,10 +122,12 @@ cp config/config.json.example config/config.json
   {
     "id": "primary",
     "type": "local",
-    "dataset_type": "images",
+    "dataset_type": "image",
     "instance_data_dir": "/data/stable-cascade",
-    "resolution": "1024x1024",
-    "bucket_resolutions": ["1024x1024", "896x1152", "1152x896"],
+    "resolution": 1024,
+    "resolution_type": "pixel_area",
+    "crop_aspect": "closest",
+    "crop_aspect_buckets": [0.78, 1.0, 1.29],
     "crop": true,
     "crop_style": "random",
     "minimum_image_size": 768,
@@ -159,10 +150,10 @@ cp config/config.json.example config/config.json
 
 > See caption_strategy options and requirements in [DATALOADER.md](../DATALOADER.md#caption_strategy).
 
+`pixel_area` 以 1024×1024 图像的面积为目标。`crop_aspect: "closest"` 会在三种宽高比中选择最接近的一种，生成面积相近的方形、竖向或横向裁剪。
+
 提示：
 
-- Stage C latent 来自自动编码器，建议保持 1024×1024（或在较窄的人像/横向桶中）。解码器期望 1024px 输入对应的约 24×24 latent 网格。
-- 保持 `target_downsample_size` 为 1024，避免窄裁剪导致宽高比超过 ~2:1。
 - 一定要配置专用文本嵌入缓存，否则每次运行都会花 30–60 分钟重新计算 CLIP-G 嵌入。
 
 ### 3. 提示词库（可选）
@@ -182,7 +173,7 @@ cp config/config.json.example config/config.json
 ```
 </details>
 
-在配置中添加 `"validation_prompt_library": "config/stable_cascade/prompt_library.json"`。
+在配置中添加 `"user_prompt_library": "config/stable_cascade/prompt_library.json"`。
 
 ## 训练
 
@@ -196,9 +187,7 @@ accelerate config
 2. 启动训练：
 
 ```bash
-accelerate launch simpletuner/train.py \
-  --config_file config/config.json \
-  --data_backend_config config/stable_cascade/multidatabackend.json
+simpletuner train
 ```
 
 第一轮训练时重点关注：
@@ -209,9 +198,9 @@ accelerate launch simpletuner/train.py \
 
 ## 验证与推理注意事项
 
-- 单独的 Stage C prior 只生成图像嵌入。SimpleTuner 验证封装会在 `stable_cascade_use_decoder_for_validation=true` 时自动通过解码器生成图像。
-- 更换解码器版本可设置 `stable_cascade_decoder_subfolder` 为 `"decoder"`、`"decoder_lite"` 或包含 Stage B/C 权重的自定义目录。
-- 如需更快预览，可将 `stable_cascade_validation_prior_num_inference_steps` 降到 ~12，`validation_num_inference_steps` 降到 20。满意后再提高以获得更高质量。
+Stage C 先验模型会生成图像嵌入。SimpleTuner 5.2.0 会在验证时自动把它们送入 Stable Cascade 的默认解码器。先验模型使用 20 步，解码器的步数由 `validation_num_inference_steps` 控制。两个阶段共用 `validation_guidance`。此版本的训练器配置无法分别设置引导值，也无法指定自定义解码器权重。
+
+若要加快预览，可以将 `validation_num_inference_steps` 从 30 降至 20。
 
 ## 高级实验功能
 
@@ -233,9 +222,8 @@ SimpleTuner 包含可显著提高训练稳定性和性能的实验功能。
 | 症状 | 解决方案 |
 | --- | --- |
 | “Stable Cascade Stage C requires --mixed_precision=no” | 设置 `"mixed_precision": "no"` 或添加 `"i_know_what_i_am_doing": true`（不推荐） |
-| 验证只显示 prior（绿色噪声） | 确保 `stable_cascade_use_decoder_for_validation` 为 `true` 且已下载解码器权重 |
 | 文本嵌入缓存耗时过久 | 使用 SSD/NVMe 缓存目录，避免网络挂载；可裁剪提示词或使用 `simpletuner-text-cache` CLI 预计算 |
-| 自动编码器导入错误 | 在 `.venv` 内安装 torchvision（`pip install torchvision --extra-index-url https://download.pytorch.org/whl/cu124`）。Stage C 需要 EfficientNet 权重 |
+| 自动编码器导入错误 | Stage C 的 EfficientNet 自编码器依赖 torchvision。请按[安装指南](../INSTALL.zh.md)安装彼此匹配的 PyTorch 和 torchvision 构建。 |
 
 ## 下一步
 

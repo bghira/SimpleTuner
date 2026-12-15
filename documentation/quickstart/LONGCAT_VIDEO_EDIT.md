@@ -60,19 +60,21 @@ CUDA attention options:
 ## 3) Dataloader: pair clips with start frames
 
 - Create two datasets:
-  - **Clips**: the target videos + captions (edit instructions). Mark them `is_i2v: true` and set `conditioning_data` to the start-frame dataset ID.
+  - **Clips**: the target videos + captions (edit instructions). Mark them `video.is_i2v: true` and set `conditioning_data` to the start-frame dataset ID.
   - **Start frames**: one image per clip, same filenames, no captions.
 - Keep both on the 64px grid (e.g., 480x832). Height/width must be divisible by 16. Frame counts must meet `(frames - 1) % 4 == 0`; 93 is already valid.
 - Use separate VAE caches for clips vs start frames.
 
 Example `multidatabackend.json`:
-```jsonc
+```json
 [
   {
     "id": "longcat-video-train",
     "type": "local",
     "dataset_type": "video",
-    "is_i2v": true,
+    "video": {
+      "is_i2v": true
+    },
     "instance_data_dir": "/data/video-clips",
     "caption_strategy": "textfile",
     "resolution": 480,

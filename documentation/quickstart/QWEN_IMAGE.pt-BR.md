@@ -16,7 +16,7 @@ Qwen Image é um modelo de 20B parâmetros com um encoder de texto sofisticado q
 
 ### Pré-requisitos
 
-Use Python 3.12–3.14. Siga o [guia de instalação](../INSTALL.pt-BR.md) para configurar Python e CUDA.
+Use Python 3.12 ou 3.13. Siga o [guia de instalação](../INSTALL.pt-BR.md) para configurar Python e CUDA.
 
 ### Instalação
 

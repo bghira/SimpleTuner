@@ -28,11 +28,7 @@ apt -y install python3.13 python3.13-venv
 
 #### 容器镜像依赖
 
-对于 Vast、RunPod 和 TensorDock（以及其他平台），在 CUDA 12.2-12.8 镜像上可以使用以下命令启用 CUDA 扩展编译：
-
-```bash
-apt -y install nvidia-cuda-toolkit
-```
+如果需要编译 CUDA 扩展，请参阅 [CUDA 工具链配置](../INSTALL.zh.md#cuda-extensions)。
 
 ### 安装
 
@@ -108,7 +104,6 @@ cp config/config.json.example config/config.json
 
 ```json
 {
-    "validation_torch_compile": "false",
     "validation_step_interval": 200,
     "validation_seed": 42,
     "validation_resolution": "1024x1024",
@@ -170,12 +165,12 @@ cp config/config.json.example config/config.json
     "factor": 16,
     "apply_preset": {
         "target_module": [
-            "Attention",
+            "Attention"
         ],
         "module_algo_map": {
             "Attention": {
                 "factor": 8
-            },
+            }
         }
     }
 }

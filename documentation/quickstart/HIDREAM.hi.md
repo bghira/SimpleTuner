@@ -28,11 +28,7 @@ apt -y install python3.13 python3.13-venv
 
 #### कंटेनर इमेज निर्भरताएँ
 
-Vast, RunPod, और TensorDock (और अन्य) के लिए, CUDA 12.2-12.8 इमेज पर CUDA एक्सटेंशन कम्पाइल करने हेतु यह काम करेगा:
-
-```bash
-apt -y install nvidia-cuda-toolkit
-```
+अगर आपको CUDA एक्सटेंशन कम्पाइल करने हैं, तो [CUDA टूलकिट सेटअप](../INSTALL.hi.md#cuda-extensions) देखें।
 
 ### इंस्टॉलेशन
 
@@ -107,7 +103,6 @@ HiDream के कुछ उन्नत विकल्प ट्रेनि�
 
 ```json
 {
-    "validation_torch_compile": "false",
     "validation_step_interval": 200,
     "validation_seed": 42,
     "validation_resolution": "1024x1024",
@@ -175,12 +170,12 @@ HiDream के कुछ उन्नत विकल्प ट्रेनि�
     "factor": 16,
     "apply_preset": {
         "target_module": [
-            "Attention",
+            "Attention"
         ],
         "module_algo_map": {
             "Attention": {
                 "factor": 16
-            },
+            }
         }
     }
 }

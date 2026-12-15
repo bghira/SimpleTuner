@@ -22,11 +22,7 @@ apt -y install python3.13 python3.13-venv
 
 #### Container image dependencies
 
-Vast, RunPod, और TensorDock (आदि) के लिए, CUDA 12.2‑12.8 इमेज पर CUDA extensions कम्पाइल करने हेतु यह काम करेगा:
-
-```bash
-apt -y install nvidia-cuda-toolkit
-```
+अगर आपको CUDA एक्सटेंशन कम्पाइल करने हैं, तो [CUDA टूलकिट सेटअप](../INSTALL.hi.md#cuda-extensions) देखें।
 
 ### इंस्टॉलेशन
 
@@ -91,7 +87,7 @@ popd
   "output_dir": "output/models",
   "validation_resolution": "1024x1024,1280x768",
   "validation_guidance": 3.4,
-  "use_gradient_checkpointing": true,
+  "gradient_checkpointing": true,
   "learning_rate": 1e-4
 }
 ```
@@ -107,7 +103,7 @@ popd
 - `validation_guidance` - inference में परीक्षण के लिए जिस मान के साथ आप सहज हों, वही रखें। इसे `4.2` से `6.4` के बीच सेट करें।
 - `sdxl_validation_pipeline_mode` - सामान्य validation के लिए `trained-stage` रखें। SDXL base/refiner split से validate करने के लिए `full-pipeline` उपयोग करें: stage 1 latent output के साथ `1 - refiner_training_strength` तक चलता है, फिर stage 2 उसी boundary से resume करता है।
   - केवल एक stage train करते समय, `sdxl_validation_stage1_model` और `sdxl_validation_stage2_model` peer stage के रूप में उपयोग होने वाले fixed base/refiner checkpoint को override कर सकते हैं।
-- `use_gradient_checkpointing` - यदि आपके पास बहुत VRAM नहीं है, तो इसे `true` रखें।
+- `gradient_checkpointing` - यदि आपके पास बहुत VRAM नहीं है, तो इसे `true` रखें।
 - `learning_rate` - low‑rank नेटवर्क्स के लिए `1e-4` सामान्य है, लेकिन यदि "burning" या early overtraining दिखे तो `1e-5` अधिक conservative हो सकता है।
 
 यदि आप Mac M‑series मशीन उपयोग कर रहे हैं तो कुछ अतिरिक्त सेटिंग्स:

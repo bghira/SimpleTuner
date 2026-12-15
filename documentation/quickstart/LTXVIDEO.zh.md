@@ -32,11 +32,7 @@ apt -y install python3.13 python3.13-venv
 
 #### 容器镜像依赖
 
-对于 Vast、RunPod 和 TensorDock（以及其他平台），在 CUDA 12.2-12.8 镜像上可以使用以下命令启用 CUDA 扩展编译：
-
-```bash
-apt -y install nvidia-cuda-toolkit
-```
+如果需要编译 CUDA 扩展，请参阅 [CUDA 工具链配置](../INSTALL.zh.md#cuda-extensions)。
 
 ### 安装
 
@@ -531,7 +527,7 @@ Hugging Face Hub 上部分微调模型缺少完整目录结构，需要设置特
     "pretrained_model_name_or_path": "Lightricks/LTX-Video",
     "pretrained_transformer_model_name_or_path": "path/to-the-other-model",
     "pretrained_vae_model_name_or_path": "Lightricks/LTX-Video",
-    "pretrained_transformer_subfolder": "none",
+    "pretrained_transformer_subfolder": "none"
 }
 ```
 </details>

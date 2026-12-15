@@ -7,7 +7,7 @@
 En un equipo Linux x86-64 con Docker configurado para usar una GPU NVIDIA y un controlador compatible con CUDA 13.2, descarga la [imagen precompilada de SimpleTuner](https://ghcr.io/bghira/simpletuner).
 
 ```bash
-docker pull ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
+docker pull ghcr.io/bghira/simpletuner:5.2.0-cu132-vast.1
 ```
 
 Consulta la [guía de Docker](DOCKER.es.md) para iniciar la interfaz web. En Windows, usa Docker con WSL2.
@@ -39,6 +39,10 @@ Tanto `cuda` como `cuda13` seleccionan PyTorch 2.15 con CUDA 13.2. Estos extras 
 El extra ROCm selecciona PyTorch 2.15.0 para ROCm 10.0 y el wheel de TorchAO 0.17.0 que solo contiene Python (`+cpu`). Las operaciones PyTorch/Triton de TorchAO siguen ejecutándose en las GPU AMD. PyTorch instala el paquete `triton-rocm` correspondiente; no instales el paquete genérico `triton` junto a él.
 
 Los extras `cuda` y `cuda13` incluyen CUTLASS DSL, TVM FFI y Ninja para KohakuFA-CuTe. Necesitas un compilador C++20; la extensión se compila durante el primer uso.
+
+#### Extensiones CUDA {#cuda-extensions}
+
+Si necesitas compilar una extensión CUDA, usa una imagen de desarrollo CUDA o instala el toolkit correspondiente a `torch.version.cuda`. Los extras `cuda` y `cuda13` de SimpleTuner 5.2.0 instalan wheels para CUDA 13.2, así que usa el toolkit CUDA 13.2. Añade `nvcc` al `PATH` y define `CUDA_HOME` si la compilación necesita la ruta del toolkit.
 
 #### Transformer Engine FP8
 
@@ -120,28 +124,16 @@ popd
 
 > ⚠️ Para usuarios ubicados en países donde Hugging Face Hub no es fácilmente accesible, agrega `HF_ENDPOINT=https://hf-mirror.com` a tu `~/.bashrc` o `~/.zshrc` dependiendo de qué `$SHELL` usa tu sistema.
 
-#### Entrenamiento con múltiples GPUs
+#### Entrenamiento con múltiples GPUs {#multiple-gpu-training}
 
-SimpleTuner ahora incluye **detección y configuración automática de GPU** a través del WebUI. En la primera carga, se te guiará por un paso de onboarding que detecta tus GPUs y configura Accelerate automáticamente.
+Al abrir la WebUI por primera vez, **GPU Configuration** muestra los dispositivos detectados. En **GPU Launch Strategy**, elige un modo para el entrenamiento local.
 
-##### Auto-detección WebUI (Recomendado)
+- **Single GPU only**. Inicia un proceso de entrenamiento.
+- **Auto-detect available GPUs**. Usa las GPU detectadas.
+- **Choose GPUs manually**. Selecciona los IDs de GPU o establece el número de procesos si no se detecta ningún dispositivo.
+- **Use the GPU count specified in each environment**. Usa el número de GPU guardado en el entorno de entrenamiento.
 
-Cuando lanzas el WebUI por primera vez o usas `simpletuner configure`, encontrarás un paso de onboarding "Accelerate GPU Defaults" que:
-
-1. **Detecta automáticamente** todas las GPUs disponibles en tu sistema
-2. **Muestra detalles de GPU** incluyendo nombre, memoria e IDs de dispositivo
-3. **Recomienda ajustes óptimos** para entrenamiento multi-GPU
-4. **Ofrece tres modos de configuración:**
-
-   - **Auto Mode** (Recomendado): Usa todas las GPUs detectadas con un conteo de procesos óptimo
-   - **Manual Mode**: Selecciona GPUs específicas o configura un conteo de procesos personalizado
-   - **Disabled Mode**: Solo entrenamiento en una GPU
-
-**Cómo funciona:**
-- El sistema detecta tu hardware GPU vía CUDA/ROCm
-- Calcula el `--num_processes` óptimo basado en dispositivos disponibles
-- Configura `CUDA_VISIBLE_DEVICES` automáticamente cuando se seleccionan GPUs específicas
-- Guarda tus preferencias para futuras ejecuciones de entrenamiento
+Puedes cambiar el valor predeterminado en **Settings → GPU Workers → Local GPU defaults**. En la pestaña **Hardware** del entorno, deja marcada la opción **Use global defaults** para heredar esa configuración. Desmárcala para elegir el número de GPU o sus IDs para ese entorno. En Settings, el modo por entorno se llama **Use the GPU count from each environment**.
 
 ##### Configuración manual
 
@@ -156,7 +148,7 @@ Si no usas el WebUI, puedes controlar la visibilidad de GPUs directamente en tu 
 
 Esto restringirá el entrenamiento a las GPUs 0, 1 y 2, lanzando 3 procesos.
 
-3. Si estás usando `--report_to='wandb'` (el default), lo siguiente te ayudará a reportar estadísticas:
+3. El seguimiento externo usa `report_to: "none"` de forma predeterminada. Para usar Weights & Biases, configura `"report_to": "wandb"` en `config.json` o pasa `--report_to=wandb`; después, inicia sesión:
 
 ```bash
 wandb login
@@ -166,7 +158,7 @@ Sigue las instrucciones que se imprimen para localizar tu API key y configurarla
 
 Una vez hecho esto, tus sesiones de entrenamiento y datos de validación estarán disponibles en Weights & Biases.
 
-> ℹ️ Si deseas deshabilitar por completo el reporte a Weights & Biases o Tensorboard, usa `--report-to=none`
+> ℹ️ Si deseas deshabilitar por completo el reporte a Weights & Biases o Tensorboard, usa `--report_to=none`
 
 
 4. Lanza el entrenamiento con simpletuner; los logs se escribirán en `debug.log`
@@ -209,7 +201,7 @@ ENV=default
 CONFIG_BACKEND=json
 ```
 
-Se recordarán en ejecuciones posteriores. Ten en cuenta que se pueden añadir además de las opciones multiGPU descritas [arriba](#entrenamiento-con-multiples-gpus).
+Se recordarán en ejecuciones posteriores. Ten en cuenta que se pueden añadir además de las opciones multiGPU descritas [arriba](#multiple-gpu-training).
 
 ## Datos de entrenamiento
 

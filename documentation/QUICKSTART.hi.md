@@ -323,7 +323,7 @@ Kandinsky 6 Video में Pro Distill, PiFlow का उपयोग करत
 
 *`✓` = supported, `✓*` = supported लेकिन full-rank training के लिए आम तौर पर DeepSpeed/FSDP2 चाहिए, `✗` = not supported. Ref Inputs मौजूदा reference/edit/I2V conditioning paths को दिखाता है; `opt` optional और `req` edit/I2V flavour में required है.*
 
-*TwinFlow native है जब `twinflow_enabled=true`; diffusion models को अभी भी `diff2flow_enabled=true` और `twinflow_allow_diff2flow=true` चाहिए। Self-Flow CREPA self-flow support है। Internal Guidance diffusion transformers पर auxiliary head उपयोग करता है। LayerSync alignment के लिए hidden states expose करने वाले backbones को दिखाता है। NextLat captured hidden states को auxiliary next-latent objective के लिए उपयोग करता है। XM Explorative Modeling support दिखाता है: diffusion models के लिए noise-candidate selection और autoregressive token models के लिए route selection।*
+*SimpleTuner 5.2.0 में समर्थित फ़्लो-मैचिंग मॉडल पर `twinflow_enabled=true` सेट करें। डिफ़्यूज़न मॉडल के लिए TwinFlow ब्रिज आंतरिक है। Self-Flow CREPA self-flow support है। Internal Guidance diffusion transformers पर auxiliary head उपयोग करता है। LayerSync alignment के लिए hidden states expose करने वाले backbones को दिखाता है। NextLat captured hidden states को auxiliary next-latent objective के लिए उपयोग करता है। XM Explorative Modeling support दिखाता है: diffusion models के लिए noise-candidate selection और autoregressive token models के लिए route selection।*
 
 ### तेज़ रास्ते: Z-Image Turbo और Flux Schnell
 

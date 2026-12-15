@@ -24,11 +24,7 @@ apt -y install python3.13 python3.13-venv
 
 #### コンテナイメージの依存関係
 
-Vast、RunPod、TensorDock（など）の場合、CUDA 12.2-12.8イメージでCUDA拡張のコンパイルを有効にするには以下が機能します:
-
-```bash
-apt -y install nvidia-cuda-toolkit
-```
+CUDA 拡張機能をコンパイルする場合は、[CUDA ツールチェーンの設定](../INSTALL.ja.md#cuda-extensions)を参照してください。
 
 ### インストール
 
@@ -103,6 +99,7 @@ cp config/config.json.example config/config.json
   "seed": 42,
   "output_dir": "output/sanavideo",
   "max_train_steps": 400000,
+  "num_train_epochs": 0,
   "checkpoint_step_interval": 1000,
   "checkpoints_total_limit": 5,
   "tracker_project_name": "video-training",
@@ -133,7 +130,7 @@ cp config/config.json.example config/config.json
   "grad_clip_method": "value",
   "lr_scheduler": "cosine",
   "lr_warmup_steps": 400000,
-  "base_model_precision": "bf16",
+  "base_model_precision": "no_change",
   "vae_batch_size": 1,
   "compress_disk_cache": true,
   "use_ema": true,

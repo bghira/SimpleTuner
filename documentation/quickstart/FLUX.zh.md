@@ -45,11 +45,7 @@ apt -y install python3.13 python3.13-venv
 
 ### 容器镜像依赖
 
-对于 Vast、RunPod 和 TensorDock（以及其他平台），在 CUDA 12.2-12.8 镜像上可以使用以下命令启用 CUDA 扩展编译：
-
-```bash
-apt -y install nvidia-cuda-toolkit
-```
+如果需要编译 CUDA 扩展，请参阅 [CUDA 工具链配置](../INSTALL.zh.md#cuda-extensions)。
 
 ## 安装
 
@@ -461,15 +457,7 @@ bash simpletuner/train.sh
 
 ## 多 GPU 配置
 
-SimpleTuner 通过 WebUI 包含**自动 GPU 检测**。在引导过程中，您将配置：
-
-- **自动模式**：自动使用所有检测到的 GPU，并采用最优设置
-- **手动模式**：选择特定 GPU 或设置自定义进程数
-- **禁用模式**：单 GPU 训练
-
-WebUI 检测您的硬件并自动配置 `--num_processes` 和 `CUDA_VISIBLE_DEVICES`。
-
-有关手动配置或高级设置，请参阅安装指南中的[多 GPU 训练部分](../INSTALL.md#multiple-gpu-training)。
+本地训练的 GPU 启动策略可以在 WebUI 初始设置中选择，也可在 **Settings → GPU Workers → Local GPU defaults** 中修改。每个环境可通过 **Hardware → Use global defaults** 继承或覆盖该设置。四种模式和 CLI 配置请参阅[多 GPU 设置](../INSTALL.zh.md#multiple-gpu-training)。
 
 ## 推理技巧
 
@@ -637,7 +625,7 @@ Dev 模型开箱即用时是引导蒸馏的，这意味着它以非常直接的�
 ### 崩溃
 
 - 如果在文本编码器卸载后收到 SIGKILL，这意味着您没有足够的系统内存来量化 Flux。
-  - 尝试加载 `--base_model_precision=bf16`，但如果不起作用，您可能只需要更多内存..
+  - 尝试加载 `--base_model_precision=no_change`，但如果不起作用，您可能只需要更多内存..
   - 尝试 `--quantize_via=accelerator` 来使用 GPU 代替
 
 ### Schnell
@@ -704,7 +692,7 @@ Hugging Face Hub 上的一些微调 Flux 模型（如 Dev2Pro）缺少完整的�
     "pretrained_model_name_or_path": "black-forest-labs/FLUX.1-dev",
     "pretrained_transformer_model_name_or_path": "ashen0209/Flux-Dev2Pro",
     "pretrained_vae_model_name_or_path": "black-forest-labs/FLUX.1-dev",
-    "pretrained_transformer_subfolder": "none",
+    "pretrained_transformer_subfolder": "none"
 }
 ```
 </details>

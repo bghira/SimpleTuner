@@ -7,7 +7,7 @@
 在 Linux x86-64 主机上，确认 Docker 可以使用 NVIDIA GPU，且显卡驱动支持 CUDA 13.2，然后拉取[预构建的 SimpleTuner 镜像](https://ghcr.io/bghira/simpletuner)。
 
 ```bash
-docker pull ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
+docker pull ghcr.io/bghira/simpletuner:5.2.0-cu132-vast.1
 ```
 
 启动 WebUI 的步骤见 [Docker 指南](DOCKER.zh.md)。在 Windows 上，请通过 WSL2 使用 Docker。
@@ -39,6 +39,10 @@ pip install 'simpletuner[dev]'
 ROCm 扩展选择 ROCm 10.0 的 PyTorch 2.15.0 和仅含 Python 的 TorchAO 0.17.0 wheel（`+cpu`）。TorchAO 的 PyTorch/Triton 运算仍在 AMD GPU 上运行。PyTorch 会安装匹配的 `triton-rocm` 包；请勿同时安装通用的 `triton` 包。
 
 `cuda` 和 `cuda13` 扩展包含 KohakuFA-CuTe 所需的 CUTLASS DSL、TVM FFI 和 Ninja。请准备好 C++20 编译器；扩展模块将在首次使用时编译。
+
+#### CUDA 扩展 {#cuda-extensions}
+
+如果需要编译 CUDA 扩展，请使用 CUDA 开发镜像，或安装与 `torch.version.cuda` 一致的 CUDA 工具包。SimpleTuner 5.2.0 的 `cuda` 和 `cuda13` 扩展依赖会安装 CUDA 13.2 版 wheel，因此请使用 CUDA 13.2 工具包。把 `nvcc` 加入 `PATH`；如果构建过程需要工具包的安装路径，请设置 `CUDA_HOME`。
 
 #### Transformer Engine FP8
 
@@ -122,26 +126,14 @@ popd
 
 #### 多 GPU 训练 {#multiple-gpu-training}
 
-SimpleTuner 现在通过 WebUI 包含**自动 GPU 检测和配置**。首次加载时，您将通过引导步骤来检测您的 GPU 并自动配置 Accelerate。
+首次打开 WebUI 时，**GPU Configuration** 会显示检测到的设备。请在 **GPU Launch Strategy** 中为本地训练选择一种模式。
 
-##### WebUI 自动检测（推荐）
+- **Single GPU only**. 启动一个训练进程。
+- **Auto-detect available GPUs**. 使用检测到的 GPU。
+- **Choose GPUs manually**. 选择 GPU ID；如果未检测到设备，可以指定进程数。
+- **Use the GPU count specified in each environment**. 使用训练环境中保存的 GPU 数量。
 
-当您首次启动 WebUI 或使用 `simpletuner configure` 时，您将遇到"Accelerate GPU 默认设置"引导步骤，它会：
-
-1. **自动检测**系统上所有可用的 GPU
-2. **显示 GPU 详细信息**，包括名称、内存和设备 ID
-3. **推荐最佳设置**用于多 GPU 训练
-4. **提供三种配置模式：**
-
-   - **自动模式**（推荐）：使用所有检测到的 GPU 并采用最佳进程数
-   - **手动模式**：选择特定的 GPU 或设置自定义进程数
-   - **禁用模式**：仅使用单 GPU 训练
-
-**工作原理：**
-- 系统通过 CUDA/ROCm 检测您的 GPU 硬件
-- 根据可用设备计算最佳 `--num_processes`
-- 选择特定 GPU 时自动设置 `CUDA_VISIBLE_DEVICES`
-- 保存您的偏好设置供将来训练使用
+之后可以在 **Settings → GPU Workers → Local GPU defaults** 中修改默认策略。在环境的 **Hardware** 选项卡中，保持勾选 **Use global defaults** 即可继承该策略。取消勾选后，可以为该环境指定 GPU 数量或 GPU ID。Settings 中按环境读取数量的选项名为 **Use the GPU count from each environment**。
 
 ##### 手动配置
 
@@ -156,7 +148,7 @@ SimpleTuner 现在通过 WebUI 包含**自动 GPU 检测和配置**。首次加�
 
 这将把训练限制在 GPU 0、1 和 2 上，启动 3 个进程。
 
-3. 如果您使用 `--report_to='wandb'`（默认设置），以下步骤将帮助您报告统计数据：
+3. 外部跟踪的默认值是 `report_to: "none"`。要使用 Weights & Biases，请在 `config.json` 中设置 `"report_to": "wandb"`，或传入 `--report_to=wandb`，然后登录：
 
 ```bash
 wandb login
@@ -166,7 +158,7 @@ wandb login
 
 完成后，您的任何训练会话和验证数据都将在 Weights & Biases 上可用。
 
-> ℹ️ 如果您想完全禁用 Weights & Biases 或 Tensorboard 报告，请使用 `--report-to=none`
+> ℹ️ 如果您想完全禁用 Weights & Biases 或 Tensorboard 报告，请使用 `--report_to=none`
 
 
 4. 使用 simpletuner 启动训练；日志将写入 `debug.log`

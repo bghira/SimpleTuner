@@ -18,16 +18,12 @@ LongCat‑Image は、フローマッチングと Qwen‑2.5‑VL テキスト�
    ```bash
    python --version
    ```
-2. (Linux/CUDA) 新規イメージでは一般的なビルド/ツールチェーンをインストール:
-   ```bash
-   apt -y update
-   apt -y install build-essential nvidia-cuda-toolkit
-   ```
+2. (Linux/CUDA) CUDA 拡張機能をコンパイルする場合は、[CUDA ツールチェーンの設定](../INSTALL.ja.md#cuda-extensions)を参照してください。
 3. ハードウェアに合った extras で SimpleTuner をインストール:
    ```bash
    pip install "simpletuner[cuda]" --extra-index-url https://download.pytorch.org/whl/cu132   # CUDA
    pip install "simpletuner[cuda13]" --extra-index-url https://download.pytorch.org/whl/cu132 # CUDA 13 / Blackwell (NVIDIA B-series GPUs)
-   pip install "simpletuner[mps]"    # Apple Silicon
+   pip install "simpletuner[apple]"    # Apple Silicon
    pip install "simpletuner[cpu]"    # CPU-only
    ```
 4. 量子化は組み込み（`int8-quanto`, `int4-quanto`, `fp8-torchao`）で、通常は追加インストールは不要です。

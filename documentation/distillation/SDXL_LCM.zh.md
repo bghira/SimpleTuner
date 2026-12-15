@@ -41,6 +41,7 @@ apt -y install nvidia-cuda-toolkit
 {
   "model_type": "lora",
   "model_family": "sdxl",
+  "data_backend_config": "config/sdxl_lcm/multidatabackend.json",
   "output_dir": "output/sdxl-lcm",
   "pretrained_model_name_or_path": "stabilityai/stable-diffusion-xl-base-1.0",
 
@@ -59,14 +60,14 @@ apt -y install nvidia-cuda-toolkit
   "resolution": 1024,
   "resolution_type": "pixel",
   "validation_resolution": "1024x1024,1280x768,768x1280",
-  "aspect_bucket_rounding": 64,
-  "minimum_image_size": 0.5,
-  "maximum_image_size": 1.0,
+  "aspect_bucket_alignment": 64,
+  "aspect_bucket_rounding": 2,
 
   "learning_rate": 1e-4,
   "lr_scheduler": "constant_with_warmup",
   "lr_warmup_steps": 1000,
   "max_train_steps": 10000,
+  "num_train_epochs": 0,
   "train_batch_size": 1,
   "gradient_accumulation_steps": 4,
   "gradient_checkpointing": true,
@@ -128,7 +129,7 @@ apt -y install nvidia-cuda-toolkit
 
 ## 🎬 数据集配置
 
-在输出目录创建 `multidatabackend.json`：
+将数据集配置保存为 `config/sdxl_lcm/multidatabackend.json`。训练器会将分桶尺寸对齐到 64 像素的倍数，并将宽高比四舍五入到小数点后两位。下方数据集以百万像素为单位设置图像尺寸上下限。
 
 ```json
 [

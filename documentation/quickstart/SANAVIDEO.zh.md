@@ -24,11 +24,7 @@ apt -y install python3.13 python3.13-venv
 
 #### 容器镜像依赖
 
-对于 Vast、RunPod 和 TensorDock（以及其他平台），在 CUDA 12.2-12.8 镜像上可以使用以下命令启用 CUDA 扩展编译：
-
-```bash
-apt -y install nvidia-cuda-toolkit
-```
+如果需要编译 CUDA 扩展，请参阅 [CUDA 工具链配置](../INSTALL.zh.md#cuda-extensions)。
 
 ### 安装
 
@@ -103,6 +99,7 @@ cp config/config.json.example config/config.json
   "seed": 42,
   "output_dir": "output/sanavideo",
   "max_train_steps": 400000,
+  "num_train_epochs": 0,
   "checkpoint_step_interval": 1000,
   "checkpoints_total_limit": 5,
   "tracker_project_name": "video-training",
@@ -133,7 +130,7 @@ cp config/config.json.example config/config.json
   "grad_clip_method": "value",
   "lr_scheduler": "cosine",
   "lr_warmup_steps": 400000,
-  "base_model_precision": "bf16",
+  "base_model_precision": "no_change",
   "vae_batch_size": 1,
   "compress_disk_cache": true,
   "use_ema": true,

@@ -49,11 +49,7 @@ apt -y install python3.13 python3.13-venv
 
 ### Dependencias de la imagen de contenedor
 
-Para Vast, RunPod y TensorDock (entre otros), lo siguiente funcionará en una imagen CUDA 12.x para habilitar la compilación de extensiones CUDA:
-
-```bash
-apt -y install nvidia-cuda-toolkit-12-8
-```
+Si necesitas compilar extensiones CUDA, sigue las [instrucciones para configurar el toolkit CUDA](../INSTALL.es.md#cuda-extensions).
 
 ## Instalación
 
@@ -405,15 +401,7 @@ Para más información, consulta los documentos de [dataloader](../DATALOADER.md
 
 ## Configuración multi-GPU
 
-SimpleTuner incluye **detección automática de GPU** mediante la WebUI. Durante el onboarding, configurarás:
-
-- **Modo Auto**: usa automáticamente todas las GPUs detectadas con ajustes óptimos
-- **Modo Manual**: selecciona GPUs específicas o configura un número de procesos personalizado
-- **Modo Deshabilitado**: entrenamiento con una sola GPU
-
-La WebUI detecta tu hardware y configura `--num_processes` y `CUDA_VISIBLE_DEVICES` automáticamente.
-
-Para configuración manual o setups avanzados, consulta la [sección de entrenamiento multi-GPU](../INSTALL.md#multiple-gpu-training) en la guía de instalación.
+Para el entrenamiento local, elige una estrategia de GPU en la configuración inicial de la WebUI o en **Settings → GPU Workers → Local GPU defaults**. En **Hardware → Use global defaults**, cada entorno puede heredar o sustituir ese valor. Consulta la [configuración multi-GPU](../INSTALL.es.md#multiple-gpu-training) para ver los cuatro modos y la configuración desde la CLI.
 
 ## Consejos de inferencia
 
@@ -435,7 +423,7 @@ Z-Image es flow-matching; valores bajos de guidance (alrededor de 0–1) tienden
 - Usa `--quantize_via=cpu` si el arranque hace OOM en tarjetas <=16G
 - Habilita `--gradient_checkpointing`
 
-La etapa de pre-caché puede quedarse sin memoria; la cuantización del codificador de texto y el tiling del VAE pueden habilitarse vía `--text_encoder_precision=int8-torchao` y `--vae_enable_tiling=true`. Se puede ahorrar más memoria al inicio con `--offload_during_startup=true`, que mantendrá solo el codificador de texto o el VAE cargado, y no ambos.
+La etapa de pre-caché puede quedarse sin memoria; la cuantización del codificador de texto y el tiling del VAE pueden habilitarse vía `--text_encoder_1_precision=int8-torchao` y `--vae_enable_tiling=true`. Se puede ahorrar más memoria al inicio con `--offload_during_startup=true`, que mantendrá solo el codificador de texto o el VAE cargado, y no ambos.
 
 ### Cuantización
 

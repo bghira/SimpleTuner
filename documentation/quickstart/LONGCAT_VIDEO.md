@@ -23,7 +23,7 @@ When upgrading from 4.12, allow text embedding preparation to run again. LongCat
 2. Install SimpleTuner with the backend that matches your hardware:
    ```bash
    pip install "simpletuner[cuda]" --extra-index-url https://download.pytorch.org/whl/cu132   # NVIDIA
-   pip install "simpletuner[mps]"    # Apple Silicon
+   pip install "simpletuner[apple]"    # Apple Silicon
    pip install "simpletuner[cpu]"    # CPU-only
    ```
 3. Quantisation is built in (`int8-quanto`, `int4-quanto`, `fp8-torchao`) and does not need extra manual installs in normal setups.
@@ -40,13 +40,14 @@ Open http://localhost:8001 and pick model family `longcat_video`.
 
 ### CLI baseline (config/config.json)
 
-```jsonc
+```json
 {
   "model_type": "lora",
   "model_family": "longcat_video",
   "model_flavour": "final",
-  "pretrained_model_name_or_path": null,      // auto-selected from flavour
-  "base_model_precision": "bf16",             // int8-quanto/fp8-torchao also work for LoRA
+  "pretrained_model_name_or_path": null,
+  "base_model_precision": "no_change",
+  "mixed_precision": "bf16",
   "train_batch_size": 1,
   "gradient_checkpointing": true,
   "lora_rank": 8,
@@ -57,6 +58,8 @@ Open http://localhost:8001 and pick model family `longcat_video`.
   "validation_guidance": 4.0
 }
 ```
+
+The flavour selects the pretrained checkpoint. `base_model_precision` leaves the base weights unquantized, while `mixed_precision` enables BF16 for training on supported hardware.
 
 **Key defaults to keep**
 - Flow‑matching scheduler with shift `12.0` is automatic; no custom noise flags needed.

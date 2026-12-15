@@ -24,11 +24,7 @@ apt -y install python3.13 python3.13-venv
 
 #### Container image dependencies
 
-Vast, RunPod, और TensorDock (आदि) के लिए, CUDA 12.2‑12.8 इमेज पर CUDA extensions कम्पाइल करने हेतु यह काम करेगा:
-
-```bash
-apt -y install nvidia-cuda-toolkit
-```
+अगर आपको CUDA एक्सटेंशन कम्पाइल करने हैं, तो [CUDA टूलकिट सेटअप](../INSTALL.hi.md#cuda-extensions) देखें।
 
 ### इंस्टॉलेशन
 
@@ -103,6 +99,7 @@ Multi‑GPU उपयोगकर्ता उपयोग किए जान�
   "seed": 42,
   "output_dir": "output/sanavideo",
   "max_train_steps": 400000,
+  "num_train_epochs": 0,
   "checkpoint_step_interval": 1000,
   "checkpoints_total_limit": 5,
   "tracker_project_name": "video-training",
@@ -133,7 +130,7 @@ Multi‑GPU उपयोगकर्ता उपयोग किए जान�
   "grad_clip_method": "value",
   "lr_scheduler": "cosine",
   "lr_warmup_steps": 400000,
-  "base_model_precision": "bf16",
+  "base_model_precision": "no_change",
   "vae_batch_size": 1,
   "compress_disk_cache": true,
   "use_ema": true,

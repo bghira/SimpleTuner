@@ -20,11 +20,7 @@ apt -y install python3.13 python3.13-venv
 
 #### 容器镜像依赖
 
-对于 Vast、RunPod 和 TensorDock（以及其他平台），在 CUDA 12.2-12.8 镜像上可以使用以下命令启用 CUDA 扩展编译：
-
-```bash
-apt -y install nvidia-cuda-toolkit
-```
+如果需要编译 CUDA 扩展，请参阅 [CUDA 工具链配置](../INSTALL.zh.md#cuda-extensions)。
 
 ### 安装
 
@@ -84,7 +80,6 @@ cp config/config.json.example config/config.json
 ```json
 {
   "model_type": "full",
-  "use_bitfit": false,
   "pretrained_model_name_or_path": "pixart-alpha/pixart-sigma-xl-2-1024-ms",
   "model_family": "pixart",
   "output_dir": "output/models",
@@ -96,7 +91,6 @@ cp config/config.json.example config/config.json
 
 - `pretrained_model_name_or_path` - 设置为 `PixArt-alpha/PixArt-Sigma-XL-2-1024-MS`。
 - `MODEL_TYPE` - 设置为 `full`。
-- `USE_BITFIT` - 设置为 `false`。
 - `MODEL_FAMILY` - 设置为 `pixart`。
 - `OUTPUT_DIR` - 设置为您想要存储检查点和验证图像的目录。建议使用完整路径。
 - `VALIDATION_RESOLUTION` - PixArt Sigma 有 1024px 或 2048px 模型，应在此示例中设置为 `1024x1024`。

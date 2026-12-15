@@ -22,11 +22,7 @@ apt -y install python3.13 python3.13-venv
 
 #### コンテナイメージの依存関係
 
-Vast、RunPod、TensorDock（など）の場合、CUDA 12.2-12.8 イメージで CUDA 拡張のコンパイルを有効にするには以下が機能します:
-
-```bash
-apt -y install nvidia-cuda-toolkit
-```
+CUDA 拡張機能をコンパイルする場合は、[CUDA ツールチェーンの設定](../INSTALL.ja.md#cuda-extensions)を参照してください。
 
 ### インストール
 
@@ -91,7 +87,7 @@ popd
   "output_dir": "output/models",
   "validation_resolution": "1024x1024,1280x768",
   "validation_guidance": 3.4,
-  "use_gradient_checkpointing": true,
+  "gradient_checkpointing": true,
   "learning_rate": 1e-4
 }
 ```
@@ -105,7 +101,7 @@ popd
 - `VALIDATION_RESOLUTION` - この例では `1024x1024` に設定します。
   - Kolors はマルチアスペクトバケットでファインチューニングされているため、カンマ区切りで他の解像度を指定できます: `1024x1024,1280x768`
 - `VALIDATION_GUIDANCE` - 推論時に慣れている値を使用します。`4.2`〜`6.4` の範囲に設定します。
-- `USE_GRADIENT_CHECKPOINTING` - 大量の VRAM があり速度のために一部を犠牲にしたい場合を除き、`true` が推奨です。
+- `gradient_checkpointing` - 大量の VRAM があり速度のために一部を犠牲にしたい場合を除き、`true` が推奨です。
 - `LEARNING_RATE` - `1e-4` は低ランクネットワークで一般的ですが、「焼き付き」や早期の過学習に気づいた場合は `1e-5` がより保守的です。
 
 Mac M-series を使用している場合の追加設定:

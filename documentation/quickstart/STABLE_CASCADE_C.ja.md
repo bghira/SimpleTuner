@@ -14,7 +14,7 @@
 ## 前提条件
 
 1. Python 3.13（プロジェクトの `.venv` と一致）。
-2. GPU アクセラレーション用に CUDA 12.1+ または ROCm 5.7+（Apple M シリーズは Metal でも動作しますが Stage C は主に CUDA で検証）。
+2. GPU アクセラレーションを使うには、[インストールガイド](../INSTALL.ja.md)からハードウェアに合うパッケージを選択します。Stage C は主に CUDA で検証されています。
 3. `torchvision`（Stable Cascade オートエンコーダに必須）と `accelerate`（トレーニング起動用）。
 
 Python バージョンを確認:
@@ -64,11 +64,6 @@ cp config/config.json.example config/config.json
 | `gradient_checkpointing` | `true` | VRAM を 3〜4 GB 節約 |
 | `vae_batch_size` | `1` | Stage C のオートエンコーダは重いので小さく |
 | `validation_resolution` | `"1024x1024"` | 下流デコーダの期待値に合わせる |
-| `stable_cascade_use_decoder_for_validation` | `true` | 検証で prior+decoder を結合して実行 |
-| `stable_cascade_decoder_model_name_or_path` | `"stabilityai/stable-cascade"` | カスタム Stage B/C デコーダを使う場合はローカルパスに変更 |
-| `stable_cascade_validation_prior_num_inference_steps` | `20` | Prior のデノイズステップ |
-| `stable_cascade_validation_prior_guidance_scale` | `3.0–4.0` | Prior の CFG |
-| `stable_cascade_validation_decoder_guidance_scale` | `0.0–0.5` | デコーダ CFG（0.0 はフォトリアル、>0.0 でプロンプト順守が増える） |
 
 #### `config/config.json` の例
 
@@ -77,7 +72,7 @@ cp config/config.json.example config/config.json
 
 ```json
 {
-  "base_model_precision": "int8-torchao",
+  "base_model_precision": "no_change",
   "checkpoint_step_interval": 100,
   "data_backend_config": "config/stable_cascade/multidatabackend.json",
   "gradient_accumulation_steps": 2,
@@ -89,24 +84,19 @@ cp config/config.json.example config/config.json
   "lora_type": "standard",
   "lr_scheduler": "cosine",
   "max_train_steps": 30000,
+  "num_train_epochs": 0,
   "mixed_precision": "no",
   "model_family": "stable_cascade",
   "model_flavour": "stage-c",
   "model_type": "lora",
-  "optimizer": "adamw_bf16",
+  "optimizer": "torch-adamw",
   "output_dir": "output/stable_cascade_stage_c",
   "report_to": "wandb",
   "seed": 42,
-  "stable_cascade_decoder_model_name_or_path": "stabilityai/stable-cascade",
-  "stable_cascade_decoder_subfolder": "decoder_lite",
-  "stable_cascade_use_decoder_for_validation": true,
-  "stable_cascade_validation_decoder_guidance_scale": 0.0,
-  "stable_cascade_validation_prior_guidance_scale": 3.5,
-  "stable_cascade_validation_prior_num_inference_steps": 20,
   "train_batch_size": 4,
   "use_ema": true,
   "vae_batch_size": 1,
-  "validation_guidance": 4.0,
+  "validation_guidance": 3.5,
   "validation_negative_prompt": "ugly, blurry, low-res",
   "validation_num_inference_steps": 30,
   "validation_prompt": "a cinematic photo of a shiba inu astronaut",
@@ -119,7 +109,6 @@ cp config/config.json.example config/config.json
 
 - `model_flavour` は `stage-c` と `stage-c-lite` を受け付けます。VRAM が厳しい場合や蒸留 prior を使いたい場合は lite を選択してください。
 - `mixed_precision` は `"no"` のままにしてください。上書きするなら `i_know_what_i_am_doing=true` を設定し、NaN への備えが必要です。
-- `stable_cascade_use_decoder_for_validation` を有効にすると、prior 出力を Stage B/C デコーダに接続し、検証ギャラリーに潜在ではなく実画像を表示できます。
 
 ### 2. データバックエンドの設定
 
@@ -133,10 +122,12 @@ cp config/config.json.example config/config.json
   {
     "id": "primary",
     "type": "local",
-    "dataset_type": "images",
+    "dataset_type": "image",
     "instance_data_dir": "/data/stable-cascade",
-    "resolution": "1024x1024",
-    "bucket_resolutions": ["1024x1024", "896x1152", "1152x896"],
+    "resolution": 1024,
+    "resolution_type": "pixel_area",
+    "crop_aspect": "closest",
+    "crop_aspect_buckets": [0.78, 1.0, 1.29],
     "crop": true,
     "crop_style": "random",
     "minimum_image_size": 768,
@@ -159,10 +150,10 @@ cp config/config.json.example config/config.json
 
 > caption_strategy のオプションと要件については [DATALOADER.md](../DATALOADER.md#caption_strategy) を参照してください。
 
+`pixel_area` は 1024×1024 画像と同程度の面積を目標にします。`crop_aspect: "closest"` と 3 つのアスペクト比により、その面積に近い正方形、縦長、横長の切り抜きが可能です。
+
 ヒント:
 
-- Stage C の latent はオートエンコーダ由来なので、1024×1024（または縦横比の幅が狭い portrait/landscape バケット）に絞ってください。デコーダは 1024px 入力から ~24×24 の latent グリッドを期待します。
-- `target_downsample_size` は 1024 のままにして、細いクロップでアスペクト比が ~2:1 を超えないようにします。
 - 専用のテキスト埋め込みキャッシュは必須です。無いと毎回 30〜60 分 CLIP-G で再埋め込みすることになります。
 
 ### 3. プロンプトライブラリ（任意）
@@ -182,7 +173,7 @@ cp config/config.json.example config/config.json
 ```
 </details>
 
-`"validation_prompt_library": "config/stable_cascade/prompt_library.json"` を設定に追加してください。
+`"user_prompt_library": "config/stable_cascade/prompt_library.json"` を設定に追加してください。
 
 ## トレーニング
 
@@ -196,9 +187,7 @@ accelerate config
 2. トレーニング開始:
 
 ```bash
-accelerate launch simpletuner/train.py \
-  --config_file config/config.json \
-  --data_backend_config config/stable_cascade/multidatabackend.json
+simpletuner train
 ```
 
 最初のエポックでは以下を監視してください:
@@ -209,9 +198,9 @@ accelerate launch simpletuner/train.py \
 
 ## 検証・推論の注意
 
-- Stage C prior 単体では画像埋め込みのみを生成します。SimpleTuner の検証ラッパは `stable_cascade_use_decoder_for_validation=true` の場合、自動でデコーダに通します。
-- デコーダのフレーバーを切り替えるには `stable_cascade_decoder_subfolder` を `"decoder"`、`"decoder_lite"`、または Stage B/C 重みを含むカスタムフォルダに設定します。
-- 速いプレビューのためには `stable_cascade_validation_prior_num_inference_steps` を ~12、`validation_num_inference_steps` を 20 に下げます。満足したら高品質のために戻してください。
+Stage C の prior は画像埋め込みを生成します。SimpleTuner 5.2.0 は検証時にその埋め込みを Stable Cascade の既定デコーダーに渡します。prior は 20 ステップで、デコーダーのステップ数は `validation_num_inference_steps` で指定します。両ステージのガイダンス値には `validation_guidance` を使用します。このリリースのトレーナー設定では、ステージごとのガイダンスやカスタムデコーダーの重みは指定できません。
+
+プレビューを速くするには `validation_num_inference_steps` を 30 から 20 に下げます。
 
 ## 高度な実験的機能
 
@@ -233,14 +222,13 @@ SimpleTuner には、トレーニングの安定性とパフォーマンスを�
 | 症状 | 対処 |
 | --- | --- |
 | "Stable Cascade Stage C requires --mixed_precision=no" | `"mixed_precision": "no"` を設定するか `"i_know_what_i_am_doing": true` を追加（非推奨） |
-| 検証が prior（緑ノイズ）だけになる | `stable_cascade_use_decoder_for_validation` が `true` であり、デコーダ重みがダウンロード済みか確認 |
 | テキスト埋め込みキャッシュに数時間かかる | SSD/NVMe をキャッシュ先に使い、ネットワークマウントは避ける。`simpletuner-text-cache` CLI で事前計算も検討 |
-| オートエンコーダの import エラー | `.venv` に torchvision をインストール（`pip install torchvision --extra-index-url https://download.pytorch.org/whl/cu124`）。Stage C は EfficientNet 重みが必要 |
+| オートエンコーダの import エラー | Stage C の EfficientNet オートエンコーダーには torchvision が必要です。[インストールガイド](../INSTALL.ja.md)に従って、互換性のある PyTorch と torchvision の組み合わせをインストールします。 |
 
 ## 次のステップ
 
 - `lora_rank`（8〜32）や `learning_rate`（5e-5〜2e-4）を題材の複雑さに応じて調整。
 - prior 学習後に Stage B へ ControlNet/conditioning アダプタを付与。
-- 反復を速くしたい場合は `stage-c-lite` で学習し、検証には `decoder_lite` を使う。
+- 試行を速くしたい場合は `stage-c-lite` フレーバーをトレーニングします。
 
 Happy tuning!

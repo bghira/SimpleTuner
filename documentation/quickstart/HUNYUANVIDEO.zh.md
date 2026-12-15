@@ -28,11 +28,7 @@ apt -y install python3.13 python3.13-venv
 
 ### 容器镜像依赖
 
-对于 Vast、RunPod 和 TensorDock（以及其他平台），在 CUDA 12.2-12.8 镜像上可以使用以下命令启用 CUDA 扩展编译：
-
-```bash
-apt -y install nvidia-cuda-toolkit
-```
+如果需要编译 CUDA 扩展，请参阅 [CUDA 工具链配置](../INSTALL.zh.md#cuda-extensions)。
 
 ### AMD ROCm 后续步骤
 
@@ -127,7 +123,7 @@ HunyuanVideo 的关键配置覆盖项：
   "mixed_precision": "bf16",
   "optimizer": "adamw_bf16",
   "lora_rank": 16,
-  "dataset_backend_config": "config/multidatabackend.json"
+  "data_backend_config": "config/multidatabackend.json"
 }
 ```
 </details>
@@ -218,7 +214,7 @@ simpletuner train
 ### VRAM 优化
 
 - **分辨率**：显存有限时保持 480p（`854x480` 或类似）；720p（`1280x720`）会显著增加内存占用。
-- **量化**：使用 `base_model_precision`（默认 `bf16`）；`int8-torchao` 可以进一步节省但速度更慢。
+- **量化**：将 `base_model_precision` 保持为默认的 `no_change` 可保留基础权重的加载格式。`int8-torchao` 可节省更多内存，但速度较慢。
 - **VAE patch convolution**：HunyuanVideo VAE OOM 时设置 `--vae_enable_patch_conv=true`（或在 UI 中开启）。这会切分 3D conv/attention 以降低峰值 VRAM，吞吐略降。
 
 ### 图生视频（I2V）
