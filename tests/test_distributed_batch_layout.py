@@ -58,10 +58,10 @@ def _check_batch_windows(rank, accelerator):
     sync = ContextParallelBatchSynchronizer(accelerator)
     for accumulation in (1, 4):
         for fail in (False, True):
-            # Rank zero has five real batches ahead of EOF or a producer exception.
-            # Rank one has six. Its surplus must never reach a model collective.
+            # Rank one has five real batches ahead of EOF or a producer exception.
+            # Rank zero has six. Its surplus must never reach a model collective.
             fetch_error = OSError("shard read failed")
-            responses = [*range(5 + rank), fetch_error if fail and rank == 0 else False]
+            responses = [*range(6 - rank), fetch_error if fail and rank == 1 else False]
             fetcher = batch_fetcher.BatchFetcher(step=0, max_size=8)
             with patch.object(batch_fetcher, "random_dataloader_iterator", side_effect=responses):
                 fetcher.start_fetching().join(2)
@@ -86,14 +86,17 @@ def _check_batch_windows(rank, accelerator):
 
             assert agree.call_count == 1
             if fail:
-                expected_error = OSError if rank == 0 else RuntimeError
+                expected_error = OSError if rank == 1 else RuntimeError
                 try:
                     fetcher.next_response(6, agree_on_count=agree)
                 except expected_error as error:
-                    if rank == 0:
+                    if rank == 1:
                         assert error is fetch_error
                     else:
                         assert "Another training rank" in str(error)
+                        assert "Original traceback from rank 1" in str(error)
+                        assert "in fetch_responses" in str(error)
+                        assert "OSError: shard read failed" in str(error)
                 else:
                     raise AssertionError("Expected coordinated fetch failure")
             else:
@@ -104,6 +107,7 @@ def _check_batch_windows(rank, accelerator):
     # reach all ranks before any model preparation collective.
     assert sync.fetch_training_batch(lambda step: {"step": step}, [], 8) == {"step": 8}
     assert sync.fetch_training_batch(lambda step: False if rank == 0 else {"step": step}, [], 9) is False
+    fetch_error = OSError("direct read failed")
     try:
         sync.fetch_training_batch(Mock(side_effect=fetch_error) if rank == 0 else Mock(return_value=False), [], 10)
     except (OSError, RuntimeError) as error:
@@ -111,8 +115,15 @@ def _check_batch_windows(rank, accelerator):
             assert error is fetch_error
         else:
             assert "Another training rank" in str(error)
+            assert "Original traceback from rank 0" in str(error)
+            assert "OSError: direct read failed" in str(error)
     else:
         raise AssertionError("Expected fetch error to take precedence over epoch end")
+
+    local_error = ValueError(f"read failed on rank {rank}")
+    with unittest.TestCase().assertRaises(ValueError) as raised:
+        sync.agree_on_batch_count(0, batch_error=local_error)
+    assert raised.exception is local_error
 
 
 def _run_unequal_batch_gloo_worker(rank, world_size, init_method, result_queue):

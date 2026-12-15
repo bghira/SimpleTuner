@@ -8,6 +8,11 @@ from uuid import uuid4
 import torch.distributed as dist
 
 
+def format_batch_error(error: Exception) -> str:
+    trace = "".join(format_exception(error))[-16384:]
+    return f"Original traceback from rank {dist.get_rank()}:\n{trace}"
+
+
 class ShardAvailability:
     def __init__(self, store, name, stop):
         self.store = store
@@ -53,13 +58,15 @@ class DistributedShardReaders:
     store: dist.Store
     stop: Event
 
+    def report_failure(self, error: Exception) -> None:
+        if not self.store.check(["failed"]):
+            self.store.compare_set("failed", "", format_batch_error(error))
+
     def fetch(self, iterator, *args):
         try:
             return iterator(*args)
         except Exception as error:
-            if not self.store.check(["failed"]):
-                trace = "".join(format_exception(error))[-16384:]
-                self.store.compare_set("failed", "", f"Original traceback from rank {dist.get_rank()}:\n{trace}")
+            self.report_failure(error)
             raise
 
     @classmethod
