@@ -22,6 +22,18 @@
     overflow: hidden;
 }
 
+.ez-step:has(.dropdown-menu.show) {
+    overflow: visible;
+    z-index: 1;
+}
+
+#restore-model-path {
+    white-space: normal;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    text-align: start;
+}
+
 .ez-step-header {
     display: flex;
     align-items: center;
@@ -395,126 +407,17 @@
     flex-shrink: 0;
 }
 
-/* ========================================
-   Inline Options (like LoRA Rank)
-   ======================================== */
-.ez-inline-option {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: var(--spacing-md-lg) var(--spacing-lg);
-    background: var(--slate-800-40);
-    border-radius: var(--border-radius-md);
-    gap: var(--spacing-lg);
+.ez-compact-choice:focus-within {
+    outline: 2px solid var(--focus-ring-color);
+    outline-offset: 2px;
 }
 
-.ez-inline-label {
-    display: flex;
-    flex-direction: column;
-    gap: 0.15rem;
+.ez-mode-form .audio-validation [data-field-name="validation_resolution"] {
+    display: none;
 }
 
-.ez-inline-label strong {
-    color: var(--text-heading);
-    font-size: var(--typography-font-size-sm);
-}
-
-.ez-inline-hint {
-    font-size: var(--typography-font-size-xs);
-    color: var(--text-muted);
-}
-
-.ez-inline-input {
-    width: 80px !important;
-    text-align: center;
-}
-
-/* LoRA Rank Slider */
-.ez-rank-slider {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    min-width: 160px;
-}
-
-.ez-rank-slider .form-range {
-    flex: 1;
-    height: 6px;
-    background: var(--surface-field-border);
-    border-radius: 3px;
-    cursor: pointer;
-}
-
-.ez-rank-slider .form-range::-webkit-slider-thumb {
-    width: 18px;
-    height: 18px;
-    background: var(--violet-gradient);
-    border: 2px solid var(--border-soft);
-    border-radius: var(--border-radius-full);
-    cursor: pointer;
-    transition: transform 0.15s ease;
-}
-
-.ez-rank-slider .form-range::-webkit-slider-thumb:hover {
-    transform: scale(1.15);
-}
-
-.ez-rank-slider .form-range::-moz-range-thumb {
-    width: 18px;
-    height: 18px;
-    background: var(--violet-gradient);
-    border: 2px solid var(--border-soft);
-    border-radius: var(--border-radius-full);
-    cursor: pointer;
-}
-
-.ez-rank-value {
-    min-width: 36px;
-    padding: var(--spacing-xs) var(--spacing-sm);
-    background: var(--indigo-bg-active);
-    color: var(--indigo-300);
-    font-size: 0.85rem;
-    font-weight: var(--typography-font-weight-semibold);
-    text-align: center;
-    border-radius: 6px;
-}
-
-/* LoRA Rank Section */
-.ez-lora-rank-section {
-    background: var(--slate-800-40);
-    border-radius: var(--border-radius-md);
-    padding: var(--spacing-lg);
-}
-
-.ez-lora-rank-section .ez-inline-option {
-    background: transparent;
-    padding: 0;
-    margin-bottom: var(--spacing-md);
-}
-
-.ez-rank-explanation {
-    border-top: 1px solid var(--slate-border-subtle);
-    padding-top: var(--spacing-md);
-}
-
-.ez-rank-explanation p {
-    font-size: 0.78rem;
-    color: var(--text-secondary);
-    line-height: var(--typography-line-height-normal);
-    margin-bottom: var(--spacing-sm);
-}
-
-.ez-rank-explanation p strong {
-    color: var(--text-body);
-}
-
-.ez-rank-explanation .text-muted {
-    font-size: 0.72rem;
-    color: var(--text-muted) !important;
-}
-
-.ez-rank-explanation .fa-lightbulb {
-    color: var(--amber-400);
+.ez-mode-form [data-field-name="pretrained_model_name_or_path"] {
+    width: 100%;
 }
 
 /* ========================================
@@ -543,42 +446,6 @@
 .ez-option-row.ez-option-subtle {
     background: var(--slate-800-15);
     border: 1px dashed var(--slate-border);
-}
-
-.ez-option-toggle,
-.ez-option-input {
-    flex-shrink: 0;
-    padding-top: 0.1rem;
-}
-
-.ez-option-toggles {
-    display: flex;
-    align-items: center;
-    flex-shrink: 0;
-}
-
-/* VAE Options Section */
-.ez-vae-section {
-    padding: var(--spacing-md-lg) var(--spacing-lg);
-    background: var(--slate-800-15);
-    border: 1px dashed var(--slate-border);
-    border-radius: var(--border-radius-md);
-}
-
-.ez-vae-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 1rem;
-}
-
-.ez-vae-item {
-    padding: 0.5rem 0;
-}
-
-@media (max-width: 768px) {
-    .ez-vae-grid {
-        grid-template-columns: 1fr;
-    }
 }
 
 .ez-option-info {
@@ -645,56 +512,6 @@
 .ez-mode-form .form-control-sm {
     font-size: 0.8rem;
     padding: 0.35rem 0.6rem;
-}
-
-/* Checkboxes */
-.ez-mode-form .form-check-input {
-    background-color: var(--slate-800-80);
-    border: 1.5px solid var(--slate-border-strong);
-    width: 1.15em;
-    height: 1.15em;
-    cursor: pointer;
-}
-
-.ez-mode-form .form-check-input:checked {
-    background-color: var(--violet-600);
-    border-color: var(--violet-600);
-}
-
-.ez-mode-form .form-check-input:focus {
-    border-color: var(--violet-400);
-    box-shadow: 0 0 0 0.2rem rgba(167, 139, 250, 0.2);
-}
-
-.ez-mode-form .form-check-label {
-    color: var(--text-heading);
-    font-size: 0.85rem;
-    cursor: pointer;
-}
-
-/* Field hints */
-.ez-field-hint {
-    font-size: var(--typography-font-size-xs);
-    color: var(--text-secondary);
-    margin-top: var(--spacing-sm);
-    line-height: 1.4;
-}
-
-.ez-field-hint.text-warning {
-    color: var(--amber-400) !important;
-}
-
-.ez-field-hint strong {
-    color: var(--text-body);
-}
-
-.ez-field-hint .text-success {
-    color: var(--success-bright) !important;
-}
-
-/* Warning border for dangerous options */
-.ez-mode-form .form-select.border-warning {
-    border-color: var(--warning) !important;
 }
 
 /* ========================================
@@ -789,15 +606,6 @@
         margin-top: 0.5rem;
     }
 
-    .ez-inline-option {
-        flex-direction: column;
-        align-items: stretch;
-    }
-
-    .ez-inline-input {
-        width: 100% !important;
-    }
-
     .ez-option-row {
         flex-direction: column;
         gap: 0.5rem;
@@ -826,11 +634,6 @@
 
     .ez-option-row.ez-option-subtle {
         flex-direction: column;
-    }
-
-    .ez-option-toggles {
-        flex-wrap: wrap;
-        gap: 0.5rem;
     }
 
     .ez-mode-footer {
