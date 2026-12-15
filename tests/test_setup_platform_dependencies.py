@@ -33,6 +33,12 @@ class SetupPlatformDependencyTests(unittest.TestCase):
             ["trainingsample==0.4.0"],
         )
 
+    def test_training_stack_omits_unused_evaluation_and_language_packages(self):
+        setup = load_setup_kwargs()
+        names = {Requirement(dep).name for dep in setup["install_requires"] + setup["extras_require"]["cuda"]}
+        self.assertFalse(names.intersection({"lm-eval", "spacy", "onnxruntime"}))
+        self.assertIn("onnxruntime-directml", names)
+
     def test_platform_extras_use_latest_torchao_with_expected_torch_floor(self):
         extras_require = load_setup_kwargs()["extras_require"]
 

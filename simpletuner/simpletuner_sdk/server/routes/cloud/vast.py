@@ -19,11 +19,13 @@ from ...services.cloud.spending import BudgetDenied
 from ...services.cloud.storage.worker_pools import PoolSettings, WorkerPoolStore
 from ...services.cloud.vast_client import (
     VAST_COUNTRY_CODES,
-    VAST_IMAGE_PREFIX,
+    VAST_DEVEL_IMAGE,
     VAST_VOLUME_IMAGE,
     VAST_WORKER_DISK_GB,
     VAST_WORKER_IMAGE,
+    VAST_WORKER_TAG,
     VastClient,
+    VastImageVariant,
     VastInstance,
     VastInstanceMissing,
     VastMutationResult,
@@ -34,8 +36,10 @@ from ...services.cloud.vast_client import (
     VastVolumes,
     published_vast_tags,
     search_vast_offers,
+    split_vast_image,
     supports_volume_data,
     vast_api_token,
+    vast_image,
     worker_connection_error,
     worker_environment,
 )
@@ -86,6 +90,7 @@ async def vast_settings(
         "saved_key": await get_credential_resolver().has_user_credential(user.id, "vast", "api_token"),
         "preferences": (await store.settings(user.id)).vast(),
         "worker_image": VAST_WORKER_IMAGE,
+        "devel_image": VAST_DEVEL_IMAGE,
         "volume_image": VAST_VOLUME_IMAGE,
         "volume_mount": str(VAST_MOUNT),
         "volume_data_root": str(VAST_DATA),
@@ -232,6 +237,7 @@ async def list_vast_offers(
 
 
 class VastWorkerRequest(BaseModel):
+    image_variant: VastImageVariant = "standard"
     output_destination: str = ""
     request_id: UUID
     offer_id: PositiveInt
@@ -262,6 +268,8 @@ async def register_vast_worker(
     store: WorkerPoolStore = Depends(get_pool_store),
 ):
     response.headers["Cache-Control"] = "no-store"
+    if body.image_variant == "devel" and VAST_WORKER_TAG not in await _worker_tags("devel"):
+        raise HTTPException(422, "The development image for this release is unavailable.")
     if body.volume_data and (not body.volume_id or body.deployment == "manual"):
         raise HTTPException(422, "Choose a volume and deploy a Vast worker to store datasets and caches.")
     if body.add_to_pool and (body.deployment != "manual" or body.output_destination):
@@ -311,7 +319,7 @@ async def register_vast_worker(
             rental = {
                 "account": await client.account_id(),
                 "delete_stopped": body.delete_stopped,
-                "image": VAST_VOLUME_IMAGE if body.volume_data else VAST_WORKER_IMAGE,
+                "image": vast_image(VAST_WORKER_TAG, body.image_variant),
                 "volume_data": body.volume_data,
                 "gpu_name": offer.gpu_name,
                 "volume_id": body.volume_id,
@@ -416,11 +424,16 @@ async def register_vast_worker(
         }
 
 
-async def _worker_tags() -> list[str]:
+async def _worker_tags(variant: VastImageVariant) -> list[str]:
     try:
-        return await published_vast_tags()
+        return await published_vast_tags(variant)
     except (httpx.HTTPError, ValueError, KeyError) as exc:
         raise HTTPException(502, "Could not load Docker image versions from GHCR.") from exc
+
+
+@router.get("/images/{variant}")
+async def get_worker_tags(variant: VastImageVariant, user: User = Depends(manage_workers)):
+    return {"tags": await _worker_tags(variant)}
 
 
 async def _owned_worker(worker_id: str, user: User) -> Worker:
@@ -480,9 +493,8 @@ def _image_settings(request: Request, worker: Worker, instance: dict):
     return url, env, issue, blocked
 
 
-def _replacement_image_tag(worker: Worker) -> str:
-    image = (worker.vast_rental or {}).get("image", VAST_WORKER_IMAGE)
-    return image.removeprefix(VAST_IMAGE_PREFIX)
+def _replacement_image(worker: Worker) -> str:
+    return (worker.vast_rental or {}).get("image", VAST_WORKER_IMAGE)
 
 
 @router.get("/workers/{worker_id}/image")
@@ -493,27 +505,35 @@ async def get_worker_image(worker_id: str, request: Request, user: User = Depend
         try:
             instance = await client.worker_instance(instance_id, worker_id)
         except VastInstanceMissing:
-            return {
-                "instance_id": instance_id,
-                "missing": True,
-                "current": _replacement_image_tag(worker),
-                "tags": await _worker_tags(),
-                "blocked": _image_blocker(worker),
-            }
-        current = client.worker_image_tag(instance)
-        _, _, issue, blocked = _image_settings(request, worker, instance)
+            image = _replacement_image(worker)
+            settings = {"missing": True, "blocked": _image_blocker(worker)}
+        else:
+            image = instance.get("image_uuid")
+            _, _, issue, blocked = _image_settings(request, worker, instance)
+            settings = {"connection_error": issue, "blocked": blocked}
+        variant, tag = split_vast_image(image)
     return {
         "instance_id": instance_id,
-        "current": current,
-        "tags": await _worker_tags(),
-        "connection_error": issue,
-        "blocked": blocked,
+        "current": tag,
+        "current_variant": variant,
+        "tags": await _worker_tags(variant),
+        **settings,
     }
 
 
 class VastImageSelection(BaseModel):
     current: str
     tag: str
+    current_variant: VastImageVariant = "standard"
+    variant: VastImageVariant = "standard"
+
+    @property
+    def current_image(self) -> str:
+        return vast_image(self.current, self.current_variant)
+
+    @property
+    def image(self) -> str:
+        return vast_image(self.tag, self.variant)
 
     def check_volume_support(self, worker: Worker):
         if (worker.vast_rental or {}).get("volume_data") and not supports_volume_data(self.tag):
@@ -535,20 +555,20 @@ async def save_replacement_image(worker_id: str, body: VastReplacementImage, use
         raise HTTPException(409, blocked)
     if body.previous_instance_id != instance_id:
         raise HTTPException(409, "The worker instance changed. Reopen Configure Worker.")
-    if body.current == body.tag or body.tag not in await _worker_tags():
+    if body.current_image == body.image or body.tag not in await _worker_tags(body.variant):
         raise HTTPException(422, "Select a published SimpleTuner Vast image.")
     client = await get_vast_client(user)
     with vast_api_errors():
         async with worker_scheduling_lock(worker_id):
             worker, latest_id = await _vast_worker(worker_id, user)
-            if latest_id != instance_id or _replacement_image_tag(worker) != body.current:
+            if latest_id != instance_id or _replacement_image(worker) != body.current_image:
                 raise HTTPException(409, "The rental changed. Reload versions.")
             if blocked := _image_blocker(worker):
                 raise HTTPException(409, blocked)
             try:
                 await client.worker_instance(instance_id, worker_id)
             except VastInstanceMissing:
-                rental = {**(worker.vast_rental or {}), "image": VAST_IMAGE_PREFIX + body.tag}
+                rental = {**(worker.vast_rental or {}), "image": body.image}
                 if await get_worker_repository().update_worker(
                     worker_id,
                     {"vast_rental": rental},
@@ -575,13 +595,13 @@ async def _save_worker_template(
         token = generate_worker_token()
         token_hash = hash_token(token)
         env.update(worker_environment(worker_id, token, url))
-    await client.update_worker_image(instance_id, body.tag, env)
+    await client.update_worker_image(instance_id, body.image, env)
     updated = await client.worker_instance(instance_id, worker_id)
-    if client.worker_image_tag(updated) != body.tag or worker_connection_error(
+    if updated.get("image_uuid") != body.image or worker_connection_error(
         dict(updated.get("extra_env") or []), worker_id, token_hash, url
     ):
         raise HTTPException(409, "Could not verify the image and worker connection settings. Reload versions.")
-    changes = {"vast_rental": {**(worker.vast_rental or {}), "image": VAST_IMAGE_PREFIX + body.tag}}
+    changes = {"vast_rental": {**(worker.vast_rental or {}), "image": body.image}}
     if body.repair:
         changes["token_hash"] = token_hash
     if not await get_worker_repository().update_worker(
@@ -604,9 +624,9 @@ async def update_worker_image(worker_id: str, body: VastImageUpdate, request: Re
         raise HTTPException(409, blocked)
     if body.recycle_instance_id is not None and body.recycle_instance_id != instance_id:
         raise HTTPException(409, "The worker instance changed. Reopen Configure Worker.")
-    image_changed = body.tag != body.current
+    image_changed = body.image != body.current_image
     rebuild = image_changed or body.recycle_instance_id is not None
-    if not (body.repair or rebuild) or body.tag not in await _worker_tags():
+    if not (body.repair or rebuild) or body.tag not in await _worker_tags(body.variant):
         raise HTTPException(422, "Select a published SimpleTuner Vast image.")
     client = await get_vast_client(user)
     with vast_api_errors():
@@ -615,7 +635,7 @@ async def update_worker_image(worker_id: str, body: VastImageUpdate, request: Re
             if instance_id != latest_id:
                 raise HTTPException(409, "The worker instance changed. Reopen Configure Worker.")
             instance = await client.worker_instance(instance_id, worker_id)
-            if client.worker_image_tag(instance) != body.current:
+            if instance.get("image_uuid") != body.current_image:
                 raise HTTPException(409, "The image has changed. Reopen Configure Worker.")
             url, env, issue, blocked = _image_settings(request, worker, instance)
             if blocked:

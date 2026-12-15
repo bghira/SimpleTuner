@@ -21,6 +21,13 @@ class DockerfileDependenciesTests(unittest.TestCase):
         self.assertNotIn("SIMPLETUNER_BRANCH", self.dockerfile)
         self.assertNotIn("/lib/stubs", self.dockerfile)
 
+    def test_release_variants_share_the_training_stack(self):
+        self.assertIn("ARG IMAGE_VARIANT=standard", self.dockerfile)
+        self.assertIn("nvidia/cuda:13.2.1-base-ubuntu24.04@sha256:", self.dockerfile)
+        self.assertIn("cuda-toolkit[nvcc,cccl]==13.2.2", self.dockerfile)
+        self.assertIn("FROM ${IMAGE_VARIANT}-base", self.dockerfile)
+        self.assertEqual(self.dockerfile.count("'.[cuda,jxl]'"), 1)
+
     def test_pyproject_cuda_extra_selects_matching_torch_wheels(self):
         self.assertIn("nvidia/cuda:13.2.1-devel-ubuntu24.04@sha256:", self.dockerfile)
         self.assertIn("--torch-backend=cu132", self.dockerfile)

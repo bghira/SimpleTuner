@@ -31,16 +31,37 @@ VAST_COUNTRY_CODES = (
     "VN VU WF WS YE YT ZA ZM ZW"
 ).split()
 VAST_WORKER_DISK_GB = 60
-VAST_IMAGE_REPOSITORY = "bghira/simpletuner"
-VAST_IMAGE_PREFIX = f"ghcr.io/{VAST_IMAGE_REPOSITORY}:"
-VAST_WORKER_IMAGE = f"{VAST_IMAGE_PREFIX}5.1.1-cu132-vast.1"
-VAST_VOLUME_IMAGE = f"{VAST_IMAGE_PREFIX}5.2.0-cu132-vast.1"
-VAST_LEGACY_IMAGE = f"{VAST_IMAGE_PREFIX}5.1.0-cu132-vast.1"
+VastImageVariant = Literal["standard", "devel"]
+VAST_IMAGE_REPOSITORIES: dict[VastImageVariant, str] = {
+    "standard": "bghira/simpletuner",
+    "devel": "bghira/simpletuner-devel",
+}
+VAST_IMAGE_PREFIX = f"ghcr.io/{VAST_IMAGE_REPOSITORIES['standard']}:"
+VAST_WORKER_TAG = "5.2.0-cu132-vast.1"
+
+
+def vast_image(tag: str, variant: VastImageVariant = "standard") -> str:
+    return f"ghcr.io/{VAST_IMAGE_REPOSITORIES[variant]}:{tag}"
+
+
+def split_vast_image(image: str) -> tuple[VastImageVariant, str]:
+    for variant in VAST_IMAGE_REPOSITORIES:
+        prefix = vast_image("", variant)
+        if image and image.startswith(prefix):
+            return variant, image.removeprefix(prefix)
+    raise VastOfferConflict("This instance does not use the SimpleTuner Docker image.")
+
+
+VAST_WORKER_IMAGE = vast_image(VAST_WORKER_TAG)
+VAST_VOLUME_IMAGE = VAST_WORKER_IMAGE
+VAST_DEVEL_IMAGE = vast_image(VAST_WORKER_TAG, "devel")
+VAST_LEGACY_IMAGE = vast_image("5.1.0-cu132-vast.1")
 # Rounded unpacked linux/amd64 layer estimates. GHCR advertises compressed transfer sizes.
 VAST_IMAGE_DISK_GB = {
-    f"{VAST_IMAGE_PREFIX}5.1.0-cu132-vast.1": 16,
+    VAST_LEGACY_IMAGE: 16,
+    vast_image("5.1.1-cu132-vast.1"): 16,
     VAST_WORKER_IMAGE: 16,
-    VAST_VOLUME_IMAGE: 16,
+    VAST_DEVEL_IMAGE: 16,
 }
 VAST_IMAGE_UPDATE_MESSAGE = (
     "The 5.1.0 Vast worker cannot load embedded LyCORIS or prompt library files. "
@@ -88,18 +109,17 @@ def worker_connection_error(env: dict, worker_id: str, token_hash: str, url: str
     return None
 
 
-async def published_vast_tags() -> list[str]:
+async def published_vast_tags(variant: VastImageVariant = "standard") -> list[str]:
     """Only offer published SimpleTuner builds compatible with the Vast host filters."""
+    repository = VAST_IMAGE_REPOSITORIES[variant]
     async with httpx.AsyncClient(base_url="https://ghcr.io", timeout=8) as client:
-        token = await client.get(
-            "/token", params={"service": "ghcr.io", "scope": f"repository:{VAST_IMAGE_REPOSITORY}:pull"}
-        )
+        token = await client.get("/token", params={"service": "ghcr.io", "scope": f"repository:{repository}:pull"})
         token.raise_for_status()
         headers = {"Authorization": f"Bearer {token.json()['token']}"}
         tags = {}
         params = {"n": "1000"}
         while True:
-            response = await client.get(f"/v2/{VAST_IMAGE_REPOSITORY}/tags/list", params=params, headers=headers)
+            response = await client.get(f"/v2/{repository}/tags/list", params=params, headers=headers)
             response.raise_for_status()
             page = response.json()["tags"]
             for tag in page:
@@ -454,19 +474,12 @@ class VastClient:
             raise VastOfferConflict("Vast inventory changed. Check the existing rentals before retrying.")
         return matches[0] if matches else None
 
-    @staticmethod
-    def worker_image_tag(instance: dict) -> str:
-        image = instance.get("image_uuid")
-        if not image or not image.startswith(VAST_IMAGE_PREFIX):
-            raise VastOfferConflict("This instance does not use the SimpleTuner Docker image.")
-        return image.removeprefix(VAST_IMAGE_PREFIX)
-
-    async def update_worker_image(self, instance_id: int, tag: str, env: dict[str, str]) -> None:
+    async def update_worker_image(self, instance_id: int, image: str, env: dict[str, str]) -> None:
         # Vast replaces the instance environment even when only the image changes.
         result = await self._request(
             "PUT",
             f"instances/update_template/{instance_id}/",
-            json={"id": instance_id, "image": VAST_IMAGE_PREFIX + tag, "env": env},
+            json={"id": instance_id, "image": image, "env": env},
         )
         if not VastMutationResult.model_validate_json(result).success:
             raise VastOfferConflict("Vast.ai declined the Docker image update. Check the instance in Vast.ai.")

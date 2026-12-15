@@ -7,15 +7,19 @@ Esta configuração Docker fornece um ambiente abrangente para executar o Simple
 Estes comandos baixam a imagem com CUDA 13.2 e iniciam a interface web em uma máquina Linux x86-64 com acesso à GPU NVIDIA pelo Docker.
 
 ```bash
-docker pull ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
-docker run --gpus all -p 127.0.0.1:8001:8001 ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
+docker pull ghcr.io/bghira/simpletuner:5.2.0-cu132-vast.1
+docker run --gpus all -p 127.0.0.1:8001:8001 ghcr.io/bghira/simpletuner:5.2.0-cu132-vast.1
 ```
 
 Abra a [interface web](http://localhost:8001) na máquina que executa o Docker. Consulte as tags publicadas no [GitHub Container Registry](https://ghcr.io/bghira/simpletuner).
 
+Selecione **Development** ao registrar um worker da Vast.ai ou em **GPU Workers → Configure Worker → Storage → Image profile**. Confira a versão antes de confirmar. A reconstrução do contêiner apaga arquivos fora dos volumes montados. Se a instância não existir mais, a escolha valerá para a próxima locação.
+
+`ghcr.io/bghira/simpletuner-devel:5.2.0-cu132-vast.1` — Os dois repositórios oferecem a mesma imagem completa para esta primeira tag. As próximas versões usam uma imagem padrão menor.
+
 ## Recursos do contêiner
 
-- **Imagem base com CUDA habilitado**: Construída a partir de `nvidia/cuda:13.2.1-devel-ubuntu24.04` para suportar aplicações aceleradas por GPU.
+- Standard inclui o compilador CUDA para extensões de treinamento. Development acrescenta Nsight Systems, Nsight Compute, CUDA-GDB e Compute Sanitizer.
 - Git, Git LFS, FFmpeg, SSH e o compilador necessário para extensões CUDA.
 - Python 3.12 e as mesmas dependências PyTorch para CUDA 13.2 do extra CUDA do projeto. O build instala o checkout atual.
 - As credenciais do Hugging Face e do W&B são lidas das variáveis de ambiente em tempo de execução.
@@ -33,6 +37,7 @@ Clone o repositório e navegue até o diretório que contém o Dockerfile. Const
 
 ```bash
 docker build --platform linux/amd64 -t simpletuner .
+docker build --platform linux/amd64 --build-arg IMAGE_VARIANT=devel -t simpletuner-devel .
 ```
 
 ### 2. Executando o contêiner

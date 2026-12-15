@@ -13,7 +13,6 @@ from .pool_providers import VastPoolProvider, pool_providers
 from .spending import BudgetDenied
 from .storage.worker_pools import WorkerPoolStore
 from .vast_client import (
-    VAST_IMAGE_PREFIX,
     VAST_IMAGE_UPDATE_MESSAGE,
     VAST_LEGACY_IMAGE,
     VAST_VOLUME_IMAGE,
@@ -25,6 +24,7 @@ from .vast_client import (
     VastOfferConflict,
     needs_embedded_files,
     search_vast_offers,
+    split_vast_image,
     supports_volume_data,
     worker_connection_error,
 )
@@ -256,7 +256,7 @@ async def _replacement_terms(client, worker, job):
     if offer is None:
         raise VastCapacityUnavailable(f"The old rental was deleted. Machine #{machine} has no matching offer right now.")
     image = saved.get("image", VAST_WORKER_IMAGE)
-    if volume_data and not supports_volume_data(image.removeprefix(VAST_IMAGE_PREFIX)):
+    if volume_data and not supports_volume_data(split_vast_image(image)[1]):
         image = VAST_VOLUME_IMAGE
     elif image == VAST_LEGACY_IMAGE and needs_embedded_files(job.metadata["config"]):
         image = VAST_WORKER_IMAGE
