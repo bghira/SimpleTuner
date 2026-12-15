@@ -396,6 +396,51 @@ class ConfigureWorkerTestCase(WebUITestCase):
 
         self.for_each_browser("worker_costs", scenario)
 
+    def test_worker_toolbar_and_counts_fit_narrow_screens(self):
+        def scenario(driver, browser):
+            driver.get(f"{self.base_url}/web/trainer#workers")
+            wait = WebDriverWait(driver, 15)
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, '[aria-controls="worker-remote-access"]')))
+            self.dismiss_onboarding(driver)
+            if "collapsed" not in driver.find_element(By.CLASS_NAME, "event-dock").get_attribute("class").split():
+                driver.find_element(By.CSS_SELECTOR, '[aria-label="Toggle events panel"]').click()
+            initial = driver.get_window_size()
+            try:
+                for width, columns in ((1440, 4), (740, 4), (390, 2), (320, 2)):
+                    if browser == "chrome":
+                        driver.execute_cdp_cmd(
+                            "Emulation.setDeviceMetricsOverride",
+                            {"width": width, "height": 640, "deviceScaleFactor": 1, "mobile": False},
+                        )
+                    else:
+                        driver.set_window_size(width, 820)
+                    wait.until(
+                        lambda d: d.execute_script(
+                            """
+                        const page = document.querySelector('#workers-tab-content');
+                        const actions = [...page.querySelectorAll('.worker-tools button')].filter(b => b.offsetWidth);
+                        const counts = [...page.querySelectorAll('.worker-counts > div')];
+                        const refresh = page.querySelector('[title="Refresh workers"]');
+                        const columns = items => new Set(items.map(el => el.getBoundingClientRect().left)).size;
+                        return actions.length === 4 && counts.length === 4 &&
+                            columns(actions) === arguments[0] && columns(counts) === arguments[0] &&
+                            [...actions, ...counts, refresh].every(el =>
+                                el.getBoundingClientRect().right <= innerWidth && el.scrollWidth <= el.clientWidth + 1) &&
+                            page.querySelector('.worker-inventory').getBoundingClientRect().top <
+                            document.querySelector('.event-dock').getBoundingClientRect().top;
+                        """,
+                            columns,
+                        ),
+                        f"Worker controls and totals should fit in {columns} columns at {width}px",
+                    )
+            finally:
+                if browser == "chrome":
+                    driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
+                else:
+                    driver.set_window_size(initial["width"], initial["height"])
+
+        self.for_each_browser("worker_toolbar", scenario)
+
     def test_worker_rows_fit_narrow_panels(self):
         def scenario(driver, _):
             driver.get(f"{self.base_url}/web/trainer#workers")
