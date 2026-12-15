@@ -1,0 +1,15 @@
+{# Both views use the same named control, including its help, validation and event handlers. #}
+{% macro easy_mode_field(name) %}
+    {% set entry = fields | selectattr('name', 'equalto', name) | first %}
+    {% if entry %}
+    <span hidden data-easy-field="{{ name }}" data-easy-default="{{ entry.default_value | tojson | forceescape }}"
+          x-init="
+        const field = $el.closest('.tab-fragment').querySelector('[data-field-name={{ name }}]');
+        const original = document.createComment('{{ name }}');
+        field.before(original);
+        const place = easy => (easy ? $el : original).after(field);
+        $watch('hints.ez_mode', place);
+        if (hints.ez_mode) place(true);
+    "></span>
+    {% endif %}
+{% endmacro %}
