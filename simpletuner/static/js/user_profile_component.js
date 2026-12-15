@@ -5,66 +5,59 @@
  */
 
 window.userProfileComponent = function() {
+    let loadRequest;
     return {
         loading: true,
         saving: false,
         uploading: false,
         error: null,
 
-        profile: {
-            id: null,
-            email: '',
-            username: '',
-            display_name: '',
-            avatar_url: null,
-            auth_provider: 'local',
-            is_admin: false,
-            created_at: '',
-        },
+        profile: null,
+        form: { display_name: '' },
 
-        form: {
-            display_name: '',
-        },
-
-        originalDisplayName: '',
-
-        async init() {
-            // Load profile when modal is shown
-            const modal = document.getElementById('userProfileModal');
-            if (modal) {
-                modal.addEventListener('show.bs.modal', () => this.loadProfile());
-            }
+        init() {
+            this.$el.addEventListener('show.bs.modal', () => this.loadProfile());
+            this.$el.addEventListener('hidden.bs.modal', () => {
+                loadRequest?.abort();
+                document.getElementById('account-menu').focus();
+            });
         },
 
         async loadProfile() {
+            if (this.saving || this.uploading) return;
             this.loading = true;
+            this.profile = null;
             this.error = null;
+            const request = new AbortController();
+            loadRequest = request;
 
             try {
-                const response = await fetch('/api/users/me/profile');
+                const response = await fetch('/api/users/me/profile', { signal: request.signal });
+                const data = await response.json();
+                if (request.signal.aborted) return;
                 if (response.ok) {
-                    this.profile = await response.json();
-                    this.form.display_name = this.profile.display_name || '';
-                    this.originalDisplayName = this.form.display_name;
+                    this.profile = data;
+                    this.form.display_name = data.display_name || '';
                 } else {
-                    const data = await response.json();
                     this.error = data.detail || 'Failed to load profile';
                 }
             } catch (error) {
+                if (request.signal.aborted) return;
                 console.error('Failed to load profile:', error);
                 this.error = 'Failed to load profile';
             } finally {
-                this.loading = false;
+                if (!request.signal.aborted) this.loading = false;
             }
         },
 
         hasChanges() {
-            return this.form.display_name !== this.originalDisplayName;
+            return this.profile && this.form.display_name !== (this.profile.display_name || '');
         },
 
         async saveProfile() {
-            if (!this.hasChanges()) return;
+            if (this.saving || this.uploading || !this.hasChanges()) return;
 
+            document.getElementById('profile-display-name').focus();
             this.saving = true;
             this.error = null;
 
@@ -77,10 +70,8 @@ window.userProfileComponent = function() {
 
                 if (response.ok) {
                     this.profile = await response.json();
-                    this.originalDisplayName = this.form.display_name;
+                    this.form.display_name = this.profile.display_name || '';
                     if (window.showToast) window.showToast('Profile updated', 'success');
-
-                    // Update the topbar avatar display name
                     this.updateTopbarUserInfo();
                 } else {
                     const data = await response.json();
@@ -97,6 +88,7 @@ window.userProfileComponent = function() {
         async uploadAvatar(event) {
             const file = event.target.files?.[0];
             if (!file) return;
+            event.target.value = '';
 
             // Validate file type
             const validTypes = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
@@ -128,8 +120,6 @@ window.userProfileComponent = function() {
                     const data = await response.json();
                     this.profile.avatar_url = data.avatar_url + '?t=' + Date.now();
                     if (window.showToast) window.showToast('Avatar uploaded', 'success');
-
-                    // Update the topbar avatar
                     this.updateTopbarUserInfo();
                 } else {
                     const data = await response.json();
@@ -140,8 +130,6 @@ window.userProfileComponent = function() {
                 this.error = 'Failed to upload avatar';
             } finally {
                 this.uploading = false;
-                // Clear the file input
-                event.target.value = '';
             }
         },
 
@@ -159,8 +147,6 @@ window.userProfileComponent = function() {
                 if (response.ok) {
                     this.profile.avatar_url = null;
                     if (window.showToast) window.showToast('Avatar removed', 'success');
-
-                    // Update the topbar avatar
                     this.updateTopbarUserInfo();
                 } else {
                     const data = await response.json();
@@ -183,28 +169,15 @@ window.userProfileComponent = function() {
             });
         },
 
-        getInitials() {
-            const name = this.profile.display_name || this.profile.username || 'U';
-            const parts = name.split(/\s+/);
-            if (parts.length >= 2) {
-                return (parts[0][0] + parts[1][0]).toUpperCase();
-            }
-            return name.substring(0, 2).toUpperCase();
-        },
-
         formatDate(isoString) {
             return window.UIHelpers?.formatDate(isoString, { fallback: 'Unknown' }) || 'Unknown';
         },
 
         updateTopbarUserInfo() {
-            // Dispatch event for topbar to update
-            window.dispatchEvent(new CustomEvent('user-profile-updated', {
-                detail: {
-                    display_name: this.profile.display_name,
-                    avatar_url: this.profile.avatar_url,
-                    username: this.profile.username,
-                },
-            }));
+            const currentUser = this.$store.cloudAuth.currentUser;
+            if (currentUser?.id !== this.profile.id) return;
+            currentUser.display_name = this.profile.display_name;
+            currentUser.avatar_url = this.profile.avatar_url;
         },
     };
 };

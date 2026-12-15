@@ -208,6 +208,11 @@ document.addEventListener('alpine:init', () => {
             submitting: false,
             error: null,
         },
+        initialsFor(user) {
+            const name = user?.display_name?.trim() || user?.username || 'U';
+            const [first, second] = name.split(/\s+/);
+            return (second ? first[0] + second[0] : first.slice(0, 2)).toUpperCase();
+        },
         get isAdmin() {
             return this.currentUser?.is_admin === true;
         },
@@ -7705,14 +7710,14 @@ function trainerComponent() {
                 </div>
 
                 <!-- User Profile Dropdown (visible when auth is enabled and user logged in) -->
-                <div class="user-profile-dropdown dropdown ms-3"
+                <div class="user-profile-dropdown dropdown"
                      x-show="$store.cloudAuth.authStatus.inUse && $store.cloudAuth.currentUser"
                      x-cloak>
                     <button type="button"
                             class="btn btn-sm btn-outline-secondary d-flex align-items-center gap-2 dropdown-toggle"
                             data-bs-toggle="dropdown"
                             aria-expanded="false"
-                            title="Account menu">
+                            id="account-menu" aria-label="Account menu" title="Account menu">
                         <!-- Avatar or Initials -->
                         <template x-if="$store.cloudAuth.currentUser?.avatar_url">
                             <img :src="$store.cloudAuth.currentUser.avatar_url" alt="Avatar" class="rounded-circle" style="width: 24px; height: 24px; object-fit: cover;">
@@ -7720,9 +7725,9 @@ function trainerComponent() {
                         <template x-if="!$store.cloudAuth.currentUser?.avatar_url">
                             <span class="user-avatar-initials rounded-circle d-flex align-items-center justify-content-center"
                                   style="width: 24px; height: 24px; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); font-size: 0.65rem; color: white; font-weight: 600;"
-                                  x-text="($store.cloudAuth.currentUser?.display_name || $store.cloudAuth.currentUser?.username || 'U').substring(0, 2).toUpperCase()"></span>
+                                  x-text="$store.cloudAuth.initialsFor($store.cloudAuth.currentUser)"></span>
                         </template>
-                        <span class="btn-text d-none d-md-inline" x-text="$store.cloudAuth.currentUser?.display_name || $store.cloudAuth.currentUser?.username || 'Account'"></span>
+                        <span class="btn-text text-truncate d-none d-md-inline" x-text="$store.cloudAuth.currentUser?.display_name || $store.cloudAuth.currentUser?.username || 'Account'"></span>
                     </button>
                     <ul class="dropdown-menu dropdown-menu-end dropdown-menu-dark">
                         <li>
