@@ -15435,46 +15435,31 @@ class EasyModeOptimizerSyncTestCase(_TrainerPageMixin, WebUITestCase):
 
             trainer_page.navigate_to_trainer()
             self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 10)
+            easy_batch = (By.CSS_SELECTOR, '.ez-mode-form input[x-model\\.number="train_batch_size"]')
+            batch = wait.until(EC.element_to_be_clickable(easy_batch))
+            batch.clear()
+            batch.send_keys("5", Keys.TAB)
+
             trainer_page.switch_to_training_tab()
-            trainer_page.wait_for_tab("training")
             trainer_page.wait_for_htmx()
+            moderate = (By.XPATH, "//*[contains(@class,'ez-mode-form')]//span[text()='Moderate']/..")
+            wait.until(EC.element_to_be_clickable(moderate)).send_keys(Keys.ENTER)
+            wait.until(lambda d: "selected" in d.find_element(*moderate).get_attribute("class").split())
 
-            WebDriverWait(driver, 10).until(
-                lambda d: d.execute_script(
-                    """
-                    return Array.from(document.querySelectorAll('.ez-mode-form .optimizer-preset-card'))
-                        .some(card => card.textContent.includes('Moderate'));
-                    """
-                )
-            )
+            trainer_page.switch_to_basic_tab()
+            trainer_page.wait_for_htmx()
+            wait.until(lambda d: d.find_element(*easy_batch).get_property("value") == "2")
+            switch = (By.XPATH, "//button[contains(., 'Switch to Full Form')]")
+            wait.until(EC.element_to_be_clickable(switch)).send_keys(Keys.ENTER)
+            batch = wait.until(EC.element_to_be_clickable((By.ID, "train_batch_size")))
+            wait.until(lambda _: batch.get_property("value") == "2")
+            batch.clear()
+            batch.send_keys("3", Keys.TAB)
 
-            driver.execute_script(
-                """
-                const moderateCard = Array.from(document.querySelectorAll('.ez-mode-form .optimizer-preset-card'))
-                    .find(card => card.textContent.includes('Moderate'));
-                moderateCard.click();
-                """
-            )
-
-            WebDriverWait(driver, 10).until(
-                lambda d: d.execute_script(
-                    """
-                    const component = window.Alpine?.$data(document.getElementById('training-tab-content'));
-                    return component?.selectedOptimizerPreset === 'moderate';
-                    """
-                )
-            )
-
-            driver.execute_script(
-                """
-                const batchSizeInput = document.getElementById('train_batch_size');
-                batchSizeInput.value = '3';
-                batchSizeInput.dispatchEvent(new Event('input', { bubbles: true }));
-                batchSizeInput.dispatchEvent(new Event('change', { bubbles: true }));
-                """
-            )
-
-            WebDriverWait(driver, 10).until(
+            trainer_page.switch_to_training_tab()
+            trainer_page.wait_for_htmx()
+            wait.until(
                 lambda d: d.execute_script(
                     """
                     const component = window.Alpine?.$data(document.getElementById('training-tab-content'));
@@ -15485,6 +15470,14 @@ class EasyModeOptimizerSyncTestCase(_TrainerPageMixin, WebUITestCase):
                     """
                 )
             )
+
+            save = (By.CSS_SELECTOR, 'button[aria-label="Save configuration"]')
+            wait.until(EC.element_to_be_clickable(save)).click()
+            wait.until(EC.element_to_be_clickable((By.ID, "confirmSaveConfigButton"))).click()
+            wait.until(lambda d: not d.find_element(*save).is_enabled())
+            saved = json.loads((self.config_dir / "test-config" / "config.json").read_text())
+            self.assertEqual(int(saved["train_batch_size"]), 3)
+            self.assertEqual(saved["optimizer"], "adamw_bf16")
 
         self.for_each_browser(
             "test_easy_mode_optimizer_preset_selection_updates_from_full_form_batch_size",
@@ -15503,49 +15496,16 @@ class EasyModeOptimizerSyncTestCase(_TrainerPageMixin, WebUITestCase):
             trainer_page.wait_for_tab("training")
             trainer_page.wait_for_htmx()
 
-            WebDriverWait(driver, 10).until(
-                lambda d: d.execute_script("return document.querySelector('.ez-mode-footer button') !== null;")
-            )
-
-            driver.execute_script(
-                """
-                const switchButton = Array.from(document.querySelectorAll('.ez-mode-footer button'))
-                    .find(button => button.textContent.includes('Switch to Full Form'));
-                if (switchButton) {
-                    switchButton.click();
-                }
-                """
-            )
-
-            WebDriverWait(driver, 10).until(
-                lambda d: d.execute_script(
-                    "return document.querySelector('#section-optimizer_config .optimizer-presets-btn') !== null;"
-                )
-            )
-
-            driver.execute_script("document.querySelector('#section-optimizer_config .optimizer-presets-btn').click();")
-
-            WebDriverWait(driver, 10).until(
-                lambda d: d.execute_script(
-                    """
-                    return Array.from(document.querySelectorAll('.optimizer-presets-modal .optimizer-preset-card'))
-                        .some(card => card.textContent.includes('Moderate'));
-                    """
-                )
-            )
-
-            driver.execute_script(
-                """
-                const moderateCard = Array.from(document.querySelectorAll('.optimizer-presets-modal .optimizer-preset-card'))
-                    .find(card => card.textContent.includes('Moderate'));
-                moderateCard.click();
-                document.querySelector('.optimizer-presets-modal .modal-footer .btn-primary').click();
-                """
-            )
-
-            WebDriverWait(driver, 10).until(
-                lambda d: d.execute_script("return document.getElementById('learning_rate')?.value === '0.0001';")
-            )
+            wait = WebDriverWait(driver, 10)
+            switch = (By.XPATH, "//button[contains(., 'Switch to Full Form')]")
+            wait.until(EC.element_to_be_clickable(switch)).send_keys(Keys.ENTER)
+            presets = (By.CSS_SELECTOR, "#section-optimizer_config .optimizer-presets-btn")
+            wait.until(EC.element_to_be_clickable(presets)).send_keys(Keys.ENTER)
+            moderate = (By.XPATH, "//*[contains(@class,'optimizer-presets-modal')]//span[text()='Moderate']/..")
+            wait.until(EC.element_to_be_clickable(moderate)).click()
+            apply = (By.CSS_SELECTOR, ".optimizer-presets-modal .modal-footer .btn-primary")
+            wait.until(EC.element_to_be_clickable(apply)).click()
+            wait.until(EC.invisibility_of_element_located(apply))
 
             values = driver.execute_script(
                 """
