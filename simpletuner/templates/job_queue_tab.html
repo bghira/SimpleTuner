@@ -17,10 +17,7 @@
 
     <div class="card queue-surface" x-show="!showHeroCTA || loaded" x-cloak
          :class="{'inspecting': mobileDetails && (selectedJob || showQueuePanel)}"
-         @keydown.escape="if (!$el.querySelector('dialog[open],.modal.show')) {
-            if (menu) { $refs[menu].focus(); menu = ''; }
-            else if (showQueuePanel || mobileDetails) closeDetails();
-         }">
+         @keydown.escape="if ((showQueuePanel || mobileDetails) && !$el.querySelector('dialog[open], .modal.show, :popover-open')) closeDetails()">
         <header class="queue-heading">
             <i class="fas fa-list-check queue-mark" aria-hidden="true"></i>
             <h1>Job Queue</h1>
@@ -38,16 +35,18 @@
                     @click="refreshJobs()" :disabled="loading || loadingQueueStats">
                 <i class="fas fa-rotate" :class="{'fa-spin': loading}" aria-hidden="true"></i>
             </button>
-            <div class="queue-popup" @click.outside="if (menu === 'more') menu = ''">
+            <div class="queue-popup">
                 <button type="button" class="queue-icon" aria-label="More actions" x-ref="more"
-                        @click="menu = menu === 'more' ? '' : 'more'" :aria-expanded="menu === 'more'">
+                        popovertarget="queue-more">
                     <i class="fas fa-ellipsis" aria-hidden="true"></i>
                 </button>
-                <div class="queue-menu" x-show="menu === 'more'" x-cloak>
-                    <button type="button" @click="menu = ''; restoreHeroCTA()" x-show="!showHeroCTA" title="Show getting started guide">Help</button>
-                    <button type="button" @click="menu = ''; syncJobs()" :disabled="syncing">Sync Replicate</button>
-                    <button type="button" @click="menu = ''; openClearDialog()"
-                            :disabled="loading || preparingClear || clearing || !canClearHistory">Clear visible jobs</button>
+                <div class="queue-menu" id="queue-more" popover>
+                    <button type="button" popovertarget="queue-more" popovertargetaction="hide"
+                            @click="restoreHeroCTA()" x-show="!showHeroCTA" title="Show getting started guide">Help</button>
+                    <button type="button" popovertarget="queue-more" popovertargetaction="hide"
+                            @click="syncJobs()" :disabled="syncing">Sync Replicate</button>
+                    <button type="button" popovertarget="queue-more" popovertargetaction="hide"
+                            @click="openClearDialog()" :disabled="loading || preparingClear || clearing || !canClearHistory">Clear visible jobs</button>
                 </div>
             </div>
         </header>
@@ -62,21 +61,21 @@
                             :aria-pressed="queueView === '{{ key }}'">
                         {% if key == 'approval' %}
                         <span x-text="canApprove ? 'Approvals' : 'Waiting'"></span>
-                        <span class="queue-count" x-show="visibleBlockedJobs.length" x-text="visibleBlockedJobs.length"></span>
                         {% else %}
                         {{ label }}
-                        <span class="queue-count" x-show="!statusFilter"
-                              x-text="jobsForView('{{ key }}').length"></span>
                         {% endif %}
+                        <span class="queue-count" x-show="!statusFilter{% if key == 'approval' %} && jobsForView('approval').length{% endif %}"
+                              x-text="jobsForView('{{ key }}').length"></span>
                     </button>
                     {% endfor %}
-                    <div class="queue-popup" @click.outside="if (menu === 'filters') menu = ''">
+                    <div class="queue-popup">
                         <button type="button" class="queue-icon" x-ref="filters" aria-label="Filter jobs" title="Filter jobs"
-                                :aria-expanded="menu === 'filters'" :class="{active: typeFilter !== 'all' || adminUserFilter || jobSearchQuery || statusFilter}"
-                                @click="menu = menu === 'filters' ? '' : 'filters'">
+                                popovertarget="queue-filters"
+                                :class="{active: typeFilter !== 'all' || adminUserFilter || jobSearchQuery || statusFilter}">
                             <i class="fas fa-filter" aria-hidden="true"></i>
                         </button>
-                        <div class="queue-menu" x-show="menu === 'filters'" x-cloak @input.stop @change.stop>
+                        <div class="queue-menu" id="queue-filters" popover @input.stop @change.stop
+                             @keydown.escape.stop.prevent="$el.hidePopover()">
                             <label for="queue-search">Search loaded jobs</label>
                             <div class="input-group input-group-sm">
                                 <input id="queue-search" type="search" class="form-control" placeholder="Name, ID or provider" x-model="jobSearchQuery">
@@ -125,7 +124,7 @@
                             </label>
                             <div class="d-flex justify-content-between mt-2">
                                 <button type="button" class="btn btn-sm btn-outline-secondary" @click="resetFilters()">Reset</button>
-                                <button type="button" class="btn btn-sm btn-primary" @click="menu = ''; $refs.filters.focus()">Done</button>
+                                <button type="button" class="btn btn-sm btn-primary" popovertarget="queue-filters" popovertargetaction="hide">Done</button>
                             </div>
                         </div>
                     </div>

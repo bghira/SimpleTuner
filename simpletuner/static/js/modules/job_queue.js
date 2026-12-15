@@ -56,7 +56,6 @@ window.jobQueueManager = function jobQueueManager() {
         jobs: [],
         jobSearchQuery: '',
         oldestFirst: false,
-        menu: '',
         queueView: 'all',
         mobileDetails: false,
         jobsError: false,
@@ -96,7 +95,6 @@ window.jobQueueManager = function jobQueueManager() {
         },
         showJobs(view) {
             if (!this.leaveScheduler()) return;
-            this.menu = '';
             const runtimeChanged = (this.queueView === 'running') !== (view === 'running');
             this.queueView = view;
             this.selectJob(null);
