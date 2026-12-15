@@ -30,12 +30,12 @@ El archivo soporta interpolación de variables de entorno con la sintaxis `${VAR
 
 ### Checklist de inicio rápido
 
-1.  **Inicia SimpleTuner**: `simpletuner server` (o `--webui` para uso local)
-2.  **Configura vía UI**: Navega al panel de Administración para configurar usuarios, SSO, cuotas
+1. Inicia SimpleTuner con `simpletuner server`.
+2. Abre **Administration → Manage Users** para configurar los usuarios y el inicio de sesión. Define las cuotas en **Administration → Quotas**.
 3.  **Health checks** (para producción):
     *   Liveness: `GET /api/cloud/health/live` (200 OK)
     *   Readiness: `GET /api/cloud/health/ready` (200 OK)
-    *   Deep Check: `GET /api/cloud/health` (incluye conectividad de proveedores)
+    *   Conexión con Replicate: `GET /api/cloud/health?include_replicate=true`
 
 ### Seguridad de red y bypass de autenticación
 
@@ -145,7 +145,7 @@ SimpleTuner soporta OIDC (OpenID Connect) y LDAP para SSO con Okta, Azure AD, Ke
 
 ### Configurar proveedores
 
-**Vía Web UI:** Navega a **Administration → Auth** para añadir y configurar proveedores.
+**Vía Web UI:** Navega a **Administration → Manage Users → Auth Providers** para añadir y configurar proveedores.
 
 **Vía API:** Ver el [API Cookbook](#4-api-cookbook) para ejemplos con curl.
 
@@ -217,7 +217,7 @@ SimpleTuner usa un sistema de roles jerárquico. Los usuarios pueden gestionarse
 
 Si un envío autenticado a Replicate mediante `POST /api/cloud/jobs/submit` coincide con una regla o una cuota `require_approval`, la respuesta contiene `status: "pending_approval"`. SimpleTuner cifra los datos del envío y deja la solicitud pendiente hasta 24 horas. Durante la espera no inicia predicciones ni mantiene reservada una plaza de ejecución.
 
-Otra persona autorizada puede usar Administración → Aprobaciones o la API indicada aquí. Las excepciones de cuota requieren un administrador. Al aprobar se vuelven a comprobar los permisos del solicitante, el precio, el hardware, las cuotas y el presupuesto compartido. Si aumenta la estimación, se requiere otra revisión. El rechazo o el vencimiento impiden el inicio.
+Otra persona autorizada puede usar **Job Queue → Approvals** o la API indicada aquí. Las excepciones de cuota requieren un administrador. Al aprobar se vuelven a comprobar los permisos del solicitante, el precio, el hardware, las cuotas y el presupuesto compartido. Si aumenta la estimación, se requiere otra revisión. El rechazo o el vencimiento impiden el inicio.
 
 ```http
 GET /api/approvals/requests?pending_only=true
@@ -253,7 +253,7 @@ El motor evalúa los envíos contra reglas configuradas. Las reglas se procesan 
 **Ejemplo: requerir aprobación para trabajos sobre $50:**
 
 ```bash
-curl -X POST http://localhost:8080/api/approvals/rules \
+curl -X POST http://localhost:8001/api/approvals/rules \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -311,7 +311,7 @@ Gestiona credenciales de proveedores de nube de forma segura. Consulta **API Coo
 
 **Keycloak (OIDC):**
 ```bash
-curl -X POST http://localhost:8080/api/auth/external/providers \
+curl -X POST http://localhost:8001/api/auth/external/providers \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -330,7 +330,7 @@ curl -X POST http://localhost:8080/api/auth/external/providers \
 
 **LDAP / Active Directory:**
 ```bash
-curl -X POST http://localhost:8080/api/auth/external/providers \
+curl -X POST http://localhost:8001/api/auth/external/providers \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -358,7 +358,7 @@ curl -X POST http://localhost:8080/api/auth/external/providers \
 
 **Crear un Researcher:**
 ```bash
-curl -X POST http://localhost:8080/api/users \
+curl -X POST http://localhost:8001/api/users \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -371,7 +371,7 @@ curl -X POST http://localhost:8080/api/users \
 
 **Conceder permiso personalizado:**
 ```bash
-curl -X POST http://localhost:8080/api/users/123/permissions \
+curl -X POST http://localhost:8001/api/users/123/permissions \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"permission_name": "admin.approve", "granted": true}'
@@ -392,7 +392,7 @@ SimpleTuner incluye gestión del ciclo de vida de credenciales para rastrear, ro
 | **BYOK** | ✅ | ❌ | Cada usuario proporciona su propia key |
 | **Híbrido** | Algunos | ✅ | Usuarios con key usan la suya, otros usan la global |
 
-**Rotación:** Navega a **Admin > Auth** → usuario → **Manage Credentials** → **Rotate**. Credenciales obsoletas (>90 días) muestran un badge de advertencia.
+**Rotación:** Navega a **Administration → Manage Users → Users** → usuario → **Cloud Provider Credentials** → **Rotate**. Credenciales obsoletas (>90 días) muestran un badge de advertencia.
 
 </details>
 
@@ -404,7 +404,7 @@ SimpleTuner incluye gestión del ciclo de vida de credenciales para rastrear, ro
 ```python
 def submit_and_wait(job_config, provider="replicate", **context):
     resp = requests.post(
-        "http://localhost:8080/api/cloud/jobs/submit",
+        "http://localhost:8001/api/cloud/jobs/submit",
         params={"provider": provider},
         json={**job_config, "idempotency_key": context["run_id"]},
         headers={"X-API-Key": TOKEN}
@@ -418,7 +418,7 @@ def submit_and_wait(job_config, provider="replicate", **context):
     job_id = result["job_id"]
 
     while True:
-        status = requests.get(f"http://localhost:8080/api/cloud/jobs/{job_id}", headers={"X-API-Key": TOKEN})
+        status = requests.get(f"http://localhost:8001/api/cloud/jobs/{job_id}", headers={"X-API-Key": TOKEN})
         status.raise_for_status()
         state = status.json()["job"]["status"]
         if state in ("completed", "failed", "cancelled"):
@@ -474,7 +474,7 @@ Replicate y Vast.ai tienen cada uno un presupuesto en USD compartido por todos l
 
 **Crear organización:**
 ```bash
-curl -X POST http://localhost:8080/api/orgs \
+curl -X POST http://localhost:8001/api/orgs \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"name": "ML Research", "slug": "ml-research"}'
@@ -482,7 +482,7 @@ curl -X POST http://localhost:8080/api/orgs \
 
 **Configurar techo de cuota de org:**
 ```bash
-curl -X POST http://localhost:8080/api/orgs/1/quotas \
+curl -X POST http://localhost:8001/api/orgs/1/quotas \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"quota_type": "concurrent_jobs", "limit_value": 100, "action": "block"}'
@@ -490,7 +490,7 @@ curl -X POST http://localhost:8080/api/orgs/1/quotas \
 
 **Crear equipo:**
 ```bash
-curl -X POST http://localhost:8080/api/orgs/1/teams \
+curl -X POST http://localhost:8001/api/orgs/1/teams \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"name": "NLP Team", "slug": "nlp"}'
@@ -498,7 +498,7 @@ curl -X POST http://localhost:8080/api/orgs/1/teams \
 
 **Agregar usuario al equipo:**
 ```bash
-curl -X POST http://localhost:8080/api/orgs/1/teams/1/members \
+curl -X POST http://localhost:8001/api/orgs/1/teams/1/members \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"user_id": 123, "role": "member"}'
@@ -515,10 +515,10 @@ Configura un canal y las preferencias de notificación. Cada 30 segundos aproxim
 <details>
 <summary>Configuración de límite de costo</summary>
 
-Los límites de costo pueden configurarse por proveedor vía **Cloud tab → Settings** o API:
+Configura el límite de gastos compartido del proveedor en **Cloud → Replicate → Manage limit**, **Cloud → Vast.ai → Configuration** o mediante la API de configuración del proveedor.
 
 ```bash
-curl -X PUT http://localhost:8080/api/cloud/providers/replicate/config \
+curl -X PUT http://localhost:8001/api/cloud/providers/replicate/config \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -547,25 +547,22 @@ SimpleTuner no soporta dependencias entre trabajos ni flujos multi-paso donde la
 
 ### Reanudar ejecuciones de entrenamiento
 
-No hay soporte integrado para reanudar ejecuciones interrumpidas, fallidas o canceladas. Los trabajos en la nube no se recuperan automáticamente desde checkpoints.
+Para un trabajo en un worker gestionado, [solicita un checkpoint duradero](../../api/TUTORIAL.md#request-a-durable-worker-checkpoint) antes de una parada programada. Espera la confirmación de guardado y comprueba que el worker de reemplazo pueda leer el checkpoint completo. Configura `resume_from_checkpoint` con su URI e inicia el reemplazo con el mismo modelo, la misma configuración de datos y la misma topología de entrenamiento. Si el trabajo ya se interrumpió, usa un checkpoint completo guardado antes de la interrupción.
 
-**Workarounds:**
-- Configura pushes frecuentes a HuggingFace Hub (`--push_checkpoints_to_hub`) para guardar estado intermedio
-- Implementa gestión de checkpoints personalizada descargando outputs y usándolos como puntos de inicio para nuevos trabajos
-- Para cargas críticas, considera dividir entrenamientos largos en segmentos más pequeños
+Los envíos directos a Replicate son trabajos independientes. Si se interrumpe una ejecución, envía un nuevo trabajo con una configuración de entrenamiento compatible y un checkpoint completo accesible para la nueva ejecución. La conmutación por error y la restauración automática requieren orquestación adicional.
 
 <details>
 <summary>Referencia de features UI</summary>
 
 | Feature | Ubicación UI | API |
 |---------|-------------|-----|
-| Organizations & Teams | Administration → Orgs | `/api/orgs` |
+| Organizations & Teams | Administration → Manage Users → Orgs | `/api/orgs` |
 | Quotas | Administration → Quotas | `/api/quotas`, `/api/orgs/{id}/quotas`, `/api/orgs/{id}/teams/{team_id}/quotas` |
-| OIDC/LDAP | Administration → Auth | `/api/auth/external/providers` |
-| Users | Administration → Users | `/api/users` |
+| OIDC/LDAP | Administration → Manage Users → Auth Providers | `/api/auth/external/providers` |
+| Users | Administration → Manage Users → Users | `/api/users` |
 | Audit Logs | Sidebar → Audit Log | `/api/audit` |
 | Queue | Job Queue → Scheduler → Limits | `/api/queue/concurrency` |
-| Approvals | Administration → Approvals | `/api/approvals/requests` |
+| Approvals | Job Queue → Approvals | `/api/approvals/requests` |
 
 La sección Administration es visible cuando no hay auth configurado (modo single-user) o el usuario tiene privilegios admin.
 
@@ -621,7 +618,7 @@ Configura vía **Administration → Notifications** o API.
 
 **Email:**
 ```bash
-curl -X POST http://localhost:8080/api/cloud/notifications/channels \
+curl -X POST http://localhost:8001/api/cloud/notifications/channels \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -635,7 +632,7 @@ curl -X POST http://localhost:8080/api/cloud/notifications/channels \
 
 **Slack:**
 ```bash
-curl -X POST http://localhost:8080/api/cloud/notifications/channels \
+curl -X POST http://localhost:8001/api/cloud/notifications/channels \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -662,7 +659,7 @@ Las reglas de recursos proporcionan control de acceso granular para configs, tip
 | `hardware` | `gpu-a100*`, `*-80gb` |
 | `provider` | `replicate`, `runpod` |
 
-Las reglas usan acciones **allow/deny** con lógica de "más permisivo gana". Configura vía **Administration → Rules**.
+Las reglas usan acciones **allow/deny** con lógica de "más permisivo gana". Configura vía **Administration → Manage Users → Rules**.
 
 <details>
 <summary>Ejemplos de reglas</summary>
@@ -736,4 +733,4 @@ Level: lead → hardware: "*" allow
 
 </details>
 
-**Overrides de permisos:** Usuarios individuales pueden tener permisos otorgados o denegados vía **Administration → Users → Permission Overrides**.
+**Overrides de permisos:** Usuarios individuales pueden tener permisos otorgados o denegados vía **Administration → Manage Users → Users → Permission Overrides**.

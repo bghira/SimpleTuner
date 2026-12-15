@@ -15,7 +15,8 @@ Replicate es una plataforma en la nube para ejecutar modelos de ML. SimpleTuner 
    simpletuner server
    ```
 3. En **Cloud → Replicate**, haz clic en el icono del enchufe para probar la conexión con la API. Completa la configuración y elige el modelo y la cantidad de GPU predeterminados en **Training defaults**.
-4. Elige **Run → Replicate**. Confirma la selección predeterminada o elige otro hardware para este trabajo. Revisa los costes y las cargas de datos antes de enviarlo. SimpleTuner comprueba la configuración de entrenamiento seleccionada antes de subir los datos. Corrige los errores y vuelve a enviar el trabajo. Las advertencias permiten continuar.
+4. Elige **Run → Replicate**. Confirma el perfil de hardware guardado o elige otro para esta ejecución y pulsa **Continue**.
+5. Revisa el coste estimado, los datos que se subirán y el destino del modelo. Elige **Submit Job** en el último paso del asistente o **Submit** en el modo Quick. SimpleTuner valida la configuración de entrenamiento seleccionada antes de subir los datos. Corrige los errores antes de volver a enviar el trabajo. Las advertencias permiten continuar.
 
 Para usar una clave personal, guárdala con el proveedor **Replicate** en **Cloud → Replicate → Account → My API Credentials**. Si solo hay una clave activa, se usa automáticamente con cualquier nombre. Si tienes varias claves de Replicate, llama `api_token` a la que quieras usar. Si no hay una clave personal seleccionada, SimpleTuner puede seguir usando el token compartido del servidor.
 
@@ -50,7 +51,7 @@ Consulta la [documentación de seguridad de Replicate](https://replicate.com/doc
 | H100 | 80GB | Consulta los precios de Replicate | Modelos grandes, fine-tuning completo |
 | L40S | 48GB | Consulta los precios de Replicate | Entrenamiento LoRA más pequeño |
 
-**Don’t ask again** omite la confirmación del hardware y usa tu selección predeterminada en las próximas ejecuciones. Podrás seguir revisando cada trabajo antes de enviarlo. Para volver a ver la pregunta, activa **Confirm hardware on Run** en **Cloud → Replicate → Training defaults**.
+**Don’t ask again** usa el perfil predeterminado guardado en próximas ejecuciones y mantiene la revisión del trabajo. Para volver a confirmar el hardware, activa **Confirm hardware on Run** en **Cloud → Replicate → Training defaults**.
 
 También puedes elegir un perfil desde la CLI.
 

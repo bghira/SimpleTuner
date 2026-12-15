@@ -17,6 +17,8 @@ Cuando envías un trabajo de entrenamiento en la nube, se agrega a la cola y se 
 
 En **Job Queue**, selecciona **Queued** para ver los trabajos pendientes o **Approvals** para revisar las solicitudes. Los administradores pueden ajustar la concurrencia en **Scheduler → Limits** y gestionar el sondeo, el envío y la limpieza en **Scheduler → Operations**. El gráfico de tiempo de ejecución de **Job Queue** refleja el origen, el estado y el período seleccionados.
 
+Los usuarios sin permiso de aprobación ven **Waiting**.
+
 | Métrica | Descripción |
 |---------|-------------|
 | **En cola** | Trabajos esperando para ejecutarse |
@@ -60,7 +62,7 @@ Esto evita que un usuario consuma todos los slots disponibles.
 Los admins pueden actualizar límites vía el panel de cola o la API:
 
 ```bash
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{"max_concurrent": 10, "user_max_concurrent": 3}'
 ```

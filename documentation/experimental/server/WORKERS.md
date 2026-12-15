@@ -224,23 +224,7 @@ Workers report their GPU capabilities on registration:
 }
 ```
 
-Jobs can specify GPU requirements:
-
-```bash
-curl -s -X POST http://localhost:8001/api/queue/submit \
-  -H "Content-Type: application/json" \
-  -d '{
-    "config_name": "my-config",
-    "target": "worker",
-    "worker_labels": {"gpu_type": "a100*"}
-  }'
-```
-
-The scheduler matches jobs to workers based on:
-
-1. GPU count requirements
-2. Label matching (glob patterns supported)
-3. Worker availability (IDLE status)
+Choose IDs from the submitting account's launch inventory. Filter candidates such as A100 workers on the client. Pass a nonempty `worker_ids` list in machine-rank order with `target: "worker"`. [Preview and submit the selected workers](../../api/TUTORIAL.md#select-workers-by-id) using the same IDs for both requests.
 
 ## Launch a job on several workers
 
@@ -295,7 +279,7 @@ curl -s -X POST http://localhost:8001/api/admin/workers \
 
 ## Labels
 
-Labels provide flexible worker selection:
+Labels record details such as a worker's team or location.
 
 **Assign labels on worker creation:**
 
@@ -312,17 +296,7 @@ curl -s -X POST http://localhost:8001/api/admin/workers \
   }'
 ```
 
-**Select workers by label:**
-
-```bash
-# Match workers with team=nlp
-curl -s -X POST http://localhost:8001/api/queue/submit \
-  -d '{"config_name": "my-config", "worker_labels": {"team": "nlp"}}'
-
-# Match workers with gpu_type starting with "a100"
-curl -s -X POST http://localhost:8001/api/queue/submit \
-  -d '{"config_name": "my-config", "worker_labels": {"gpu_type": "a100*"}}'
-```
+Administrators can look up label values in `GET /api/admin/workers`. Filter the returned records in your client, for example by `labels.team == "nlp"` or by a `labels.gpu_type` prefix. Cross-check the resulting `worker_id` values against `GET /api/training/launch-workers` for the submitting account before choosing IDs. If there are no matches, stop. Follow the [preview and submission example](../../api/TUTORIAL.md#select-workers-by-id) with the chosen IDs.
 
 ## Admin Operations
 

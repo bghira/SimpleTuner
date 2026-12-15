@@ -25,9 +25,9 @@ With your provider configured:
 
 1. Open `http://localhost:8001` and go to the **Cloud** tab
 2. Open **Replicate → Account** to check the API key.
-3. Configure your training in the Model/Training/Dataloader tabs
-4. Click **Run → Replicate**
-5. Review the upload summary and click **Submit**
+3. Configure the job in **Model**, **Training** and **Dataset**.
+4. Choose **Run → Replicate**. Confirm the saved hardware profile or pick a different profile for this run, then select **Continue**.
+5. Review the estimated cost, dataset uploads and delivery settings. Choose **Submit Job** on the last wizard step or **Submit** in Quick mode.
 
 **Upload limit (Replicate):** Packaged archives must be 100 MiB or smaller. Larger uploads are blocked before submission.
 
@@ -65,12 +65,14 @@ Upload to any S3-compatible endpoint (AWS S3, MinIO, Backblaze B2, Cloudflare R2
 
 ### Submitting Jobs
 
-1. **Configure your training** in the Model/Training/Dataloader tabs
-2. **Navigate to Cloud tab** and select your provider
-3. **Click Run → Replicate** to open the pre-submit dialog
-4. **Review the upload summary**—local datasets will be packaged and uploaded
-5. **Optionally set a run name** for tracking
-6. **Click Submit**
+1. Configure the job in **Model**, **Training** and **Dataset**.
+2. Choose **Run → Replicate**. Confirm the saved hardware profile or pick a different profile for this run, then select **Continue**.
+3. You can also set a run name for tracking during review.
+4. Review the estimated cost, dataset uploads and delivery settings. Choose **Submit Job** on the last wizard step or **Submit** in Quick mode.
+
+**Don’t ask again** uses your saved default for future runs and still opens job review. To restore the prompt, turn on **Confirm hardware on Run** in **Cloud → Replicate → Training defaults**.
+
+For Vast.ai, [register a Vast.ai GPU worker](README.md), then select it under **GPU workers** in **Run** and choose **Review worker launch**.
 
 ### Monitoring Jobs
 

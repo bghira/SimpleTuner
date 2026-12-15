@@ -132,7 +132,7 @@ WantedBy=multi-user.target
 version: '3.8'
 services:
   simpletuner:
-    image: ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
+    image: ghcr.io/bghira/simpletuner:5.2.0-cu132-vast.1
     command: simpletuner server --host 0.0.0.0 --port 8001
     deploy:
       resources:
@@ -536,7 +536,8 @@ curl -s http://localhost:8001/api/configs/pixart-api-demo \
       "--cache_dir_vae": "/data/cache/vae/pixart",
       "--seed": 1337,
       "--resume_from_checkpoint": "latest",
-      "--base_model_precision": "bf16",
+      "--base_model_precision": "no_change",
+      "--mixed_precision": "bf16",
       "--dataloader_prefetch": true,
       "--report_to": "none",
       "--checkpoints_total_limit": 4,
@@ -698,7 +699,6 @@ curl -s http://localhost:8001/api/configs/kontext-api-demo \
       "--lora_rank": 16,
       "--lora_dropout": 0.05,
       "--conditioning_multidataset_sampling": "combined",
-      "--clip_skip": 2,
       "--data_backend_config": "kontext-api-demo/multidatabackend.json"
     }' > /tmp/kontext-config.json
 
@@ -849,8 +849,11 @@ Si tienes máquinas GPU remotas registradas como workers (ver [Worker Orchestrat
 
 ### Comprobar workers disponibles
 
+Usa la misma cuenta para consultar los workers y enviar el trabajo. Define `SIMPLETUNER_API_KEY` con una clave de esa cuenta que tenga el permiso `job.submit`.
+
 ```bash
-curl -s http://localhost:8001/api/admin/workers | jq '.workers[] | {name, status, gpu_name: .gpu_info.name, gpu_count: .gpu_info.count}'
+curl --fail-with-body -sS http://localhost:8001/api/training/launch-workers \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" | jq '.[] | {id, name, gpu, status}'
 ```
 
 ### Enviar a un destino específico
@@ -881,23 +884,34 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
   }'
 ```
 
-### Seleccionar workers por etiqueta
+### Seleccionar workers por ID {#select-workers-by-id}
 
-Los workers pueden tener etiquetas para filtrar (p. ej., tipo de GPU, ubicación, equipo):
+Filtra en el cliente la lista de workers disponibles para el lanzamiento. Por ejemplo, selecciona las entradas cuyo campo `gpu` contenga `A100`. Si no hay coincidencias, detente o revisa otra selección.
 
 ```bash
-curl -s -X POST http://localhost:8001/api/queue/submit \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "config_name": "my-training-config",
-    "target": "worker",
-    "worker_labels": {"gpu_type": "a100*", "team": "nlp"}
-  }'
+curl --fail-with-body -sS http://localhost:8001/api/training/launch-workers \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" | jq '.[] | select((.gpu // "") | contains("A100")) | {id, name, gpu, status}'
 ```
 
-Las etiquetas soportan patrones glob (`*` coincide con cualquier caracter).
+Sustituye `WORKER_ID` por un ID de las entradas que coincidan. Para iniciar en varios nodos, incluye cada ID una sola vez, en orden de rango a partir de 0. Revisa la selección exacta antes de enviarla:
 
-### Solicitar un checkpoint duradero del worker
+```bash
+curl --fail-with-body -sS -X POST http://localhost:8001/api/queue/submit \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"config_name": "my-training-config", "target": "worker", "worker_ids": ["WORKER_ID"], "preview_workers": true}' | jq
+```
+
+Comprueba que la respuesta devuelva `success: true`, verifica los nombres y rangos en `reason` y revisa los avisos de `disk_warnings`. La vista previa comprueba la asignación sin poner el trabajo en cola ni iniciar una instancia detenida. Con `on_demand`, el envío puede encender una GPU de pago. Consulta la tarifa del proveedor antes de proceder. Omite `preview_workers` al enviar la misma selección si ya quieres lanzar el trabajo. Si el grupo está ocupado, sus nodos esperan juntos. Si cambias los ID, vuelve a revisar la selección.
+
+```bash
+curl --fail-with-body -sS -X POST http://localhost:8001/api/queue/submit \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"config_name": "my-training-config", "target": "worker", "worker_ids": ["WORKER_ID"]}' | jq
+```
+
+### Solicitar un checkpoint duradero del worker {#request-a-durable-worker-checkpoint}
 
 Para guardar un checkpoint reanudable fuera del worker, configura exactamente un destino externo compatible con S3 en `publishing_config` del trabajo. El worker y su reemplazo necesitan acceso a ese destino. Usa un agente de worker actualizado.
 
@@ -919,7 +933,7 @@ La respuesta incluye `checkpoint_request_id`. Consulta `GET /api/cloud/jobs/<job
 - `GET /api/queue/stats` – estadísticas de cola incluyendo asignación local de GPU
 - `POST /api/queue/submit` – enviar un trabajo local o de worker con cola consciente de GPU
 - `POST /api/queue/concurrency` – actualizar límites de concurrencia en nube y locales
-- `GET /api/admin/workers` – listar workers registrados y su estado
+- `GET /api/training/launch-workers` – Workers disponibles para la cuenta
 
 ## Dónde continuar
 

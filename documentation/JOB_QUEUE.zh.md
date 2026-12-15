@@ -110,7 +110,7 @@ Admin 可通过队列面板或 API 更新限制。
 <summary>示例</summary>
 
 ```bash
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{"max_concurrent": 10, "user_max_concurrent": 3}'
 ```
@@ -292,11 +292,11 @@ POST /api/queue/cleanup?days=30
 
 ```bash
 # 清理 7 天前的条目
-curl -X POST "http://localhost:8000/api/queue/cleanup?days=7" \
+curl -X POST "http://localhost:8001/api/queue/cleanup?days=7" \
   -H "Authorization: Bearer $ADMIN_TOKEN"
 
 # 清理 90 天前的条目（季度清理）
-curl -X POST "http://localhost:8000/api/queue/cleanup?days=90" \
+curl -X POST "http://localhost:8001/api/queue/cleanup?days=90" \
   -H "Authorization: Bearer $ADMIN_TOKEN"
 ```
 
@@ -352,43 +352,9 @@ curl -X POST "http://localhost:8000/api/queue/cleanup?days=90" \
 
 ### 数据库结构
 
-队列和任务条目存储在统一 SQLite 数据库（`~/.simpletuner/cloud/jobs.db`）中。
+队列条目、任务历史和提供商设置共用 `<state root>/cloud/jobs.db`。请参阅[数据库位置](experimental/cloud/OPERATIONS_TUTORIAL.md#database-location)，确定服务器使用的状态目录。
 
-<details>
-<summary>Schema 定义</summary>
-
-```sql
-CREATE TABLE queue (
-    id INTEGER PRIMARY KEY,
-    job_id TEXT UNIQUE NOT NULL,
-    user_id INTEGER,
-    team_id TEXT,
-    provider TEXT DEFAULT 'replicate',
-    config_name TEXT,
-    priority INTEGER DEFAULT 10,
-    priority_override INTEGER,
-    status TEXT DEFAULT 'pending',
-    position INTEGER DEFAULT 0,
-    queued_at TEXT NOT NULL,
-    started_at TEXT,
-    completed_at TEXT,
-    estimated_cost REAL DEFAULT 0.0,
-    requires_approval INTEGER DEFAULT 0,
-    approval_id INTEGER,
-    attempt INTEGER DEFAULT 1,
-    max_attempts INTEGER DEFAULT 3,
-    error_message TEXT,
-    metadata TEXT,
-    -- GPU allocation (schema v3)
-    allocated_gpus TEXT,          -- JSON array of device indices, e.g., "[0,1]"
-    job_type TEXT DEFAULT 'cloud', -- "local" or "cloud"
-    num_processes INTEGER DEFAULT 1 -- Number of GPUs required
-);
-```
-
-迁移在启动时自动运行。
-
-</details>
+`jobs` 表将队列字段与对应的任务一起保存。提供商设置保存在 `provider_config` 表中。服务器在启动时执行数据库结构迁移。
 
 ## 本地 GPU 并发
 
@@ -547,7 +513,7 @@ POST /api/queue/concurrency
 
 ```bash
 # 允许最多 2 个本地任务，总计最多 6 块 GPU
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{"local_gpu_max_concurrent": 6, "local_job_max_concurrent": 2}'
 ```
@@ -643,24 +609,7 @@ simpletuner jobs retry wjob-123 --idempotency-key retry-wjob-123 --format json
 
 ### 工作节点选择
 
-任务可指定匹配工作节点的标签要求：
-
-```bash
-curl -s -X POST http://localhost:8001/api/queue/submit \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "config_name": "my-config",
-    "target": "worker",
-    "worker_labels": {"gpu_type": "a100*", "location": "us-*"}
-  }'
-```
-
-标签支持 glob 模式。调度器按以下顺序匹配：
-
-1. 标签要求（必须全部满足）
-2. GPU 数量要求
-3. 工作节点可用性（IDLE 状态）
-4. 匹配工作节点内的 FIFO 顺序
+从提交账号可用的工作节点中选择 ID。在客户端按 A100 等条件筛选候选节点。设置 `target: "worker"`，并按 rank 顺序提交非空的 `worker_ids` 列表。[预览和提交所选节点](api/TUTORIAL.md#select-workers-by-id) 时使用相同的 ID。
 
 ### 启动行为
 
@@ -684,7 +633,7 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
 <summary>API 配置示例</summary>
 
 ```bash
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{
     "max_concurrent": 5,
@@ -734,7 +683,7 @@ curl -X POST http://localhost:8000/api/queue/concurrency \
 <summary>API 示例</summary>
 
 ```bash
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{
     "max_concurrent": 10,
@@ -794,7 +743,7 @@ curl -X POST http://localhost:8000/api/queue/concurrency \
 
 检查并发限制：
 ```bash
-curl http://localhost:8000/api/queue/stats
+curl http://localhost:8001/api/queue/stats
 ```
 
 若 `running` 等于 `max_concurrent`，说明任务在等待空位。
@@ -822,7 +771,7 @@ Queue scheduler started with 5s processing interval
 
 检查是否已完成或失败：
 ```bash
-curl "http://localhost:8000/api/queue?include_completed=true"
+curl "http://localhost:8001/api/queue?include_completed=true"
 ```
 
 </details>

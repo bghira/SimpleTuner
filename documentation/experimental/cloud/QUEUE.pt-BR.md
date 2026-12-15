@@ -17,6 +17,8 @@ Quando voce envia um job de treinamento em nuvem, ele e adicionado a fila e proc
 
 Em **Job Queue**, selecione **Queued** para ver os jobs pendentes ou **Approvals** para analisar as solicitações. Os administradores podem ajustar a simultaneidade em **Scheduler → Limits** e gerenciar consultas, execução e limpeza em **Scheduler → Operations**. O gráfico de tempo de execução em **Job Queue** reflete a origem, o status e o período selecionados.
 
+Quem não tem permissão para aprovar verá **Waiting**.
+
 | Metrica | Descricao |
 |--------|-------------|
 | **Queued** | Jobs aguardando para rodar |
@@ -60,7 +62,7 @@ Isso impede que um usuario consuma todos os slots disponiveis.
 Admins podem atualizar limites via o painel de fila ou API:
 
 ```bash
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{"max_concurrent": 10, "user_max_concurrent": 3}'
 ```

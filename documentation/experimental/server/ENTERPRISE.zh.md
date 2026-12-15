@@ -30,12 +30,12 @@
 
 ### 快速开始清单
 
-1.  **启动 SimpleTuner**：`simpletuner server`（本地使用可加 `--webui`）
-2.  **UI 配置**：进入 Administration 面板配置用户、SSO、配额
+1. 使用 `simpletuner server` 启动 SimpleTuner。
+2. 打开 **Administration → Manage Users** 配置用户和登录方式。在 **Administration → Quotas** 中设置配额。
 3.  **健康检查**（生产环境）：
     *   存活检查：`GET /api/cloud/health/live`（200 OK）
     *   就绪检查：`GET /api/cloud/health/ready`（200 OK）
-    *   深度检查：`GET /api/cloud/health`（包含提供方连通性）
+    *   检查 Replicate 连通性：`GET /api/cloud/health?include_replicate=true`
 
 ### 网络安全与认证绕过
 
@@ -145,7 +145,7 @@ SimpleTuner 支持 OIDC（OpenID Connect）和 LDAP，可与 Okta、Azure AD、K
 
 ### 配置提供方
 
-**Web UI：** 进入 **Administration → Auth** 添加并配置。
+**Web UI：** 进入 **Administration → Manage Users → Auth Providers** 添加并配置。
 
 **API：** curl 示例见 [API Cookbook](#4-api-cookbook)。
 
@@ -217,7 +217,7 @@ SimpleTuner 采用层级角色系统。用户可通过 `GET/POST /api/users` 管
 
 已认证用户通过 `POST /api/cloud/jobs/submit` 提交的 Replicate 任务若命中规则或 `require_approval` 配额，响应会包含 `status: "pending_approval"`。SimpleTuner 会加密提交的数据并等待审批，最长 24 小时。等待期间不会启动预测，也不会占用并发名额。
 
-其他有权限的审核人可在“管理 → 审批”中或通过以下 API 处理请求。超额申请需要管理员审批。批准时会重新检查提交者权限、价格、硬件、配额和共享预算。估价上涨需要重新审批。拒绝或过期的请求不会启动任务。
+其他有权限的审核人可在**Job Queue → Approvals**中或通过以下 API 处理请求。超额申请需要管理员审批。批准时会重新检查提交者权限、价格、硬件、配额和共享预算。估价上涨需要重新审批。拒绝或过期的请求不会启动任务。
 
 ```http
 GET /api/approvals/requests?pending_only=true
@@ -253,7 +253,7 @@ Content-Type: application/json
 **示例：超过 $50 的任务需要审批**
 
 ```bash
-curl -X POST http://localhost:8080/api/approvals/rules \
+curl -X POST http://localhost:8001/api/approvals/rules \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -311,7 +311,7 @@ background:
 
 **Keycloak（OIDC）：**
 ```bash
-curl -X POST http://localhost:8080/api/auth/external/providers \
+curl -X POST http://localhost:8001/api/auth/external/providers \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -330,7 +330,7 @@ curl -X POST http://localhost:8080/api/auth/external/providers \
 
 **LDAP / Active Directory：**
 ```bash
-curl -X POST http://localhost:8080/api/auth/external/providers \
+curl -X POST http://localhost:8001/api/auth/external/providers \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -358,7 +358,7 @@ curl -X POST http://localhost:8080/api/auth/external/providers \
 
 **创建 Researcher：**
 ```bash
-curl -X POST http://localhost:8080/api/users \
+curl -X POST http://localhost:8001/api/users \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -371,7 +371,7 @@ curl -X POST http://localhost:8080/api/users \
 
 **授予自定义权限：**
 ```bash
-curl -X POST http://localhost:8080/api/users/123/permissions \
+curl -X POST http://localhost:8001/api/users/123/permissions \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"permission_name": "admin.approve", "granted": true}'
@@ -392,7 +392,7 @@ SimpleTuner 提供 API 凭据的生命周期管理，用于跟踪、轮换与审
 | **BYOK** | ✅ | ❌ | 用户提供自己的 Key |
 | **混合** | 部分 | ✅ | 有 Key 的用户用自己的，其他用全局 |
 
-**轮换：** **Admin > Auth** → 用户 → **Manage Credentials** → **Rotate**。超过 90 天的凭据会显示警告标记。
+**轮换：** **Administration → Manage Users → Users** → 用户 → **Cloud Provider Credentials** → **Rotate**。超过 90 天的凭据会显示警告标记。
 
 </details>
 
@@ -404,7 +404,7 @@ SimpleTuner 提供 API 凭据的生命周期管理，用于跟踪、轮换与审
 ```python
 def submit_and_wait(job_config, provider="replicate", **context):
     resp = requests.post(
-        "http://localhost:8080/api/cloud/jobs/submit",
+        "http://localhost:8001/api/cloud/jobs/submit",
         params={"provider": provider},
         json={**job_config, "idempotency_key": context["run_id"]},
         headers={"X-API-Key": TOKEN}
@@ -418,7 +418,7 @@ def submit_and_wait(job_config, provider="replicate", **context):
     job_id = result["job_id"]
 
     while True:
-        status = requests.get(f"http://localhost:8080/api/cloud/jobs/{job_id}", headers={"X-API-Key": TOKEN})
+        status = requests.get(f"http://localhost:8001/api/cloud/jobs/{job_id}", headers={"X-API-Key": TOKEN})
         status.raise_for_status()
         state = status.json()["job"]["status"]
         if state in ("completed", "failed", "cancelled"):
@@ -474,7 +474,7 @@ Replicate 和 Vast.ai 各有一个所有用户共享的美元预算，周期为�
 
 **创建组织：**
 ```bash
-curl -X POST http://localhost:8080/api/orgs \
+curl -X POST http://localhost:8001/api/orgs \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"name": "ML Research", "slug": "ml-research"}'
@@ -482,7 +482,7 @@ curl -X POST http://localhost:8080/api/orgs \
 
 **设置组织配额上限：**
 ```bash
-curl -X POST http://localhost:8080/api/orgs/1/quotas \
+curl -X POST http://localhost:8001/api/orgs/1/quotas \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"quota_type": "concurrent_jobs", "limit_value": 100, "action": "block"}'
@@ -490,7 +490,7 @@ curl -X POST http://localhost:8080/api/orgs/1/quotas \
 
 **创建团队：**
 ```bash
-curl -X POST http://localhost:8080/api/orgs/1/teams \
+curl -X POST http://localhost:8001/api/orgs/1/teams \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"name": "NLP Team", "slug": "nlp"}'
@@ -498,7 +498,7 @@ curl -X POST http://localhost:8080/api/orgs/1/teams \
 
 **将用户加入团队：**
 ```bash
-curl -X POST http://localhost:8080/api/orgs/1/teams/1/members \
+curl -X POST http://localhost:8001/api/orgs/1/teams/1/members \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"user_id": 123, "role": "member"}'
@@ -515,10 +515,10 @@ curl -X POST http://localhost:8080/api/orgs/1/teams/1/members \
 <details>
 <summary>成本上限配置</summary>
 
-成本上限可在 **Cloud 选项卡 → Settings** 或通过 API 配置：
+在 **Cloud → Replicate → Manage limit**、**Cloud → Vast.ai → Configuration** 或通过提供商配置 API 设置共享费用上限。
 
 ```bash
-curl -X PUT http://localhost:8080/api/cloud/providers/replicate/config \
+curl -X PUT http://localhost:8001/api/cloud/providers/replicate/config \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -545,27 +545,24 @@ SimpleTuner 不支持任务依赖或多步骤工作流（一个任务输出作�
 
 **建议：** 使用 Airflow、Prefect、Dagster 等外部编排工具通过 REST API 串联任务。见上方 [Airflow 示例](#external-orchestration-airflow)。
 
-### 训练任务恢复
+### 恢复训练
 
-不支持恢复中断/失败/取消的训练任务。云任务不会自动从检查点恢复。
+计划停止托管工作节点上的任务前，请[请求持久检查点](../../api/TUTORIAL.md#request-a-durable-worker-checkpoint)。等待保存成功的回执，并确认替代节点能读取完整的检查点。将 `resume_from_checkpoint` 设置为该检查点的 URI，并使用相同的模型、数据集配置和训练拓扑启动替代节点。如果任务已经中断，请使用中断前保存的完整检查点。
 
-**替代方案：**
-- 配置频繁的 HuggingFace Hub 推送（`--push_checkpoints_to_hub`）保存中间状态
-- 下载输出并作为新任务的起点
-- 关键任务可拆分为多个较短的训练段
+直接提交给 Replicate 的任务彼此独立。运行停止后，请使用兼容的训练配置和新任务可访问的完整检查点，显式提交新任务。自动故障转移和检查点恢复需要额外的编排。
 
 <details>
 <summary>UI 功能参考</summary>
 
 | 功能 | UI 位置 | API |
 |---------|-------------|-----|
-| 组织与团队 | Administration → Orgs | `/api/orgs` |
+| 组织与团队 | Administration → Manage Users → Orgs | `/api/orgs` |
 | 配额 | Administration → Quotas | `/api/quotas`, `/api/orgs/{id}/quotas`, `/api/orgs/{id}/teams/{team_id}/quotas` |
-| OIDC/LDAP | Administration → Auth | `/api/auth/external/providers` |
-| 用户 | Administration → Users | `/api/users` |
+| OIDC/LDAP | Administration → Manage Users → Auth Providers | `/api/auth/external/providers` |
+| 用户 | Administration → Manage Users → Users | `/api/users` |
 | 审计日志 | Sidebar → Audit Log | `/api/audit` |
 | 队列 | Job Queue → Scheduler → Limits | `/api/queue/concurrency` |
-| 审批 | Administration → Approvals | `/api/approvals/requests` |
+| 审批 | Job Queue → Approvals | `/api/approvals/requests` |
 
 当未配置认证（单用户模式）或用户具备管理员权限时才会显示 Administration 区域。
 
@@ -621,7 +618,7 @@ SimpleTuner 提供多通道通知，用于任务状态、审批、配额与系�
 
 **Email：**
 ```bash
-curl -X POST http://localhost:8080/api/cloud/notifications/channels \
+curl -X POST http://localhost:8001/api/cloud/notifications/channels \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -635,7 +632,7 @@ curl -X POST http://localhost:8080/api/cloud/notifications/channels \
 
 **Slack：**
 ```bash
-curl -X POST http://localhost:8080/api/cloud/notifications/channels \
+curl -X POST http://localhost:8001/api/cloud/notifications/channels \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -662,7 +659,7 @@ curl -X POST http://localhost:8080/api/cloud/notifications/channels \
 | `hardware` | `gpu-a100*`, `*-80gb` |
 | `provider` | `replicate`, `runpod` |
 
-规则使用 **allow/deny** 动作，采用“最宽松规则优先”的逻辑。通过 **Administration → Rules** 配置。
+规则使用 **allow/deny** 动作，采用“最宽松规则优先”的逻辑。通过 **Administration → Manage Users → Rules** 配置。
 
 <details>
 <summary>规则示例</summary>
@@ -736,4 +733,4 @@ Level: lead → hardware: "*" allow
 
 </details>
 
-**权限覆盖：** 可在 **Administration → Users → Permission Overrides** 为用户单独授予或拒绝权限。
+**权限覆盖：** 可在 **Administration → Manage Users → Users → Permission Overrides** 为用户单独授予或拒绝权限。

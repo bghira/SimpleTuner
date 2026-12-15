@@ -25,9 +25,9 @@
 
 1. `http://localhost:8001` を開き **Cloud** タブへ
 2. **Replicate → Account** を開き、API キーを確認します。
-3. Model/Training/Dataloader タブで学習を構成
-4. **Run → Replicate** をクリック
-5. アップロード概要を確認して **Submit**
+3. **Model**、**Training**、**Dataset** でジョブを設定します。
+4. **Run → Replicate** を選びます。保存済みのハードウェアプロファイルを確認するか、今回だけ使う別のプロファイルを選び、**Continue** を押します。
+5. 見積額、アップロードするデータセット、成果物の保存先を確認します。ウィザードの最終ステップで **Submit Job**、Quick モードでは **Submit** を選びます。
 
 **アップロード制限（Replicate）:** パッケージ済みアーカイブは 100 MiB 以下である必要があります。これを超えるアップロードは送信前にブロックされます。
 
@@ -65,12 +65,14 @@ HuggingFace アカウントへ直接プッシュします。
 
 ### ジョブの送信
 
-1. Model/Training/Dataloader タブで **学習設定**
-2. **Cloud** タブへ移動してプロバイダーを選択
-3. **Run → Replicate** をクリックして送信前ダイアログを開く
-4. **アップロード概要を確認** — ローカルデータセットがパッケージされてアップロードされます
-5. 必要に応じて **実行名** を設定
-6. **Submit** をクリック
+1. **Model**、**Training**、**Dataset** でジョブを設定します。
+2. **Run → Replicate** を選びます。保存済みのハードウェアプロファイルを確認するか、今回だけ使う別のプロファイルを選び、**Continue** を押します。
+3. 確認画面で追跡用の実行名も設定できます。
+4. 見積額、アップロードするデータセット、成果物の保存先を確認します。ウィザードの最終ステップで **Submit Job**、Quick モードでは **Submit** を選びます。
+
+**Don’t ask again** を選ぶと、次回以降は保存済みの既定プロファイルを使い、ジョブの確認画面に進みます。ハードウェアの確認を再開するには、**Cloud → Replicate → Training defaults** の **Confirm hardware on Run** をオンにします。
+
+Vast.ai を使うには [Vast.ai GPU ワーカーを登録](README.md)し、**Run → GPU workers** で選んで **Review worker launch** を押します。
 
 ### ジョブの監視
 

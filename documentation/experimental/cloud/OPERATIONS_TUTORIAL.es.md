@@ -2,6 +2,8 @@
 
 Este documento cubre el despliegue en producción y las operaciones de la función de entrenamiento en la nube de SimpleTuner, con foco en la integración completa con la infraestructura DevOps existente.
 
+En modo unificado, la interfaz web, la API y los callbacks comparten un puerto. Los ejemplos usan la dirección predeterminada, `http://localhost:8001`.
+
 ## Arquitectura de red
 
 ### Conexiones salientes
@@ -37,7 +39,7 @@ Para mayor seguridad, puedes restringir la entrega de webhooks a rangos de IP es
 
 ```bash
 # Set allowed IPs for a provider's webhooks
-curl -X PUT http://localhost:8080/api/cloud/providers/{provider}/config \
+curl -X PUT http://localhost:8001/api/cloud/providers/{provider}/config \
   -H "Content-Type: application/json" \
   -d '{
     "webhook_allowed_ips": ["10.0.0.0/8", "192.168.0.0/16"]
@@ -76,7 +78,7 @@ curl -X PUT http://localhost:8080/api/cloud/providers/{provider}/config \
 Los webhooks rechazados se registran en el rastro de auditoría:
 
 ```bash
-curl "http://localhost:8080/api/audit?event_type=webhook_rejected&limit=100"
+curl "http://localhost:8001/api/audit?event_type=webhook_rejected&limit=100"
 ```
 
 En **Cloud → Replicate → Job updates**, abre **Cloudflare Tunnel** para conectar o reutilizar el túnel del orquestador. Pulsa **Use tunnel for Replicate** para guardar su URL pública. También puedes introducir el origen HTTPS de un servidor existente en **Public URL**. Pulsa **Save URL** para aplicar una dirección introducida manualmente.
@@ -191,9 +193,9 @@ Los ajustes se guardan de inmediato y aplican a todas las llamadas posteriores a
 ```
 </details>
 
-Incluir verificaciones de API del proveedor (agrega latencia):
+Incluye la comprobación de la conexión con la API de Replicate (añade latencia):
 ```
-GET /api/cloud/health?include_providers=true
+GET /api/cloud/health?include_replicate=true
 ```
 
 ## Métricas de Prometheus
@@ -208,7 +210,7 @@ La exportación de Prometheus está deshabilitada por defecto. Habilítala desde
 <summary>Habilitar vía API</summary>
 
 ```bash
-curl -X PUT http://localhost:8080/api/cloud/metrics/config \
+curl -X PUT http://localhost:8001/api/cloud/metrics/config \
   -H "Content-Type: application/json" \
   -d '{"prometheus_enabled": true, "prometheus_categories": ["jobs", "http", "health"]}'
 ```
@@ -244,7 +246,7 @@ Plantillas de arranque rápido para casos comunes:
 <summary>Aplicar una plantilla</summary>
 
 ```bash
-curl -X POST http://localhost:8080/api/cloud/metrics/config/apply-template/standard
+curl -X POST http://localhost:8001/api/cloud/metrics/config/apply-template/standard
 ```
 </details>
 
@@ -302,7 +304,7 @@ simpletuner_credit_balance_usd{provider="..."} 150.00
 scrape_configs:
   - job_name: 'simpletuner'
     static_configs:
-      - targets: ['localhost:8080']
+      - targets: ['localhost:8001']
     metrics_path: '/api/cloud/metrics/prometheus'
     scrape_interval: 30s
 ```
@@ -313,7 +315,9 @@ scrape_configs:
 Previsualiza lo que se exportará sin afectar la configuración:
 
 ```bash
-curl "http://localhost:8080/api/cloud/metrics/config/preview?categories=jobs&categories=health"
+curl -sS -X POST http://localhost:8001/api/cloud/metrics/config/preview \
+  -H 'Content-Type: application/json' \
+  -d '["jobs","health"]'
 ```
 
 ## Limitación de tasa
@@ -360,11 +364,12 @@ Los distintos endpoints tienen límites según su sensibilidad:
 Las siguientes rutas están excluidas de la limitación de tasa:
 
 - `/health` - Chequeos de salud
-- `/api/events/stream` - Conexiones SSE
 - `/static/` - Archivos estáticos
 - `/api/cloud/hints` - Pistas de UI (no sensibles a seguridad)
 - `/api/users/me` - Verificación del usuario actual
 - `/api/cloud/providers` - Lista de proveedores
+
+Los eventos de callback usan SSE en `/api/events`. El WebSocket de eventos de entrenamiento está en `/api/training/events/stream`.
 
 ### Encabezados de respuesta
 
@@ -399,3 +404,89 @@ El middleware maneja correctamente encabezados de proxy:
 3. IP de conexión directa - Fallback
 
 Los límites se omiten para localhost (`127.0.0.1`, `::1`) en desarrollo.
+
+## Copias de seguridad y restauración
+
+### Ubicación de la base de datos {#database-location}
+
+El historial de trabajos, la cola y la configuración de los proveedores se guardan en `<state root>/cloud/jobs.db`. Usa el valor de `SIMPLETUNER_STATE_DIR` del servidor en ejecución si está definido. Si lo inicias con `simpletuner server` sin esa variable, los valores predeterminados son `~/.simpletuner` en Linux, `~/Library/Application Support/SimpleTuner` en macOS y `%APPDATA%/SimpleTuner` en Windows. SQLite también puede crear `jobs.db-wal` y `jobs.db-shm` junto a la base de datos.
+
+Antes de ejecutar los comandos, asigna a `SIMPLETUNER_STATE_DIR` el directorio de estado del servidor en tu terminal o tarea programada. Por ejemplo, en Linux con la ruta predeterminada, usa `export SIMPLETUNER_STATE_DIR="$HOME/.simpletuner"`.
+
+### Copia en línea con SQLite
+
+```bash
+set -e
+DB_PATH="${SIMPLETUNER_STATE_DIR:?}/cloud/jobs.db"
+test -s "$DB_PATH"
+mkdir -p backup
+sqlite3 -readonly "$DB_PATH" ".backup 'backup/jobs.db'"
+sqlite3 backup/jobs.db "PRAGMA integrity_check"
+```
+
+El último comando debe devolver `ok`. Usa un destino nuevo para cada copia que quieras guardar.
+
+
+### Copia con la API de Python
+
+Detén el servidor y cualquier otro proceso que escriba en la base antes de usar la función de copia de Python. Esta función sincroniza el WAL con la base y copia los archivos. Usa el comando de SQLite anterior para hacer la copia con el servidor en marcha.
+
+```python
+import asyncio
+import os
+from pathlib import Path
+
+from simpletuner.simpletuner_sdk.server.services.cloud import AsyncJobStore
+
+
+async def main():
+    state_dir = Path(os.environ["SIMPLETUNER_STATE_DIR"]).expanduser()
+    db_path = state_dir / "cloud" / "jobs.db"
+    if not db_path.is_file() or db_path.stat().st_size == 0:
+        raise SystemExit(f"No job database at {db_path}")
+
+    store = await AsyncJobStore.get_instance(state_dir)
+    try:
+        print(await store.backup())
+        print(await store.backup(Path("backup/offline-jobs.db")))
+        print(store.list_backups())
+        print(await store.get_database_info())
+    finally:
+        await store.close()
+
+
+asyncio.run(main())
+```
+
+### Restaurar una copia de seguridad
+
+Verifica la copia restaurándola en un directorio de estado temporal y comprobando la base resultante. El ejemplo usa la copia creada desde la línea de comandos. El método de restauración sobrescribe la base en el destino que pasas a `get_instance()`.
+
+```python
+import asyncio
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from simpletuner.simpletuner_sdk.server.services.cloud import AsyncJobStore
+
+
+async def main():
+    backup_path = Path("backup/jobs.db")
+    with TemporaryDirectory() as state_dir:
+        store = await AsyncJobStore.get_instance(Path(state_dir))
+        try:
+            if not await store.restore(backup_path):
+                raise SystemExit("Restore failed")
+            db_path = Path(state_dir) / "cloud" / "jobs.db"
+            with closing(sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True)) as db:
+                if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                    raise SystemExit("Restored database failed integrity check")
+            print("Restored database passed integrity check")
+        finally:
+            await store.close()
+
+
+asyncio.run(main())
+```

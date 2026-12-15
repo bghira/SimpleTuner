@@ -132,7 +132,7 @@ WantedBy=multi-user.target
 version: '3.8'
 services:
   simpletuner:
-    image: ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
+    image: ghcr.io/bghira/simpletuner:5.2.0-cu132-vast.1
     command: simpletuner server --host 0.0.0.0 --port 8001
     deploy:
       resources:
@@ -535,7 +535,8 @@ curl -s http://localhost:8001/api/configs/pixart-api-demo \
       "--cache_dir_vae": "/data/cache/vae/pixart",
       "--seed": 1337,
       "--resume_from_checkpoint": "latest",
-      "--base_model_precision": "bf16",
+      "--base_model_precision": "no_change",
+      "--mixed_precision": "bf16",
       "--dataloader_prefetch": true,
       "--report_to": "none",
       "--checkpoints_total_limit": 4,
@@ -696,7 +697,6 @@ curl -s http://localhost:8001/api/configs/kontext-api-demo \
       "--lora_rank": 16,
       "--lora_dropout": 0.05,
       "--conditioning_multidataset_sampling": "combined",
-      "--clip_skip": 2,
       "--data_backend_config": "kontext-api-demo/multidatabackend.json"
     }' > /tmp/kontext-config.json
 
@@ -845,8 +845,11 @@ simpletuner jobs submit my-config --dry-run
 
 ### 利用可能なワーカーの確認
 
+ワーカーの一覧取得とジョブの送信には同じアカウントを使います。以下の例では、`job.submit` 権限を持つそのアカウントの API キーを `SIMPLETUNER_API_KEY` に設定します。
+
 ```bash
-curl -s http://localhost:8001/api/admin/workers | jq '.workers[] | {name, status, gpu_name: .gpu_info.name, gpu_count: .gpu_info.count}'
+curl --fail-with-body -sS http://localhost:8001/api/training/launch-workers \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" | jq '.[] | {id, name, gpu, status}'
 ```
 
 ### 特定のターゲットへの送信
@@ -877,23 +880,34 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
   }'
 ```
 
-### ラベルによるワーカーの選択
+### ID でワーカーを選択する {#select-workers-by-id}
 
-ワーカーはフィルタリング用のラベルを持つことができます（例: GPUタイプ、場所、チーム）:
+起動できるワーカーの一覧をクライアント側で絞り込みます。たとえば、`gpu` に `A100` を含む項目を選びます。一致する項目がなければ手順を中止するか、別の候補を確認します。
 
 ```bash
-curl -s -X POST http://localhost:8001/api/queue/submit \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "config_name": "my-training-config",
-    "target": "worker",
-    "worker_labels": {"gpu_type": "a100*", "team": "nlp"}
-  }'
+curl --fail-with-body -sS http://localhost:8001/api/training/launch-workers \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" | jq '.[] | select((.gpu // "") | contains("A100")) | {id, name, gpu, status}'
 ```
 
-ラベルはglobパターンをサポートします（`*`は任意の文字に一致）。
+`WORKER_ID` を一致した項目の ID に置き換えます。マルチノード実行ではランク 0 から順番に、選んだ ID をそれぞれ一度だけ指定します。送信前にそのグループをプレビューします。
 
-### ワーカーに永続チェックポイントを要求する
+```bash
+curl --fail-with-body -sS -X POST http://localhost:8001/api/queue/submit \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"config_name": "my-training-config", "target": "worker", "worker_ids": ["WORKER_ID"], "preview_workers": true}' | jq
+```
+
+応答で `success: true` を確認し、`reason` に示されたワーカー名とランク、`disk_warnings` にある警告を確認します。プレビューではジョブのキュー登録や停止中のインスタンスの起動を行わず、割り当てを検証します。`on_demand` の場合、送信すると有料 GPU が起動することがあります。プロバイダーの料金を確認してから進めてください。ジョブを起動する段階で、同じ選択から `preview_workers` を省いて送信します。実行中のワーカーを含む場合はグループ全体が待機します。ID を変更したらプレビューをやり直してください。
+
+```bash
+curl --fail-with-body -sS -X POST http://localhost:8001/api/queue/submit \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"config_name": "my-training-config", "target": "worker", "worker_ids": ["WORKER_ID"]}' | jq
+```
+
+### ワーカーに永続チェックポイントを要求する {#request-a-durable-worker-checkpoint}
 
 ワーカーの外部に再開可能なチェックポイントを保存するには、ジョブの `publishing_config` に外部の S3 互換ストレージを 1 つだけ設定します。現在のワーカーと後継のワーカーの両方がその保存先にアクセスできる必要があります。最新のワーカーエージェントを使用してください。
 
@@ -915,7 +929,7 @@ curl -s -X POST 'http://localhost:8001/api/training/checkpoint/run?job_id=JOB_ID
 - `GET /api/queue/stats` – ローカルGPU割り当てを含むキュー統計
 - `POST /api/queue/submit` – GPU対応キューイングでローカルまたはワーカージョブを送信
 - `POST /api/queue/concurrency` – クラウドおよびローカル同時実行制限を更新
-- `GET /api/admin/workers` – 登録されたワーカーとそのステータスをリスト
+- `GET /api/training/launch-workers` – アカウントで起動できるワーカーの一覧
 
 ## 次のステップ
 

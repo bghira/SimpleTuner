@@ -2,6 +2,8 @@
 
 This document covers production deployment and operations for SimpleTuner's cloud training feature, with a focus on complete integration with existing DevOps infrastructure.
 
+Unified mode shares one listener for the WebUI, API and callbacks. The examples use its default address, `http://localhost:8001`.
+
 ## Network Architecture
 
 ### Outbound Connections
@@ -37,7 +39,7 @@ For enhanced security, you can restrict webhook delivery to specific IP ranges. 
 
 ```bash
 # Set allowed IPs for a provider's webhooks
-curl -X PUT http://localhost:8080/api/cloud/providers/{provider}/config \
+curl -X PUT http://localhost:8001/api/cloud/providers/{provider}/config \
   -H "Content-Type: application/json" \
   -d '{
     "webhook_allowed_ips": ["10.0.0.0/8", "192.168.0.0/16"]
@@ -76,7 +78,7 @@ curl -X PUT http://localhost:8080/api/cloud/providers/{provider}/config \
 Rejected webhooks are logged to the audit trail:
 
 ```bash
-curl "http://localhost:8080/api/audit?event_type=webhook_rejected&limit=100"
+curl "http://localhost:8001/api/audit?event_type=webhook_rejected&limit=100"
 ```
 
 ## Proxy Configuration
@@ -189,9 +191,9 @@ Settings are saved immediately when changed and apply to all subsequent provider
 ```
 </details>
 
-Include provider API checks (adds latency):
+Include the Replicate API connectivity check (adds latency):
 ```
-GET /api/cloud/health?include_providers=true
+GET /api/cloud/health?include_replicate=true
 ```
 
 ## Prometheus Metrics
@@ -206,7 +208,7 @@ Prometheus export is disabled by default. Enable it via the Metrics tab in the A
 <summary>Enable via API</summary>
 
 ```bash
-curl -X PUT http://localhost:8080/api/cloud/metrics/config \
+curl -X PUT http://localhost:8001/api/cloud/metrics/config \
   -H "Content-Type: application/json" \
   -d '{"prometheus_enabled": true, "prometheus_categories": ["jobs", "http", "health"]}'
 ```
@@ -242,7 +244,7 @@ Quick-start templates for common use cases:
 <summary>Apply a template</summary>
 
 ```bash
-curl -X POST http://localhost:8080/api/cloud/metrics/config/apply-template/standard
+curl -X POST http://localhost:8001/api/cloud/metrics/config/apply-template/standard
 ```
 </details>
 
@@ -300,7 +302,7 @@ simpletuner_credit_balance_usd{provider="..."} 150.00
 scrape_configs:
   - job_name: 'simpletuner'
     static_configs:
-      - targets: ['localhost:8080']
+      - targets: ['localhost:8001']
     metrics_path: '/api/cloud/metrics/prometheus'
     scrape_interval: 30s
 ```
@@ -311,7 +313,9 @@ scrape_configs:
 Preview what will be exported without affecting configuration:
 
 ```bash
-curl "http://localhost:8080/api/cloud/metrics/config/preview?categories=jobs&categories=health"
+curl -sS -X POST http://localhost:8001/api/cloud/metrics/config/preview \
+  -H 'Content-Type: application/json' \
+  -d '["jobs","health"]'
 ```
 
 ## Rate Limiting
@@ -358,11 +362,12 @@ Different endpoints have different rate limits based on sensitivity:
 The following paths are excluded from rate limiting:
 
 - `/health` - Health checks
-- `/api/events/stream` - SSE connections
 - `/static/` - Static files
 - `/api/cloud/hints` - UI hints (not security-sensitive)
 - `/api/users/me` - Current user check
 - `/api/cloud/providers` - Provider list
+
+Callback events use SSE at `/api/events`. The training event WebSocket is at `/api/training/events/stream`.
 
 ### Response Headers
 
@@ -409,7 +414,7 @@ Rate limit violations are logged to the audit trail with:
 Query audit logs for rate limit events:
 
 ```bash
-curl "http://localhost:8080/api/audit?event_type=rate_limited&limit=100"
+curl "http://localhost:8001/api/audit?event_type=rate_limited&limit=100"
 ```
 
 ### Custom Rate Limit Rules
@@ -825,18 +830,11 @@ with LogContext(job_id="abc123", provider="..."):
 
 ## Backup and Restore
 
-### Database Location
+### Database Location {#database-location}
 
-The SQLite database is stored at:
-```
-~/.simpletuner/config/cloud/jobs.db
-```
+Job history, the queue and provider configuration share `<state root>/cloud/jobs.db`. Use the running server's `SIMPLETUNER_STATE_DIR` if set. When you start it with `simpletuner server` and omit that override, the defaults are `~/.simpletuner` on Linux, `~/Library/Application Support/SimpleTuner` on macOS and `%APPDATA%/SimpleTuner` on Windows. SQLite may also create `jobs.db-wal` and `jobs.db-shm` next to the database.
 
-With WAL files:
-```
-~/.simpletuner/config/cloud/jobs.db-wal
-~/.simpletuner/config/cloud/jobs.db-shm
-```
+Set `SIMPLETUNER_STATE_DIR` in your shell or scheduled job to the server's state root before running the commands below. For example, on Linux with the default state root, use `export SIMPLETUNER_STATE_DIR="$HOME/.simpletuner"`.
 
 ### Command-Line Backup
 
@@ -844,12 +842,16 @@ With WAL files:
 <summary>Backup commands</summary>
 
 ```bash
-# Simple copy (stop server first for consistency)
-cp ~/.simpletuner/config/cloud/jobs.db /backup/jobs_$(date +%Y%m%d).db
-
-# Online backup with sqlite3
-sqlite3 ~/.simpletuner/config/cloud/jobs.db ".backup /backup/jobs.db"
+set -e
+DB_PATH="${SIMPLETUNER_STATE_DIR:?}/cloud/jobs.db"
+test -s "$DB_PATH"
+mkdir -p backup
+sqlite3 -readonly "$DB_PATH" ".backup 'backup/jobs.db'"
+sqlite3 backup/jobs.db "PRAGMA integrity_check"
 ```
+
+The final command should print `ok`. Use a new destination for each backup you want to retain.
+
 </details>
 
 ### Programmatic Backup
@@ -857,26 +859,33 @@ sqlite3 ~/.simpletuner/config/cloud/jobs.db ".backup /backup/jobs.db"
 <details>
 <summary>Python API</summary>
 
+Stop the server and any other processes writing to the database before using the Python backup helper. It checkpoints the WAL and copies the files. Use the SQLite command above for an online backup.
+
 ```python
-from simpletuner.simpletuner_sdk.server.services.cloud import JobStore
+import asyncio
+import os
+from pathlib import Path
 
-store = JobStore()
+from simpletuner.simpletuner_sdk.server.services.cloud import AsyncJobStore
 
-# Create timestamped backup
-backup_path = store.backup()
-print(f"Backup created: {backup_path}")
 
-# Custom backup path
-backup_path = store.backup("/backup/custom_backup.db")
+async def main():
+    state_dir = Path(os.environ["SIMPLETUNER_STATE_DIR"]).expanduser()
+    db_path = state_dir / "cloud" / "jobs.db"
+    if not db_path.is_file() or db_path.stat().st_size == 0:
+        raise SystemExit(f"No job database at {db_path}")
 
-# List available backups
-backups = store.list_backups()
-for b in backups:
-    print(f"  {b.name}: {b.stat().st_size / 1024:.1f} KB")
+    store = await AsyncJobStore.get_instance(state_dir)
+    try:
+        print(await store.backup())
+        print(await store.backup(Path("backup/offline-jobs.db")))
+        print(store.list_backups())
+        print(await store.get_database_info())
+    finally:
+        await store.close()
 
-# Get database info
-info = store.get_database_info()
-print(f"Database: {info['size_mb']} MB, {info['job_count']} jobs")
+
+asyncio.run(main())
 ```
 </details>
 
@@ -885,14 +894,35 @@ print(f"Database: {info['size_mb']} MB, {info['job_count']} jobs")
 <details>
 <summary>Restore from backup</summary>
 
+Verify the backup by restoring it into a temporary state directory and checking the resulting database. This example uses the command-line backup above. The restore method overwrites the database at the destination you pass to `get_instance()`.
+
 ```python
+import asyncio
+import sqlite3
+from contextlib import closing
 from pathlib import Path
-from simpletuner.simpletuner_sdk.server.services.cloud import JobStore
+from tempfile import TemporaryDirectory
 
-store = JobStore()
+from simpletuner.simpletuner_sdk.server.services.cloud import AsyncJobStore
 
-# WARNING: This overwrites the current database!
-success = store.restore(Path("/backup/jobs_backup_20240115_103000.db"))
+
+async def main():
+    backup_path = Path("backup/jobs.db")
+    with TemporaryDirectory() as state_dir:
+        store = await AsyncJobStore.get_instance(Path(state_dir))
+        try:
+            if not await store.restore(backup_path):
+                raise SystemExit("Restore failed")
+            db_path = Path(state_dir) / "cloud" / "jobs.db"
+            with closing(sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True)) as db:
+                if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                    raise SystemExit("Restored database failed integrity check")
+            print("Restored database passed integrity check")
+        finally:
+            await store.close()
+
+
+asyncio.run(main())
 ```
 </details>
 
@@ -903,26 +933,22 @@ success = store.restore(Path("/backup/jobs_backup_20240115_103000.db"))
 
 ```bash
 #!/bin/bash
-# /etc/cron.daily/simpletuner-backup
+set -e
 
 BACKUP_DIR="/backup/simpletuner"
 RETENTION_DAYS=30
-DB_PATH="$HOME/.simpletuner/config/cloud/jobs.db"
+DB_PATH="${SIMPLETUNER_STATE_DIR:?}/cloud/jobs.db"
+test -s "$DB_PATH"
 
 mkdir -p "$BACKUP_DIR"
-
-# Create backup
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
 BACKUP_FILE="$BACKUP_DIR/jobs_backup_$TIMESTAMP.db"
 
-sqlite3 "$DB_PATH" ".backup '$BACKUP_FILE'"
-
-# Compress
+sqlite3 -readonly "$DB_PATH" ".backup '$BACKUP_FILE'"
+test "$(sqlite3 "$BACKUP_FILE" "PRAGMA integrity_check")" = ok
 gzip "$BACKUP_FILE"
 
-# Remove old backups
-find "$BACKUP_DIR" -name "jobs_backup_*.db.gz" -mtime +$RETENTION_DAYS -delete
-
+find "$BACKUP_DIR" -name "jobs_backup_*.db.gz" -mtime "+$RETENTION_DAYS" -delete
 echo "Backup created: ${BACKUP_FILE}.gz"
 ```
 </details>
@@ -988,12 +1014,14 @@ openssl verify -CAfile /path/to/ca.crt server.crt
 <details>
 <summary>Database lock resolution</summary>
 
-```bash
-# Check for open connections
-fuser ~/.simpletuner/config/cloud/jobs.db
+Close other connections before checkpointing the WAL:
 
-# Force WAL checkpoint
-sqlite3 ~/.simpletuner/config/cloud/jobs.db "PRAGMA wal_checkpoint(TRUNCATE)"
+```bash
+set -e
+DB_PATH="${SIMPLETUNER_STATE_DIR:?}/cloud/jobs.db"
+test -s "$DB_PATH"
+
+sqlite3 "$DB_PATH" "PRAGMA wal_checkpoint(TRUNCATE)"
 ```
 </details>
 
@@ -1003,11 +1031,14 @@ sqlite3 ~/.simpletuner/config/cloud/jobs.db "PRAGMA wal_checkpoint(TRUNCATE)"
 <summary>Database recovery</summary>
 
 ```bash
-# Check integrity
-sqlite3 ~/.simpletuner/config/cloud/jobs.db "PRAGMA integrity_check"
+set -eo pipefail
+DB_PATH="${SIMPLETUNER_STATE_DIR:?}/cloud/jobs.db"
+test -s "$DB_PATH"
 
-# Recover (creates new database from good pages)
-sqlite3 ~/.simpletuner/config/cloud/jobs.db ".recover" | sqlite3 jobs_recovered.db
+sqlite3 -readonly "$DB_PATH" "PRAGMA integrity_check"
+RECOVERY_DIR=$(mktemp -d)
+sqlite3 -readonly "$DB_PATH" ".recover" | sqlite3 "$RECOVERY_DIR/jobs.db"
+sqlite3 "$RECOVERY_DIR/jobs.db" "PRAGMA integrity_check"
 ```
 </details>
 
@@ -1018,9 +1049,8 @@ sqlite3 ~/.simpletuner/config/cloud/jobs.db ".recover" | sqlite3 jobs_recovered.
 
 ```bash
 # Test health endpoint
-curl -s http://localhost:8080/api/cloud/health | jq .
+curl -s http://localhost:8001/api/cloud/health | jq .
 
-# Check with provider checks included
-curl -s 'http://localhost:8080/api/cloud/health?include_providers=true' | jq .
+curl -s 'http://localhost:8001/api/cloud/health?include_replicate=true' | jq .
 ```
 </details>

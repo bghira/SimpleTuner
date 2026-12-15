@@ -288,20 +288,6 @@ Update queue on terminal statuses (completed, failed, cancelled)
 
 </details>
 
-<details>
-<summary>Lógica de habilitación automática</summary>
-
-El worker de sondeo se inicia automáticamente si no hay una URL de webhook configurada:
-
-```python
-# In background_tasks.py
-async def _should_auto_enable_polling(self) -> bool:
-    config = await store.get_config("replicate")
-    return not config.get("webhook_url")  # Enable if no webhook
-```
-
-</details>
-
 ### Worker de procesamiento de cola
 
 Maneja la programación y el despacho de trabajos según la prioridad de la cola y los límites de concurrencia.
@@ -350,50 +336,14 @@ Mark approval requests as expired
 
 ### Opciones de configuración { #opciones-de-configuración }
 
-#### Variable de entorno
+Gestiona el sondeo en **Job Queue → Scheduler → Operations → Background polling**. Si está activado, el servidor estándar comprueba el estado de los trabajos de Replicate cada 30 segundos. Si no hay una preferencia guardada, activa el sondeo cuando Replicate no tiene URL de webhook. Las integraciones empresariales opcionales pueden usar su propio intervalo.
 
 ```bash
-# Set custom polling interval (seconds)
-export SIMPLETUNER_JOB_POLL_INTERVAL="60"
+curl -sS http://localhost:8001/api/cloud/polling/status
+
+curl -sS -X PUT http://localhost:8001/api/cloud/polling/setting \
+  -H 'Content-Type: application/json' \
+  -d '{"enabled": true}'
 ```
 
-<details>
-<summary>Archivo de configuración empresarial</summary>
-
-Crea `simpletuner-enterprise.yaml`:
-
-```yaml
-background:
-  job_status_polling:
-    enabled: true
-    interval_seconds: 30
-  queue_processing:
-    enabled: true
-    interval_seconds: 5
-```
-
-</details>
-
-#### Propiedades de configuración
-
-| Propiedad | Predeterminado | Descripción |
-|----------|----------------|-------------|
-| `job_polling_enabled` | false (auto si no hay webhook) | Habilitar sondeo explícito |
-| `job_polling_interval` | 30 segundos | Intervalo de sondeo |
-| Procesamiento de cola | Siempre habilitado | No se puede deshabilitar |
-| Expiración de aprobaciones | Siempre habilitado | Verifica cada 5 minutos |
-
-<details>
-<summary>Acceso programático a la configuración</summary>
-
-```python
-from simpletuner.simpletuner_sdk.server.config.enterprise import get_enterprise_config
-
-config = get_enterprise_config()
-
-if config.job_polling_enabled:
-    interval = config.job_polling_interval
-    print(f"Polling enabled with {interval}s interval")
-```
-
-</details>
+La respuesta de estado incluye `is_active` y `preference`. Envía `false` para desactivar el sondeo o `null` para volver al modo automático.

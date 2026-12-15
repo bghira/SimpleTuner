@@ -224,23 +224,7 @@ Workers रजिस्ट्रेशन पर अपनी GPU क्षम�
 }
 ```
 
-Jobs GPU आवश्यकताएँ निर्दिष्ट कर सकते हैं:
-
-```bash
-curl -s -X POST http://localhost:8001/api/queue/submit \
-  -H "Content-Type: application/json" \
-  -d '{
-    "config_name": "my-config",
-    "target": "worker",
-    "worker_labels": {"gpu_type": "a100*"}
-  }'
-```
-
-Scheduler jobs को workers से निम्न आधार पर match करता है:
-
-1. GPU count requirements
-2. Label matching (glob patterns समर्थित)
-3. Worker availability (IDLE status)
+सबमिट करने वाले खाते के लिए उपलब्ध वर्कर की सूची से ID चुनें। A100 जैसे उम्मीदवारों को क्लाइंट में फ़िल्टर करें। `target: "worker"` के साथ रैंक क्रम में कम से कम एक ID वाली `worker_ids` सूची भेजें। दोनों अनुरोधों में उसी सूची से [पूर्वावलोकन और सबमिशन](../../api/TUTORIAL.md#select-workers-by-id) करें।
 
 ## कई वर्कर पर एक जॉब चलाएँ
 
@@ -295,7 +279,7 @@ curl -s -X POST http://localhost:8001/api/admin/workers \
 
 ## Labels
 
-Labels flexible worker selection देते हैं:
+लेबल में वर्कर की टीम या स्थान जैसी जानकारी दर्ज होती है।
 
 **Worker creation पर labels असाइन करें:**
 
@@ -312,17 +296,7 @@ curl -s -X POST http://localhost:8001/api/admin/workers \
   }'
 ```
 
-**Label के आधार पर workers चुनें:**
-
-```bash
-# team=nlp वाले workers match करें
-curl -s -X POST http://localhost:8001/api/queue/submit \
-  -d '{"config_name": "my-config", "worker_labels": {"team": "nlp"}}'
-
-# gpu_type "a100" से शुरू होने वाले workers match करें
-curl -s -X POST http://localhost:8001/api/queue/submit \
-  -d '{"config_name": "my-config", "worker_labels": {"gpu_type": "a100*"}}'
-```
+एडमिन `GET /api/admin/workers` से लेबल देख सकते हैं। क्लाइंट में रिकॉर्ड फ़िल्टर करें, जैसे `labels.team == "nlp"` या `labels.gpu_type` के उपसर्ग से। ID चुनने से पहले देखें कि मिली हुई `worker_id` सबमिट करने वाले खाते के लिए `GET /api/training/launch-workers` में भी हैं। कोई मेल न मिलने पर रुकें। चुनी गई ID के साथ [पूर्वावलोकन और सबमिशन का उदाहरण](../../api/TUTORIAL.md#select-workers-by-id) देखें।
 
 ## Admin Operations
 

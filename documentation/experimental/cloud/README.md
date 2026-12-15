@@ -63,7 +63,7 @@ If you can manage workers, both actions also register each selected machine in *
 
 Browse without a key. **Configuration → Test access** checks the active key. Select **Register GPU worker** on an offer. **Register only** creates a token for [manual setup](../../DOCKER.md). With Remote Access connected and a Vast key configured, you can start a paid instance or check **Deploy storage only** to request a stopped instance with the trainer image. The first start may still download the trainer image. Storage and transfers are billable. Start a stopped instance in Vast.ai when GPUs are available. Keep the dialog open to check the worker’s connection. When the worker is ready, choose **Run** and select it under **GPU Workers**. Destroy the instance in Vast.ai to end its charges. Removing the worker or banning the host leaves existing rentals running.
 
-For a standalone Vast.ai worker, open **GPU Workers → Configure Worker** and choose **Change image**. SimpleTuner pauses scheduling during the change and preserves any manual drain. If the worker lost its connection settings, stop the instance, connect Remote Access and choose **Repair worker** in the launch alert. Confirm the token replacement, then submit the job again when ready. Back up files outside attached volumes before either action. Vast.ai may recreate the container.
+For a standalone Vast.ai worker, open **GPU Workers → Configure Worker → Storage → Image profile**. Choose **Standard** or **Development**, then review **Version** and confirm the available action. For an instance that no longer exists, **Save image** applies the choice to the next rental. SimpleTuner pauses scheduling during the change and preserves any manual drain. If the worker lost its connection settings, stop the instance, connect Remote Access and choose **Repair worker** in the launch alert. Confirm the token replacement, then submit the job again when ready. Back up files outside attached volumes before either action. Vast.ai may recreate the container.
 
 Choose **Start paid GPU and run** to wake a stopped worker. If Vast declines the start, SimpleTuner checks for a pending GPU request and keeps trying to stop it until Vast confirms the stop. When the queue empties, the GPU stops and disk charges continue.
 
@@ -291,11 +291,10 @@ class NewProviderClient(CloudTrainerService):
 
 ## Files & Locations
 
+Job history, queue entries and provider settings are stored together in `<state root>/cloud/jobs.db`. See [Database location](OPERATIONS_TUTORIAL.md#database-location) for platform defaults and backup instructions.
+
 | Path | Description |
 |------|-------------|
-| `~/.simpletuner/cloud/` | Cloud-related state and job history |
-| `~/.simpletuner/cloud/job_history.json` | Unified job tracking database |
-| `~/.simpletuner/cloud/provider_configs/` | Per-provider configuration |
 | `~/.simpletuner/cloud_outputs/` | Local S3 endpoint storage |
 
 ## Troubleshooting
@@ -306,7 +305,7 @@ Set the environment variable before starting SimpleTuner:
 
 ```bash
 export REPLICATE_API_TOKEN="r8_..."
-simpletuner --webui
+simpletuner server
 ```
 
 ### Data upload fails
@@ -337,16 +336,9 @@ SimpleTuner does not support job dependencies or multi-step workflows where one 
 
 ### Resuming Training Runs
 
-There is no built-in support for resuming a training run that was interrupted, failed, or stopped early. If a job fails or is cancelled:
-- You must resubmit from the beginning
-- No automatic checkpoint recovery from cloud storage
+For a managed worker job, [request a durable checkpoint](../../api/TUTORIAL.md#request-a-durable-worker-checkpoint) before a planned stop. Wait for a successful receipt and check that the replacement can read the complete checkpoint. Set `resume_from_checkpoint` to its URI and launch the replacement with the same model, dataset configuration and training topology. For an interruption that has already happened, use a complete checkpoint saved before the interruption.
 
-**Workarounds:**
-- Configure frequent HuggingFace Hub pushes (`--push_checkpoints_to_hub`) to save intermediate checkpoints
-- Implement your own checkpoint management by downloading outputs and re-uploading as the starting point for a new job
-- For critical long-running jobs, consider breaking into smaller training segments
-
-These limitations may be addressed in future releases.
+Direct Replicate submissions are independent jobs. If a run stops, submit a new job explicitly with a compatible training configuration and a complete checkpoint accessible to the new run. Treat automatic failover and checkpoint restoration as separate orchestration work.
 
 ## See Also
 

@@ -288,20 +288,6 @@ Update queue on terminal statuses (completed, failed, cancelled)
 
 </details>
 
-<details>
-<summary>自動有効化ロジック</summary>
-
-Webhook URL が設定されていない場合、ポーリングワーカーは自動で開始します:
-
-```python
-# In background_tasks.py
-async def _should_auto_enable_polling(self) -> bool:
-    config = await store.get_config("replicate")
-    return not config.get("webhook_url")  # Enable if no webhook
-```
-
-</details>
-
 ### キュー処理ワーカー { #キュー処理ワーカー }
 
 キューの優先度と同時実行制限に基づいてジョブをスケジューリング・ディスパッチします。
@@ -350,53 +336,17 @@ Mark approval requests as expired
 
 ### 設定オプション { #設定オプション }
 
-#### 環境変数
+ポーリングは **Job Queue → Scheduler → Operations → Background polling** で設定します。有効な場合、標準サーバーは 30 秒ごとに Replicate のジョブの状態を確認します。設定が保存されていなければ、Replicate の Webhook URL が未設定の場合にポーリングを有効にします。オプションのエンタープライズ連携は独自の間隔を指定できます。
 
 ```bash
-# Set custom polling interval (seconds)
-export SIMPLETUNER_JOB_POLL_INTERVAL="60"
+curl -sS http://localhost:8001/api/cloud/polling/status
+
+curl -sS -X PUT http://localhost:8001/api/cloud/polling/setting \
+  -H 'Content-Type: application/json' \
+  -d '{"enabled": true}'
 ```
 
-<details>
-<summary>Enterprise 設定ファイル</summary>
-
-`simpletuner-enterprise.yaml` を作成します:
-
-```yaml
-background:
-  job_status_polling:
-    enabled: true
-    interval_seconds: 30
-  queue_processing:
-    enabled: true
-    interval_seconds: 5
-```
-
-</details>
-
-#### 設定プロパティ
-
-| プロパティ | 既定 | 説明 |
-|----------|---------|-------------|
-| `job_polling_enabled` | false（Webhook なしなら自動） | 明示的ポーリングの有効化 |
-| `job_polling_interval` | 30 seconds | ポーリング間隔 |
-| Queue processing | 常時有効 | 無効化できない |
-| Approval expiration | 常時有効 | 5 分ごとに確認 |
-
-<details>
-<summary>設定のプログラム参照</summary>
-
-```python
-from simpletuner.simpletuner_sdk.server.config.enterprise import get_enterprise_config
-
-config = get_enterprise_config()
-
-if config.job_polling_enabled:
-    interval = config.job_polling_interval
-    print(f"Polling enabled with {interval}s interval")
-```
-
-</details>
+ステータス応答には `is_active` と `preference` が含まれます。`false` で無効にし、`null` で自動設定に戻します。
 
 ---
 
@@ -508,8 +458,7 @@ scrape_configs:
    - JSON 出力が有効か確認
 
 3. **ポーリングが動かない?**
-   - Webhook URL が設定されているか（自動ポーリング無効になる）
-   - 明示ポーリングを使う場合は enterprise 設定を確認
+   - クラウドジョブの状態が更新されない場合は、**Job Queue → Scheduler → Operations → Background polling** と Replicate の Webhook URL の設定を確認します。
    - "Starting job status polling" ログがあるか確認
 
 4. **キューが処理されない?**

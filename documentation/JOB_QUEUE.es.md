@@ -110,7 +110,7 @@ Los admins pueden actualizar límites vía el panel de cola o la API.
 <summary>Ejemplo</summary>
 
 ```bash
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{"max_concurrent": 10, "user_max_concurrent": 3}'
 ```
@@ -292,11 +292,11 @@ Los trabajos activos (pending, running, blocked) nunca se eliminan por limpieza.
 
 ```bash
 # Limpiar entradas más antiguas de 7 días
-curl -X POST "http://localhost:8000/api/queue/cleanup?days=7" \
+curl -X POST "http://localhost:8001/api/queue/cleanup?days=7" \
   -H "Authorization: Bearer $ADMIN_TOKEN"
 
 # Limpiar entradas más antiguas de 90 días (limpieza trimestral)
-curl -X POST "http://localhost:8000/api/queue/cleanup?days=90" \
+curl -X POST "http://localhost:8001/api/queue/cleanup?days=90" \
   -H "Authorization: Bearer $ADMIN_TOKEN"
 ```
 
@@ -352,43 +352,9 @@ curl -X POST "http://localhost:8000/api/queue/cleanup?days=90" \
 
 ### Esquema de base de datos
 
-Las entradas de cola y trabajos se almacenan en la base SQLite unificada (`~/.simpletuner/cloud/jobs.db`).
+Las entradas de la cola, el historial de trabajos y la configuración de los proveedores se guardan en `<state root>/cloud/jobs.db`. Consulta [Ubicación de la base de datos](experimental/cloud/OPERATIONS_TUTORIAL.md#database-location) para identificar el directorio de estado de tu servidor.
 
-<details>
-<summary>Definición de esquema</summary>
-
-```sql
-CREATE TABLE queue (
-    id INTEGER PRIMARY KEY,
-    job_id TEXT UNIQUE NOT NULL,
-    user_id INTEGER,
-    team_id TEXT,
-    provider TEXT DEFAULT 'replicate',
-    config_name TEXT,
-    priority INTEGER DEFAULT 10,
-    priority_override INTEGER,
-    status TEXT DEFAULT 'pending',
-    position INTEGER DEFAULT 0,
-    queued_at TEXT NOT NULL,
-    started_at TEXT,
-    completed_at TEXT,
-    estimated_cost REAL DEFAULT 0.0,
-    requires_approval INTEGER DEFAULT 0,
-    approval_id INTEGER,
-    attempt INTEGER DEFAULT 1,
-    max_attempts INTEGER DEFAULT 3,
-    error_message TEXT,
-    metadata TEXT,
-    -- GPU allocation (schema v3)
-    allocated_gpus TEXT,          -- JSON array of device indices, e.g., "[0,1]"
-    job_type TEXT DEFAULT 'cloud', -- "local" or "cloud"
-    num_processes INTEGER DEFAULT 1 -- Number of GPUs required
-);
-```
-
-Las migraciones se ejecutan automáticamente al inicio.
-
-</details>
+La tabla `jobs` guarda los campos de la cola junto con cada trabajo. La configuración de proveedores está en `provider_config`. El servidor aplica las migraciones del esquema al arrancar.
 
 ## Concurrencia de GPU local
 
@@ -547,7 +513,7 @@ El endpoint de concurrencia ahora acepta límites locales de GPU junto con lími
 
 ```bash
 # Permitir hasta 2 trabajos locales usando hasta 6 GPUs en total
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{"local_gpu_max_concurrent": 6, "local_job_max_concurrent": 2}'
 ```
@@ -643,24 +609,7 @@ La repetición verifica la **configuración** del dataset, no sus datos. Un chec
 
 ### Selección de workers
 
-Los trabajos pueden especificar requisitos de etiquetas para el matching de workers:
-
-```bash
-curl -s -X POST http://localhost:8001/api/queue/submit \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "config_name": "my-config",
-    "target": "worker",
-    "worker_labels": {"gpu_type": "a100*", "location": "us-*"}
-  }'
-```
-
-Las etiquetas soportan patrones glob. El scheduler asigna trabajos a workers según:
-
-1. Requisitos de etiquetas (todos deben coincidir)
-2. Requisitos de cantidad de GPU
-3. Disponibilidad de worker (estado IDLE)
-4. Orden FIFO dentro de workers coincidentes
+Elige los ID de la lista de workers disponibles para la cuenta que envía el trabajo. Filtra los candidatos, por ejemplo por GPU A100, en el cliente. Envía una lista `worker_ids` no vacía en orden de rango con `target: "worker"`. [Revisa y envía la selección](api/TUTORIAL.md#select-workers-by-id) usando los mismos ID en ambas solicitudes.
 
 ### Comportamiento al inicio
 
@@ -684,7 +633,7 @@ Los límites de concurrencia de la cola se configuran vía la API y se persisten
 <summary>Ejemplo de configuración API</summary>
 
 ```bash
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{
     "max_concurrent": 5,
@@ -734,7 +683,7 @@ Los trabajos sin `team_id` no están sujetos a límites por equipo.
 <summary>Ejemplo de API</summary>
 
 ```bash
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{
     "max_concurrent": 10,
@@ -794,7 +743,7 @@ Consulta [Enterprise Guide](experimental/server/ENTERPRISE.md) para configuraci�
 
 Revisa límites de concurrencia:
 ```bash
-curl http://localhost:8000/api/queue/stats
+curl http://localhost:8001/api/queue/stats
 ```
 
 Si `running` es igual a `max_concurrent`, los trabajos esperan slots.
@@ -822,7 +771,7 @@ Si no aparece, el scheduler pudo no iniciarse.
 
 Verifica si se completó o falló:
 ```bash
-curl "http://localhost:8000/api/queue?include_completed=true"
+curl "http://localhost:8001/api/queue?include_completed=true"
 ```
 
 </details>

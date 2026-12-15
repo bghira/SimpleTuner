@@ -17,6 +17,8 @@ Queue system cloud training jobs के लिए job scheduling, concurrency li
 
 **Job Queue** में लंबित जॉब देखने के लिए **Queued** और अनुरोधों की समीक्षा के लिए **Approvals** चुनें। एडमिन **Scheduler → Limits** में एक साथ चलने वाली जॉब की सीमा तय कर सकते हैं और **Scheduler → Operations** में पोलिंग, डिस्पैच और सफ़ाई का प्रबंधन कर सकते हैं। **Job Queue** में रनटाइम का चार्ट चुने गए स्रोत, स्थिति और अवधि के अनुसार बदलता है।
 
+स्वीकृति की अनुमति न रखने वाले उपयोगकर्ताओं को **Waiting** दिखता है।
+
 | Metric | Description |
 |--------|-------------|
 | **Queued** | चलने का इंतज़ार कर रहे jobs |
@@ -60,7 +62,7 @@ Leads और admins विशेष परिस्थितियों मे�
 Admins queue panel या API के जरिए limits अपडेट कर सकते हैं:
 
 ```bash
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{"max_concurrent": 10, "user_max_concurrent": 3}'
 ```
@@ -224,11 +226,11 @@ Admin‑only. दिए गए दिनों से पुराने complet
 
 ```bash
 # 7 दिन से पुरानी entries साफ़ करें
-curl -X POST "http://localhost:8000/api/queue/cleanup?days=7" \
+curl -X POST "http://localhost:8001/api/queue/cleanup?days=7" \
   -H "Authorization: Bearer $ADMIN_TOKEN"
 
 # 90 दिन से पुरानी entries साफ़ करें (quarterly cleanup)
-curl -X POST "http://localhost:8000/api/queue/cleanup?days=90" \
+curl -X POST "http://localhost:8001/api/queue/cleanup?days=90" \
   -H "Authorization: Bearer $ADMIN_TOKEN"
 ```
 
@@ -279,38 +281,9 @@ Active jobs (pending, running, blocked) cleanup में कभी नहीं
 
 ### Database Schema
 
-Queue और job entries unified SQLite database (`~/.simpletuner/cloud/jobs.db`) में स्टोर होती हैं:
+कतार, जॉब का इतिहास और प्रदाता की सेटिंग `<state root>/cloud/jobs.db` में रखी जाती हैं। सर्वर की स्टेट डायरेक्टरी जानने के लिए [डेटाबेस का स्थान](OPERATIONS_TUTORIAL.md#database-location) देखें।
 
-```sql
-CREATE TABLE queue (
-    id INTEGER PRIMARY KEY,
-    job_id TEXT UNIQUE NOT NULL,
-    user_id INTEGER,
-    team_id TEXT,
-    provider TEXT DEFAULT 'replicate',
-    config_name TEXT,
-    priority INTEGER DEFAULT 10,
-    priority_override INTEGER,
-    status TEXT DEFAULT 'pending',
-    position INTEGER DEFAULT 0,
-    queued_at TEXT NOT NULL,
-    started_at TEXT,
-    completed_at TEXT,
-    estimated_cost REAL DEFAULT 0.0,
-    requires_approval INTEGER DEFAULT 0,
-    approval_id INTEGER,
-    attempt INTEGER DEFAULT 1,
-    max_attempts INTEGER DEFAULT 3,
-    error_message TEXT,
-    metadata TEXT,
-    -- GPU allocation (schema v3)
-    allocated_gpus TEXT,          -- JSON array of device indices, e.g., "[0,1]"
-    job_type TEXT DEFAULT 'cloud', -- "local" or "cloud"
-    num_processes INTEGER DEFAULT 1 -- Number of GPUs required
-);
-```
-
-Schema version वर्तमान में **v3** है। Migrations startup पर अपने आप चलती हैं।
+`jobs` तालिका में हर जॉब के साथ उसके कतार फ़ील्ड रहते हैं। प्रदाता की सेटिंग `provider_config` में रहती हैं। सर्वर शुरू होने पर स्कीमा माइग्रेशन लागू करता है।
 
 ## Local GPU Concurrency
 
@@ -425,7 +398,7 @@ POST /api/queue/concurrency
 
 ```bash
 # कुल 6 GPUs तक उपयोग करते हुए 2 local jobs तक अनुमति दें
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{"local_gpu_max_concurrent": 6, "local_job_max_concurrent": 2}'
 ```
@@ -477,7 +450,7 @@ Queue concurrency limits API के जरिए कॉन्फ़िगर ह
 **API के जरिए:**
 
 ```bash
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{
     "max_concurrent": 5,
@@ -526,7 +499,7 @@ Fair-share एक तीसरा concurrency नियंत्रण जोड
 **API के जरिए:**
 
 ```bash
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{
     "max_concurrent": 10,
@@ -564,7 +537,7 @@ Teams admin panel में users को असाइन किए जाते 
 
 प्रमाणित उपयोगकर्ता के `POST /api/cloud/jobs/submit` से भेजे गए Replicate कार्य पर कोई नियम या `require_approval` कोटा लागू होने पर उत्तर में `status: "pending_approval"` मिलता है। SimpleTuner इनपुट को एन्क्रिप्ट करके अधिकतम 24 घंटे तक स्वीकृति की प्रतीक्षा करता है। इस दौरान कोई प्रेडिक्शन शुरू नहीं होता और कोई स्लॉट आरक्षित नहीं रहता।
 
-अनुरोध भेजने वाले से अलग कोई अधिकृत समीक्षक Administration → Approvals या नीचे दिए गए API का उपयोग कर सकता है। कोटा में छूट के लिए व्यवस्थापक की स्वीकृति ज़रूरी है। स्वीकृति के समय उपयोगकर्ता की अनुमतियाँ, कीमत, हार्डवेयर, कोटा और साझा बजट दोबारा जाँचे जाते हैं। अनुमान बढ़ने पर नई समीक्षा चाहिए। अनुरोध अस्वीकृत होने या समय समाप्त होने पर कार्य शुरू नहीं होता।
+अनुरोध भेजने वाले से अलग कोई अधिकृत समीक्षक **Job Queue → Approvals** या नीचे दिए गए API का उपयोग कर सकता है। कोटा में छूट के लिए व्यवस्थापक की स्वीकृति ज़रूरी है। स्वीकृति के समय उपयोगकर्ता की अनुमतियाँ, कीमत, हार्डवेयर, कोटा और साझा बजट दोबारा जाँचे जाते हैं। अनुमान बढ़ने पर नई समीक्षा चाहिए। अनुरोध अस्वीकृत होने या समय समाप्त होने पर कार्य शुरू नहीं होता।
 
 ```http
 GET /api/approvals/requests?pending_only=true
@@ -587,7 +560,7 @@ Approval rule कॉन्फ़िगरेशन के लिए [Enterprise 
 
 Concurrency limits जांचें:
 ```bash
-curl http://localhost:8000/api/queue/stats
+curl http://localhost:8001/api/queue/stats
 ```
 
 यदि `running` == `max_concurrent` है, तो jobs slots का इंतज़ार कर रहे हैं।
@@ -605,5 +578,5 @@ Queue scheduler started with 5s processing interval
 
 जाँचें कि वह complete या fail हुआ है या नहीं:
 ```bash
-curl "http://localhost:8000/api/queue?include_completed=true"
+curl "http://localhost:8001/api/queue?include_completed=true"
 ```

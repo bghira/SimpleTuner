@@ -63,7 +63,7 @@ Si tienes permiso para gestionar workers, ambas acciones también registran cada
 
 Puedes buscar sin clave. **Configuration → Test access** verifica la clave activa. En una oferta, selecciona **Register GPU worker**. **Register only** crea un token para la [configuración manual](../../DOCKER.es.md). Con Remote Access conectado y una clave de Vast puedes iniciar una instancia de pago o marcar **Deploy storage only** para solicitar una instancia detenida con la imagen de entrenamiento. Es posible que la imagen de entrenamiento se descargue en el primer inicio. Se cobran el almacenamiento y las transferencias. Iníciala en Vast.ai cuando haya GPU disponibles. Deja abierto el diálogo para comprobar la conexión del worker. Cuando el worker esté listo, elige **Run** y selecciónalo en **GPU Workers**. Destruye la instancia en Vast.ai para dejar de pagar. Quitar el worker o bloquear el host mantiene los alquileres activos.
 
-Para un worker de Vast.ai independiente, abre **GPU Workers → Configure Worker** y selecciona **Change image**. SimpleTuner pausa la asignación de trabajos durante el cambio y mantiene las pausas manuales. Si se perdió la configuración de conexión, detén la instancia, conecta Remote Access y selecciona **Repair worker** en el aviso de inicio fallido. Confirma el reemplazo del token y vuelve a enviar el trabajo cuando quieras. Antes de cualquiera de las dos acciones, guarda una copia de los archivos que estén fuera de los volúmenes adjuntos. Vast.ai puede recrear el contenedor.
+Para un worker independiente de Vast.ai, abre **GPU Workers → Configure Worker → Storage → Image profile**. Elige **Standard** o **Development**, revisa **Version** y confirma la acción disponible. Si la instancia ya no existe, **Save image** guarda el perfil para el siguiente alquiler. SimpleTuner pausa la asignación de trabajos durante el cambio y mantiene las pausas manuales. Si se perdió la configuración de conexión, detén la instancia, conecta Remote Access y selecciona **Repair worker** en el aviso de inicio fallido. Confirma el reemplazo del token y vuelve a enviar el trabajo cuando quieras. Antes de cualquiera de las dos acciones, guarda una copia de los archivos que estén fuera de los volúmenes adjuntos. Vast.ai puede recrear el contenedor.
 
 Elige **Start paid GPU and run** para iniciar un worker detenido. Si Vast rechaza el inicio, SimpleTuner comprueba si hay una solicitud de GPU pendiente e intenta detenerla hasta que Vast lo confirme. Al vaciarse la cola, la GPU se detiene y se sigue cobrando el disco.
 
@@ -285,11 +285,10 @@ class NewProviderClient(CloudTrainerService):
 
 ## Archivos y ubicaciones
 
+El historial de trabajos, la cola y la configuración de los proveedores se guardan juntos en `<state root>/cloud/jobs.db`. Consulta [Ubicación de la base de datos](OPERATIONS_TUTORIAL.md#database-location) para conocer la ruta predeterminada en cada plataforma y cómo crear copias de seguridad.
+
 | Ruta | Descripción |
 |------|-------------|
-| `~/.simpletuner/cloud/` | Estado relacionado con la nube e historial de trabajos |
-| `~/.simpletuner/cloud/job_history.json` | Base de datos unificada de seguimiento de trabajos |
-| `~/.simpletuner/cloud/provider_configs/` | Configuración por proveedor |
 | `~/.simpletuner/cloud_outputs/` | Almacenamiento del endpoint S3 local |
 
 ## Solución de problemas
@@ -300,7 +299,7 @@ Configura la variable de entorno antes de iniciar SimpleTuner:
 
 ```bash
 export REPLICATE_API_TOKEN="r8_..."
-simpletuner --webui
+simpletuner server
 ```
 
 ### Falla la subida de datos
@@ -331,16 +330,9 @@ SimpleTuner no soporta dependencias entre trabajos o flujos multi-paso donde la 
 
 ### Reanudar ejecuciones de entrenamiento
 
-No hay soporte integrado para reanudar una ejecución de entrenamiento que fue interrumpida, falló o se detuvo temprano. Si un trabajo falla o se cancela:
-- Debes reenviarlo desde el inicio
-- No hay recuperación automática de checkpoints desde almacenamiento en la nube
+Para un trabajo en un worker gestionado, [solicita un checkpoint duradero](../../api/TUTORIAL.md#request-a-durable-worker-checkpoint) antes de una parada programada. Espera la confirmación de guardado y comprueba que el worker de reemplazo pueda leer el checkpoint completo. Configura `resume_from_checkpoint` con su URI e inicia el reemplazo con el mismo modelo, la misma configuración de datos y la misma topología de entrenamiento. Si el trabajo ya se interrumpió, usa un checkpoint completo guardado antes de la interrupción.
 
-**Workarounds:**
-- Configura subidas frecuentes a HuggingFace Hub (`--push_checkpoints_to_hub`) para guardar checkpoints intermedios
-- Implementa tu propia gestión de checkpoints descargando salidas y re-subiéndolas como punto de partida para un nuevo trabajo
-- Para trabajos críticos de larga duración, considera dividir en segmentos de entrenamiento más pequeños
-
-Estas limitaciones pueden abordarse en futuras versiones.
+Los envíos directos a Replicate son trabajos independientes. Si se interrumpe una ejecución, envía un nuevo trabajo con una configuración de entrenamiento compatible y un checkpoint completo accesible para la nueva ejecución. La conmutación por error y la restauración automática requieren orquestación adicional.
 
 ## Ver también
 
