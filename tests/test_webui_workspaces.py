@@ -195,7 +195,11 @@ class WorkspaceTestCase(WebUITestCase):
             self.assertEqual(find("#ui-progress-visible-jobs").get_property("value"), "7")
             find("#ui-admin-tab-enabled").send_keys(Keys.SPACE)
             press(".preference-actions .btn-primary")
-            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".tab-btn[data-tab=workers]")))
+            press("#settings-tab-workers")
+            workers = wait.until(EC.visibility_of_element_located((By.ID, "settings-panel-workers")))
+            self.assertNotIn("Manage GPU Workers", workers.text)
+            press(".tab-btn[data-tab=workers]")
+            wait.until(EC.visibility_of_element_located((By.ID, "workers-tab-content")))
 
         self.for_each_browser("settings_sections", scenario)
 

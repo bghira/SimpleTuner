@@ -111,13 +111,6 @@
             </template>
         </div>
     </section>
-    <section class="preference-card" x-show="$store.trainer.showAdministrationTools">
-        <h3>Remote GPU workers</h3>
-        <p class="text-muted small">Register workers, check their status and manage their connections.</p>
-        <button class="btn btn-sm btn-outline-secondary" type="button" @click="$store.trainer.activateTab('workers')">
-            <i class="fas fa-server me-1" aria-hidden="true"></i> Manage GPU Workers
-        </button>
-    </section>
     <div x-data="remoteAccessSettings()" x-show="visible" x-cloak>
         <section x-ref="panel" class="preference-card" id="remote-access-settings">
             <div class="d-flex align-items-center flex-wrap gap-2 justify-content-between mb-3">
