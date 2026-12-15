@@ -4131,23 +4131,31 @@ class ResponsiveTrainerLayoutTestCase(WebUITestCase):
 
         self.for_each_browser("compact_dataset_toolbar", scenario)
 
+    def _open_account_menu(self, driver):
+        driver.get(f"{self.base_url}/web")
+        wait = WebDriverWait(driver, 15)
+        wait.until(
+            lambda d: d.execute_script(
+                "return window.Alpine?.store('cloudAuth')?.loaded && Alpine.store('trainer')?.onboardingSteps.length > 0"
+            )
+        )
+        self.dismiss_onboarding(driver)
+        driver.execute_script(
+            """
+            const auth = Alpine.store('cloudAuth');
+            auth.currentUser = {id: 42, display_name: 'Test operator', username: 'operator', auth_provider: 'local',
+                                email: 'long-' + 'username'.repeat(6) + '@example.com', permissions: ['api.access']};
+            auth.authStatus.inUse = true;
+            """
+        )
+        wait.until(EC.invisibility_of_element_located((By.CLASS_NAME, "onboarding-overlay")))
+        wait.until(EC.element_to_be_clickable((By.ID, "account-menu"))).click()
+        return wait
+
     def test_profile_modal_covers_desktop_sidebar(self):
         def scenario(driver, _browser):
             driver.set_window_size(1128, 900)
-            driver.get(f"{self.base_url}/web")
-            wait = WebDriverWait(driver, 15)
-            wait.until(lambda d: d.execute_script("return window.Alpine?.store('cloudAuth')?.loaded"))
-            self.dismiss_onboarding(driver)
-            driver.execute_script(
-                """
-                const auth = Alpine.store('cloudAuth');
-                auth.currentUser = {display_name: 'Test operator'};
-                auth.authStatus.inUse = true;
-                """
-            )
-            wait.until(
-                EC.element_to_be_clickable((By.CSS_SELECTOR, '.user-profile-dropdown [title="Account menu"]'))
-            ).click()
+            wait = self._open_account_menu(driver)
             wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, '[data-bs-target="#userProfileModal"]'))).click()
             header = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#userProfileModal.show .modal-header")))
             sidebar = driver.find_element(By.CSS_SELECTOR, ".sidebar")
@@ -4166,6 +4174,68 @@ class ResponsiveTrainerLayoutTestCase(WebUITestCase):
             wait.until(EC.invisibility_of_element(header))
 
         self.for_each_browser("profile_modal_over_sidebar", scenario)
+
+    def test_profile_retries_without_stale_fields_and_updates_account_menu(self):
+        def scenario(driver, browser):
+            if browser == "chrome":
+                driver.execute_cdp_cmd(
+                    "Emulation.setDeviceMetricsOverride",
+                    {"width": 320, "height": 640, "deviceScaleFactor": 1, "mobile": False},
+                )
+                self.addCleanup(driver.execute_cdp_cmd, "Emulation.clearDeviceMetricsOverride", {})
+            else:
+                driver.set_window_size(320, 640)
+            wait = self._open_account_menu(driver)
+            menu = driver.find_element(By.ID, "account-menu")
+            item = (By.CSS_SELECTOR, '[data-bs-target="#userProfileModal"]')
+            dropdown = wait.until(
+                EC.visibility_of_element_located((By.CSS_SELECTOR, ".user-profile-dropdown .dropdown-menu"))
+            )
+            self.assertLessEqual(dropdown.rect["x"] + dropdown.rect["width"], driver.execute_script("return innerWidth"))
+            self.assertLessEqual(dropdown.get_property("scrollWidth"), dropdown.get_property("clientWidth"))
+            driver.execute_script(
+                """
+                const fetch = window.fetch.bind(window);
+                const user = {...Alpine.store('cloudAuth').currentUser, created_at: '2025-04-20T00:00:00Z'};
+                window.profileCalls = [];
+                window.fetch = (url, options = {}) => {
+                    if (url !== '/api/users/me/profile') return fetch(url, options);
+                    profileCalls.push(options.method || 'GET');
+                    if (profileCalls.length === 2) return Promise.resolve(Response.json({detail: 'Unavailable'}, {status: 503}));
+                    if (options.method === 'PATCH') Object.assign(user, JSON.parse(options.body));
+                    return Promise.resolve(Response.json(user));
+                };
+                """
+            )
+            field = (By.ID, "profile-display-name")
+            wait.until(EC.element_to_be_clickable(item)).click()
+            name = wait.until(EC.visibility_of_element_located(field))
+            self.assertEqual(name.get_property("value"), "Test operator")
+            self.assertEqual(driver.execute_script("return profileCalls"), ["GET"])
+            name.send_keys(Keys.ESCAPE)
+            wait.until(lambda d: d.switch_to.active_element == menu)
+            menu.click()
+            wait.until(EC.element_to_be_clickable(item)).click()
+            alert = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#userProfileModal [role=alert]")))
+            self.assertIn("Unavailable", alert.text)
+            self.assertFalse(driver.find_elements(*field))
+            wait.until(
+                EC.element_to_be_clickable((By.XPATH, "//*[@id='userProfileModal']//button[normalize-space()='Retry']"))
+            ).click()
+            name = wait.until(EC.element_to_be_clickable(field))
+            name.clear()
+            name.send_keys("New Name")
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "#userProfileModal button[type=submit]"))).click()
+            wait.until(lambda d: menu.find_element(By.CLASS_NAME, "user-avatar-initials").text == "NN")
+            self.assertEqual(driver.execute_script("return profileCalls"), ["GET", "GET", "GET", "PATCH"])
+            self.assertEqual(
+                driver.execute_script("return Alpine.store('cloudAuth').currentUser.permissions"), ["api.access"]
+            )
+            self.assertFalse(driver.execute_script("return Alpine.store('trainer').formDirty"))
+            name.send_keys(Keys.ESCAPE)
+            wait.until(lambda d: d.switch_to.active_element == menu)
+
+        self.for_each_browser("profile_retry_and_save", scenario)
 
     def test_config_menu_opens_beside_desktop_sidebar(self):
         def scenario(driver, _browser):

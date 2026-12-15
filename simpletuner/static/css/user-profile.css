@@ -1,54 +1,129 @@
-/**
- * User Profile Modal Styles
- * Extracted from user_profile_modal.html
- */
-
-.user-avatar-large {
-    display: inline-block;
-    border: 3px solid rgba(255, 255, 255, 0.1);
-    border-radius: 50%;
-    padding: 3px;
+/* Keep account actions above the event dock while the menu is open. */
+.topbar:has(.user-profile-dropdown > .dropdown-menu.show) {
+    z-index: 1041 !important;
 }
 
-.user-avatar-large img {
-    width: 96px;
-    height: 96px;
-    object-fit: cover;
+.user-profile-dropdown .dropdown-menu {
+    width: min(20rem, calc(100vw - 1rem));
+    max-height: 65dvh;
+    overflow: auto;
 }
 
-.avatar-placeholder {
-    width: 96px;
-    height: 96px;
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-    font-size: 2.5rem;
-    color: white;
-    font-weight: 600;
-    text-transform: uppercase;
+.user-profile-dropdown .dropdown-header {
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
-.avatar-upload-btn {
-    bottom: 0;
-    right: -10px;
-    border-radius: 50%;
-    width: 32px;
-    height: 32px;
-    padding: 0;
-}
-
-.avatar-upload-btn i {
-    font-size: 0.75rem;
-}
-
-.avatar-upload-progress .progress {
-    height: 4px;
-}
-
-#userProfileModal .form-control:disabled,
-#userProfileModal .form-control[readonly] {
-    opacity: 0.6;
-    cursor: not-allowed;
+.user-profile-dropdown .btn-text {
+    max-width: 10rem;
 }
 
 #userProfileModal .modal-content {
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: var(--modal-surface);
+    color: var(--text-primary);
+    border: 1px solid var(--modal-border);
+}
+
+#userProfileModal .modal-header,
+#userProfileModal .modal-footer {
+    border-color: var(--modal-border);
+}
+
+#userProfileModal .modal-title {
+    color: inherit !important;
+}
+
+#userProfileModal .profile-avatar span {
+    color: white !important;
+}
+
+#userProfileModal .btn-outline-secondary {
+    color: var(--text-primary);
+    border: 1px solid var(--border-strong) !important;
+}
+
+#userProfileModal .btn-close {
+    background: none;
+    filter: none;
+    color: inherit;
+    opacity: 1;
+    display: grid;
+    place-items: center;
+}
+
+.profile-identity {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 1rem;
+    overflow-wrap: anywhere;
+    padding: 1rem;
+    margin-bottom: 1rem;
+    background: var(--panel-bg);
+    border: 1px solid var(--border-soft);
+    border-radius: var(--border-radius-lg);
+}
+
+.profile-avatar {
+    display: grid;
+    place-items: center;
+    width: 4rem;
+    height: 4rem;
+    border-radius: 50%;
+    overflow: hidden;
+    font-size: 1.375rem;
+    font-weight: 600;
+    background: var(--primary-gradient);
+}
+
+.profile-avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.profile-avatar-actions {
+    display: flex;
+    gap: .5rem;
+}
+
+.profile-details {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .75rem;
+    margin: 1rem 0;
+}
+
+.profile-details > div {
+    flex: 1 0 auto;
+}
+
+.profile-details dt,
+.profile-email {
+    color: var(--text-secondary);
+}
+
+.profile-details dt {
+    font-size: .8125rem;
+    font-weight: 500;
+}
+
+.profile-details dd {
+    margin: .25rem 0 0;
+}
+
+@media (max-width: 36rem) {
+    .profile-identity {
+        grid-template-columns: auto minmax(0, 1fr);
+        gap: .75rem;
+        padding: .75rem;
+    }
+
+    .profile-avatar-actions {
+        grid-column: 1 / -1;
+    }
+
+    .profile-avatar-actions .btn:first-of-type {
+        flex: 1;
+    }
 }
