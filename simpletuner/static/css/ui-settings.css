@@ -1,0 +1,147 @@
+#ui-settings-tab-content {
+    container-type: inline-size;
+}
+
+.settings-grid,
+.theme-options,
+.sound-categories {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--spacing-md);
+}
+
+.settings-grid {
+    align-items: start;
+}
+
+.preference-card {
+    background: var(--card-bg);
+    border: 1px solid var(--field-border);
+    border-radius: var(--border-radius-lg);
+    padding: var(--spacing-lg);
+    overflow-wrap: anywhere;
+}
+
+.preference-card h3 {
+    font-size: 1.05rem;
+    color: var(--text-heading);
+    margin-bottom: var(--spacing-md);
+}
+
+.preference-card .btn {
+    white-space: normal;
+}
+
+.preference-card .form-range {
+    flex: 1;
+    min-width: 0;
+}
+
+.preference-card output {
+    min-width: 3rem;
+    text-align: right;
+}
+
+#ui-settings-tab-content .form-check {
+    padding: .3rem 0;
+    margin: 0;
+}
+
+#ui-settings-tab-content .form-check-input {
+    flex-shrink: 0;
+    appearance: auto;
+    accent-color: var(--accent-purple);
+}
+
+#ui-settings-tab-content .form-check .form-check-label {
+    margin: 0;
+    cursor: pointer;
+}
+
+#ui-settings-tab-content :is(.form-control, .form-select),
+.theme-tile {
+    background-color: var(--field-bg);
+    border-color: var(--field-border);
+    color: var(--text-primary);
+}
+
+.theme-options {
+    grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+    gap: var(--spacing-sm);
+}
+
+.theme-tile {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+    padding: var(--spacing-md);
+    border: 1px solid var(--field-border);
+    border-radius: var(--border-radius-md);
+    text-align: left;
+}
+
+.theme-title {
+    font-weight: 600;
+}
+
+.theme-tile[aria-pressed="true"] {
+    background: var(--indigo-bg-active);
+}
+
+.theme-tile:hover,
+.theme-tile[aria-pressed="true"],
+#ui-settings-tab-content :is(.form-control, .form-select):focus {
+    border-color: var(--indigo-400);
+}
+
+.theme-tile:focus-visible {
+    outline: 2px solid var(--focus-ring-color);
+    outline-offset: 2px;
+}
+
+#ui-settings-tab-content .card-footer {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--spacing-sm);
+    border-top: 1px solid var(--field-border);
+    padding: var(--spacing-md) 0;
+    margin-top: var(--spacing-md);
+}
+
+.preference-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-sm);
+    margin-inline-start: auto;
+}
+
+.preference-actions .btn {
+    flex: auto;
+    justify-content: center;
+}
+
+@container (max-width: 48rem) {
+    .settings-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+@container (max-width: 28rem) {
+    #ui-settings-tab-content nav.nav-tabs[role="tablist"] {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .preference-actions {
+        width: 100%;
+    }
+
+    .preference-actions .btn {
+        flex-basis: 100%;
+    }
+
+    .preference-card {
+        padding: var(--spacing-md);
+    }
+}

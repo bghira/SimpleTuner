@@ -1,0 +1,26 @@
+<div class="settings-grid">
+    <section class="preference-card">
+        <h3>Configuration saves</h3>
+        {{ toggle('auto_preserve_defaults', 'Preserve defaults when saving') }}
+        <p class="form-text">Save only values that differ from their defaults. You can change this in the save dialog.</p>
+        <h4 class="h6">One-time backups</h4>
+        <p class="text-muted small mb-0">Choose <strong>Create backup before saving</strong> in the configuration or dataset save dialog to keep a timestamped copy of the previous file.</p>
+    </section>
+    <section class="preference-card">
+        <h3>Git Mirror</h3>
+        <p class="text-muted small">Track changes to your configuration library and restore earlier versions.</p>
+        {{ toggle('git_mirror_enabled', 'Enable Git Mirror tab') }}
+        {{ toggle('git_auto_commit', 'Auto-commit on save') }}
+        <div x-show="!hints.ez_mode">
+            {{ toggle('git_require_clean', 'Require a clean working tree before saving') }}
+            {{ toggle('git_include_untracked', 'Include untracked files in snapshots') }}
+            {{ toggle('git_push_on_snapshot', 'Push after taking a snapshot') }}
+            <label class="form-label mt-3" for="ui-git-remote">Remote URL</label>
+            <input type="text" id="ui-git-remote" class="form-control" placeholder="https://example.com/repo.git"
+                   x-model="settings.git_remote" @input="markDirty()">
+            <label class="form-label mt-3" for="ui-git-branch">Default branch</label>
+            <input type="text" id="ui-git-branch" class="form-control" placeholder="main"
+                   x-model="settings.git_branch" @input="markDirty()">
+        </div>
+    </section>
+</div>

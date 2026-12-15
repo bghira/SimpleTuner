@@ -11722,8 +11722,9 @@ class RemoteAccessWizardTestCase(_TrainerPageMixin, WebUITestCase):
             driver.find_element(By.CSS_SELECTOR, ".tab-btn[data-tab='ui_settings']").click()
             page.wait_for_tab("ui_settings")
             wait = WebDriverWait(driver, 10)
+            wait.until(EC.element_to_be_clickable((By.ID, "settings-tab-workers"))).click()
             card = wait.until(EC.visibility_of_element_located((By.ID, "remote-access-settings")))
-            self.assertEqual(card.find_element(By.TAG_NAME, "h6").text, "Remote WebUI Access")
+            self.assertEqual(card.find_element(By.TAG_NAME, "h3").text, "Remote WebUI Access")
             self.assertFalse(card.find_elements(By.CSS_SELECTOR, ":scope > summary"))
             install = card.find_element(By.XPATH, ".//button[contains(., 'Install cloudflared with Homebrew')]")
             driver.execute_script("arguments[0].scrollIntoView({block:'center'})", install)
@@ -12254,7 +12255,7 @@ class CloudToolbarActionsTestCase(_CloudProviderPageMixin, WebUITestCase):
             account = (By.CSS_SELECTOR, ".cloud-action-bar [aria-controls='cloud-settings-panel']")
             wait.until(EC.element_to_be_clickable(account)).click()
             link = wait.until(EC.element_to_be_clickable((By.ID, "replicate-git-settings")))
-            self.assertEqual(link.text, "Open UI Settings")
+            self.assertEqual(link.text, "Open Settings")
             link.click()
             wait.until(EC.visibility_of_element_located((By.ID, "ui-git-mirror-enabled")))
 
@@ -12344,7 +12345,7 @@ class CloudToolbarActionsTestCase(_CloudProviderPageMixin, WebUITestCase):
 
 
 class CloudTabVisibilityTestCase(_TrainerPageMixin, WebUITestCase):
-    """Ensure the Cloud tab default matches UI Settings."""
+    """Ensure the Cloud tab default matches Settings."""
 
     MAX_BROWSERS = 1
 
@@ -12368,7 +12369,8 @@ class CloudTabVisibilityTestCase(_TrainerPageMixin, WebUITestCase):
             settings_tab.click()
             trainer_page.wait_for_tab("ui_settings")
 
-            checkbox = WebDriverWait(driver, 10).until(EC.presence_of_element_located((By.ID, "ui-cloud-tab-enabled")))
+            driver.find_element(By.ID, "settings-tab-workers").click()
+            checkbox = WebDriverWait(driver, 10).until(EC.visibility_of_element_located((By.ID, "ui-cloud-tab-enabled")))
             self.assertTrue(checkbox.is_selected())
 
         self.for_each_browser("test_cloud_tab_visible_when_default_setting_omitted", scenario)

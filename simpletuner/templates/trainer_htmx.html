@@ -740,6 +740,7 @@ function trainerComponent() {
             if (updateHash && window.location.hash.slice(1) !== tabName) {
                 const url = new URL(window.location.href);
                 if (tabName !== 'agents') url.searchParams.delete('agents');
+                if (tabName !== 'ui_settings') url.searchParams.delete('settings');
                 url.hash = tabName;
                 history.replaceState(history.state, '', url);
             }
@@ -754,6 +755,16 @@ function trainerComponent() {
                     }
                 });
             });
+        },
+        get showAdministrationTools() {
+            const auth = Alpine.store('cloudAuth');
+            return auth.shouldShowAdminTab && (auth.authStatus.inUse || this.defaults?.admin_tab_enabled !== false);
+        },
+        openSettings(section) {
+            const url = new URL(window.location.href);
+            url.searchParams.set('settings', section);
+            history.replaceState(history.state, '', url);
+            this.activateTab('ui_settings');
         },
         activateTab(tabName, updateHash = true) {
             const tabButton = document.querySelector(`.tab-btn[data-tab="${tabName}"]`);
@@ -4792,19 +4803,19 @@ function trainerComponent() {
             };
             this.onboardingForm.value = normalized;
         },
-        serializeAccelerateOnboardingValue() {
-            const mode = (this.onboardingAccelerate.mode || 'auto').toLowerCase();
+        serializeAccelerateSelection(selection) {
+            const mode = (selection.mode || 'auto').toLowerCase();
             const validModes = ['auto', 'manual', 'disabled', 'hardware'];
             const normalizedMode = validModes.includes(mode) ? mode : 'auto';
-            const uniqueDeviceIds = Array.isArray(this.onboardingAccelerate.deviceIds)
-                ? Array.from(new Set(this.onboardingAccelerate.deviceIds
+            const uniqueDeviceIds = Array.isArray(selection.deviceIds)
+                ? Array.from(new Set(selection.deviceIds
                     .map((value) => {
                         const parsed = parseInt(value, 10);
                         return Number.isNaN(parsed) ? null : parsed;
                     })
                     .filter((value) => value !== null)))
                 : [];
-            const manualCount = parseInt(this.onboardingAccelerate.manualCount, 10);
+            const manualCount = parseInt(selection.manualCount, 10);
             const hasManualCount = Number.isFinite(manualCount) && manualCount > 0;
             if (normalizedMode === 'hardware') {
                 return { mode: 'hardware' };
@@ -4820,7 +4831,6 @@ function trainerComponent() {
                 } else if (hasManualCount) {
                     numProcesses = manualCount;
                 } else {
-                    this.overlayError = 'Select at least one GPU or provide a process count.';
                     return null;
                 }
             } else {
@@ -4889,8 +4899,9 @@ function trainerComponent() {
             this.overlaySaving = true;
             this.overlayError = '';
             if (completedStep.input_type === 'accelerate_auto') {
-                const payload = this.serializeAccelerateOnboardingValue();
+                const payload = this.serializeAccelerateSelection(this.onboardingAccelerate);
                 if (!payload) {
+                    this.overlayError = 'Select at least one GPU or provide a process count.';
                     this.overlaySaving = false;
                     return;
                 }
@@ -5330,7 +5341,7 @@ function trainerComponent() {
             const processed = new Set();
             elements.forEach((el) => {
                 const name = el.name;
-                if (!name || processed.has(name)) {
+                if (el.form !== form || !name || processed.has(name)) {
                     return;
                 }
                 processed.add(name);
@@ -7117,7 +7128,7 @@ function trainerComponent() {
                 </button>
 
                 {# Settle Cloud before Alpine hides inactive provider panels, or HTMX resets their inline styles. #}
-                {% for tab in tabs %}
+                {% macro sidebar_tab(tab) %}
                 <button type="button"
                         class="tab-btn"
                         data-tab="{{ tab.name }}"
@@ -7137,106 +7148,112 @@ function trainerComponent() {
                         @click="switchTab('{{ tab.name }}'); closeSidebar()">
                     <i class="{{ tab.icon }}"></i> {{ tab.title }}
                 </button>
+                {% endmacro %}
+                {% for tab in tabs if tab.name != 'ui_settings' %}
+                    {{ sidebar_tab(tab) }}
                 {% endfor %}
             </div>
 
-            <!-- Admin Section (at bottom of sidebar) -->
-            <!-- Shows when: no auth configured (single-user mode) OR auth configured and user is admin -->
-            <div class="nav-section nav-section-bottom" x-show="$store.cloudAuth.shouldShowAdminTab" x-cloak>
+            <div class="nav-section nav-section-bottom">
                 <div class="nav-section-title">Administration</div>
-                <button type="button"
-                        class="tab-btn users-btn"
-                        data-tab="users"
-                        :class="{ 'active': activeTab === 'users' }"
-                        hx-get="/web/trainer/tabs/users"
-                        hx-target="#tab-content"
-                        hx-swap="innerHTML"
-                        @click="switchTab('users'); closeSidebar()"
-                        title="Manage users, levels, rules, and access control">
-                    <i class="fas fa-users-cog"></i> Manage Users
-                </button>
-                <button type="button"
-                        class="tab-btn notifications-btn"
-                        data-tab="notifications"
-                        :class="{ 'active': activeTab === 'notifications' }"
-                        hx-get="/web/trainer/tabs/notifications"
-                        hx-target="#tab-content"
-                        hx-swap="innerHTML"
-                        @click="switchTab('notifications'); closeSidebar()"
-                        title="Configure notification channels and event routing">
-                    <i class="fas fa-bell"></i> Notifications
-                </button>
-                <button type="button"
-                        class="tab-btn agents-btn"
-                        data-tab="agents"
-                        :class="{ 'active': activeTab === 'agents' }"
-                        x-effect="$store.agentRunStatus.setScope($store.agentRunStatus.adminScope)"
-                        @visibilitychange.document="$store.agentRunStatus.refresh()"
-                        hx-get="/web/trainer/tabs/agents"
-                        hx-target="#tab-content"
-                        hx-swap="innerHTML"
-                        @click="switchTab('agents'); closeSidebar()"
-                        title="Configure coding assistants and manage their runs">
-                    <i class="fas fa-robot"></i> Agents
-                    <span class="ms-1 text-warning" x-show="$store.agentRunStatus.unreadFailure" x-cloak data-testid="agents-tab-warning">
-                        <span aria-hidden="true">⚠️</span><span class="visually-hidden">Unread agent failure</span>
-                    </span>
-                </button>
-                <button type="button"
-                        class="tab-btn quotas-btn"
-                        data-tab="quotas"
-                        :class="{ 'active': activeTab === 'quotas' }"
-                        hx-get="/web/trainer/tabs/quotas"
-                        hx-target="#tab-content"
-                        hx-swap="innerHTML"
-                        @click="switchTab('quotas'); closeSidebar()"
-                        title="Manage spending limits and job quotas">
-                    <i class="fas fa-tachometer-alt"></i> Quotas
-                </button>
-                <button type="button"
-                        class="tab-btn workers-btn"
-                        data-tab="workers"
-                        :class="{ 'active': activeTab === 'workers' }"
-                        hx-get="/web/trainer/tabs/workers"
-                        hx-target="#tab-content"
-                        hx-swap="innerHTML"
-                        @click="switchTab('workers'); closeSidebar()"
-                        title="Manage GPU workers for distributed training">
-                    <i class="fas fa-server"></i> GPU Workers
-                </button>
-                <button type="button"
-                        class="tab-btn storage-btn"
-                        data-tab="storage"
-                        :class="{ 'active': activeTab === 'storage' }"
-                        hx-get="/web/trainer/tabs/storage"
-                        hx-target="#tab-content"
-                        hx-swap="innerHTML"
-                        @click="switchTab('storage'); closeSidebar()"
-                        title="Manage training output destinations">
-                    <i class="fas fa-hard-drive"></i> Storage
-                </button>
-                <button type="button"
-                        class="tab-btn audit-btn"
-                        data-tab="audit"
-                        :class="{ 'active': activeTab === 'audit' }"
-                        hx-get="/web/trainer/tabs/audit"
-                        hx-target="#tab-content"
-                        hx-swap="innerHTML"
-                        @click="switchTab('audit'); closeSidebar()"
-                        title="View security events and audit trail">
-                    <i class="fas fa-scroll"></i> Audit Log
-                </button>
-                <button type="button"
-                        class="tab-btn metrics-btn"
-                        data-tab="metrics"
-                        :class="{ 'active': activeTab === 'metrics' }"
-                        hx-get="/web/trainer/tabs/metrics"
-                        hx-target="#tab-content"
-                        hx-swap="innerHTML"
-                        @click="switchTab('metrics'); closeSidebar()"
-                        title="Configure Prometheus metrics export">
-                    <i class="fas fa-chart-line"></i> Metrics
-                </button>
+                <div x-show="$store.trainer.showAdministrationTools" x-cloak>
+                    <button type="button"
+                            class="tab-btn users-btn"
+                            data-tab="users"
+                            :class="{ 'active': activeTab === 'users' }"
+                            hx-get="/web/trainer/tabs/users"
+                            hx-target="#tab-content"
+                            hx-swap="innerHTML"
+                            @click="switchTab('users'); closeSidebar()"
+                            title="Manage users, levels, rules, and access control">
+                        <i class="fas fa-users-cog"></i> Manage Users
+                    </button>
+                    <button type="button"
+                            class="tab-btn notifications-btn"
+                            data-tab="notifications"
+                            :class="{ 'active': activeTab === 'notifications' }"
+                            hx-get="/web/trainer/tabs/notifications"
+                            hx-target="#tab-content"
+                            hx-swap="innerHTML"
+                            @click="switchTab('notifications'); closeSidebar()"
+                            title="Configure notification channels and event routing">
+                        <i class="fas fa-bell"></i> Notifications
+                    </button>
+                    <button type="button"
+                            class="tab-btn agents-btn"
+                            data-tab="agents"
+                            :class="{ 'active': activeTab === 'agents' }"
+                            x-effect="$store.agentRunStatus.setScope($store.agentRunStatus.adminScope)"
+                            @visibilitychange.document="$store.agentRunStatus.refresh()"
+                            hx-get="/web/trainer/tabs/agents"
+                            hx-target="#tab-content"
+                            hx-swap="innerHTML"
+                            @click="switchTab('agents'); closeSidebar()"
+                            title="Configure coding assistants and manage their runs">
+                        <i class="fas fa-robot"></i> Agents
+                        <span class="ms-1 text-warning" x-show="$store.agentRunStatus.unreadFailure" x-cloak data-testid="agents-tab-warning">
+                            <span aria-hidden="true">⚠️</span><span class="visually-hidden">Unread agent failure</span>
+                        </span>
+                    </button>
+                    <button type="button"
+                            class="tab-btn quotas-btn"
+                            data-tab="quotas"
+                            :class="{ 'active': activeTab === 'quotas' }"
+                            hx-get="/web/trainer/tabs/quotas"
+                            hx-target="#tab-content"
+                            hx-swap="innerHTML"
+                            @click="switchTab('quotas'); closeSidebar()"
+                            title="Manage spending limits and job quotas">
+                        <i class="fas fa-tachometer-alt"></i> Quotas
+                    </button>
+                    <button type="button"
+                            class="tab-btn workers-btn"
+                            data-tab="workers"
+                            :class="{ 'active': activeTab === 'workers' }"
+                            hx-get="/web/trainer/tabs/workers"
+                            hx-target="#tab-content"
+                            hx-swap="innerHTML"
+                            @click="switchTab('workers'); closeSidebar()"
+                            title="Manage GPU workers for distributed training">
+                        <i class="fas fa-server"></i> GPU Workers
+                    </button>
+                    <button type="button"
+                            class="tab-btn storage-btn"
+                            data-tab="storage"
+                            :class="{ 'active': activeTab === 'storage' }"
+                            hx-get="/web/trainer/tabs/storage"
+                            hx-target="#tab-content"
+                            hx-swap="innerHTML"
+                            @click="switchTab('storage'); closeSidebar()"
+                            title="Manage training output destinations">
+                        <i class="fas fa-hard-drive"></i> Storage
+                    </button>
+                    <button type="button"
+                            class="tab-btn audit-btn"
+                            data-tab="audit"
+                            :class="{ 'active': activeTab === 'audit' }"
+                            hx-get="/web/trainer/tabs/audit"
+                            hx-target="#tab-content"
+                            hx-swap="innerHTML"
+                            @click="switchTab('audit'); closeSidebar()"
+                            title="View security events and audit trail">
+                        <i class="fas fa-scroll"></i> Audit Log
+                    </button>
+                    <button type="button"
+                            class="tab-btn metrics-btn"
+                            data-tab="metrics"
+                            :class="{ 'active': activeTab === 'metrics' }"
+                            hx-get="/web/trainer/tabs/metrics"
+                            hx-target="#tab-content"
+                            hx-swap="innerHTML"
+                            @click="switchTab('metrics'); closeSidebar()"
+                            title="Configure Prometheus metrics export">
+                        <i class="fas fa-chart-line"></i> Metrics
+                    </button>
+                </div>
+                {% for tab in tabs if tab.name == 'ui_settings' %}
+                    {{ sidebar_tab(tab) }}
+                {% endfor %}
             </div>
         </nav>
     </aside>
@@ -7854,7 +7871,7 @@ function trainerComponent() {
                 {% include 'components/action_buttons_htmx.html' %}
             {% endwith %}
 
-            <!-- Training Form -->
+            <form id="settings-preferences" hidden @submit.prevent></form>
             <form id="trainer-form">
                 <!-- Tab Content -->
                 <div id="tab-content" class="tab-content-wrapper" tabindex="-1">
