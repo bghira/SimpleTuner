@@ -5688,17 +5688,61 @@ class PageTabsTestCase(WebUITestCase):
 class CheckpointToolsTestCase(WebUITestCase):
     MAX_BROWSERS = 1
 
-    def test_browse_outputs_and_calculate_usage_for_the_active_environment(self):
+    def _checkpoint_and_cloud_output(self, bucket_name):
         self.with_sample_environment()
-        output = self.home_path / "training-output"
+        root = self.home_path / self.id()
+        output = root / "training-output"
         (output / "checkpoint-42").mkdir(parents=True)
         config = self.config_dir / "test-config" / "config.json"
         config.write_text(json.dumps({**json.loads(config.read_text()), "--output_dir": str(output)}))
-        bucket = self.home_path / "checkpoint-tool-uploads" / "returned job"
+        bucket = root / "checkpoint-tool-uploads" / bucket_name
         bucket.mkdir(parents=True)
         defaults = self.state_dir / "defaults.json"
         defaults.write_text(json.dumps({**json.loads(defaults.read_text()), "cloud_outputs_dir": str(bucket.parent)}))
         (bucket / "adapter.safetensors").write_bytes(b"adapter")
+        return bucket
+
+    def test_narrow_checkpoint_actions_and_cloud_output_fit(self):
+        self._checkpoint_and_cloud_output("portrait-finetune-sdxl-2026-12-14-163055")
+
+        def scenario(driver, browser):
+            if browser == "chrome":
+                driver.execute_cdp_cmd(
+                    "Emulation.setDeviceMetricsOverride",
+                    {"width": 320, "height": 640, "deviceScaleFactor": 1, "mobile": False},
+                )
+                self.addCleanup(driver.execute_cdp_cmd, "Emulation.clearDeviceMetricsOverride", {})
+            else:
+                original = driver.get_window_size()
+                self.addCleanup(driver.set_window_size, original["width"], original["height"])
+                driver.set_window_size(320, 780)
+            driver.get(f"{self.base_url}/web/trainer#checkpoints")
+            wait = WebDriverWait(driver, 15)
+            title = wait.until(EC.visibility_of_element_located((By.CLASS_NAME, "checkpoint-title")))
+            self.dismiss_onboarding(driver)
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center'})", title)
+            title.send_keys(Keys.ENTER)
+            output = wait.until(EC.visibility_of_element_located((By.CLASS_NAME, "cloud-output-item")))
+            self.assertIn("1 file,", output.text)
+            browse = output.find_element(By.LINK_TEXT, "Browse")
+            buttons = (By.CSS_SELECTOR, "#checkpoint-details :is(.btn-primary, .btn-outline-danger)")
+            actions = wait.until(EC.visibility_of_all_elements_located(buttons))
+            self.assertEqual([action.text for action in actions], ["Validate Checkpoint", "Delete Checkpoint"])
+            for control in [browse, *actions]:
+                self.assertLessEqual(control.get_property("scrollWidth"), control.get_property("clientWidth"), control.text)
+                self.assertLessEqual(control.rect["x"] + control.rect["width"], driver.execute_script("return innerWidth"))
+
+            driver.execute_script("Alpine.$data(document.querySelector('.dashboard-wrapper')).eventDockCollapsed = false")
+            delete = actions[1]
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center'})", delete)
+            delete.click()
+            wait.until(EC.alert_is_present()).dismiss()
+            self.assertEqual(title.get_attribute("aria-expanded"), "true")
+
+        self.for_each_browser("narrow_checkpoint_actions", scenario)
+
+    def test_browse_outputs_and_calculate_usage_for_the_active_environment(self):
+        bucket = self._checkpoint_and_cloud_output("returned job")
 
         def scenario(driver, _browser):
             driver.get(f"{self.base_url}/web/trainer#checkpoints")

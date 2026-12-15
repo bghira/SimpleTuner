@@ -214,25 +214,24 @@
                 <p x-show="cloudOutputsError" class="alert alert-warning" role="alert" x-text="cloudOutputsError"></p>
                 <!-- Outputs List -->
                 <template x-if="cloudOutputs.length > 0">
-                    <div class="cloud-outputs-list">
-                        <h6 class="mt-3 mb-2">Cloud outputs</h6>
+                    <div class="cloud-outputs-list vstack gap-2">
+                        <h6 class="mt-3 mb-0">Cloud outputs</h6>
                         <template x-for="bucket in cloudOutputs" :key="bucket.Name">
-                            <div class="cloud-output-item">
-                                <div class="d-flex justify-content-between align-items-center">
-                                    <div class="d-flex align-items-center gap-2">
-                                        <i class="fas fa-folder text-warning"></i>
-                                        <div>
-                                            <div class="fw-medium" x-text="bucket.Name"></div>
-                                            <div class="small text-muted">
-                                                <span x-text="bucket.FileCount"></span> files,
-                                                <span x-text="formatSize(bucket.Size)"></span>
-                                            </div>
+                            <div class="cloud-output-item d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                <div class="d-flex align-items-center gap-2 text-break">
+                                    <i class="fas fa-folder text-warning"></i>
+                                    <div>
+                                        <div class="fw-medium" x-text="bucket.Name"></div>
+                                        <div class="small text-muted">
+                                            <span x-text="bucket.FileCount === 1 ? '1 file' : bucket.FileCount + ' files'"></span>,
+                                            <span x-text="formatSize(bucket.Size)"></span>
                                         </div>
                                     </div>
-                                    <a class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener"
-                                       :href="'/api/cloud/storage/' + encodeURIComponent(bucket.Name)"
-                                       :aria-label="'Browse ' + bucket.Name"><i class="fas fa-folder-open me-1"></i>Browse</a>
                                 </div>
+                                <a class="btn btn-sm btn-outline-secondary flex-grow-1 flex-sm-grow-0"
+                                   target="_blank" rel="noopener"
+                                   :href="'/api/cloud/storage/' + encodeURIComponent(bucket.Name)"
+                                   :aria-label="'Browse ' + bucket.Name"><i class="fas fa-folder-open me-1"></i>Browse</a>
                             </div>
                         </template>
                     </div>
@@ -377,16 +376,16 @@
                         <div class="col-12" x-show="checkpointSource === 'local'">
                             <div class="detail-card">
                                 <h6 class="mb-3">Actions</h6>
-                                <div class="d-flex gap-2">
+                                <div class="d-flex flex-wrap gap-2">
                                     <button type="button"
-                                            class="btn btn-primary btn-sm"
+                                            class="btn btn-primary btn-sm flex-grow-1 flex-sm-grow-0"
                                             @click="validateCheckpoint(selectedCheckpoint.id)"
                                             :disabled="loading.validation || selectedCheckpoint.validation_status === 'valid'">
                                         <i class="fas fa-check-circle me-1" :class="{ 'fa-spin': loading.validation }"></i>
                                         <span x-text="loading.validation ? 'Validating...' : 'Validate Checkpoint'"></span>
                                     </button>
                                     <button type="button"
-                                            class="btn btn-outline-danger btn-sm"
+                                            class="btn btn-outline-danger btn-sm flex-grow-1 flex-sm-grow-0"
                                             @click="deleteCheckpoint(selectedCheckpoint.id)"
                                             :disabled="loading.delete">
                                         <i class="fas fa-trash me-1"></i>
