@@ -41,10 +41,10 @@ pip install simpletuner-theme-yourtheme
 
 ## 切换主题
 
-1. 在 WebUI 中打开 **UI 设置**
+1. 在 WebUI 中打开 **Administration → Settings → Appearance**
 2. 找到 **主题** 选择器
 3. 点击 **刷新** 以发现新安装的主题
-4. 选择您想要的主题
+4. 选择主题进行预览，然后点击 **Save Preferences** 保存。
 
 ## 创建自定义主题
 

@@ -1,6 +1,23 @@
 (function() {
     const STORAGE_KEY = 'simpletuner-active-tab';
 
+    window.formMode = function(tab) {
+        const key = 'st_' + tab + '_hints';
+        let saved = {};
+        try {
+            saved = JSON.parse(localStorage.getItem(key) || '{}');
+        } catch (error) {
+            console.warn('Cannot read form mode', error);
+        }
+        return {
+            hints: { ...saved, ez_mode: saved.ez_mode ?? !saved.hero_dismissed },
+            setMode(easy) {
+                this.hints.ez_mode = easy;
+                localStorage.setItem(key, JSON.stringify(this.hints));
+            },
+        };
+    };
+
     window.navigateSettingsTabs = event => {
         if (event.altKey || event.ctrlKey || event.metaKey) return;
         const tabs = [...event.currentTarget.querySelectorAll('[role="tab"]:not(:disabled, [aria-disabled="true"])')];

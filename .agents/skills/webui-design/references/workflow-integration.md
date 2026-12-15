@@ -2,7 +2,7 @@
 
 ## Remote access
 
-The [remote access partial](../../../../simpletuner/templates/components/remote_access.html) appears in Workers, UI Settings, and Replicate setup. It shares the connection details. The enclosing workflow decides what completing setup means. For example, [Replicate setup](../../../../simpletuner/templates/partials/cloud_webhook_config.html) can use the tunnel URL for its webhook.
+The [remote access partial](../../../../simpletuner/templates/components/remote_access.html) appears in Workers, Settings → GPU Workers, and Replicate setup. It shares the connection details. The enclosing workflow decides what completing setup means. For example, [Replicate setup](../../../../simpletuner/templates/partials/cloud_webhook_config.html) can use the tunnel URL for its webhook.
 
 Design each state around the user's next useful action. For a connection panel, consider the following.
 

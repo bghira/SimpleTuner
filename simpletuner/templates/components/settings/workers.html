@@ -1,0 +1,130 @@
+<div class="settings-grid">
+    <section class="preference-card">
+        <h3>Local GPU defaults</h3>
+        <p class="text-muted small">Local runs inherit this selection unless overridden in Hardware or an Accelerate configuration file.</p>
+        {% for mode, label in [('auto', 'Auto-detect available GPUs'), ('disabled', 'Single GPU only'),
+                                ('manual', 'Choose GPUs manually'), ('hardware', 'Use the GPU count from each environment')] %}
+        <div class="form-check">
+            <input type="radio" class="form-check-input" id="ui-accelerate-mode-{{ mode }}" name="ui-accelerate-mode" form="settings-preferences"
+                   value="{{ mode }}" :checked="settings.accelerate.mode === '{{ mode }}'" @change="setAccelerateMode('{{ mode }}')">
+            <label class="form-check-label" for="ui-accelerate-mode-{{ mode }}">{{ label }}</label>
+        </div>
+        {% endfor %}
+        <template x-if="gpuInventory.loading">
+            <div class="alert alert-info py-2">Detecting GPUs…</div>
+        </template>
+        <template x-if="!gpuInventory.loading && gpuInventory.error">
+            <div class="alert alert-warning py-2" x-text="gpuInventory.error"></div>
+        </template>
+
+        <fieldset class="mt-3" :disabled="settings.accelerate.mode !== 'manual'"
+                  x-data="{
+                      get devices() {
+                          return this.gpuInventory.devices.map(d => ({
+                              ...d, name: d.memory_gb ? d.name + ' · ' + d.memory_gb + ' GB' : d.name
+                          }));
+                      },
+                      get visibleIds() { return this.settings.accelerate.deviceIds; }
+                  }"
+                  x-show="!gpuInventory.loading && (devices.length || visibleIds.length) && (!hints.ez_mode || settings.accelerate.mode === 'manual')">
+            <legend class="h6">GPU selection</legend>
+            {% include 'components/gpu_id_options.html' %}
+        </fieldset>
+        <div class="mt-3" x-show="settings.accelerate.mode === 'manual' && !gpuInventory.devices.length && !settings.accelerate.deviceIds.length">
+            <label class="form-label" for="ui-accelerate-manual-count">Processes to launch</label>
+            <input type="number"
+                   min="1" required x-ref="manualCount"
+                   id="ui-accelerate-manual-count"
+                   class="form-control"
+                   x-model.number="settings.accelerate.manualCount"
+                   @input="markDirty()">
+            <div class="form-text">Set to the number of GPUs or processes to run.</div>
+        </div>
+
+        <p class="form-text mb-0" x-text="accelerateSummary()"></p>
+    </section>
+    <section class="preference-card">
+        <h3>Cloud training</h3>
+        {{ toggle('cloud_tab_enabled', 'Show Cloud in the sidebar') }}
+        <div x-show="settings.cloud_tab_enabled">
+            <label class="form-label mt-3" for="ui-cloud-data-consent">Training data uploads</label>
+            <select id="ui-cloud-data-consent" class="form-select" x-model="settings.cloud_data_consent" @change="markDirty()">
+                <option value="ask">Ask before each upload</option>
+                <option value="allow">Always allow uploads</option>
+                <option value="deny">Never upload</option>
+            </select>
+            <div x-show="!hints.ez_mode" class="mt-3">
+                <label class="form-label" for="ui-cloud-webhook-url">Webhook URL</label>
+                <input type="url" id="ui-cloud-webhook-url" class="form-control" placeholder="https://training.example.com"
+                       x-model="settings.cloud_webhook_url" @input="markDirty()">
+                <div class="form-text">Public URL for receiving Replicate training events.</div>
+            </div>
+            <p class="text-muted small mt-3 mb-0">Set <code>REPLICATE_API_TOKEN</code> to connect Replicate.
+                <a href="{{ docs_url('experimental/cloud/README.md') }}" target="_blank"
+                   x-show="settings.show_documentation_links">Cloud setup guide</a>
+            </p>
+            <template x-if="$store.cloudAuth.authStatus.inUse">
+                <div class="mt-3 pt-3 border-top" x-data="personalCredentialsComponent()" x-init="loadCredentials()">
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                        <h6 class="mb-0 small"><i class="fas fa-key me-2"></i>Personal API Token</h6>
+                        <span class="badge" :class="credentialSource === 'user' ? 'bg-success' : (credentialSource === 'global' ? 'bg-info' : 'bg-secondary')"
+                              x-text="credentialSource === 'user' ? 'Using your token' : (credentialSource === 'global' ? 'Using global token' : 'Not configured')"></span>
+                    </div>
+                    <p class="text-muted small mb-2">
+                        Optionally provide your own Replicate API token. If set, it will be used instead of the global token.
+                    </p>
+                    <div class="input-group input-group-sm mb-2">
+                        <input type="password" aria-label="Personal Replicate API token" autocomplete="off"
+                               class="form-control form-control-sm"
+                               placeholder="r8_xxxxxxxxxxxx"
+                               x-model="newToken"
+                               :disabled="savingCredential">
+                        <button class="btn btn-outline-primary"
+                                type="button"
+                                @click="saveToken()" aria-label="Save personal token"
+                                :disabled="!newToken || savingCredential">
+                            <i class="fas" :class="savingCredential ? 'fa-spinner fa-spin' : 'fa-save'"></i>
+                        </button>
+                        <button class="btn btn-outline-info"
+                                type="button"
+                                @click="validateToken()"
+                                :disabled="validatingCredential"
+                                title="Validate current token">
+                            <i class="fas" :class="validatingCredential ? 'fa-spinner fa-spin' : 'fa-check-circle'"></i>
+                        </button>
+                        <button class="btn btn-outline-danger"
+                                type="button"
+                                @click="deleteToken()"
+                                :disabled="credentialSource !== 'user' || deletingCredential"
+                                title="Remove your token (use global instead)">
+                            <i class="fas" :class="deletingCredential ? 'fa-spinner fa-spin' : 'fa-trash'"></i>
+                        </button>
+                    </div>
+                    <template x-if="validationResult">
+                        <div class="small"
+                             :class="validationResult.valid ? 'text-success' : 'text-danger'">
+                            <i class="fas" :class="validationResult.valid ? 'fa-check-circle' : 'fa-times-circle'"></i>
+                            <span x-text="validationResult.valid ? 'Valid (' + validationResult.username + ')' : validationResult.error"></span>
+                        </div>
+                    </template>
+                </div>
+            </template>
+        </div>
+    </section>
+    <section class="preference-card" x-show="$store.trainer.showAdministrationTools">
+        <h3>Remote GPU workers</h3>
+        <p class="text-muted small">Register workers, check their status and manage their connections.</p>
+        <button class="btn btn-sm btn-outline-secondary" type="button" @click="$store.trainer.activateTab('workers')">
+            <i class="fas fa-server me-1" aria-hidden="true"></i> Manage GPU Workers
+        </button>
+    </section>
+    <div x-data="remoteAccessSettings()" x-show="visible" x-cloak>
+        <section x-ref="panel" class="preference-card" id="remote-access-settings">
+            <div class="d-flex align-items-center flex-wrap gap-2 justify-content-between mb-3">
+                <h3 class="mb-0">Remote WebUI Access</h3>
+                <span class="badge bg-secondary text-capitalize" role="status" x-text="status.phase"></span>
+            </div>
+            {% include "components/remote_access.html" %}
+        </section>
+    </div>
+</div>

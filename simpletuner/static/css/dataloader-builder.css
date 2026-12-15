@@ -651,29 +651,6 @@
     color: var(--text-muted);
 }
 
-/* Reset form-check styling for UI Settings tab (restore Bootstrap defaults) */
-#ui-settings-tab-content .form-check {
-    display: flex;
-    min-height: 1.5rem;
-    padding-left: 1.5em;
-    margin-bottom: 0.125rem;
-}
-
-#ui-settings-tab-content .form-check .form-check-input {
-    float: none;
-    flex-shrink: 0;
-    width: 1em;
-    height: 1em;
-    margin-top: 0.25em;
-    margin-left: -1.5em;
-    margin-right: 0;
-}
-
-#ui-settings-tab-content .form-check .form-check-label {
-    display: inline;
-    margin-left: 0;
-}
-
 /* Standardized checkbox group component */
 .checkbox-group-row {
     margin-top: var(--spacing-xl);
