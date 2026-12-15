@@ -338,11 +338,11 @@ def _add_cost_limit_parser(subparsers):
 
     # show
     show_parser = limit_subparsers.add_parser("show", help="Show current cost limit")
-    show_parser.add_argument("--provider", "-p", default="replicate")
+    show_parser.add_argument("--provider", "-p", choices=["replicate", "vast"], default="replicate")
 
     # set
     set_parser = limit_subparsers.add_parser("set", help="Set cost limit")
-    set_parser.add_argument("--provider", "-p", default="replicate")
+    set_parser.add_argument("--provider", "-p", choices=["replicate", "vast"], default="replicate")
     set_parser.add_argument("--amount", "-a", type=float, required=True, help="Limit amount in USD")
     set_parser.add_argument(
         "--period",
@@ -352,11 +352,17 @@ def _add_cost_limit_parser(subparsers):
     )
     set_parser.add_argument(
         "--action",
-        choices=["warn", "block", "require_approval"],
+        choices=["warn", "notify", "block"],
         default="warn",
         help="Action when limit reached (default: warn)",
     )
 
+    set_parser.add_argument(
+        "--stop-running",
+        action="store_true",
+        help="Also stop managed compute at a blocking limit. Training progress may be lost.",
+    )
+
     # disable
     disable_parser = limit_subparsers.add_parser("disable", help="Disable cost limit")
-    disable_parser.add_argument("--provider", "-p", default="replicate")
+    disable_parser.add_argument("--provider", "-p", choices=["replicate", "vast"], default="replicate")

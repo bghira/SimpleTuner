@@ -2,12 +2,23 @@
 
 यह Docker कॉन्फ़िगरेशन Runpod, Vast.ai, और अन्य Docker‑compatible hosts सहित विभिन्न प्लेटफ़ॉर्म्स पर SimpleTuner एप्लिकेशन चलाने के लिए एक व्यापक वातावरण प्रदान करता है। इसे उपयोग में आसानी और मजबूती के लिए ऑप्टिमाइज़ किया गया है, और इसमें मशीन‑लर्निंग प्रोजेक्ट्स के लिए आवश्यक टूल्स और लाइब्रेरीज़ शामिल हैं।
 
+## प्रकाशित इमेज डाउनलोड करें और चलाएँ
+
+जिस Linux x86-64 मशीन पर Docker को NVIDIA GPU का ऐक्सेस है, उस पर ये कमांड CUDA 13.2 की इमेज डाउनलोड करती हैं और WebUI शुरू करती हैं।
+
+```bash
+docker pull ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
+docker run --gpus all -p 127.0.0.1:8001:8001 ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
+```
+
+Docker चलाने वाली मशीन पर [WebUI](http://localhost:8001) खोलें। प्रकाशित टैग [GitHub Container Registry](https://ghcr.io/bghira/simpletuner) पर देखें।
+
 ## कंटेनर फीचर्स
 
-- **CUDA‑enabled Base Image**: GPU‑accelerated एप्लिकेशन समर्थन के लिए `nvidia/cuda:13.2.1-cudnn-devel-ubuntu24.04` पर आधारित।
-- **डेवलपमेंट टूल्स**: Git, SSH, और `tmux`, `vim`, `htop` जैसी विभिन्न utilities शामिल हैं।
-- **Python और लाइब्रेरीज़**: Python 3.12 के साथ आता है और SimpleTuner pip के जरिए pre‑installed है।
-- **Huggingface और WandB इंटीग्रेशन**: Huggingface Hub और WandB के साथ सहज इंटीग्रेशन के लिए pre‑configured, जिससे मॉडल शेयरिंग और experiment tracking आसान हो जाता है।
+- **CUDA‑enabled Base Image**: GPU‑accelerated एप्लिकेशन समर्थन के लिए `nvidia/cuda:13.2.1-devel-ubuntu24.04` पर आधारित।
+- Git, Git LFS, FFmpeg, SSH और CUDA एक्सटेंशन के लिए ज़रूरी कंपाइलर।
+- Python 3.12 और प्रोजेक्ट के CUDA एक्स्ट्रा वाली CUDA 13.2 PyTorch डिपेंडेंसी। बिल्ड मौजूदा चेकआउट इंस्टॉल करता है।
+- Hugging Face और W&B की क्रेडेंशियल रनटाइम एनवायरनमेंट से पढ़ी जाती हैं।
 
 ## शुरू करें
 
@@ -21,7 +32,7 @@
 रिपॉज़िटरी क्लोन करें और Dockerfile वाली डायरेक्टरी में जाएँ। Docker इमेज इस तरह बनाएं:
 
 ```bash
-docker build -t simpletuner .
+docker build --platform linux/amd64 -t simpletuner .
 ```
 
 ### 2. कंटेनर चलाना
@@ -32,7 +43,7 @@ GPU समर्थन के साथ कंटेनर चलाने क�
 docker run --gpus all -it -p 22:22 -p 127.0.0.1:8001:8001 simpletuner
 ```
 
-कंटेनर स्टार्ट होने पर WebUI पोर्ट 8001 पर चलता है। Docker होस्ट पर `http://localhost:8001` खोलें। SSH के लिए पोर्ट 22 है।
+कंटेनर स्टार्ट होने पर WebUI पोर्ट 8001 पर चलता है। Docker होस्ट पर `http://localhost:8001` खोलें। पब्लिक की देने पर पोर्ट 22 से SSH ऐक्सेस मिलता है।
 
 ### 3. Environment variables
 
@@ -52,7 +63,7 @@ docker run --gpus all -v /path/on/host:/workspace -it -p 22:22 -p 127.0.0.1:8001
 
 ### 5. SSH एक्सेस
 
-SSH by default कॉन्फ़िगर होता है। सुनिश्चित करें कि आप अपनी SSH public key उचित environment variable के जरिए दें (`Vast.ai` के लिए `SSH_PUBLIC_KEY` या `Runpod` के लिए `PUBLIC_KEY`)।
+इमेज SSH केवल सर्वर मोड में और पब्लिक की देने पर शुरू करती है। Vast.ai में `SSH_PUBLIC_KEY` और Runpod में `PUBLIC_KEY` इस्तेमाल करें। शेल में मैन्युअल कमांड के लिए ज़रूरत पड़ने पर उसी शेल में क्रेडेंशियल सेट करें।
 
 ### 6. SimpleTuner का उपयोग
 
@@ -64,6 +75,25 @@ simpletuner train
 ```
 
 कॉन्फ़िगरेशन और सेटअप के लिए [इंस्टॉलेशन दस्तावेज़](INSTALL.md) और [क्विकस्टार्ट गाइड्स](QUICKSTART.md) देखें।
+
+### इमेज को GPU वर्कर की तरह चलाएँ
+
+रनटाइम एनवायरनमेंट में ऑर्केस्ट्रेटर का URL और वर्कर क्रेडेंशियल दें। वर्कर WebUI और SSH शुरू किए बिना फ़ोरग्राउंड में चलता है। इसके लिए ऑर्केस्ट्रेटर तक आउटबाउंड ऐक्सेस चाहिए, इनबाउंड पोर्ट नहीं।
+
+```bash
+docker run --rm --gpus all --shm-size=16g \
+  -e SIMPLETUNER_ORCHESTRATOR_URL \
+  -e SIMPLETUNER_WORKER_TOKEN \
+  simpletuner simpletuner worker
+```
+
+Vast.ai में Entrypoint मोड चुनें और कंटेनर कमांड के रूप में `simpletuner worker` दें। SSH और Jupyter मोड इमेज के एंट्रीपॉइंट को बदल देते हैं। Runpod में Pod टेम्पलेट में यही कमांड इस्तेमाल करें।
+
+किसी खास मशीन पर स्टोरेज किराए पर लेने के लिए **GPU Workers → Configure Worker → Storage** खोलें। पुष्टि करते ही Vast.ai शुल्क लेना शुरू कर देता है। प्रबंधित वर्कर के लिए SimpleTuner नए वॉल्यूम का चयन सहेजता है। जब उसी मशीन पर पुराने इंस्टेंस की जगह नया इंस्टेंस किराए पर लिया जाता है, तब यह वॉल्यूम जुड़ता है। आप कोई मौजूदा वॉल्यूम भी चुन सकते हैं जो किसी इंस्टेंस से जुड़ा नहीं है। इंस्टेंस को रीस्टार्ट करने या कंटेनर को दोबारा बनाने पर मौजूदा माउंट बने रहते हैं। चयन हटाने पर भी शुल्क जारी रहता है। जिन वॉल्यूम की ज़रूरत नहीं है उन्हें **Vast.ai → Volumes** में हटा दें।
+
+WebUI में **Vast.ai → Volumes** खोलें, वॉल्यूम वाली मशीन पर GPU खोजें और वर्कर तैनात करते समय **Store dataset copies and training caches on this volume** चुनें। यह विकल्प 5.2.0 इमेज का उपयोग करता है। स्थानीय फ़ाइलें भेजने के लिए प्रशिक्षण शुरू करते समय **Copy from this server** चुनें। वर्कर स्वीकृत प्रतियाँ और प्रबंधित डेटासेट के डिफ़ॉल्ट या सापेक्ष पथ वाले स्थानीय कैश `/workspace` के `simpletuner-data` फ़ोल्डर में रखता है। पूर्ण पथ, रिमोट स्टोरेज और आउटपुट सेटिंग्स अपरिवर्तित रहती हैं। सफ़ाई के दौरान वर्कर समाप्त अवधि वाली प्रतियाँ हटाता है। इंस्टेंस हटाने पर भी कैश बने रहते हैं। दोनों डिस्क पर खाली जगह जाँचें। वॉल्यूम हटाने तक Vast इसका शुल्क अलग से लेता है।
+
+ऐसा NVIDIA होस्ट चुनें जिसका ड्राइवर CUDA 13.2 सपोर्ट करता हो। इमेज को प्रोवाइडर का डिफ़ॉल्ट बनाने से पहले लक्ष्य GPU पर जाँचें।
 
 ## अतिरिक्त कॉन्फ़िगरेशन
 

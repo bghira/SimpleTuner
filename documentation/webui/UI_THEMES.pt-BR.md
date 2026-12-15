@@ -41,10 +41,10 @@ Coloque os temas em `~/.simpletuner/themes/seutema/`:
 
 ## Trocando Temas
 
-1. Abra **Configurações de UI** na WebUI
+1. Abra **Administration → Settings → Appearance** na WebUI
 2. Encontre o seletor de **Tema**
 3. Clique em **Atualizar** para descobrir temas recém-instalados
-4. Selecione o tema desejado
+4. Selecione um tema para visualizá-lo e clique em **Save Preferences** para salvá-lo.
 
 ## Criando Temas Personalizados
 

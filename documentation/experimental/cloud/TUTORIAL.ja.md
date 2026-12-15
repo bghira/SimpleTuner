@@ -24,9 +24,9 @@
 プロバイダーの設定ができたら、次の手順を実行します。
 
 1. `http://localhost:8001` を開き **Cloud** タブへ
-2. **Settings**（歯車）→ **Validate** で資格情報を確認
+2. **Replicate → Account** を開き、API キーを確認します。
 3. Model/Training/Dataloader タブで学習を構成
-4. **Train in Cloud** をクリック
+4. **Run → Replicate** をクリック
 5. アップロード概要を確認して **Submit**
 
 **アップロード制限（Replicate）:** パッケージ済みアーカイブは 100 MiB 以下である必要があります。これを超えるアップロードは送信前にブロックされます。
@@ -50,7 +50,7 @@ HuggingFace アカウントへ直接プッシュします。
 
 モデルを自分のマシンに戻す方法です。サーバーをインターネットに公開する必要があります。
 
-**Cloud → Configuration → Webhook** で **Cloudflare Tunnel** を開き、オーケストレーターのトンネルを接続するか、接続済みのものを選びます。**Use tunnel for Replicate** で公開 URL を保存します。すでに公開している場合は **Public URL** に HTTPS オリジンを入力できます。
+**Cloud → Replicate → Job updates** で **Cloudflare Tunnel** を開き、オーケストレーターのトンネルを接続するか、接続済みのものを選びます。**Use tunnel for Replicate** で公開 URL を保存します。すでに公開している場合は **Public URL** に HTTPS オリジンを入力できます。 アドレスを手動で入力した場合は **Save URL** で反映します。
 
 モデルは `~/.simpletuner/cloud_outputs/` に保存されます
 
@@ -67,14 +67,14 @@ HuggingFace アカウントへ直接プッシュします。
 
 1. Model/Training/Dataloader タブで **学習設定**
 2. **Cloud** タブへ移動してプロバイダーを選択
-3. **Train in Cloud** をクリックして送信前ダイアログを開く
+3. **Run → Replicate** をクリックして送信前ダイアログを開く
 4. **アップロード概要を確認** — ローカルデータセットがパッケージされてアップロードされます
 5. 必要に応じて **実行名** を設定
 6. **Submit** をクリック
 
 ### ジョブの監視
 
-ジョブ一覧には、クラウド/ローカルのすべてのジョブが表示されます：
+**Job Queue** でクラウドとローカルのジョブをまとめて確認できます。
 
 - **ステータス表示**: Queued → Running → Completed/Failed
 - **ライブ進行状況**: 学習ステップ、loss 値（利用可能な場合）
@@ -85,14 +85,13 @@ HuggingFace アカウントへ直接プッシュします。
 - リアルタイムログ（**View Logs** をクリック）
 - 操作: Cancel、Delete（完了後）
 
-### Settings パネル
+### Replicate ダッシュボード
 
-歯車アイコンから以下にアクセスできます：
+**Training defaults** で GPU の種類と台数を選びます。時間単価は選択したすべての GPU の合計です。ブラウザーが次回の実行用に選択内容を保存します。
 
-- **API キー検証** とアカウント状態
-- **Webhook URL**（ローカル配信用）
-- **コスト制限**（支出の暴走防止）
-- **ハードウェア情報**（GPU 種類、時間単価）
+現在の設定と学習用データセットを確認します。**Model delivery** で出力先を確認し、**Job updates** で Webhook の公開 URL を設定できます。
+
+フッターには選択した期間の支出が表示されます。**Manage limit** で別途共有予算を管理できます。認証情報とガイドは **Account** にあります。**Billing** で Replicate を新しいタブに開きます。
 
 ## API ワークフロー
 
@@ -198,29 +197,34 @@ on:
 jobs:
   train:
     runs-on: ubuntu-latest
+    env:
+      SIMPLETUNER_URL: ${{ secrets.SIMPLETUNER_URL }}
+      SIMPLETUNER_API_KEY: ${{ secrets.SIMPLETUNER_API_KEY }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Submit Training Job
-        env:
-          SIMPLETUNER_URL: ${{ secrets.SIMPLETUNER_URL }}
         run: |
-          RESPONSE=$(curl -s -X POST "$SIMPLETUNER_URL/api/cloud/jobs/submit?provider=replicate" \
+          RESPONSE=$(curl -fsS -H "X-API-Key: $SIMPLETUNER_API_KEY" -X POST "$SIMPLETUNER_URL/api/cloud/jobs/submit?provider=replicate" \
             -H 'Content-Type: application/json' \
             -d '{
               "config_name_to_load": "production-lora",
-              "idempotency_key": "gh-${{ github.sha }}",
+              "idempotency_key": "gh-${{ github.run_id }}",
               "tracker_run_name": "gh-run-${{ github.run_number }}"
             }')
 
-          JOB_ID=$(echo $RESPONSE | jq -r '.job_id')
+          if [ "$(jq -r '.status' <<< "$RESPONSE")" = "pending_approval" ]; then
+            echo "pending_approval"
+            exit 1
+          fi
+          JOB_ID=$(jq -er 'select(.success) | .job_id' <<< "$RESPONSE")
           echo "Submitted job: $JOB_ID"
           echo "JOB_ID=$JOB_ID" >> $GITHUB_ENV
 
       - name: Wait for Completion
         run: |
           while true; do
-            STATUS=$(curl -s "$SIMPLETUNER_URL/api/cloud/jobs/$JOB_ID" | jq -r '.job.status')
+            STATUS=$(curl -fsS -H "X-API-Key: $SIMPLETUNER_API_KEY" "$SIMPLETUNER_URL/api/cloud/jobs/$JOB_ID" | jq -er '.job.status')
             echo "Job status: $STATUS"
 
             case $STATUS in
@@ -301,8 +305,8 @@ curl -s -X POST 'http://localhost:8001/api/cloud/jobs/submit?provider=PROVIDER' 
 | `/api/cloud/jobs/{id}/logs` | GET | ジョブログ取得 |
 | `/api/cloud/jobs/{id}/cancel` | POST | 実行中ジョブのキャンセル |
 | `/api/cloud/jobs/{id}` | DELETE | 完了ジョブの削除 |
-| `/api/metrics` | GET | ジョブとコストのメトリクス取得 |
-| `/api/cloud/metrics/cost-limit` | GET | コスト上限の状態取得 |
+| `/api/cloud/metrics` | GET | ジョブとコストのメトリクス取得 |
+| `/api/cloud/cost-limit/status?provider=replicate` / `/api/cloud/cost-limit/status?provider=vast` | GET | コスト上限の状態取得 |
 | `/api/cloud/providers/{provider}/config` | PUT | プロバイダー設定更新 |
 | `/api/cloud/storage/{bucket}/{key}` | PUT | S3 互換アップロードエンドポイント |
 

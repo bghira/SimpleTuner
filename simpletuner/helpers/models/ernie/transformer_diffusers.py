@@ -295,6 +295,8 @@ class ErnieImageAdaLNContinuous(nn.Module):
 
 
 class ErnieImageTransformer2DModel(ModelMixin, ConfigMixin):
+    ANYFLOW2_OUTPUT_PROJECTIONS = ("final_linear",)
+
     _supports_gradient_checkpointing = True
 
     @register_to_config

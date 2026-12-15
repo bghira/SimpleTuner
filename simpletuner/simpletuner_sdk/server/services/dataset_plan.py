@@ -14,12 +14,16 @@ import simpletuner.helpers.distillation.factory  # noqa: F401
 from simpletuner.helpers.data_backend.config.relationships import DatasetRelationshipError, resolve_dataset_relationships
 from simpletuner.helpers.data_backend.config.validators import (
     validate_caption_data_generator,
+    validate_caption_strategy_compatibility,
+    validate_huggingface_backend_settings,
+    validate_webshart_backend_settings,
     validate_webshart_sampling_order,
     validate_webshart_sampling_policy,
     validate_webshart_shuffle_seed,
     validate_webshart_window_shards,
 )
 from simpletuner.helpers.data_backend.dataset_types import DatasetType
+from simpletuner.helpers.data_backend.resolutions import expand_dataset_resolutions
 from simpletuner.helpers.data_backend.runtime.schedule import dataset_is_active
 from simpletuner.helpers.distillation.registry import DistillationRegistry
 from simpletuner.helpers.distillation.requirements import (
@@ -127,9 +131,11 @@ def compute_validations(
         return validations
 
     try:
-        resolve_dataset_relationships(datasets, authored=True)
+        resolve_dataset_relationships(expand_dataset_resolutions(datasets), authored=True)
     except DatasetRelationshipError as exc:
         validations.append(ValidationMessage(field=f"{exc.dataset_id}.{exc.field}", message=str(exc), level="error"))
+    except ValueError as exc:
+        validations.append(ValidationMessage(field="datasets", message=str(exc), level="error"))
 
     effective_datasets = [
         (
@@ -185,7 +191,44 @@ def compute_validations(
                     level="error",
                 )
             )
-        if backend_type.lower() == "webshart":
+        backend = backend_type.lower()
+        if dataset_type.lower() in {"image", "video", "caption", "conditioning", "audio"}:
+            if (
+                dataset.get("maximum_image_size")
+                and not dataset.get("target_downsample_size")
+                and not dataset.get("disabled")
+            ):
+                validations.append(
+                    ValidationMessage(
+                        field=f"{dataset_id}.target_downsample_size",
+                        message="Set a downsample target when using a maximum size.",
+                        level="error",
+                    )
+                )
+            strategy = dataset.get("caption_strategy")
+            metadata = dataset.get("metadata_backend")
+            validate_backend = {
+                "huggingface": validate_huggingface_backend_settings,
+                "webshart": validate_webshart_backend_settings,
+            }.get(backend)
+            try:
+                if validate_backend:
+                    validate_backend(backend, metadata or None, None, dataset_id)
+                elif metadata in ("webshart", "huggingface"):
+                    raise ValueError(f"Metadata backend '{metadata}' requires {metadata} storage.")
+            except ValueError as error:
+                validations.append(
+                    ValidationMessage(field=f"{dataset_id}.metadata_backend", message=str(error), level="error")
+                )
+            try:
+                if validate_backend:
+                    validate_backend(backend, None, strategy or None, dataset_id)
+                validate_caption_strategy_compatibility(strategy, metadata, backend, dataset_id)
+            except ValueError as error:
+                validations.append(
+                    ValidationMessage(field=f"{dataset_id}.caption_strategy", message=str(error), level="error")
+                )
+        if backend == "webshart":
             settings = dataset.get("webshart")
             for option, validate in (
                 ("sampling_policy", validate_webshart_sampling_policy),

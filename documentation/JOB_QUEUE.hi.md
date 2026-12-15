@@ -30,9 +30,39 @@ API क्लाइंट `GET /api/cloud/jobs/clearable-ids` से मेल �
 
 WebUI की जॉब कतार में **Self-hosted** चुनें और **Execution** से Local, GPU worker या Kubeflow के अनुसार फ़िल्टर करें। चुनी गई जॉब दिखाती है कि वह कहाँ चलती है।
 
+## प्रशिक्षण के दौरान सेटिंग बदलें
+
+सर्वर पर चल रहे जॉब की आईडी दें। केवल `list` में दिखाई गई सेटिंग बदल सकती हैं। ट्रेनर सभी मानों की जाँच करके उन्हें एक साथ सिंक्रनाइज़ किए गए चरण पर लागू करता है। चेकपॉइंट और वैलिडेशन के अंतराल की गणना कुल चरण या एपॉक संख्या से होती है। सहेजा गया परिवेश नहीं बदलता। चेकपॉइंट में बदलाव सहेजे जाते हैं।
+
+```bash
+simpletuner jobs config list JOB_ID
+simpletuner jobs config get JOB_ID validation_step_interval
+simpletuner jobs config set JOB_ID checkpoint_step_interval=500 validation_step_interval=250
+simpletuner jobs config history JOB_ID
+```
+
+Optimi AdamW में नॉर्म या मान के आधार पर क्लिपिंग चालू होने पर `max_grad_norm` के लिए धनात्मक सीमा तय करें। स्थिर लर्निंग रेट शेड्यूल में `learning_rate` पहले पैरामीटर समूह की दर तय करता है और समूहों के बीच दरों का अनुपात बनाए रखता है। वॉर्मअप या क्षय वाले शेड्यूल में यह बदलाव उपलब्ध नहीं है।
+
+```bash
+simpletuner jobs config set JOB_ID max_grad_norm=0.5 learning_rate=5e-5
+```
+
+जाँचने के लिए `--dry-run`, कतार में डालने के लिए `--no-wait` या प्रतीक्षा के सेकंड तय करने के लिए `--timeout 60` इस्तेमाल करें। परिणाम अज्ञात हो तो `history --request-id ID` देखें। स्क्रिप्ट के लिए `--format json` इस्तेमाल करें।
+
+```http
+GET /api/training/jobs/{job_id}/runtime-config
+PATCH /api/training/jobs/{job_id}/runtime-config
+GET /api/training/jobs/{job_id}/runtime-config/changes
+GET /api/training/jobs/{job_id}/runtime-config/changes/{request_id}
+```
+
+```json
+{"execution_id":"<execution_id>","expected_revision":0,"changes":{"checkpoint_step_interval":500},"dry_run":true}
+```
+
 ## Queue Status
 
-Cloud टैब action bar में **queue icon** पर क्लिक करके queue panel खोलें। पैनल दिखाता है:
+**Job Queue** में लंबित जॉब देखने के लिए **Queued** और अनुरोधों की समीक्षा के लिए **Approvals** चुनें। एडमिन **Scheduler → Limits** में एक साथ चलने वाली जॉब की सीमा तय कर सकते हैं और **Scheduler → Operations** में पोलिंग, डिस्पैच और सफ़ाई का प्रबंधन कर सकते हैं। **Job Queue** में रनटाइम का चार्ट चुने गए स्रोत, स्थिति और अवधि के अनुसार बदलता है।
 
 | Metric | Description |
 |--------|-------------|
@@ -648,7 +678,7 @@ Note: Cloud jobs अलग cloud queue scheduler द्वारा संभा
 
 Queue concurrency limits API के जरिए कॉन्फ़िगर की जाती हैं और queue database में persist होती हैं।
 
-**Web UI से:** Cloud tab → Queue Panel → Settings
+**Web UI से:** Job Queue → Scheduler → Limits
 
 <details>
 <summary>API configuration example</summary>
@@ -698,7 +728,7 @@ Fair‑share concurrency control की तीसरी परत जोड़�
 
 #### Fair‑Share सक्षम करना
 
-**UI से:** Cloud tab → Queue Panel → "Fair‑Share Scheduling" toggle करें
+**UI से:** Job Queue → Scheduler → Limits → "Fair‑Share Scheduling" toggle करें
 
 <details>
 <summary>API example</summary>
@@ -749,7 +779,7 @@ Teams admin panel में users को assign किए जाते हैं
 
 1. Job `requires_approval: true` के साथ submit होती है
 2. Job `blocked` status में जाती है
-3. Admin queue panel या API के जरिए समीक्षा करता है
+3. एडमिन **Job Queue → Approvals** या API के ज़रिए अनुरोध की समीक्षा करता है।
 4. Admin approve या reject करता है
 5. Approve होने पर job `pending` में जाती है और सामान्य रूप से schedule होती है
 

@@ -11,39 +11,7 @@
 
 ### Overview
 
-Idempotency keys क्लाइंट्स को सुरक्षित रूप से retries करने देते हैं ताकि duplicate jobs न बनें। अगर request बीच में टूट जाए (network timeout, process crash, आदि), तो क्लाइंट वही key भेजकर original job का response पा सकता है।
-
-<details>
-<summary>Idempotency कैसे काम करता है (sequence diagram)</summary>
-
-```
-Client                         Server
-  |                              |
-  |  POST /jobs/submit           |
-  |  idempotency_key: "abc123"   |
-  |----------------------------->|
-  |                              |  Check idempotency_keys table
-  |                              |  Key not found - proceed
-  |                              |
-  |                              |  Create job, store key->job_id
-  |                              |
-  |  { job_id: "xyz789" }        |
-  |<-----------------------------|
-  |                              |
-  |  [Connection lost before     |
-  |   client receives response]  |
-  |                              |
-  |  POST /jobs/submit (retry)   |
-  |  idempotency_key: "abc123"   |
-  |----------------------------->|
-  |                              |  Key found - return existing job
-  |                              |
-  |  { job_id: "xyz789",         |
-  |    idempotent_hit: true }    |
-  |<-----------------------------|
-```
-
-</details>
+`POST /api/cloud/jobs/submit` दोबारा भेजते समय वही `idempotency_key` और वही इनपुट रखें। सर्वर प्रदाता से संपर्क करने से पहले उस उपयोगकर्ता के लिए कुंजी आरक्षित करता है और प्रदाता तथा इनपुट के हैश की जाँच करता है। इनपुट बदलने या एक साथ दोबारा प्रयास करने पर `success: false` मिलता है। मेल मिलने पर मौजूदा कार्य या `pending_approval` के साथ `idempotent_hit: true` मिल सकता है। समीक्षा लंबित होने पर अस्थायी स्लॉट खाली हो जाता है।
 
 ### Key Format और सिफारिशें
 
@@ -77,26 +45,7 @@ idempotency_key="$(uuidgen)"
 
 ### TTL और Expiration
 
-Idempotency keys creation के **24 घंटे** बाद expire हो जाती हैं। इसका मतलब:
-
-- 24 घंटे के भीतर retries करने पर वही original job मिलेगा
-- 24 घंटे बाद वही key नया job बनाएगी
-- TTL per-key configurable है लेकिन default 24 घंटे है
-
-<details>
-<summary>TTL configuration example</summary>
-
-```python
-# Default: 24-hour TTL
-await async_store.store_idempotency_key(
-    key="ci-build-abc123",
-    job_id="job-xyz789",
-    user_id=42,
-    ttl_hours=24  # Default
-)
-```
-
-</details>
+कार्य या स्वीकृति की आईडी दर्ज होने के बाद कुंजी से उसका संबंध 24 घंटे रहता है। बाद में उसी कुंजी से फिर शुल्क लग सकता है। भेजने से पहले विफलता पर कुंजी मुक्त होती है। यदि प्रदाता ने अनुरोध स्वीकार किया हो सकता है, तो अनिश्चित स्थिति वाली कुंजी पुनरारंभ या 24 घंटे बाद भी आरक्षित रहती है। नई कुंजी से पहले कार्य इतिहास और प्रदाता के रिकॉर्ड जाँचें।
 
 ### API उपयोग
 
@@ -104,6 +53,7 @@ await async_store.store_idempotency_key(
 
 ```bash
 curl -X POST 'http://localhost:8001/api/cloud/jobs/submit?provider=replicate' \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H 'Content-Type: application/json' \
   -d '{
     "config_name_to_load": "my-training-config",
@@ -146,17 +96,17 @@ curl -X POST 'http://localhost:8001/api/cloud/jobs/submit?provider=replicate' \
 
 ```sql
 CREATE TABLE idempotency_keys (
-    idempotency_key TEXT PRIMARY KEY,
-    job_id TEXT NOT NULL,
-    user_id INTEGER,
-    created_at TEXT NOT NULL,
-    expires_at TEXT NOT NULL
+    idempotency_key TEXT NOT NULL,
+    user_id INTEGER NOT NULL,
+    job_id TEXT,
+    fingerprint TEXT,
+    owner TEXT,
+    expires_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, idempotency_key)
 );
 
 CREATE INDEX idx_idempotency_expires ON idempotency_keys(expires_at);
 ```
-
-Keys lookup के दौरान अपने आप साफ हो जाती हैं जब वे expire हो चुकी हों।
 
 </details>
 
@@ -307,6 +257,7 @@ Job submissions करने वाले clients में idempotency के �
 ```python
 import time
 import uuid
+import os
 import requests
 
 def submit_job_with_retry(config_name: str, max_retries: int = 3) -> dict:
@@ -320,6 +271,7 @@ def submit_job_with_retry(config_name: str, max_retries: int = 3) -> dict:
             response = requests.post(
                 "http://localhost:8001/api/cloud/jobs/submit",
                 params={"provider": "replicate"},
+                headers={"X-API-Key": os.environ["SIMPLETUNER_API_KEY"]},
                 json={
                     "config_name_to_load": config_name,
                     "idempotency_key": idempotency_key,
@@ -368,15 +320,18 @@ def submit_job_with_retry(config_name: str, max_retries: int = 3) -> dict:
 jobs:
   train:
     runs-on: ubuntu-latest
+    env:
+      SIMPLETUNER_URL: ${{ secrets.SIMPLETUNER_URL }}
+      SIMPLETUNER_API_KEY: ${{ secrets.SIMPLETUNER_API_KEY }}
     steps:
       - name: Submit Training Job
         id: submit
         run: |
-          # Use commit SHA for idempotency - reruns of same commit are safe
-          IDEMPOTENCY_KEY="gh-${{ github.repository }}-${{ github.sha }}"
+          IDEMPOTENCY_KEY="gh-${{ github.repository }}-${{ github.run_id }}"
 
           RESPONSE=$(curl -sf -X POST \
             "${SIMPLETUNER_URL}/api/cloud/jobs/submit?provider=replicate" \
+            -H "X-API-Key: $SIMPLETUNER_API_KEY" \
             -H 'Content-Type: application/json' \
             -d "{
               \"config_name_to_load\": \"production\",
@@ -390,6 +345,11 @@ jobs:
 
           if [ "$SUCCESS" != "true" ]; then
             echo "::error::Job submission failed: $(echo "$RESPONSE" | jq -r '.error')"
+            exit 1
+          fi
+
+          if [ "$(jq -r '.status' <<< "$RESPONSE")" = "pending_approval" ]; then
+            echo "pending_approval $JOB_ID"
             exit 1
           fi
 
@@ -430,6 +390,10 @@ def handle_submission_response(response: dict) -> None:
         raise TransientError(error)
 
     # Check for warnings even on success
+    if response.get("status") == "pending_approval":
+        print("pending_approval", response["job_id"])
+        return
+
     for warning in response.get("quota_warnings", []):
         print(f"Warning: {warning}")
 
@@ -449,6 +413,7 @@ def handle_submission_response(response: dict) -> None:
 ```python
 import asyncio
 import aiohttp
+import os
 import uuid
 from dataclasses import dataclass
 from typing import Optional
@@ -460,6 +425,7 @@ class SubmitResult:
     job_id: Optional[str] = None
     error: Optional[str] = None
     was_duplicate: bool = False
+    status: Optional[str] = None
 
 
 async def submit_cloud_job(
@@ -496,6 +462,7 @@ async def submit_cloud_job(
             async with session.post(
                 f"{base_url}/api/cloud/jobs/submit",
                 params={"provider": "replicate"},
+                headers={"X-API-Key": os.environ["SIMPLETUNER_API_KEY"]},
                 json=payload,
                 timeout=aiohttp.ClientTimeout(total=300),  # 5 min for uploads
             ) as response:
@@ -504,6 +471,7 @@ async def submit_cloud_job(
                 if result.get("success"):
                     return SubmitResult(
                         success=True,
+                        status=result["status"],
                         job_id=result["job_id"],
                         was_duplicate=result.get("idempotent_hit", False),
                     )
@@ -535,7 +503,9 @@ async def main():
     )
 
     if result.success:
-        if result.was_duplicate:
+        if result.status == "pending_approval":
+            print(f"pending_approval {result.job_id}")
+        elif result.was_duplicate:
             print(f"Matched existing job: {result.job_id}")
         else:
             print(f"Created new job: {result.job_id}")
@@ -580,6 +550,7 @@ for i in $(seq 1 $MAX_RETRIES); do
 
     RESPONSE=$(curl -sf -X POST \
         "${SIMPLETUNER_URL}/api/cloud/jobs/submit?provider=replicate" \
+        -H "X-API-Key: $SIMPLETUNER_API_KEY" \
         -H 'Content-Type: application/json' \
         -d "{
             \"config_name_to_load\": \"${CONFIG_NAME}\",
@@ -602,7 +573,10 @@ for i in $(seq 1 $MAX_RETRIES); do
         JOB_ID=$(echo "$RESPONSE" | jq -r '.job_id')
         IDEMPOTENT=$(echo "$RESPONSE" | jq -r '.idempotent_hit')
 
-        if [ "$IDEMPOTENT" = "true" ]; then
+        if [ "$(jq -r '.status' <<< "$RESPONSE")" = "pending_approval" ]; then
+            echo "pending_approval $JOB_ID"
+            exit 1
+        elif [ "$IDEMPOTENT" = "true" ]; then
             echo "Matched existing job: $JOB_ID"
         else
             echo "Created new job: $JOB_ID"
@@ -644,14 +618,14 @@ done
 
 ```sql
 -- Check if a key exists (connect to jobs.db)
-SELECT idempotency_key, job_id, created_at, expires_at
+SELECT user_id, idempotency_key, job_id, fingerprint, expires_at
 FROM idempotency_keys
-WHERE idempotency_key = 'your-key-here';
+WHERE user_id = 42 AND idempotency_key = 'your-key-here';
 
 -- List all active keys
 SELECT * FROM idempotency_keys
-WHERE expires_at > datetime('now')
-ORDER BY created_at DESC;
+WHERE job_id IS NULL OR julianday(expires_at) > julianday('now')
+ORDER BY expires_at DESC;
 ```
 
 </details>
@@ -665,12 +639,12 @@ ORDER BY created_at DESC;
 -- Active (unconsumed, unexpired) reservations
 SELECT reservation_id, user_id, created_at, expires_at
 FROM job_reservations
-WHERE consumed = 0 AND expires_at > datetime('now');
+WHERE consumed = 0 AND julianday(expires_at) > julianday('now');
 
 -- Count active slots per user
 SELECT user_id, COUNT(*) as active_reservations
 FROM job_reservations
-WHERE consumed = 0 AND expires_at > datetime('now')
+WHERE consumed = 0 AND julianday(expires_at) > julianday('now')
 GROUP BY user_id;
 ```
 
@@ -682,7 +656,7 @@ GROUP BY user_id;
 |---------|-------|----------|
 | Duplicate jobs created | idempotency keys उपयोग नहीं हो रहे | requests में `idempotency_key` जोड़ें |
 | पहले job पर "Quota exceeded" | crashed requests से orphan reservations | TTL expire होने के लिए 5 मिनट इंतज़ार करें |
-| Idempotency key match नहीं हो रही | key expired (>24h) | fresh key उपयोग करें या TTL बढ़ाएं |
+| लंबित कुंजी | परिणाम अज्ञात | फिर भेजने से पहले प्रदाता का इतिहास जाँचें |
 | Unexpected quota counts | reserved + active jobs गिन रहे हैं | यह सही behavior है |
 
 ## यह भी देखें

@@ -1,49 +1,84 @@
-#!/usr/bin/env python
-"""Tests for Docker image dependency wiring."""
+"""Check the package source, CUDA stack, and container command contract."""
 
-import re
+import json
+import os
+import subprocess
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
 class DockerfileDependenciesTests(unittest.TestCase):
-    def test_editable_install_avoids_cuda_extra(self):
-        dockerfile = (PROJECT_ROOT / "Dockerfile").read_text(encoding="utf-8")
-        editable_install = re.search(r"pip install --no-cache-dir -e [\"']\.\[([^\"']+)\][\"']", dockerfile)
+    def setUp(self):
+        self.dockerfile = (PROJECT_ROOT / "Dockerfile").read_text(encoding="utf-8")
 
-        self.assertIsNotNone(editable_install, "Dockerfile should install SimpleTuner with explicit extras")
-        extras = {extra.strip() for extra in editable_install.group(1).split(",")}
-        self.assertIn("jxl", extras)
-        self.assertNotIn("cuda", extras)
+    def test_container_installs_the_build_context(self):
+        self.assertIn("--mount=type=bind,target=/build/simpletuner,rw", self.dockerfile)
+        self.assertIn("'.[cuda,jxl]'", self.dockerfile)
+        self.assertNotIn("git clone", self.dockerfile)
+        self.assertNotIn("SIMPLETUNER_BRANCH", self.dockerfile)
+        self.assertNotIn("/lib/stubs", self.dockerfile)
 
-    def test_container_cuda_dependencies_are_explicit(self):
-        dockerfile = (PROJECT_ROOT / "Dockerfile").read_text(encoding="utf-8")
-        expected_dependencies = [
-            "bitsandbytes>=0.50.2",
-            "deepspeed>=0.20.0",
-            "torchao>=0.18.0,<0.19.0",
-            "nvidia-ml-py>=12.555",
-            "lm-eval>=0.4.4",
-        ]
+    def test_pyproject_cuda_extra_selects_matching_torch_wheels(self):
+        self.assertIn("nvidia/cuda:13.2.1-devel-ubuntu24.04@sha256:", self.dockerfile)
+        self.assertIn("--torch-backend=cu132", self.dockerfile)
+        self.assertIn("'torchcodec==0.17.0+cu132'", self.dockerfile)
 
-        for dependency in expected_dependencies:
-            self.assertIn(dependency, dockerfile)
+    def test_default_command_is_server_and_init_forwards_signals(self):
+        instructions = {
+            instruction: json.loads(line.partition(" ")[2])
+            for line in self.dockerfile.splitlines()
+            if (instruction := line.partition(" ")[0]) in {"ENTRYPOINT", "CMD"}
+        }
+        self.assertEqual(instructions["ENTRYPOINT"][:3], ["/usr/bin/tini", "-g", "--"])
+        self.assertEqual(instructions["CMD"], ["simpletuner", "server", "--host", "0.0.0.0", "--port", "8001"])
 
-    def test_container_toolkit_and_pytorch_use_cuda132(self):
-        dockerfile = (PROJECT_ROOT / "Dockerfile").read_text(encoding="utf-8")
-        self.assertIn("FROM nvidia/cuda:13.2.1-cudnn-devel-ubuntu24.04", dockerfile)
-        self.assertIn("ENV CUDA_HOME=/usr/local/cuda-13.2", dockerfile)
-        self.assertIn("https://download.pytorch.org/whl/cu132", dockerfile)
-        for package in ("torch==2.15.0+cu132", "torchvision==0.29.2+cu132", "torchaudio==2.11.1+cu132"):
-            self.assertIn(package, dockerfile)
 
-    def test_container_cuda_dependencies_skip_conflicting_nvidia_wheels(self):
-        dockerfile = (PROJECT_ROOT / "Dockerfile").read_text(encoding="utf-8")
+class ContainerEntrypointTests(unittest.TestCase):
+    def run_entrypoint(self, *args, env=None):
+        return subprocess.run(
+            ["bash", str(PROJECT_ROOT / "docker-start.sh"), *args],
+            env={"PATH": os.defpath, **(env or {})},
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
 
-        self.assertNotIn("nvidia-cudnn-cu12", dockerfile)
-        self.assertNotIn("nvidia-nccl-cu12", dockerfile)
+    def test_command_exit_is_preserved(self):
+        result = self.run_entrypoint("sh", "-c", "exit 42")
+        self.assertEqual(result.returncode, 42)
+        self.assertEqual(result.stderr, "")
+
+    def test_credential_aliases_are_passed_only_to_the_child(self):
+        input_with_quotes = 'test"example'
+        result = self.run_entrypoint(
+            "sh",
+            "-c",
+            'printf "%s\n" "$HF_TOKEN" "$WANDB_API_KEY"',
+            env={"HUGGING_FACE_HUB_TOKEN": input_with_quotes, "WANDB_TOKEN": "test-wandb"},
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout.splitlines(), [input_with_quotes, "test-wandb"])
+        self.assertEqual(result.stderr, "")
+
+    def test_worker_command_does_not_launch_ssh_even_when_a_key_is_set(self):
+        with TemporaryDirectory() as tmp:
+            command = Path(tmp) / "simpletuner"
+            command.write_text('#!/bin/sh\nprintf "%s\\n" "$*"\n', encoding="utf-8")
+            command.chmod(0o755)
+            result = self.run_entrypoint(
+                "simpletuner",
+                "worker",
+                "--name",
+                "Vast worker",
+                env={"PATH": f"{tmp}{os.pathsep}{os.defpath}", "SSH_PUBLIC_KEY": "test-key"},
+            )
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "worker --name Vast worker\n")
+        self.assertEqual(result.stderr, "")
 
 
 if __name__ == "__main__":

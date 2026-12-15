@@ -1,7 +1,7 @@
 /**
  * Tests for cloud utilities module.
  *
- * Tests format helpers, job status helpers, and computed properties.
+ * Tests format helpers and wizard steps.
  */
 
 // Mock UIHelpers
@@ -14,16 +14,6 @@ window.UIHelpers = {
             return `${hours}h ${minutes}m`;
         }
         return `${minutes}m`;
-    },
-    formatWaitTime: (seconds) => {
-        if (seconds === null || seconds === undefined) return 'N/A';
-        if (seconds < 60) return '< 1 min';
-        const hours = Math.floor(seconds / 3600);
-        const minutes = Math.floor((seconds % 3600) / 60);
-        if (hours > 0) {
-            return `~${hours}h ${minutes}m`;
-        }
-        return `~${minutes} min`;
     },
 };
 
@@ -57,61 +47,6 @@ describe('cloudUtilityMethods', () => {
         });
     });
 
-    describe('job status helpers', () => {
-        test('jobIsQueued identifies queued states', () => {
-            expect(context.jobIsQueued({ status: 'pending' })).toBe(true);
-            expect(context.jobIsQueued({ status: 'queued' })).toBe(true);
-            expect(context.jobIsQueued({ status: 'running' })).toBe(false);
-            expect(context.jobIsQueued({ status: 'completed' })).toBe(false);
-        });
-
-        test('jobIsRunning identifies running state', () => {
-            expect(context.jobIsRunning({ status: 'running' })).toBe(true);
-            expect(context.jobIsRunning({ status: 'pending' })).toBe(false);
-            expect(context.jobIsRunning({ status: 'completed' })).toBe(false);
-        });
-
-        test('jobIsFailed identifies failed state', () => {
-            expect(context.jobIsFailed({ status: 'failed' })).toBe(true);
-            expect(context.jobIsFailed({ status: 'completed' })).toBe(false);
-            expect(context.jobIsFailed({ status: 'running' })).toBe(false);
-        });
-
-        test('jobIsTerminal identifies terminal states', () => {
-            expect(context.jobIsTerminal({ status: 'completed' })).toBe(true);
-            expect(context.jobIsTerminal({ status: 'failed' })).toBe(true);
-            expect(context.jobIsTerminal({ status: 'cancelled' })).toBe(true);
-            expect(context.jobIsTerminal({ status: 'running' })).toBe(false);
-            expect(context.jobIsTerminal({ status: 'pending' })).toBe(false);
-        });
-
-        test('jobHasSnapshot checks for snapshot metadata', () => {
-            expect(context.jobHasSnapshot({ metadata: { snapshot: { abbrev: 'abc123' } } })).toBeTruthy();
-            expect(context.jobHasSnapshot({ metadata: {} })).toBeFalsy();
-            expect(context.jobHasSnapshot({})).toBeFalsy();
-        });
-
-        test('jobDisplayName returns appropriate name', () => {
-            // Prefer tracker_run_name
-            expect(context.jobDisplayName({
-                job_id: 'job-12345678',
-                config_name: 'config',
-                metadata: { tracker_run_name: 'my-run' },
-            })).toBe('my-run');
-
-            // Fallback to config_name
-            expect(context.jobDisplayName({
-                job_id: 'job-12345678',
-                config_name: 'config',
-            })).toBe('config');
-
-            // Fallback to truncated job_id
-            expect(context.jobDisplayName({
-                job_id: 'job-12345678-abcd',
-            })).toBe('job-1234');
-        });
-    });
-
     describe('formatDuration', () => {
         test('handles null/undefined', () => {
             expect(context.formatDuration(null)).toBe('--');
@@ -130,29 +65,6 @@ describe('cloudUtilityMethods', () => {
             expect(context.formatDuration(3660)).toBe('1h 1m');
             expect(context.formatDuration(7200)).toBe('2h 0m');
             expect(context.formatDuration(5400)).toBe('1h 30m');
-        });
-    });
-
-    describe('formatWaitTime', () => {
-        test('handles null/undefined', () => {
-            expect(context.formatWaitTime(null)).toBe('N/A');
-            expect(context.formatWaitTime(undefined)).toBe('N/A');
-        });
-
-        test('formats less than a minute', () => {
-            expect(context.formatWaitTime(30)).toBe('< 1 min');
-            expect(context.formatWaitTime(59)).toBe('< 1 min');
-        });
-
-        test('formats minutes', () => {
-            expect(context.formatWaitTime(60)).toBe('~1 min');
-            expect(context.formatWaitTime(300)).toBe('~5 min');
-            expect(context.formatWaitTime(600)).toBe('~10 min');
-        });
-
-        test('formats hours and minutes', () => {
-            expect(context.formatWaitTime(3600)).toBe('~1h 0m');
-            expect(context.formatWaitTime(5400)).toBe('~1h 30m');
         });
     });
 
@@ -283,206 +195,4 @@ describe('cloudUtilityMethods', () => {
             expect(context.wizardIsFinalStep(3)).toBe(false);
         });
     });
-});
-
-describe('cloudComputedProperties', () => {
-    describe('activeJobs', () => {
-        test('filters for non-terminal jobs', () => {
-            const jobs = [
-                { job_id: '1', status: 'pending' },
-                { job_id: '2', status: 'running' },
-                { job_id: '3', status: 'completed' },
-                { job_id: '4', status: 'queued' },
-                { job_id: '5', status: 'failed' },
-            ];
-
-            const context = { jobs };
-            const getter = Object.getOwnPropertyDescriptor(window.cloudComputedProperties, 'activeJobs').get;
-            const result = getter.call(context);
-
-            expect(result).toHaveLength(3);
-            expect(result.map((j) => j.job_id)).toEqual(['1', '2', '4']);
-        });
-    });
-
-    describe('completedJobs', () => {
-        test('filters for terminal jobs', () => {
-            const jobs = [
-                { job_id: '1', status: 'pending' },
-                { job_id: '2', status: 'completed' },
-                { job_id: '3', status: 'failed' },
-                { job_id: '4', status: 'cancelled' },
-            ];
-
-            const context = { jobs };
-            const getter = Object.getOwnPropertyDescriptor(window.cloudComputedProperties, 'completedJobs').get;
-            const result = getter.call(context);
-
-            expect(result).toHaveLength(3);
-            expect(result.map((j) => j.job_id)).toEqual(['2', '3', '4']);
-        });
-    });
-
-    describe('filteredJobs', () => {
-        const jobs = [
-            { job_id: 'job-abc', config_name: 'sdxl-train', status: 'completed', provider: 'replicate', created_at: '2024-01-01T10:00:00Z' },
-            { job_id: 'job-def', config_name: 'flux-finetune', status: 'running', provider: 'replicate', created_at: '2024-01-02T10:00:00Z' },
-            { job_id: 'job-ghi', config_name: 'sd15-lora', status: 'failed', provider: 'modal', created_at: '2024-01-03T10:00:00Z' },
-        ];
-
-        test('applies status filter', () => {
-            const context = {
-                jobs,
-                statusFilter: 'running',
-                jobSearchQuery: '',
-                jobsSortOrder: 'desc',
-            };
-
-            const getter = Object.getOwnPropertyDescriptor(window.cloudComputedProperties, 'filteredJobs').get;
-            const result = getter.call(context);
-
-            expect(result).toHaveLength(1);
-            expect(result[0].job_id).toBe('job-def');
-        });
-
-        test('applies search query to job_id', () => {
-            const context = {
-                jobs,
-                statusFilter: null,
-                jobSearchQuery: 'abc',
-                jobsSortOrder: 'desc',
-            };
-
-            const getter = Object.getOwnPropertyDescriptor(window.cloudComputedProperties, 'filteredJobs').get;
-            const result = getter.call(context);
-
-            expect(result).toHaveLength(1);
-            expect(result[0].job_id).toBe('job-abc');
-        });
-
-        test('applies search query to config_name', () => {
-            const context = {
-                jobs,
-                statusFilter: null,
-                jobSearchQuery: 'flux',
-                jobsSortOrder: 'desc',
-            };
-
-            const getter = Object.getOwnPropertyDescriptor(window.cloudComputedProperties, 'filteredJobs').get;
-            const result = getter.call(context);
-
-            expect(result).toHaveLength(1);
-            expect(result[0].config_name).toBe('flux-finetune');
-        });
-
-        test('applies search query to provider', () => {
-            const context = {
-                jobs,
-                statusFilter: null,
-                jobSearchQuery: 'modal',
-                jobsSortOrder: 'desc',
-            };
-
-            const getter = Object.getOwnPropertyDescriptor(window.cloudComputedProperties, 'filteredJobs').get;
-            const result = getter.call(context);
-
-            expect(result).toHaveLength(1);
-            expect(result[0].provider).toBe('modal');
-        });
-
-        test('sorts by date descending', () => {
-            const context = {
-                jobs,
-                statusFilter: null,
-                jobSearchQuery: '',
-                jobsSortOrder: 'desc',
-            };
-
-            const getter = Object.getOwnPropertyDescriptor(window.cloudComputedProperties, 'filteredJobs').get;
-            const result = getter.call(context);
-
-            expect(result[0].job_id).toBe('job-ghi'); // newest first
-            expect(result[2].job_id).toBe('job-abc'); // oldest last
-        });
-
-        test('sorts by date ascending', () => {
-            const context = {
-                jobs,
-                statusFilter: null,
-                jobSearchQuery: '',
-                jobsSortOrder: 'asc',
-            };
-
-            const getter = Object.getOwnPropertyDescriptor(window.cloudComputedProperties, 'filteredJobs').get;
-            const result = getter.call(context);
-
-            expect(result[0].job_id).toBe('job-abc'); // oldest first
-            expect(result[2].job_id).toBe('job-ghi'); // newest last
-        });
-
-        test('search is case-insensitive', () => {
-            const context = {
-                jobs,
-                statusFilter: null,
-                jobSearchQuery: 'SDXL',
-                jobsSortOrder: 'desc',
-            };
-
-            const getter = Object.getOwnPropertyDescriptor(window.cloudComputedProperties, 'filteredJobs').get;
-            const result = getter.call(context);
-
-            expect(result).toHaveLength(1);
-            expect(result[0].config_name).toBe('sdxl-train');
-        });
-    });
-
-    describe('failedCount', () => {
-        test('counts failed jobs', () => {
-            const jobs = [
-                { status: 'failed' },
-                { status: 'completed' },
-                { status: 'failed' },
-                { status: 'running' },
-            ];
-
-            const context = { jobs };
-            const getter = Object.getOwnPropertyDescriptor(window.cloudComputedProperties, 'failedCount').get;
-            const result = getter.call(context);
-
-            expect(result).toBe(2);
-        });
-
-        test('returns 0 when no failed jobs', () => {
-            const jobs = [
-                { status: 'completed' },
-                { status: 'running' },
-            ];
-
-            const context = { jobs };
-            const getter = Object.getOwnPropertyDescriptor(window.cloudComputedProperties, 'failedCount').get;
-            const result = getter.call(context);
-
-            expect(result).toBe(0);
-        });
-    });
-});
-
-describe('job project identity', () => {
-    test.each([
-        [{ tracker_project_name: 'portraits', tracker_run_name: 'run' }, 'portraits / run'],
-        [{ runtime_config: { '--tracker_project_name': 'portraits', '--tracker_run_name': 'run' } }, 'portraits / run'],
-        [{ runtime_config: { tracker_project_name: 'portraits', tracker_run_name: 'run' } }, 'portraits / run'],
-        [{ run_name: 'legacy-run' }, 'legacy-run'],
-    ])('uses persisted tracker identity %j', (metadata, expected) => {
-        expect(window.cloudUtilityMethods.jobDisplayName({ job_id: '123456789', config_name: 'config', metadata })).toBe(expected);
-    });
-});
-
-test('project name search distinguishes jobs with the same run name', () => {
-    const jobs = ['portraits', 'landscapes'].map(project => ({
-        job_id: project, config_name: 'config', status: 'failed',
-        metadata: { runtime_config: { tracker_project_name: project, tracker_run_name: 'run' } },
-    }));
-    const getter = Object.getOwnPropertyDescriptor(window.cloudComputedProperties, 'filteredJobs').get;
-    expect(getter.call({ jobs, jobSearchQuery: 'LANDSCAPES' }).map(job => job.job_id)).toEqual(['landscapes']);
 });

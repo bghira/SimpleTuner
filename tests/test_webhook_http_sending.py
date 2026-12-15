@@ -148,6 +148,37 @@ class TestWebhookHTTPSending(unittest.TestCase):
             if report["path"] == "/user-callback":
                 self.assertNotIn("X-Worker-Token", report["headers"])
 
+    def test_worker_reports_cache_counts_without_overwriting_training_steps(self):
+        env = {"SIMPLETUNER_WORKER_STATUS_URL": "http://127.0.0.1:8999/status", "SIMPLETUNER_WORKER_TOKEN": "test-token"}
+        with patch.dict(os.environ, env):
+            handler = WebhookHandler(None, "worker")
+            handler.send_lifecycle_stage(
+                "init_text_embed_cache", "Caching text embeddings", progress_current=2, progress_total=5
+            )
+            handler.send_raw({"type": "training.progress", "progress": {"current": 1}})
+            handler.close_worker_telemetry()
+        cache, steps = [r["data"] for r in TestWebhookHTTPServer.received_requests if r["path"] == "/status"]
+        stage = cache["stage"]
+        self.assertEqual(
+            (stage["key"], stage["label"], stage["status"]), ("init_text_embed_cache", "Caching text embeddings", "running")
+        )
+        self.assertEqual((stage["progress"]["current"], stage["progress"]["total"]), (2, 5))
+        self.assertTrue(stage["timestamp"])
+        self.assertEqual(steps, {"progress": {"current": 1}})
+
+    def test_older_server_rejecting_stages_does_not_block_progress(self):
+        from simpletuner.helpers.webhooks.worker_telemetry import WorkerTelemetrySender
+
+        sender = WorkerTelemetrySender("http://127.0.0.1:8999/status", "test-token")
+        rejected, accepted = requests.Response(), requests.Response()
+        rejected.status_code, accepted.status_code = 422, 200
+        session = MagicMock()
+        session.post.side_effect = [rejected, accepted]
+        progress = {"progress": {"current": 1}}
+        sender._send_batch(session, {"stage": {"stage": {"key": "init_vae"}}, "progress": progress})
+        self.assertEqual(session.post.call_args.kwargs["json"], progress)
+        self.assertFalse(sender._pending)
+
     def test_worker_reports_validation_stage_and_sampling_counts_without_media(self):
         env = {"SIMPLETUNER_WORKER_STATUS_URL": "http://127.0.0.1:8999/status", "SIMPLETUNER_WORKER_TOKEN": "test-token"}
         with patch.dict(os.environ, env):

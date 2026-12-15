@@ -1,19 +1,53 @@
-<!-- partials/cloud_pre_submit_modal.html - Pre-submit wizard modal -->
-<div class="modal fade cloud-submit-modal"
-     :class="{ 'show d-block': preSubmitModal.open }"
-     tabindex="-1"
-     x-show="preSubmitModal.open"
-     @keydown.escape="closePreSubmitModal()">
-    <div class="modal-dialog modal-dialog-centered modal-lg modal-fullscreen-sm-down">
-        <div class="modal-content bg-dark">
+<dialog id="replicate-hardware-dialog" x-ref="replicateHardware" aria-labelledby="replicate-hardware-title" class="launch-modal">
+    <div class="modal-header">
+        <h2 class="modal-title h5" id="replicate-hardware-title">
+            <i class="fas fa-cloud me-2" aria-hidden="true"></i>Run on Replicate
+        </h2>
+    </div>
+    <div class="modal-body">
+        <div class="text-center mb-4">
+            <div class="wizard-icon mb-3"><i class="fas fa-microchip fa-2x text-info" aria-hidden="true"></i></div>
+            <h3 id="replicate-run-label" class="h4 mb-1">Hardware for this run</h3>
+            <p class="text-muted mb-0" id="replicate-run-default">
+                Your default is <strong x-text="getSelectedReplicateHardwareProfile()?.label"></strong>.
+                Changes apply to this run only.
+            </p>
+        </div>
+        <div class="col-md-8 mx-auto">
+            <select id="replicate-run-profile" class="form-select mb-3" autofocus data-testid="replicate-hardware-profile-select"
+                    aria-labelledby="replicate-run-label" aria-describedby="replicate-run-default" x-model="hardwarePrompt.profile" @change.stop>
+                <template x-for="profile in getReplicateHardwareProfiles()" :key="profile.id">
+                    <option :value="profile.id" x-text="profile.label + (profile.cost_per_hour != null ? ' · $' + profile.cost_per_hour.toFixed(2) + '/hr' : '')"></option>
+                </template>
+            </select>
+            <label class="form-check mb-0">
+                <input type="checkbox" class="form-check-input" x-model="hardwarePrompt.skip" @change.stop>
+                <span class="form-check-label">Don’t ask again. Use my default for future runs.</span>
+            </label>
+        </div>
+    </div>
+    <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary" @click="$refs.replicateHardware.close()">Cancel</button>
+        <button type="button" class="btn btn-primary" @click="confirmReplicateHardware()"
+                :disabled="!getReplicateHardwareProfiles().some(p => p.id === hardwarePrompt.profile)">
+            Continue<i class="fas fa-chevron-right ms-1" aria-hidden="true"></i>
+        </button>
+    </div>
+</dialog>
+
+<div class="cloud-submit-modal">
+    <dialog id="cloud-pre-submit" class="launch-modal" aria-labelledby="cloud-submit-heading"
+            x-effect="if (preSubmitModal.open) { $el.showModal() } else { $el.close() }"
+            @cancel.prevent="closePreSubmitModal()" @click.self="closePreSubmitModal()">
+        <div class="modal-content">
             <!-- Header -->
-            <div class="modal-header border-secondary py-2">
-                <h5 class="modal-title d-flex align-items-center">
-                    <i class="fas fa-cloud-upload-alt me-2"></i>
+            <div class="modal-header">
+                <h5 id="cloud-submit-heading" class="modal-title d-flex align-items-center" tabindex="-1" autofocus>
+                    <i class="fas fa-cloud me-2" aria-hidden="true"></i>
                     <span x-text="quickSubmitMode ? 'Quick Submit' : 'Submit to Cloud'"></span>
                 </h5>
                 <!-- Step indicator (wizard mode only) -->
-                <div class="wizard-steps me-2" x-show="!preSubmitModal.loading && !quickSubmitMode">
+                <div class="wizard-steps mx-2 ms-sm-3" x-show="!preSubmitModal.loading && !quickSubmitMode">
                     <div class="d-flex align-items-center gap-1">
                         <span class="wizard-step" :class="{ 'active': preSubmitModal.wizardStep === 1, 'completed': preSubmitModal.wizardStep > 1 }">1</span>
                         <span class="wizard-step-line"></span>
@@ -22,10 +56,15 @@
                         <span class="wizard-step" :class="{ 'active': wizardIsFinalStep(preSubmitModal.wizardStep) }" x-text="wizardTotalSteps"></span>
                     </div>
                 </div>
-                <button type="button" class="btn-close btn-close-white" style="padding: 0.75rem;" @click="closePreSubmitModal()"></button>
+                <button type="button" class="btn btn-link ms-auto p-2" @click="closePreSubmitModal()" aria-label="Close submit dialog">
+                    <i class="fas fa-times" aria-hidden="true"></i>
+                </button>
             </div>
 
             <div class="modal-body p-3 p-sm-4">
+                <p class="small text-break" x-show="publishingStatus.output_destination">
+                    Outputs · <strong x-text="publishingStatus.output_destination"></strong>
+                </p>
                 <!-- Loading state -->
                 <template x-if="preSubmitModal.loading">
                     <div class="text-center py-5">
@@ -47,33 +86,20 @@
                                         <i class="fas fa-tag me-1 text-info"></i>Run Name
                                     </label>
                                     <input type="text"
-                                           class="form-control form-control-lg bg-dark text-light border-secondary"
+                                           class="form-control form-control-lg"
                                            placeholder="e.g., my-lora-v1"
                                            x-model="preSubmitModal.trackerRunName"
                                            @input.stop
                                            @change.stop>
                                 </div>
 
-                                <div class="mb-4" x-show="activeProvider === 'replicate'">
-                                    <label class="form-label">
-                                        <i class="fas fa-microchip me-1 text-info"></i>Hardware
-                                    </label>
-                                    <select class="form-select bg-dark text-light border-secondary"
-                                            data-testid="replicate-hardware-profile-select"
-                                            x-model="preSubmitModal.hardwareProfile"
-                                            @change.stop="saveHardwareProfile(preSubmitModal.hardwareProfile)">
-                                        <template x-for="profile in getReplicateHardwareProfiles()" :key="profile.id">
-                                            <option :value="profile.id" x-text="profile.label || profile.id"></option>
-                                        </template>
-                                    </select>
-                                </div>
-
                                 <!-- Summary row -->
-                                <div class="quick-submit-summary p-3 rounded mb-4" style="background: rgba(129, 140, 248, 0.1); border: 1px solid rgba(129, 140, 248, 0.2);">
+                                <div class="quick-submit-summary p-3 rounded mb-4">
                                     <div class="row g-3 text-center">
                                         <div class="col">
                                             <div class="text-muted small mb-1">Cost</div>
                                             <div class="fw-bold text-info" x-text="wizardCostDisplay"></div>
+                                                        <div class="text-muted small" x-text="preSubmitModal.costEstimate?.message"></div>
                                         </div>
                                         <div class="col">
                                             <div class="text-muted small mb-1">Hardware</div>
@@ -111,7 +137,7 @@
                                     <div class="alert alert-danger mb-4">
                                         <i class="fas fa-ban me-2"></i>
                                         Uploads disabled in settings.
-                                        <a href="#" @click.prevent="window.UIHelpers?.navigateToTabAndClose('ui-settings', () => closePreSubmitModal())" class="alert-link">Change</a>
+                                        <a href="?settings=workers#ui_settings" @click.prevent="closePreSubmitModal(); $store.trainer.openSettings('workers')" class="alert-link">Change</a>
                                     </div>
                                 </template>
 
@@ -146,30 +172,19 @@
                                     <div class="row justify-content-center">
                                         <div class="col-12 col-md-8">
                                             <input type="text"
-                                                   class="form-control form-control-lg bg-dark text-light border-secondary text-center"
+                                                   class="form-control form-control-lg text-center"
                                                    placeholder="e.g., my-lora-v1"
                                                    x-model="preSubmitModal.trackerRunName"
                                                    @input.stop
                                                    @change.stop>
 
-                                            <div class="mt-4" x-show="activeProvider === 'replicate'">
-                                                <label class="form-label small text-muted">Hardware</label>
-                                                <select class="form-select bg-dark text-light border-secondary"
-                                                        data-testid="replicate-hardware-profile-select"
-                                                        x-model="preSubmitModal.hardwareProfile"
-                                                        @change.stop="saveHardwareProfile(preSubmitModal.hardwareProfile)">
-                                                    <template x-for="profile in getReplicateHardwareProfiles()" :key="profile.id">
-                                                        <option :value="profile.id" x-text="profile.label || profile.id"></option>
-                                                    </template>
-                                                </select>
-                                            </div>
-
                                             <!-- Cost preview -->
-                                            <div class="wizard-cost-preview mt-4 p-3 rounded" style="background: rgba(129, 140, 248, 0.08);">
+                                            <div class="wizard-cost-preview mt-4 p-3 rounded">
                                                 <div class="row text-center">
                                                     <div class="col">
                                                         <div class="text-muted small">Estimated Cost</div>
                                                         <div class="fs-4 fw-bold text-info" x-text="wizardCostDisplay"></div>
+                                                        <div class="text-muted small" x-text="preSubmitModal.costEstimate?.message"></div>
                                                     </div>
                                                     <div class="col">
                                                         <div class="text-muted small">Hardware</div>
@@ -182,10 +197,10 @@
                                             <template x-if="availableConfigs.length > 0">
                                                 <div class="mt-4">
                                                     <label class="form-label small text-muted">Configuration</label>
-                                                    <select class="form-select bg-dark text-light border-secondary"
+                                                    <select class="form-select"
                                                             x-model="selectedConfigName"
                                                             @change.stop>
-                                                        <option :value="null">Current (unsaved)</option>
+                                                        <option :value="null">Active saved configuration</option>
                                                         <template x-for="cfg in availableConfigs" :key="cfg.name">
                                                             <option :value="cfg.name" x-text="cfg.name"></option>
                                                         </template>
@@ -248,7 +263,7 @@
                                                 <div class="alert alert-danger text-center">
                                                     <i class="fas fa-ban me-2"></i>
                                                     Uploads are disabled in settings.
-                                                    <a href="#" @click.prevent="window.UIHelpers?.navigateToTabAndClose('ui-settings', () => closePreSubmitModal())" class="alert-link">Change settings</a>
+                                                    <a href="?settings=workers#ui_settings" @click.prevent="closePreSubmitModal(); $store.trainer.openSettings('workers')" class="alert-link">Change settings</a>
                                                 </div>
                                             </template>
                                         </div>
@@ -279,6 +294,7 @@
                                                     <div class="col-6">
                                                         <div class="text-muted small">Est. Cost</div>
                                                         <div class="fw-bold text-info" x-text="wizardCostDisplay"></div>
+                                                        <div class="text-muted small" x-text="preSubmitModal.costEstimate?.message"></div>
                                                     </div>
                                                     <div class="col-6">
                                                         <div class="text-muted small">Data</div>
@@ -301,7 +317,7 @@
                                             <!-- Quota Impact Warning -->
                                             <template x-if="preSubmitModal.quotaImpact && preSubmitModal.quotaImpact.impacts && preSubmitModal.quotaImpact.impacts.length > 0">
                                                 <div class="mb-3">
-                                                    <template x-for="impact in preSubmitModal.quotaImpact.impacts" :key="impact.quota_type">
+                                                    <template x-for="impact in preSubmitModal.quotaImpact.impacts" :key="impact.quota_type + impact.action">
                                                         <div class="alert py-2 px-3 mb-2"
                                                              :class="{
                                                                  'alert-danger': impact.would_exceed && impact.action === 'block',
@@ -326,18 +342,18 @@
                                                                         <div class="progress flex-grow-1" style="height: 6px;">
                                                                             <div class="progress-bar"
                                                                                  :class="{
-                                                                                     'bg-danger': impact.projected_percent >= 100,
-                                                                                     'bg-warning': impact.projected_percent >= 80 && impact.projected_percent < 100,
-                                                                                     'bg-success': impact.projected_percent < 80
+                                                                                     'bg-danger': impact.percent_after >= 100,
+                                                                                     'bg-warning': impact.percent_after >= 80 && impact.percent_after < 100,
+                                                                                     'bg-success': impact.percent_after < 80
                                                                                  }"
-                                                                                 :style="'width: ' + Math.min(impact.projected_percent, 100) + '%'">
+                                                                                 :style="'width: ' + Math.min(impact.percent_after, 100) + '%'">
                                                                             </div>
                                                                         </div>
-                                                                        <span class="small text-muted" x-text="impact.projected_percent.toFixed(0) + '%'"></span>
+                                                                        <span class="small text-muted" x-text="impact.percent_after.toFixed(0) + '%'"></span>
                                                                     </div>
                                                                     <div class="small text-muted mt-1">
                                                                         <span x-text="'$' + impact.current.toFixed(2)"></span> →
-                                                                        <span x-text="'$' + impact.projected.toFixed(2)"></span>
+                                                                        <span data-testid="quota-projection" x-text="'$' + impact.after.toFixed(2)"></span>
                                                                         / <span x-text="'$' + impact.limit.toFixed(2)"></span>
                                                                     </div>
                                                                 </div>
@@ -427,7 +443,7 @@
                                                     </summary>
                                                     <div class="mt-2">
                                                         <input type="text"
-                                                               class="form-control bg-dark text-light border-secondary"
+                                                               class="form-control"
                                                                placeholder="Snapshot name (leave blank to skip)"
                                                                x-model="preSubmitModal.snapshotName"
                                                                @input.stop
@@ -442,7 +458,7 @@
                                                     <i class="fas fa-code me-1"></i>Review Config JSON
                                                 </summary>
                                                 <div class="mt-2">
-                                                    <pre class="bg-dark border border-secondary rounded p-2 mb-0"
+                                                    <pre class="rounded p-2 mb-0"
                                                          style="font-size: 0.7rem; max-height: 150px; overflow: auto;"
                                                          x-text="JSON.stringify(preSubmitModal.configPreview, null, 2)"></pre>
                                                 </div>
@@ -457,8 +473,8 @@
             </div>
 
             <!-- Footer -->
-            <div class="modal-footer border-secondary py-2">
-                <div class="d-flex w-100 gap-2 align-items-center">
+            <div class="modal-footer">
+                <div class="d-flex flex-wrap justify-content-end w-100 gap-2 align-items-center">
                     <!-- Quick submit mode toggle (left side) -->
                     <div class="form-check form-switch me-auto d-none d-sm-block" x-show="!preSubmitModal.loading">
                         <input type="checkbox"
@@ -528,6 +544,5 @@
                 </div>
             </div>
         </div>
-    </div>
+    </dialog>
 </div>
-<div class="modal-backdrop fade show" x-show="preSubmitModal.open" @click="closePreSubmitModal()"></div>

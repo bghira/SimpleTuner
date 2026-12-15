@@ -14,6 +14,7 @@ from typing import Annotated, Any, Dict, List, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, conlist
 
+from simpletuner.helpers.data_backend.resolutions import expand_dataset_resolutions
 from simpletuner.helpers.metadata.preparation import DatasetViewChangedError
 from simpletuner.simpletuner_sdk.server.services.cache_job_service import get_cache_service
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.middleware import get_current_user
@@ -56,7 +57,7 @@ def _load_plan() -> List[Dict[str, Any]]:
 
     store = _store()
     datasets, _, _ = store.load()
-    return datasets
+    return expand_dataset_resolutions(datasets)
 
 
 def _get_dataset_config_by_id(dataset_id: str) -> Optional[Dict[str, Any]]:
@@ -203,7 +204,7 @@ async def get_viewer_files(
 
 
 @router.get("/viewer/file-metadata")
-async def get_viewer_file_metadata(
+def get_viewer_file_metadata(
     dataset_id: str, file_path: str, view_revision: Optional[str] = None, _user: User = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Per-file metadata from the metadata cache."""
@@ -219,7 +220,7 @@ async def get_viewer_file_metadata(
 
 
 @router.get("/viewer/thumbnails", response_model=List[ViewerThumbnailInfo])
-async def get_viewer_thumbnails(
+def get_viewer_thumbnails(
     dataset_id: str,
     bucket_key: Optional[str] = None,
     limit: Annotated[int, Query(ge=0, le=128)] = 24,
@@ -241,7 +242,7 @@ async def get_viewer_thumbnails(
 
 
 @router.get("/viewer/preview")
-async def get_viewer_preview(
+def get_viewer_preview(
     dataset_id: str,
     file_path: str,
     view_revision: Optional[str] = None,
@@ -819,6 +820,7 @@ def _cache_plan():
     store = _store()
     try:
         plan, _, _ = store.load()
+        plan = expand_dataset_resolutions(plan)
     except ValueError:
         plan = []
     config = _get_global_config()

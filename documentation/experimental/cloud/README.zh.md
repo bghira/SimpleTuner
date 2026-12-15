@@ -16,6 +16,69 @@ SimpleTuner 的云训练系统支持在云 GPU 提供商上运行训练作业，
 - **成本追踪** - 按提供商监控支出与任务成本，并设置花费上限
 - **配置快照** - 可选用 git 对训练配置进行版本控制
 
+## 共享支出限额 {#spending-limits}
+
+在 **Cloud** 中打开 **Replicate → Manage limit** 或 **Vast.ai → Configuration**。管理员可以为每个提供商设置过去 24 小时、7 天或 30 天的美元支出限额。所有用户共享该限额。个人费用配额还会合计不同提供商的支出。清除任务历史记录会保留支出记录。
+
+**Warn only** 允许新任务继续运行。**Block new spending** 会先检查累计费用和预留金额。SimpleTuner 按 Replicate 预测的预计时长预留费用，没有历史记录时按一分钟计算。租用资源按报价预留一分钟费用。Vast 返回的账单会替换所跟踪资源对应时段的估算费用。
+
+默认情况下，正在运行的任务会继续执行。启用阻止功能后，可另行选择在累计支出达到限额时取消托管的预测或停止托管的实例。这可能导致训练进度丢失。存储仍可能产生费用。监控需要服务器保持运行并能访问提供商。延迟入账和任务超时都可能导致实际支出超过限额。
+
+## 从资源池部署一个工作节点
+
+在任一提供商页面打开 **Cloud → Worker Pools → Members**。为第一个资源池命名，或选择 **New pool** 新建另一个池。选择可信的 Vast.ai 主机，或选择 Replicate 硬件配置和支持工作节点的 Advanced Trainer 版本。添加首个成员后，资源池会保存到你的账户。一个池可混用多个提供商。启动前请连接 Remote Access 并配置各提供商的凭据。Replicate 会启动一次最长六小时的预测任务。
+
+为每个资源池选择 **Pricing priority**。更改会自动保存。
+
+- **Lowest estimated total**（默认）优先选择每小时基础费用与预计传输费用之和最低的报价。
+- **Most GPU memory per dollar** 将所有 GPU 的显存总量除以每小时预估总费用，按结果从高到低排序。例如，80 GiB、每小时 2 美元的报价为 40 GiB·h/美元，优先于 24 GiB、每小时 1 美元的报价。训练速度取决于具体工作负载。
+- **Lowest base rate** 优先选择不含传输费用的每小时基础费率最低的报价。
+- **Lowest estimated transfer cost** 优先选择预计上传和下载费用之和最低的报价。Replicate 的费率全部计入基础费用。预计流量为零时，所有报价的预估传输费用均为零。
+
+若排名相同，则优先选择总费用较低的报价。每小时费用上限的初始值为最低预估总费用，判断是否超出上限时始终计入传输费用。要批准更贵的报价，请提高上限。每次部署在重试时都会保留批准时的优先级。
+
+1. 在 **Compare & start** 中选择资源池、GPU 数量、每张卡的最低显存和最短租期。输入预期流量以计入 Vast.ai 网络费用。Replicate 使用已配置的硬件费率，租期最长为六小时。
+2. 选择 **Compare offers**，设置每小时预估价格上限和连接超时时间。**Start paid worker** 会授权使用列表中符合条件的报价。编排器在每次尝试前重新检查价格和可用性。实际传输费用可能有所不同。
+3. 在 **Launch history** 中查看启动进度。若某个报价被拒绝，SimpleTuner 会尝试优先级排序中的下一个已批准报价。若工作节点未能连接，系统会确认租用已结束，并在本次部署中跳过该成员。若无法确定启动结果，替换会暂停。重试前请先向提供商核实。
+
+**Cancel startup** 会停止后续尝试并释放尚未连接的实例。关闭对话框后启动仍会继续。连接后点击 **Run**，在 **GPU Workers** 中选择该工作节点，并在提供商处结束租用。自动替换仅适用于启动阶段。使用主机本地卷或仅租用存储时，请选择具体的 Vast.ai 报价。
+
+## 在 Vast.ai 上查找 GPU
+
+打开 **Cloud → Vast.ai → Find GPUs**，选择 GPU 数量、每块 GPU 的最低显存和最短租用时长。搜索只显示与官方 CUDA 13.2 工作节点镜像兼容的已验证按需主机。每小时估价包含整个实例及 60 GB 磁盘，剩余租用时间表示当前还可以租用该主机多久。
+
+在 **Min download** 和 **Min upload** 中分别设置最低下载和上传速度，单位为 Mbps。留空或输入 0 表示不限制该方向的速度。部署时会再次检查工作节点是否满足要求。资源池搜索会排除未报告所需速度的提供商。
+
+分别输入实例每小时预计接收和发送的数据量（TiB）。表格会将两项传输费用加到每小时基础价格中。将两项均设为零即可比较基础价格。
+
+Vast 最多返回基础价格最低的 20 条报价。表格默认按每小时估算总价排序。点击列标题可按该列排序，再次点击可反向排序。可以同时使用国家或地区筛选器和搜索框来筛选所有页面的结果。
+
+展开报价可查看主机和机器 ID、租期以及磁盘和网络费率。使用 **Add to pool** 保存主机。搜索前选择 **Worker pool** 可将结果限定为该池中的 Vast.ai 主机。在 **Worker Pools → Members** 中管理成员。
+
+你可以跨页勾选多个报价，输入新池的名称或选择已有的池，然后点击 **Add selected to pool**。表头的复选框只选中当前页的报价。添加失败的报价会保持勾选，方便重试。
+
+如果你有管理工作节点的权限，这两种操作还会将选中的每台机器注册到 **GPU Workers**，供手动配置。请在关闭对话框之前复制每个新令牌。将同一台机器加入其他池时会复用你已有的工作节点，令牌保持不变。这两种操作都不会租用实例。
+
+**Instances** 列出当前连接的 Vast.ai 账户租用的所有实例，包括已停止的实例。**Launch history** 仅记录从资源池启动的工作节点。可在报价或实例上选择 **Ban host**，也可在 **Host bans** 中选择已知主机。填写原因后，该主机将从所有资源池中移除，解除封禁前不会出现在搜索结果中。已有租约不受影响。
+
+搜索无需密钥。通过 **Configuration → Test access** 验证当前密钥。选择报价中的 **Register GPU worker**。**Register only** 会创建用于[手动设置](../../DOCKER.zh.md)的令牌。连接 Remote Access 并配置 Vast 密钥后，可启动付费实例，或勾选 **Deploy storage only** 申请使用训练镜像的已停止实例。首次启动时仍可能需要下载训练镜像。存储和数据传输会计费。GPU 可用时在 Vast.ai 启动实例。保持对话框打开，查看工作节点的连接状态。工作节点就绪后，点击 **Run**，在 **GPU Workers** 中选择该节点。请在 Vast.ai 销毁实例以结束计费。移除工作节点或封禁主机后，已有租约仍会继续。
+
+对于独立的 Vast.ai 工作节点，打开 **GPU Workers → Configure Worker** 并选择 **Change image**。SimpleTuner 会在更换镜像时暂停调度，并保留手动暂停状态。如果连接设置丢失，请先停止实例，连接 Remote Access，再在启动失败的提示中选择 **Repair worker**。确认更换令牌后，准备好时重新提交任务。Vast.ai 可能会重建容器，执行任一操作前请备份挂载卷以外的文件。
+
+选择 **Start paid GPU and run** 启动已停止的工作节点。如果 Vast 拒绝启动，SimpleTuner 会检查是否仍有待处理的 GPU 请求，并持续尝试停止该请求，直到 Vast 确认。队列清空后，GPU 会停止，磁盘仍会计费。
+
+对于独立工作节点，SimpleTuner 最多等待 15 分钟，让 Vast 调度资源并加载容器。Vast 报告容器正在运行后，工作节点有 5 分钟的时间建立连接。任一阶段超时，SimpleTuner 都会将等待中的作业标记为失败，并请求停止实例。在 **GPU Workers** 中，每小时费用下方显示容器状态。在 Vast 确认停止之前，工作节点的状态为 **stopping**。
+
+如果你删除了实例，付费启动可以在已保存的 GPU 和磁盘费率上限内重新租用同一台机器。旧版工作节点或更高的费率需要重新报价。请在提示中核对 GPU 数量、镜像、卷和费用，然后选择 **Recreate and run** 确认这些上限并启动已提交的任务。SimpleTuner 会在租用前再次核对价格。新磁盘为空，原先保存的卷必须可用才能重新挂载。
+
+在 **GPU Workers** 中展开一行即可查看连接详情和每小时费用。Replicate 费率为估算值。对于已停止的独立 Vast 实例，**Delete stopped instance** 会永久清除实例磁盘，但保留工作节点注册。单独租用的卷仍会计费。
+
+在网页界面中新注册 Vast 工作节点时，默认勾选 **Delete stopped instances**。任务队列清空后，SimpleTuner 会请求停止实例，并安排在 15 分钟后删除。编排器会在工作节点健康检查时核对删除时间。启动新任务将取消计时。要在任务之间保留磁盘，请取消勾选。现有注册不受影响。
+
+在 Vast.ai 选项卡中打开 **Volumes**，即可查看、租用或删除存储卷。如果服务器设置了 `VAST_API_KEY`，SimpleTuner 会使用该密钥。否则，它会使用在 Vast.ai 选项卡中保存的个人密钥。点击 **Find GPUs on this host** 可只搜索卷所在物理主机的 GPU。在 Vast.ai 租用实例时，关联该卷并将其挂载到 `/workspace`。删除 GPU 实例不会停止存储卷计费。
+
+要更换主机后继续训练，可将包含清单和训练状态的完整检查点发布到 Cloudflare R2。设置 `provider: s3` 和 `region: auto`，并填写私有存储桶和 R2 的 S3 端点。给新工作节点提供 S3 凭据，并在 `resume_from_checkpoint` 中设置检查点 URI。保持模型、数据集配置和训练拓扑不变。
+
 ## 关键概念
 
 使用云训练前，请先理解以下三点：
@@ -43,7 +106,7 @@ SimpleTuner 的云训练系统支持在云 GPU 提供商上运行训练作业，
 | 目标 | 设置 | 最佳用途 |
 |-------------|-------|----------|
 | **HuggingFace Hub** | 设置 `HF_TOKEN` 环境变量，并在 Publishing 选项卡启用 | 共享模型、易访问 |
-| **本地下载** | **Cloud → Configuration → Webhook → Cloudflare Tunnel** | 隐私、本地工作流 |
+| **本地下载** | **Cloud → Replicate → Job updates → Cloudflare Tunnel** | 隐私、本地工作流 |
 | **S3 存储** | 在 Publishing 选项卡配置端点 | 团队共享、归档 |
 
 详细步骤请参见 [Receiving Trained Models](TUTORIAL.md#receiving-trained-models)。
@@ -69,9 +132,9 @@ Replicate 按 GPU 时间（秒）计费：
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                        Web UI (Cloud Tab)                       │
+│                   Web UI (Cloud and Job Queue)                  │
 ├─────────────────────────────────────────────────────────────────┤
-│  Job List  │  Metrics/Charts  │  Actions/Config  │  Job Details │
+│ Cloud · Providers and spending │  Job Queue · Jobs and runtime  │
 └─────────────────────────────────────────────────────────────────┘
                                │
                     ┌──────────┴──────────┐
@@ -170,7 +233,7 @@ GET /api/cloud/storage  (list buckets)
 2. SimpleTuner 自动配置 S3 发布设置
 3. 训练模型回传到本机
 
-在 **Cloud → Configuration → Webhook** 中打开 **Cloudflare Tunnel**，连接或复用编排器的隧道。点击 **Use tunnel for Replicate** 保存公网 URL。已有 HTTPS 服务时，也可直接在 **Public URL** 中输入其源地址。
+在 **Cloud → Replicate → Job updates** 中打开 **Cloudflare Tunnel**，连接或复用编排器的隧道。点击 **Use tunnel for Replicate** 保存公网 URL。已有 HTTPS 服务时，也可直接在 **Public URL** 中输入其源地址。手动输入地址后，点击 **Save URL** 使其生效。
 
 ## 添加新提供商
 

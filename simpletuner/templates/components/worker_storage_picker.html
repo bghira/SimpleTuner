@@ -1,0 +1,19 @@
+{% macro output_select(model, source='') %}
+<select class="form-select form-select-sm worker-storage" aria-label="Training outputs"
+        x-model="{{ model }}" :disabled="!{{ source }}choices.length">
+    <template x-for="choice in {{ source }}choices" :key="choice.value">
+        <option :value="choice.value" x-text="choice.title" :selected="choice.value === {{ model }}"></option>
+    </template>
+</select>
+<span class="text-warning" x-show="{{ source }}message" x-text="{{ source }}message"></span>
+<span class="d-block mt-1 worker-hint text-muted"
+      x-text="{{ source }}choices.find(c => c.value === {{ model }})?.help"></span>
+{% endmacro %}
+
+{% macro worker_storage_picker(provider, model) %}
+<label class="d-block mb-3 small" x-data="workerStoragePicker('{{ provider }}')">
+    Training outputs
+    {{ output_select(model) }}
+    <span class="text-muted">Manage targets in Administration → Storage.</span>
+</label>
+{% endmacro %}

@@ -18,22 +18,17 @@ import tarfile
 import threading
 import uuid
 import zipfile
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 os.environ.setdefault("SIMPLETUNER_DISABLE_COLORS", "1")
 
-from simpletuner.cog_config import cog_training_config
+from simpletuner.cog_config import COG_NSFW_CLASSIFIER_MODELS, cog_nsfw_model_dir, cog_training_config
 from simpletuner.helpers.configuration.loader import load_config
 from simpletuner.helpers.training.trainer import run_trainer_job
 
-COG_NSFW_CLASSIFIER_MODELS = {
-    "hf_falconsai": "Falconsai/nsfw_image_detection",
-    "hf_adamcodd": "AdamCodd/vit-base-nsfw-detector",
-    "hf_hoangtrung": "hoangtrung1801/nsfw-vit-model",
-}
-COG_NSFW_BAKED_ROOT = "/opt/nsfw-classifier-comparison"
 COG_NSFW_SCORE_THRESHOLD = 0.5
 COG_NSFW_VOTE_THRESHOLD = 2
 COG_NSFW_BACKEND_TYPES = "all"
@@ -45,8 +40,7 @@ def _has_hf_model_files(model_dir: Path) -> bool:
 
 
 def _resolve_cog_nsfw_model_path(model_key: str, model_id: str) -> str:
-    baked_root = Path(os.environ.get("NSFW_CLASSIFIER_MODEL_DIR", COG_NSFW_BAKED_ROOT))
-    baked_dir = baked_root / model_key
+    baked_dir = cog_nsfw_model_dir(model_key)
     if _has_hf_model_files(baked_dir):
         return str(baked_dir)
     return model_id
@@ -338,9 +332,8 @@ class SimpleTunerCogRunner:
             merged_config["webhook_config"] = webhook_config
 
         self._force_nsfw_check(merged_config)
-        self._apply_hf_token(hf_token)
-
-        training_result = run_trainer_job(merged_config)
+        with self._hub_login(hf_token):
+            training_result = run_trainer_job(merged_config)
 
         return {
             "job_id": job,
@@ -407,21 +400,28 @@ class SimpleTunerCogRunner:
         return dest
 
     def _extract_zip(self, archive_path: Path, dest: Path) -> None:
+        dest_resolved = dest.resolve()
         with zipfile.ZipFile(archive_path, "r") as archive:
             for member in archive.infolist():
                 # Basic traversal guard
-                target = (dest / member.filename).resolve()
-                if dest not in target.parents and target != dest:
+                target = (dest_resolved / member.filename).resolve()
+                if dest_resolved not in target.parents and target != dest_resolved:
                     raise ValueError(f"Unsafe zip path detected: {member.filename}")
-            archive.extractall(dest)
+            archive.extractall(dest_resolved)
 
     def _extract_tar(self, archive_path: Path, dest: Path) -> None:
+        dest_resolved = dest.resolve()
         with tarfile.open(archive_path, "r:*") as archive:
             for member in archive.getmembers():
-                target = (dest / member.name).resolve()
-                if dest not in target.parents and target != dest:
+                if member.issym() or member.islnk() or member.isdev():
+                    raise ValueError(f"Unsafe tar member detected: {member.name}")
+                target = (dest_resolved / member.name).resolve()
+                if dest_resolved not in target.parents and target != dest_resolved:
                     raise ValueError(f"Unsafe tar path detected: {member.name}")
-            archive.extractall(dest)
+            if hasattr(tarfile, "data_filter"):
+                archive.extractall(dest_resolved, filter="data")
+            else:
+                archive.extractall(dest_resolved)
 
     def _load_base_config(self, candidate: Optional[Path]) -> Dict[str, Any]:
         """Load a JSON config mapping to feed run_trainer_job."""
@@ -495,11 +495,22 @@ class SimpleTunerCogRunner:
         self._set_cli_arg(config, "nsfw_check_backend_types", COG_NSFW_BACKEND_TYPES)
         self._set_cli_arg(config, "nsfw_check_sample_types", COG_NSFW_SAMPLE_TYPES)
 
-    def _apply_hf_token(self, hf_token: Optional[str]) -> None:
-        """Expose the HF token to downstream libraries via standard env vars."""
-
+    @staticmethod
+    @contextmanager
+    def _hub_login(hf_token: Optional[str]):
+        """Limit the supplied Hub login to this prediction on a reusable Cog runner."""
         if not hf_token:
+            yield
             return
 
-        for var in ("HUGGINGFACEHUB_API_TOKEN", "HUGGINGFACE_HUB_TOKEN", "HF_TOKEN", "HF_API_TOKEN"):
-            os.environ[var] = hf_token
+        keys = ("HUGGINGFACEHUB_API_TOKEN", "HUGGINGFACE_HUB_TOKEN", "HF_TOKEN", "HF_API_TOKEN")
+        previous = {key: os.getenv(key) for key in keys}
+        try:
+            os.environ.update(dict.fromkeys(keys, hf_token))
+            yield
+        finally:
+            for key, value in previous.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value

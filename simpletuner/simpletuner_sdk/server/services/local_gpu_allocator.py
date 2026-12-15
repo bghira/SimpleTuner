@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -48,6 +49,28 @@ def detached_training_state_file() -> Path:
     from .cloud.storage.base import get_default_config_dir
 
     return get_default_config_dir() / "detached-training.json"
+
+
+async def terminate_local_jobs_for_shutdown() -> None:
+    """Stop attached trainers and persist cancellations before the server exits."""
+    from simpletuner.simpletuner_sdk import process_keeper
+
+    from .cloud.storage.job_repository import get_job_repository
+
+    for job_id, process in process_keeper.list_processes(include_detached=False).items():
+        if not process["alive"]:
+            continue
+        try:
+            if not await asyncio.to_thread(process_keeper.terminate_process, job_id):
+                logger.warning("Could not stop local job %s during shutdown", job_id)
+                continue
+            await get_job_repository().update(
+                job_id,
+                {"status": "cancelled", "completed_at": datetime.now(timezone.utc).isoformat(), "allocated_gpus": None},
+                expected_status="running",
+            )
+        except Exception:
+            logger.exception("Failed to finalize local job %s during shutdown", job_id)
 
 
 class LocalGPUAllocator:
@@ -493,8 +516,7 @@ class LocalGPUAllocator:
 
         except Exception as exc:
             logger.warning("Failed to check org GPU quota: %s", exc)
-            # Don't block on quota check failure
-            return None
+            return False, [], "Unable to verify organization GPU limit"
 
     async def allocate(self, job_id: str, gpu_indices: List[int]) -> bool:
         """Record GPU allocation for a job.
@@ -547,6 +569,7 @@ class LocalGPUAllocator:
                 required_count=job.num_processes,
                 preferred_gpus=preferred_gpus,
                 any_gpu=any_gpu,
+                org_id=job.org_id,
             )
 
             if can_start:
@@ -634,14 +657,19 @@ class LocalGPUAllocator:
         from simpletuner.simpletuner_sdk import process_keeper
 
         from .dataset_credentials import dataset_token_environment
+        from .output_storage import output_credentials
 
         credentials = await dataset_token_environment(runtime_config, job.user_id)
+        credentials.update(output_credentials(job.user_id, metadata.get("output_destination")))
         process_keeper.submit_job(
             job.job_id,
             training_service.run_trainer_job,
             runtime_config,
             credential_env={**credentials, "SIMPLETUNER_LOCAL_RUN_ID": job.job_id},
         )
+
+        training_service.APIState.set_state("training_config", runtime_config)
+        training_service.get_default_callback_service().register_local_start(job.job_id, job.config_name, job.user_id)
 
         # Store PID in job metadata for orphan detection on restart
         pid = process_keeper.get_process_pid(job.job_id)
@@ -651,11 +679,6 @@ class LocalGPUAllocator:
             updated_metadata["pid"] = pid
             await job_repo.update(job.job_id, {"metadata": updated_metadata})
             logger.debug("Stored PID %d for job %s", pid, job.job_id)
-
-        # Update APIState
-        training_service.APIState.set_state("current_job_id", job.job_id)
-        training_service.APIState.set_state("training_status", "starting")
-        training_service.APIState.set_state("training_config", runtime_config)
 
         # Broadcast SSE event so UI updates in real-time
         try:

@@ -116,7 +116,13 @@ window.adminOrgTeamMethods = {
 
     async openOrgTeams(org) {
         this.selectedOrg = org;
+        this.teams = [];
         await this.loadTeams(org.id);
+        if (this.selectedOrg?.id === org.id) {
+            await this.$nextTick();
+            this.$refs.teamsHeading.focus({ preventScroll: true });
+            this.$refs.teamsHeading.scrollIntoView({ block: 'center' });
+        }
     },
 
     async openOrgQuotas(org) {
@@ -133,12 +139,12 @@ window.adminOrgTeamMethods = {
             const response = await fetch(`/api/orgs/${orgId}/teams`);
             if (response.ok) {
                 const data = await response.json();
-                this.teams = data.teams || [];
+                if (this.selectedOrg?.id === orgId) this.teams = data.teams;
             }
         } catch (error) {
             console.error('Failed to load teams:', error);
         } finally {
-            this.teamsLoading = false;
+            if (this.selectedOrg?.id === orgId) this.teamsLoading = false;
         }
     },
 
@@ -224,6 +230,9 @@ window.adminOrgTeamMethods = {
 
     async openTeamQuotas(team) {
         this.quotaTargetType = 'team';
+        if (this.newEntityQuota.quota_type === 'local_gpus') {
+            this.newEntityQuota.quota_type = 'concurrent_jobs';
+        }
         this.quotaTargetId = team.id;
         this.quotaTargetName = team.name;
         this.entityQuotaOpen = true;
@@ -281,7 +290,6 @@ window.adminOrgTeamMethods = {
                 if (window.showToast) window.showToast('Member added to team', 'success');
                 await this.loadTeamMembers(this.selectedTeam.id);
                 await this.loadAvailableTeamUsers();
-                await this.loadTeams(this.selectedOrg.id); // Refresh member counts
                 this.addMemberUserId = null;
             } else {
                 const data = await response.json();
@@ -297,7 +305,7 @@ window.adminOrgTeamMethods = {
 
     async removeTeamMember(member) {
         if (!this.selectedTeam || !this.selectedOrg) return;
-        if (!confirm(`Remove ${member.display_name || member.username} from ${this.selectedTeam.name}?`)) return;
+        if (!confirm(`Remove ${member.display_name || member.username} (${member.email}) from ${this.selectedTeam.name}?`)) return;
 
         try {
             const response = await fetch(`/api/orgs/${this.selectedOrg.id}/teams/${this.selectedTeam.id}/members/${member.id}`, {
@@ -307,7 +315,6 @@ window.adminOrgTeamMethods = {
                 if (window.showToast) window.showToast('Member removed from team', 'success');
                 await this.loadTeamMembers(this.selectedTeam.id);
                 await this.loadAvailableTeamUsers();
-                await this.loadTeams(this.selectedOrg.id); // Refresh member counts
             } else {
                 if (window.showToast) window.showToast('Failed to remove member', 'error');
             }
@@ -348,19 +355,7 @@ window.adminOrgTeamMethods = {
             }
         } catch (error) {
             console.error('Failed to load quota types:', error);
-            // Fallback to defaults if API fails
-            this.quotaTypes = [
-                { value: 'concurrent_jobs', label: 'Concurrent Jobs', description: 'Maximum running jobs at once' },
-                { value: 'jobs_per_day', label: 'Jobs per Day', description: 'Maximum job submissions per day' },
-                { value: 'jobs_per_hour', label: 'Jobs per Hour', description: 'Maximum job submissions per hour' },
-                { value: 'cost_daily', label: 'Daily Cost ($)', description: 'Maximum USD spend per day' },
-                { value: 'cost_monthly', label: 'Monthly Cost ($)', description: 'Maximum USD spend per month' },
-            ];
-            this.quotaActions = [
-                { value: 'block', label: 'Block', description: 'Block action when quota exceeded' },
-                { value: 'warn', label: 'Warn', description: 'Allow but show warning' },
-                { value: 'require_approval', label: 'Require Approval', description: 'Require admin approval' },
-            ];
+            window.showToast?.('Unable to load quota types', 'error');
         }
     },
 

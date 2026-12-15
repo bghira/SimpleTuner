@@ -6,7 +6,7 @@
 
         <!-- Step 1: What happens to your data -->
         <template x-if="!onboarding.data_understood">
-            <div class="onboarding-card" data-step="data">
+            <div class="cloud-card onboarding-card" data-step="data">
                 <div class="onboarding-header">
                     <div class="onboarding-step-indicator">
                         <span class="step-badge">1 of 3</span>
@@ -79,7 +79,7 @@
 
         <!-- Step 2: How you get your model back -->
         <template x-if="onboarding.data_understood && !onboarding.results_understood">
-            <div class="onboarding-card" data-step="results">
+            <div class="cloud-card onboarding-card" data-step="results">
                 <div class="onboarding-header">
                     <div class="onboarding-step-indicator">
                         <span class="step-badge">2 of 3</span>
@@ -110,10 +110,10 @@
                                 Push directly to your HuggingFace account. Requires <code>HF_TOKEN</code> env var.
                             </p>
                             <div class="option-status">
-                                <template x-if="publishingStatus.push_to_hub">
+                                <template x-if="publishingStatus.push_to_hub && publishingStatus.hub_model_id">
                                     <span class="text-success small"><i class="fas fa-check-circle me-1"></i>Configured</span>
                                 </template>
-                                <template x-if="!publishingStatus.push_to_hub">
+                                <template x-if="!publishingStatus.push_to_hub || !publishingStatus.hub_model_id">
                                     <button type="button"
                                             class="btn btn-sm btn-outline-primary"
                                             @click="document.querySelector('[data-tab=publishing]')?.click()">
@@ -130,7 +130,7 @@
                                 <span class="option-title">Download to This Machine</span>
                             </div>
                             <p class="option-desc">
-                                Replicate uploads the model back here. Set a public URL or connect a Cloudflare Tunnel in the Webhook card.
+                                Replicate uploads the model back here. Set a public URL or connect a Cloudflare Tunnel in Job updates.
                             </p>
                             <div class="option-status">
                                 <template x-if="savedWebhookUrl && savedWebhookUrl.trim().length > 0">
@@ -139,7 +139,7 @@
                                 <template x-if="!savedWebhookUrl || savedWebhookUrl.trim().length === 0">
                                     <button type="button"
                                             class="btn btn-sm btn-outline-secondary"
-                                            @click="showSettingsPanel = true">
+                                            @click="openReplicateDetail('updates', $el)">
                                         Set Webhook URL
                                     </button>
                                 </template>
@@ -161,7 +161,7 @@
                                         <i class="fas fa-check-circle me-1"></i>Configured
                                         <button type="button"
                                                 class="btn btn-link btn-sm text-muted ms-2 p-0"
-                                                @click="showS3ConfigModal()"
+                                                @click="document.querySelector('[data-tab=storage]')?.click()"
                                                 title="Edit configuration">
                                             <i class="fas fa-edit"></i>
                                         </button>
@@ -170,7 +170,7 @@
                                 <template x-if="!publishingStatus.s3_configured">
                                     <button type="button"
                                             class="btn btn-sm btn-outline-secondary"
-                                            @click="showS3ConfigModal()">
+                                            @click="document.querySelector('[data-tab=storage]')?.click()">
                                         <i class="fas fa-cog me-1"></i>Configure S3
                                     </button>
                                 </template>
@@ -202,7 +202,7 @@
 
         <!-- Step 3: What this costs -->
         <template x-if="onboarding.data_understood && onboarding.results_understood && !onboarding.cost_understood">
-            <div class="onboarding-card" data-step="cost">
+            <div class="cloud-card onboarding-card" data-step="cost">
                 <div class="onboarding-header">
                     <div class="onboarding-step-indicator">
                         <span class="step-badge">3 of 3</span>
@@ -273,7 +273,7 @@
                     </div>
 
                     <!-- Inline cost limit setup -->
-                    <div class="cost-limit-quick-setup">
+                    <div class="cost-limit-quick-setup" x-show="hasAdminAccess" @input.stop @change.stop>
                         <label class="form-check">
                             <input type="checkbox"
                                    class="form-check-input"

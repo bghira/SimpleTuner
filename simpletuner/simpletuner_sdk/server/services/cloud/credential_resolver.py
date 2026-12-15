@@ -11,12 +11,26 @@ to shared/organization keys when not configured.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Optional
+
+from .auth.credential_encryption import CIPHERTEXT_PREFIX, decrypt_credential
 
 if TYPE_CHECKING:
     from .auth.user_store import UserStore
+    from .base import UnifiedJob
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ReplicateCredential:
+    token: str = field(repr=False)
+    name: str | None = None
+
+    @property
+    def source(self) -> str:
+        return "user" if self.name is not None else "global"
 
 
 class CredentialResolver:
@@ -61,12 +75,38 @@ class CredentialResolver:
         Returns:
             API token (user's if available, otherwise global), or None
         """
-        return await self.get_credential(
-            provider="replicate",
-            credential_name=self.REPLICATE_API_TOKEN,
-            user_id=user_id,
-            global_key="REPLICATE_API_TOKEN",
-        )
+        credential = await self.resolve_replicate_credential(user_id)
+        return credential.token if credential else None
+
+    async def get_replicate_credential_name(self, user_id: int | None) -> str | None:
+        """Select the explicit default or the sole active personal Replicate key."""
+        if user_id is None:
+            return None
+        try:
+            credentials = await self._get_user_store().list_provider_credentials(user_id, "replicate")
+        except Exception as exc:
+            logger.warning("Could not list Replicate credentials for user %s: %s", user_id, exc)
+            return None
+        names = [credential["credential_name"] for credential in credentials if credential["is_active"]]
+        if self.REPLICATE_API_TOKEN in names:
+            return self.REPLICATE_API_TOKEN
+        return names[0] if len(names) == 1 else None
+
+    async def resolve_replicate_credential(
+        self, user_id: int | None = None, *, credential_name: str | None = None
+    ) -> ReplicateCredential | None:
+        name = credential_name if credential_name is not None else await self.get_replicate_credential_name(user_id)
+        if name is not None:
+            token = await self.get_credential("replicate", name, user_id=user_id)
+            if token:
+                return ReplicateCredential(token, name)
+            if credential_name is None:
+                return None
+        if credential_name is None or credential_name == self.REPLICATE_API_TOKEN:
+            token = self._get_secrets_manager().get("REPLICATE_API_TOKEN")
+            if token:
+                return ReplicateCredential(token)
+        return None
 
     async def get_hf_token(self, user_id: Optional[int] = None) -> Optional[str]:
         """Get HuggingFace token with user override support.
@@ -83,6 +123,17 @@ class CredentialResolver:
             user_id=user_id,
             global_key="HF_TOKEN",
         )
+
+    async def get_worker_hf_token(self, user_id: int) -> str | None:
+        """Only administrators can delegate the server's own Hub login to a training process."""
+        from huggingface_hub import get_token
+
+        user = await self._get_user_store().get_user(user_id, include_permissions=False)
+        if not user or not user.is_active:
+            return None
+        if not user.is_admin:
+            return await self.get_credential("huggingface", self.HF_TOKEN, user_id=user_id)
+        return await self.get_hf_token(user_id) or get_token()
 
     async def get_credential(
         self,
@@ -116,6 +167,8 @@ class CredentialResolver:
                     credential_name=credential_name,
                 )
                 if user_cred:
+                    if user_cred.startswith(CIPHERTEXT_PREFIX):
+                        user_cred = decrypt_credential(user_cred)
                     logger.debug("Using user-specific %s/%s credential for user %d", provider, credential_name, user_id)
                     # Update last_used timestamp
                     await user_store.mark_credential_used(user_id, provider, credential_name)
@@ -198,6 +251,17 @@ class CredentialResolver:
                 return "global"
 
         return None
+
+
+async def get_replicate_job_auth(job: UnifiedJob) -> dict[str, str]:
+    """Use the saved key that submitted this job, never another account's key."""
+    name = (job.metadata or {}).get("replicate_credential_name")
+    if job.provider != "replicate" or name is None:
+        return {}
+    token = await get_credential_resolver().get_credential("replicate", name, job.user_id)
+    if not token:
+        raise RuntimeError("The saved Replicate credential for this job is no longer available.")
+    return {"api_token": token}
 
 
 # Singleton instance

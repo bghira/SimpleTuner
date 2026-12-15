@@ -12,10 +12,13 @@ from urllib.parse import urlsplit
 import httpx
 
 from simpletuner.cog_config import cog_training_config
+from simpletuner.helpers.publishing.hub_destination import displayable_output_url
 
 from .base import CloudJobInfo, CloudJobStatus, CloudTrainerService
+from .credential_resolver import ReplicateCredential
 from .replicate_profiles import (
     DEFAULT_REPLICATE_HARDWARE_PROFILE,
+    REPLICATE_HARDWARE_PROFILES,
     get_replicate_hardware_profile,
     normalize_replicate_hardware_profile,
 )
@@ -25,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 # Replicate API base URL
 REPLICATE_API_BASE = "https://api.replicate.com/v1"
+ABORTED_REASON = "Replicate aborted the prediction before training started."
 
 
 def managed_replicate_webhook(url: str, *, probe: bool = False) -> Optional[str]:
@@ -64,6 +68,39 @@ DEFAULT_HARDWARE_INFO: Dict[str, Dict[str, Any]] = {
     "gpu-l40s": {"name": "L40S (48GB)", "cost_per_second": 0.000972222},
     "gpu-h100": {"name": "H100 (80GB)", "cost_per_second": 0.001525},
 }
+
+
+def profile_rate(profile: str, rates: dict) -> float:
+    """USD per second across all GPUs in the selected profile."""
+    hardware = get_replicate_hardware_profile(profile)
+    key = "gpu-" + hardware.id.partition("-x")[0]
+    return rates.get(key, DEFAULT_HARDWARE_INFO[key])["cost_per_second"] * hardware.num_gpus
+
+
+def prediction_cost(seconds: float | None, metadata: dict, rates: dict) -> float | None:
+    if seconds is None:
+        return None
+    if "usd_per_second" in metadata:
+        return seconds * metadata["usd_per_second"]
+    profile = metadata.get("hardware_profile")
+    if not profile:
+        return None
+    return seconds * profile_rate(profile, rates)
+
+
+def prediction_metadata(prediction: dict) -> dict:
+    model = prediction.get("model")
+    metadata = {"prediction_id": prediction["id"], "model": model}
+    if worker_name := (prediction.get("input") or {}).get("worker_name"):
+        metadata["worker_name"] = worker_name
+    profile = next((p for p in REPLICATE_HARDWARE_PROFILES.values() if p.model == model), None)
+    if profile:
+        metadata["hardware_profile"] = profile.id
+    seconds = (prediction.get("metrics") or {}).get("predict_time")
+    if seconds is not None:
+        metadata["predict_time"] = seconds
+    return metadata
+
 
 # Cached hardware info (loaded from config or defaults)
 _hardware_info_cache: Optional[Dict[str, Dict[str, Any]]] = None
@@ -188,23 +225,6 @@ class ReplicateCogClient(CloudTrainerService):
         resolver = _get_credential_resolver()
         return await resolver.get_replicate_token(user_id)
 
-    async def get_token_source(self, user_id: Optional[int] = None) -> Optional[str]:
-        """Determine where the token would come from.
-
-        Args:
-            user_id: Optional user ID
-
-        Returns:
-            "user", "global", or None if no token available
-        """
-        resolver = _get_credential_resolver()
-        return await resolver.get_credential_source(
-            provider="replicate",
-            credential_name="api_token",
-            user_id=user_id,
-            global_key="REPLICATE_API_TOKEN",
-        )
-
     @property
     def provider_name(self) -> str:
         return "replicate"
@@ -238,7 +258,7 @@ class ReplicateCogClient(CloudTrainerService):
             self._http_client = httpx.AsyncClient(timeout=60.0)
         return self._http_client
 
-    async def get_latest_version(self, model_id: Optional[str] = None) -> str:
+    async def get_latest_version(self, model_id: Optional[str] = None, *, api_token: str | None = None) -> str:
         """
         Get the latest version for a model.
 
@@ -251,53 +271,78 @@ class ReplicateCogClient(CloudTrainerService):
         Raises:
             ValueError: If no versions are available
         """
-        versions = await self.list_model_versions(model_id or self._model)
+        versions = await self.list_model_versions(
+            model_id or self._model, **({"api_token": api_token} if api_token is not None else {})
+        )
         if not versions:
             raise ValueError(f"No versions available for model {model_id or self._model}")
         # versions are sorted newest first
         return versions[0]["full_version"]
 
-    async def get_effective_version(self, model_id: Optional[str] = None) -> str:
+    async def get_effective_version(self, model_id: Optional[str] = None, *, api_token: str | None = None) -> str:
         """Get the version to use - either the override or fetch latest."""
         if self._version:
             return self._version
-        return await self.get_latest_version(model_id or self._model)
+        return await self.get_latest_version(
+            model_id or self._model, **({"api_token": api_token} if api_token is not None else {})
+        )
 
-    async def validate_credentials(self, user_id: Optional[int] = None) -> Dict[str, Any]:
+    async def validate_credentials(
+        self, user_id: Optional[int] = None, *, credential_name: str | None = None
+    ) -> Dict[str, Any]:
         """Validate credentials and return user info or error.
 
         Args:
             user_id: Optional user ID for per-user credential validation
+            credential_name: Explicit saved key to check, or None to use the effective key.
         """
-        token = await self.get_token_for_user(user_id)
-        if not token:
-            return {"error": "REPLICATE_API_TOKEN not set"}
+        credential = await _get_credential_resolver().resolve_replicate_credential(user_id, credential_name=credential_name)
+        if not credential:
+            if credential_name is not None:
+                return {"error": "Saved Replicate credential unavailable"}
+            return {"error": "Save a Replicate credential. If you have several, name the one to use api_token."}
 
         try:
             client = await self._get_http_client()
             response = await client.get(
                 f"{REPLICATE_API_BASE}/account",
-                headers=self._get_headers(token),
+                headers=self._get_headers(credential.token),
             )
             response.raise_for_status()
             account = response.json()
-
-            # Include token source in response
-            token_source = await self.get_token_source(user_id)
 
             return {
                 "valid": True,
                 "username": account.get("username"),
                 "name": account.get("name"),
                 "github_url": account.get("github_url"),
-                "token_source": token_source,
+                "token_source": credential.source,
+                "credential_name": credential.name,
             }
         except httpx.HTTPStatusError as exc:
-            logger.warning("Failed to validate Replicate credentials: %s", exc)
-            return {"error": f"HTTP {exc.response.status_code}: {exc.response.text}"}
-        except Exception as exc:
-            logger.warning("Failed to validate Replicate credentials: %s", exc)
-            return {"error": str(exc)}
+            logger.warning("Replicate credential validation failed with HTTP %s", exc.response.status_code)
+            return {"error": f"Replicate could not validate the API key (HTTP {exc.response.status_code})."}
+        except httpx.HTTPError:
+            logger.warning("Could not reach Replicate to validate the API key")
+            return {"error": "Could not reach Replicate to validate the API key."}
+
+    def _prediction_info(self, prediction: dict) -> CloudJobInfo:
+        metadata = prediction_metadata(prediction)
+        profile = REPLICATE_HARDWARE_PROFILES.get(metadata.get("hardware_profile"))
+        return CloudJobInfo(
+            job_id=prediction["id"],
+            provider="replicate",
+            status=self._map_prediction_status(prediction.get("status", "unknown")),
+            created_at=self._format_datetime(prediction.get("created_at")),
+            started_at=self._format_datetime(prediction.get("started_at")),
+            completed_at=self._format_datetime(prediction.get("completed_at")),
+            cost_usd=prediction_cost(metadata.get("predict_time"), metadata, DEFAULT_HARDWARE_INFO),
+            hardware_type=profile.hardware_type if profile else None,
+            logs_url=prediction.get("logs"),
+            output_url=self.prediction_output_url(prediction),
+            error_message=self.prediction_error(prediction),
+            metadata=metadata,
+        )
 
     async def list_jobs(self, limit: int = 50) -> List[CloudJobInfo]:
         """List recent predictions from Replicate."""
@@ -316,40 +361,7 @@ class ReplicateCogClient(CloudTrainerService):
             # API returns paginated results with "results" key
             predictions = data.get("results", [])[:limit]
 
-            jobs = []
-            for pred in predictions:
-                # Include all predictions from this account
-                status = self._map_prediction_status(pred.get("status", "unknown"))
-                created_at = pred.get("created_at")
-                started_at = pred.get("started_at")
-                completed_at = pred.get("completed_at")
-                model_name = pred.get("model")
-
-                # Calculate cost if metrics available
-                cost = None
-                metrics = pred.get("metrics") or {}
-                if "predict_time" in metrics:
-                    predict_time = metrics["predict_time"]
-                    # Assume L40S pricing
-                    cost = predict_time * DEFAULT_HARDWARE_INFO["gpu-l40s"]["cost_per_second"]
-
-                jobs.append(
-                    CloudJobInfo(
-                        job_id=pred["id"],
-                        provider="replicate",
-                        status=status,
-                        created_at=self._format_datetime(created_at),
-                        started_at=self._format_datetime(started_at),
-                        completed_at=self._format_datetime(completed_at),
-                        cost_usd=cost,
-                        hardware_type="L40S (48GB)",
-                        logs_url=pred.get("logs"),
-                        output_url=self.prediction_output_url(pred),
-                        metadata={"prediction_id": pred["id"], "model": model_name},
-                    )
-                )
-
-            return jobs
+            return [self._prediction_info(pred) for pred in predictions]
         except Exception as exc:
             logger.warning("Failed to list Replicate jobs: %s", exc)
             return []
@@ -365,6 +377,9 @@ class ReplicateCogClient(CloudTrainerService):
         user_id: Optional[int] = None,
         lycoris_config: Optional[Dict[str, Any]] = None,
         hardware_profile: Optional[str] = None,
+        *,
+        output_credentials: dict | None = None,
+        credential: ReplicateCredential | None = None,
     ) -> CloudJobInfo:
         """Submit a new training job to Replicate.
 
@@ -373,14 +388,18 @@ class ReplicateCogClient(CloudTrainerService):
             dataloader: Dataloader configuration list
             data_archive_url: Optional URL to data archive
             webhook_url: Optional webhook URL for status updates
-            hf_token: Optional HuggingFace token for pushing
+            hf_token: Optional Hugging Face token for model downloads and Hub publishing
             hub_model_id: Optional HuggingFace Hub model ID
             user_id: Optional user ID for per-user API key delegation
             lycoris_config: Optional LyCORIS configuration dict
             hardware_profile: SimpleTuner Replicate hardware profile/model to submit to
         """
-        # Get effective token for this user
-        token = await self.get_token_for_user(user_id)
+        if credential is None and user_id is not None:
+            credential = await _get_credential_resolver().resolve_replicate_credential(user_id)
+        if credential is not None:
+            token = credential.token
+        else:
+            token = await self.get_token_for_user() if user_id is None else None
         if not token:
             raise ValueError("REPLICATE_API_TOKEN not set (neither user nor global)")
 
@@ -390,7 +409,9 @@ class ReplicateCogClient(CloudTrainerService):
             profile = get_replicate_hardware_profile(hardware_profile or self._hardware_profile)
 
             # Get effective version (override or fetch latest)
-            effective_version = await self.get_effective_version(profile.model)
+            effective_version = await self.get_effective_version(
+                profile.model, **({"api_token": token} if credential else {})
+            )
             logger.info("Using Replicate model version: %s", effective_version)
 
             # Prepare input for the Cog predictor
@@ -413,6 +434,9 @@ class ReplicateCogClient(CloudTrainerService):
             # Add HuggingFace Hub params if provided
             if hf_token:
                 prediction_input["hf_token"] = hf_token
+            if output_credentials:
+                prediction_input["s3_access_key"] = output_credentials["SIMPLETUNER_OUTPUT_ACCESS_KEY"]
+                prediction_input["s3_secret_key"] = output_credentials["SIMPLETUNER_OUTPUT_SECRET_KEY"]
             if hub_model_id:
                 prediction_input["hub_model_id"] = hub_model_id
 
@@ -446,6 +470,11 @@ class ReplicateCogClient(CloudTrainerService):
                     "webhook_url": webhook_url,
                     "hardware_profile": profile.id,
                     "model": profile.model,
+                    **(
+                        {"replicate_credential_name": credential.name}
+                        if credential is not None and credential.name is not None
+                        else {}
+                    ),
                 },
             )
         except httpx.HTTPStatusError as exc:
@@ -455,16 +484,17 @@ class ReplicateCogClient(CloudTrainerService):
             logger.error("Failed to submit Replicate job: %s", exc)
             raise
 
-    async def cancel_job(self, job_id: str) -> bool:
+    async def cancel_job(self, job_id: str, *, api_token: str | None = None) -> bool:
         """Cancel a running prediction."""
-        if not self._token:
+        token = api_token or self._token
+        if not token:
             return False
 
         try:
             client = await self._get_http_client()
             response = await client.post(
                 f"{REPLICATE_API_BASE}/predictions/{job_id}/cancel",
-                headers=self._get_headers(),
+                headers=self._get_headers(token),
             )
             response.raise_for_status()
             return True
@@ -479,16 +509,17 @@ class ReplicateCogClient(CloudTrainerService):
             logger.warning("Failed to cancel Replicate job %s: %s", job_id, exc)
             return False
 
-    async def get_job_logs(self, job_id: str) -> str:
+    async def get_job_logs(self, job_id: str, *, api_token: str | None = None) -> str:
         """Fetch logs for a prediction."""
-        if not self._token:
+        token = api_token or self._token
+        if not token:
             return "(No API token configured)"
 
         try:
             client = await self._get_http_client()
             response = await client.get(
                 f"{REPLICATE_API_BASE}/predictions/{job_id}",
-                headers=self._get_headers(),
+                headers=self._get_headers(token),
             )
             response.raise_for_status()
             prediction = response.json()
@@ -502,67 +533,41 @@ class ReplicateCogClient(CloudTrainerService):
             if output and isinstance(output, str):
                 return output
 
+            if prediction.get("status") == "aborted":
+                return ABORTED_REASON
             return "(No logs available)"
         except Exception as exc:
             logger.warning("Failed to fetch logs for job %s: %s", job_id, exc)
             return f"(Error fetching logs: {exc})"
 
-    async def get_job_status(self, job_id: str) -> CloudJobInfo:
+    async def get_job_status(self, job_id: str, *, api_token: str | None = None) -> CloudJobInfo:
         """Get current status of a prediction."""
-        if not self._token:
+        token = api_token or self._token
+        if not token:
             raise ValueError("REPLICATE_API_TOKEN not set")
 
         try:
             client = await self._get_http_client()
             response = await client.get(
                 f"{REPLICATE_API_BASE}/predictions/{job_id}",
-                headers=self._get_headers(),
+                headers=self._get_headers(token),
             )
             response.raise_for_status()
             prediction = response.json()
 
-            status = self._map_prediction_status(prediction.get("status", "unknown"))
-            created_at = prediction.get("created_at")
-            started_at = prediction.get("started_at")
-            completed_at = prediction.get("completed_at")
-
-            # Calculate cost
-            cost = None
-            metrics = prediction.get("metrics") or {}
-            if "predict_time" in metrics:
-                predict_time = metrics["predict_time"]
-                cost = predict_time * DEFAULT_HARDWARE_INFO["gpu-l40s"]["cost_per_second"]
-
-            error_msg = None
-            if status == CloudJobStatus.FAILED:
-                error_msg = prediction.get("error")
-
-            return CloudJobInfo(
-                job_id=prediction["id"],
-                provider="replicate",
-                status=status,
-                created_at=self._format_datetime(created_at),
-                started_at=self._format_datetime(started_at),
-                completed_at=self._format_datetime(completed_at),
-                cost_usd=cost,
-                hardware_type="L40S (48GB)",
-                logs_url=prediction.get("logs"),
-                output_url=self.prediction_output_url(prediction),
-                error_message=error_msg,
-                metadata={"prediction_id": prediction["id"]},
-            )
+            return self._prediction_info(prediction)
         except Exception as exc:
             logger.error("Failed to get status for job %s: %s", job_id, exc)
             raise
 
-    async def get_billing_info(self) -> Dict[str, Any]:
+    async def get_billing_info(self, *, api_token: str | None = None) -> Dict[str, Any]:
         """
         Get billing/hardware information for Replicate.
 
         Note: Credit balance is not available via Replicate's public API.
         Use the Replicate dashboard to check your balance.
         """
-        if not self._token:
+        if not (api_token or self._token):
             return {
                 "balance": None,
                 "error": "No API token configured",
@@ -576,7 +581,22 @@ class ReplicateCogClient(CloudTrainerService):
             "default_hardware": "gpu-l40s",
         }
 
-    async def list_model_versions(self, model_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    async def model_versions(self, model_id: str, api_token: str) -> list[dict]:
+        client = await self._get_http_client()
+        response = await client.get(
+            f"{REPLICATE_API_BASE}/models/{model_id}/versions",
+            headers=self._get_headers(api_token),
+        )
+        response.raise_for_status()
+        return response.json()["results"]
+
+    async def close(self):
+        if self._http_client:
+            await self._http_client.aclose()
+
+    async def list_model_versions(
+        self, model_id: Optional[str] = None, *, api_token: str | None = None
+    ) -> List[Dict[str, Any]]:
         """
         List available versions for a model.
 
@@ -586,7 +606,8 @@ class ReplicateCogClient(CloudTrainerService):
         Returns:
             List of version info dicts sorted by created_at descending (newest first).
         """
-        if not self._token:
+        token = api_token or self._token
+        if not token:
             return []
 
         # Use provided model_id, or extract from version override, or use default model
@@ -597,22 +618,10 @@ class ReplicateCogClient(CloudTrainerService):
                 model_id = self._model
 
         try:
-            client = await self._get_http_client()
-
-            # Split model_id into owner/name
             if "/" not in model_id:
                 logger.warning("Invalid model_id format (expected owner/name): %s", model_id)
                 return []
-
-            response = await client.get(
-                f"{REPLICATE_API_BASE}/models/{model_id}/versions",
-                headers=self._get_headers(),
-            )
-            response.raise_for_status()
-            data = response.json()
-
-            # API returns paginated results with "results" key
-            versions = data.get("results", [])
+            versions = await self.model_versions(model_id, token)
 
             # Convert to dicts and sort by created_at descending
             result = []
@@ -654,13 +663,17 @@ class ReplicateCogClient(CloudTrainerService):
         return str(dt)
 
     @staticmethod
+    def prediction_error(prediction: Dict[str, Any]) -> Optional[str]:
+        if prediction.get("status") == "aborted":
+            return prediction.get("error") or ABORTED_REASON
+        return prediction.get("error") if prediction.get("status") == "failed" else None
+
+    @staticmethod
     def prediction_output_url(prediction: Dict[str, Any]) -> Optional[str]:
         """Extract output URL from prediction dict."""
         output = prediction.get("output")
-        if isinstance(output, str) and output.startswith("http"):
-            return output
         if isinstance(output, list) and output:
-            first = output[0]
-            if isinstance(first, str) and first.startswith("http"):
-                return first
+            output = output[0]
+        if isinstance(output, str) and output.startswith(("https://", "http://")):
+            return displayable_output_url(output)
         return None

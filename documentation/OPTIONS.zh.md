@@ -4,6 +4,10 @@
 
 本指南以易读方式介绍 SimpleTuner `train.py` 中可用的命令行选项。这些选项提供高度可定制性，使你能按需求训练模型。
 
+### 云端支出
+
+使用 `simpletuner cloud cost-limit set --provider vast --amount 50 --period monthly --action block` 设置共享限额。Replicate 使用 `--provider replicate`。只有在允许中断训练时，才将 `--stop-running` 与 `--action block` 一起使用。请参阅[支出限额](experimental/cloud/README.md#spending-limits)。
+
 ### Kubeflow 单 GPU 服务器选项
 
 可选的 Kubeflow 集成将 GPU 准入委托给 Kueue，并通过 Kubeflow Trainer 创建一次性 Worker。使用 `pip install 'simpletuner[kubernetes]'` 安装，然后在集群内运行服务器：
@@ -92,104 +96,6 @@ HDiT+ 使用默认的 logit-normal 分布训练时，此选项指定每个样本
 - **说明**：
   - `diffusers` 为标准 PEFT/Diffusers 格式。
   - `comfyui` 会转换为 ComfyUI 风格键（`diffusion_model.*`，含 `lora_A/lora_B` 与 `.alpha` 张量）。Flux、Flux2、Lumina2、Z-Image 即便保持 `diffusers` 也会自动识别 ComfyUI 输入，但若希望保存时强制 ComfyUI 输出，请设为 `comfyui`。
-
-### `--minimax_music_train_component`
-
-- **内容**：选择接受训练的 MiniMax Music 3 组件。
-- **选项**：`transformer`（默认）、`language_model`
-- **说明**：
-  - `transformer` 在缓存的 Flow-VAE latent 上训练流匹配音乐 DiT（标准路径）。
-  - `language_model` 使用 RVQ 语义码的下一 token 交叉熵训练 Qwen3 自回归阶段。对于 `dataset_type=audio`，SimpleTuner 会在 VAE 缓存阶段用 MiniMax Music DAV 和默认 v4 RVQ 编码器把原始 waveform 编成代码。数据集仍可提供预计算的原始逐码本音频 token（`audio_tokens` 或 `audio_tokens_path`，形状为 `[frames, codebooks]`），以及 `prompt`（或 `tags`）和 `lyrics`。仅支持标准 PEFT LoRA，`--lora_format comfyui` 会被拒绝，且训练器内验证音频被禁用——请从保存的检查点渲染。
-
-### `--minimax_music_lm_max_frames`
-
-- **内容**：在 `--minimax_music_train_component=language_model` 时，以 25Hz 音频帧为单位限制 `prefix` 和独立 `random` 窗口。
-- **默认**：`0`（训练完整曲目）
-- **说明**：
-  - 一帧为 40 毫秒；7500 帧即五分钟。
-  - `continuation` 使用下方独立的目标帧数和时长设置。
-  - 被截断的样本不会获得音频结束目标，因此模型不会被教导提前停止。
-
-### `--minimax_music_lm_window_mode`
-
-- **内容**：选择语言模型训练序列的构造方式。
-- **选项**：`prefix`（默认）、`random`、`continuation`
-- **说明**：
-  - `prefix` 使用曲目开头。它最能保持完整歌词的合理性，但较短上限主要会教模型学习前奏。
-  - `random` 在 collate 时采样一个连续 RVQ 窗口，把开始/结束/总时长文本加入 prompt；对被截取的窗口会省略完整歌词，除非样本提供 `lyrics_window`。
-  - `continuation` 采样有界的可见片段，仅对末尾目标帧计算损失。
-  - 独立 `random` 需要正数 `--minimax_music_lm_max_frames`；`continuation` 不使用该选项。
-
-### `--minimax_music_lm_target_frames`
-
-- **内容**：在 `continuation` 中，设置可见片段末尾有多少个 25Hz 帧接受下一 token 损失。
-- **默认**：`128`（一个原生 RVQ 分段，即 5.12 秒）
-- **说明**：更早的可见帧保留为因果上下文，并从交叉熵中屏蔽。
-
-### `--minimax_music_lm_continuation_crop_mode`
-
-- **内容**：选择 `continuation` 可见片段的起点。
-- **选项**：`full`（默认）、`random`
-- **说明**：
-  - `full` 总是从歌曲第 0 帧开始，并在配置的时长范围内采样终点。
-  - `random` 可以省略曲目开头，但会在监督目标前保留至少一个原生 128 帧上下文分段，并把位置加入 prompt。
-  - 定位随机片段会省略完整歌词，除非样本提供 `lyrics_window`。过短曲目会回退到完整前缀。
-
-### `--minimax_music_lm_min_duration_seconds`
-
-- **内容**：设置 `continuation` 中模型可见片段的最短时长。
-- **默认**：`5.12`
-- **说明**：按原生 128 帧（5.12 秒）间隔向上取整。随机片段为了保留上下文可能更长。
-
-### `--minimax_music_lm_max_duration_seconds`
-
-- **内容**：在不更改缓存 RVQ 曲目的情况下，限制 `continuation` 的模型可见时长。
-- **默认**：`0`（使用可用曲目长度）
-- **说明**：
-  - 正数上限按原生 128 帧间隔向下取整。
-  - 对 `random`，上限必须容纳监督目标和至少一个上下文分段。
-  - 只有采样片段到达真实曲目末尾时，才添加音频结束目标。
-  - 当终止和非终止片段都可用时，25% 的 continuation 样本会显式选择真实曲目末尾；其余 75% 在有效的非终止终点或偏移中均匀采样，因此 EOS 监督不会随曲目变长而变稀。
-
-### `--minimax_music_rvq_encoder_model_name_or_path`
-
-- **内容**：仅用于 MiniMax Music `language_model` 训练：包含 RVQ 编码器的 Hub 仓库或本地目录，用于将缓存的 DAV 音频 latent 转成逐码本音频代码。
-- **默认**：`SimpleTuner/open-rvq-encoder-minimax-music3-169m-v4`
-- **相关**：`--minimax_music_rvq_encoder_subfolder` 默认是 `final`；`--minimax_music_rvq_encoder_revision` 可固定 Hub revision。
-- **说明**：默认包包含 `rvq_encoder_config.json`、`rvq_encoder.safetensors` 和 muP base-shape 元数据。只有在使用为 MiniMax Music 3 codebook 训练的兼容 RVQ 编码器时才更改。
-
-### `--minimax_music_rvq_encoder_subfolder`
-
-- **内容**：RVQ 编码器仓库或本地目录中的子文件夹。
-- **默认**：`final`
-- **说明**：所选文件夹必须包含 `rvq_encoder_config.json`、`rvq_encoder.safetensors` 以及所需的 muP base-shape 元数据。
-
-### `--minimax_music_rvq_encoder_revision`
-
-- **内容**：`--minimax_music_rvq_encoder_model_name_or_path` 的可选 Hub revision。
-- **默认**：未设置；如果提供了主 `--revision`，则使用它。
-- **说明**：当 RVQ 编码器需要与 MiniMax Music 3 基础 checkpoint 分开固定版本时使用。
-
-### `--minimax_music_rvq_vae_model_name_or_path`
-
-- **内容**：仅用于 MiniMax Music `language_model` 训练：VAE 缓存时在 RVQ 编码器之前使用的 DAV/audio VAE 仓库、本地目录或 `dav.pth` 文件。
-- **默认**：未设置；先使用 `--pretrained_vae_model_name_or_path`，然后使用 `SimpleTuner/MiniMax-Music-3-Encoder`。
-- **说明**：这是 waveform 到 DAV latent 的编码阶段。随后 RVQ 编码器会把这些 DAV latent 转成全局 LM 学习预测的代码张量。
-
-### `--minimax_music_lm_adapter`
-
-- **内容**：预缓存 DiT 条件时应用于 Qwen3 规划器的语言模型 LoRA 路径（带 `language_model.` 前缀键的 `pytorch_lora_weights.safetensors`，由 `--minimax_music_train_component=language_model` 产生）。
-- **相关**：`--minimax_music_lm_adapter_strength`（默认 `1.0`）缩放适配器增量。
-- **说明**：更换适配器或强度时请使用新的文本嵌入缓存目录；缓存不会自动失效。
-
-### `--minimax_music_lm_precache_mode`
-
-- **内容**：Qwen3 规划器为 DiT 训练生成缓存条件的方式。
-- **选项**：`text-only`（默认）、`audio-only`、`audio+text`
-- **说明**：
-  - `text-only` 从 caption 和歌词自回归采样（原有行为），隐藏状态描述的是规划器想象的曲目而非训练音频。
-  - `audio-only` 将样本的真实 RVQ 码（`audio_tokens_path` 元数据，原始逐码本索引）教师强制通过规划器，无文本前缀；`audio+text` 前置 caption 和歌词。两者都使逐帧隐藏状态与 DAV latent 一一对齐，并将码截断到 VAE 缓存覆盖的音频窗口。
-  - 更换模式时请使用新的文本嵌入缓存目录。
 
 ### `--minimax_h3_target_mode`
 
@@ -730,6 +636,12 @@ TRAINING_DYNAMO_BACKEND=inductor
   python train.py
   ```
 对接多个训练任务的监控工具可据此识别事件来源。若未设置 SIMPLETUNER_JOB_ID，webhook payload 中 job_id 为 null。
+
+### `--return_worker_outputs`
+
+向 GPU 工作节点提交任务时，在 Publishing 中启用 **Return Remote Worker Outputs**。训练成功后，工作节点会通过已有的认证 URL 分块将输出文件发送给协调器。可在任务详情中下载完整归档。此功能不需要对象存储，也不会在训练过程中复制检查点。本地训练不受此选项影响。
+
+启动 GPU 工作节点前，WebUI 会检查结果的保存位置。使用 Vast.ai 时，请选择返回协调器、带写入令牌的 Hub 仓库或带访问密钥的 S3/R2 存储桶。对于自管理的工作节点，还可以明确选择将文件保留在节点上。协调器将返回的文件解包到 `output_dir/<job-id>`，以便断开连接后仍能在 Checkpoints 中查看。请为归档及解包后的文件预留磁盘空间。
 
 ### `--publishing_config`
 
@@ -1501,6 +1413,10 @@ MOSS-Image 验证时的推理流偏移，默认 **5.0**。偏移仅应用一次�
 - **原因**：启用计划采样（Rollout），让模型在训练过程中生成自身输入数步，帮助纠正错误并减少暴露偏差。
 - **默认**：0（禁用）。设置为正整数（如 5 或 10）启用。
 
+### `--scheduled_sampling_step_stride`
+
+正整数，默认为 `1`。指定每步 rollout 跨越的训练刻度数，与验证设置无关。流匹配有 1000 个刻度时，步幅为 32、最大偏移为 1，只需一次前向传播即可将噪声比例从 0.512 降到 0.480。离散扩散使用调度器索引。若起点超过噪声上限，则缩短第一步。
+
 ### `--scheduled_sampling_strategy`
 
 - **内容**：选择 rollout 偏移的策略。
@@ -1542,7 +1458,7 @@ MOSS-Image 验证时的推理流偏移，默认 **5.0**。偏移仅应用一次�
 
 ### `--scheduled_sampling_sampler`
 
-- **内容**：rollout 生成步骤所用的求解器。
+DDPM 使用所选求解器。流匹配和 EDM 在噪声比例空间中使用欧拉法。
 - **选项**：`unipc`, `euler`, `dpm`。
 - **默认**：`unipc`。
 
@@ -1553,8 +1469,9 @@ MOSS-Image 验证时的推理流偏移，默认 **5.0**。偏移仅应用一次�
 
 ### `--scheduled_sampling_reflexflow`
 
-- **内容**：在 flow-matching 模型的计划采样中启用 ReflexFlow 风格增强（抗漂移 + 频率补偿权重）。
-- **原因**：通过方向正则与偏差感知重加权降低 flow-matching 模型 rollout 的暴露偏差。
+ReflexFlow 仅用于执行了 rollout 的样本。流匹配默认启用。预测 epsilon、v 或干净样本时，设置 `scheduled_sampling_reflexflow=true` 即可启用。
+
+SimpleTuner 将预测转换为朝向噪声的速度来对齐方向。对 rollout 状态的原生损失，权重为 1 加上 alpha 乘以归一化的速度差绝对值，再将结果平方。参考预测不参与反向传播。这种 [ReflexFlow](https://arxiv.org/abs/2512.04904) 变体只需一次带梯度的前向传播。
 - **默认**：当 `--scheduled_sampling_max_step_offset` > 0 时，对 flow-matching 模型自动启用；可用 `--scheduled_sampling_reflexflow=false` 覆盖。
 
 ### `--scheduled_sampling_reflexflow_alpha`
@@ -2068,9 +1985,13 @@ LayerSync 通过在同一 Transformer 内让“学生”层对齐更强的“教
 
 - **内容**：指定是否以及从何处恢复训练。接受 `latest`、本地检查点名称/路径或 S3/R2 URI。
 - **原因**：允许从已保存的状态继续训练，可手动指定或使用最新可用检查点。
-- **远程恢复**：提供完整 URI (`s3://bucket/jobs/.../checkpoint-100`) 或相对 bucket 的 key (`jobs/.../checkpoint-100`)。`latest` 仅适用于本地 `output_dir`。
-- **要求**：远程恢复需要在 publishing_config 中提供可读取检查点的 S3 配置（bucket + credentials）。
+- **远程恢复**：提供完整 URI (`s3://bucket/jobs/.../checkpoint-100`) 或相对 bucket 的 key (`jobs/.../checkpoint-100`)。
+- **要求**：从 S3/R2 URI 恢复需要在 publishing_config 中提供可读取检查点的 S3 配置（bucket + credentials）。
 - **注意**：远程检查点必须包含 `checkpoint_manifest.json`（由较新的 SimpleTuner 运行生成）。检查点由 `unet` 与可选 `unet_ema` 子目录组成。`unet` 可直接放入 Diffusers 布局的 SDXL 模型中，像普通模型一样使用。
+
+使用托管存储时，`latest` 选择同一环境和目标下本人最近一次运行中步数最大的检查点。首次运行从头开始。指定的检查点不存在或匹配运行的检查点不可用时，启动会中止。选择 None 可从头开始。协调器将返回的状态流式传输到分配的工作节点。使用节点目录时，主节点必须相同。使用 Hub 或 S3/R2 时，请启用检查点发布并选择可信且可读写的目标。Hub 将完整训练状态保存到 `simpletuner-checkpoints/<job-id>/`。请使用私有仓库，更新工作节点软件，并保持训练拓扑和数据集设置不变。
+
+在 WebUI 中选择工作节点后，可一起确认恢复来源、检查点步数和输出目标。如果找不到检查点，可以选择更早的运行或重新开始。更改输出目标会保留已选的恢复来源。默认仅将目标用于本次运行，也可选择记住它。只有训练成功结束后才会将输出传回编排器。要恢复中断的训练，请在训练期间将检查点发布到 S3/R2，或在私有 Hub 目标上明确启用完整训练状态上传。仅发布模型检查点不会启用完整状态上传。
 
 > ℹ️ PixArt、SD3、Hunyuan 等 Transformer 模型使用 `transformer` 与 `transformer_ema` 子目录名称。
 
@@ -2157,7 +2078,7 @@ JPEG XL 需要安装 `simpletuner[jxl]` 可选依赖，并使用支持 `image/jx
 上述选项大多适用于 `config.json`，但有些条目必须在 `config.env` 中设置。
 
 - `TRAINING_NUM_PROCESSES` 应设置为系统中的 GPU 数量。多数场景下已足够启用 DistributedDataParallel（DDP）。如果不想使用 `config.env`，可在 `config.json` 中设置 `num_processes`。
-- 在 WebUI 中，**Hardware → Training GPUs (process count)** 控制单机使用的 GPU 数量。勾选 **Use global defaults** 可继承 UI Settings 中的本地 GPU 设置。取消勾选后可为当前环境指定数量或本地 GPU ID。工作节点组根据成员确定拓扑。显式指定的 Accelerate 配置文件优先。 要在同一组中使用不同型号的 CUDA GPU，请启用 [Allow mixed GPU models](experimental/server/WORKERS.zh.md)。
+- 在 WebUI 中，**Hardware → Training GPUs (process count)** 控制单机使用的 GPU 数量。勾选 **Use global defaults** 可继承 **Settings → GPU Workers** 中的本地 GPU 设置。取消勾选后可为当前环境指定数量或本地 GPU ID。工作节点组根据成员确定拓扑。显式指定的 Accelerate 配置文件优先。 要在同一组中使用不同型号的 CUDA GPU，请启用 [Allow mixed GPU models](experimental/server/WORKERS.zh.md)。
 - `TRAINING_DYNAMO_BACKEND` 默认 `no`，但可设置为任意支持的 torch.compile 后端（例如 `inductor`, `aot_eager`, `cudagraphs`），并与 `--dynamo_mode`、`--dynamo_fullgraph` 或 `--dynamo_use_regional_compilation` 配合微调。
 - 在每台主机上设置 `SIMPLETUNER_RANK_LOCAL_INDUCTOR_CACHE_ROOT`，即可让每个本地训练进程在 `rank-<LOCAL_RANK>` 下使用独立的 TorchInductor 缓存。
 - `SIMPLETUNER_LOG_LEVEL` 默认 `INFO`，设置为 `DEBUG` 可在 `debug.log` 中记录更多问题报告信息。
@@ -2186,6 +2107,10 @@ python -m simpletuner.train --help
 
 </details>
 
+### `--distillation_method=anyflow2`
+
+AnyFlow 2 可在支持 AnyFlow v1 时间区间的流匹配模型上训练标准 PEFT LoRA。双向 Wan 文生视频模型和 Anima 还支持仅含文本描述的数据集。 [AnyFlow 2](experimental/ANYFLOW.zh.md).
+
 ### `--distillation_method=assistant_lora`
 
 选择 `--distillation_method=assistant_lora`，使用字幕数据集和禁用适配器后新生成的基础模型输出训练正向辅助适配器。目前支持 Qwen Image 2.1。`distillation_config.assistant_lora` 接受 `num_inference_steps`（40）、`resolutions`（`[[1024, 1024]]`，宽在前、高在后，均为 32 的倍数）和 `seed`（42）。需要预缓存文本嵌入，不缓存终态潜变量。参见 [Qwen 指南](quickstart/QWEN_IMAGE_2-1.zh.md)。
@@ -2203,6 +2128,12 @@ Assistant LoRA 和 AnyFlow 会临时将 Dynamo 每段代码的编译缓存上限
 更新受监督的 GPU worker 时，用 `--branch` 选择 origin 分支，用 `--expected-revision` 指定完整的 Git SHA。重试任务时可用 `--require-revision` 要求相同版本。重复使用同一个 `--idempotency-key` 可取回同一重试任务的 ID，脚本可选用 `--format json`。
 
 [`simpletuner workers update`](experimental/server/WORKERS.md#update-a-workers-source) · [`simpletuner jobs retry`](JOB_QUEUE.md)
+
+### `simpletuner worker --max-lifetime`
+
+从工作节点进程启动时起计算检查点期限。例如，外部守护程序每六小时重启一次工作节点时，使用 `--max-lifetime 5.9h`。该选项隐含 `--persistent`，自动续训需要共享的 S3 兼容存储。
+
+[按计划重启工作节点](experimental/server/WORKERS.zh.md#scheduled-worker-restarts)
 
 ### `simpletuner worker --worker-token-file`
 

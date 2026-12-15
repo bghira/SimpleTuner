@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from typing import Annotated, Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from simpletuner.helpers.utils.log_text import new_log_lines
@@ -26,6 +26,7 @@ from ...services.cloud import CloudJobStatus, JobType, UnifiedJob
 from ...services.cloud.auth import get_current_user, get_optional_user, require_permission
 from ...services.cloud.auth.models import User
 from ...services.cloud.commands import CommandContext, SubmitJobCommand
+from ...services.cloud.credential_resolver import get_replicate_job_auth
 from ...services.cloud.exceptions import PermissionDeniedError
 from ...services.cloud.external_ids import get_external_job_id
 from ...services.cloud.factory import ProviderFactory
@@ -33,6 +34,7 @@ from ...services.cloud.job_logs import fetch_job_log_streams
 from ...services.cloud.job_logs import get_inline_progress as get_job_inline_progress
 from ...services.cloud.job_logs import render_log_streams
 from ...services.cloud.job_sync import sync_active_job_statuses, sync_replicate_jobs
+from ...services.worker_artifact_store import received_archive
 from ._shared import (
     JobListResponse,
     JobResponse,
@@ -112,7 +114,7 @@ def _history_user_id(user: User | None, user_id: int | None) -> int | None:
     return user_id
 
 
-@router.get("/jobs", response_model=JobListResponse)
+@router.get("/jobs", response_model=JobListResponse, response_model_exclude_unset=True)
 async def list_jobs(
     job_type: Optional[str] = Query(None, description="Filter by job type (local/cloud)"),
     status_filter: Optional[str] = Query(None, alias="status", description="Filter by status"),
@@ -123,6 +125,9 @@ async def list_jobs(
     user: Optional[User] = Depends(get_optional_user),
     user_id: int | None = None,
     summary: bool = False,
+    runtime_days: Annotated[
+        int | None, Query(ge=0, le=365, description="Include runtime across all matching jobs, 0 for all history")
+    ] = None,
 ) -> JobListResponse:
     """List jobs with optional filtering."""
     store = get_job_store()
@@ -140,24 +145,18 @@ async def list_jobs(
                 detail=f"Invalid job_type: {job_type}. Must be 'local' or 'cloud'.",
             )
 
-    filter_user_id = _history_user_id(user, user_id)
-
-    jobs = await store.list_jobs(
-        limit=limit,
-        offset=offset,
-        job_type=jt,
-        status=status_filter,
-        user_id=filter_user_id,
-        provider=provider,
-    )
+    filters = dict(job_type=jt, status=status_filter, user_id=_history_user_id(user, user_id), provider=provider)
+    jobs = await store.list_jobs(limit=limit, offset=offset, **filters)
 
     if summary:
-        return JobListResponse(
-            jobs=[{"job_id": job.job_id, "config_name": job.config_name, "status": job.status} for job in jobs],
-            total=len(jobs),
-        )
-    job_dicts = await enrich_jobs_with_queue_info(jobs)
-    return JobListResponse(jobs=job_dicts, total=len(jobs))
+        job_dicts = [{"job_id": job.job_id, "config_name": job.config_name, "status": job.status} for job in jobs]
+    else:
+        job_dicts = await enrich_jobs_with_queue_info(jobs)
+    result = JobListResponse(jobs=job_dicts, total=len(jobs))
+    if runtime_days is not None:
+        result.runtime_by_source = await store.get_job_runtime(runtime_days, **filters)
+        result.total_runtime_hours = sum(result.runtime_by_source.values())
+    return result
 
 
 @router.get("/jobs/clearable-ids")
@@ -193,6 +192,18 @@ async def get_job(
 
     enriched = await enrich_jobs_with_queue_info([job])
     return JobResponse(job=enriched[0])
+
+
+@router.get("/jobs/{job_id}/output-archive")
+async def download_worker_archive(job_id: str, user: User = Depends(get_current_user)) -> FileResponse:
+    job = await get_job_store().get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    _require_job_view(job, user)
+    path = await asyncio.to_thread(received_archive, job_id, job.metadata or {})
+    if path is None:
+        raise HTTPException(status_code=404, detail="No completed output archive is available.")
+    return FileResponse(path, media_type="application/x-tar", filename="training-output.tar")
 
 
 class WorkerRetryRequest(BaseModel):
@@ -440,7 +451,7 @@ async def cancel_job(
                 return {"success": True, "job_id": job_id, "status": CloudJobStatus.CANCELLED.value}
 
             client = ProviderFactory.get_provider(job.provider)
-            success = await client.cancel_job(external_id)
+            success = await client.cancel_job(external_id, **(await get_replicate_job_auth(job)))
             if not success:
                 raise ProviderError(job.provider, f"Failed to cancel job {job_id}")
         except ValueError:
@@ -622,6 +633,9 @@ async def _delete_history_record(job_id: str, user: User | None, client_ip: str,
             detail=f"Cannot delete job in state '{job.status}'. Cancel it first.",
         )
 
+    if (job.metadata or {}).get("deployment_released") is False:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Worker deployment cleanup is still pending.")
+
     job_provider = job.provider
     job_config_name = job.config_name
 
@@ -753,6 +767,7 @@ async def _build_submit_command(
 
     return await SubmitJobCommand.from_request(
         config=request.config,
+        validate_config=request.validate_config,
         dataloader_config=request.dataloader_config,
         config_name_to_load=request.config_name_to_load,
         config_name=request.config_name,
@@ -876,7 +891,7 @@ async def submit_job(
     result = await dispatcher.dispatch(command, ctx)
 
     # Emit event and audit log on success
-    if result.success and result.data:
+    if result.success and result.data and not result.data.idempotent_hit and result.data.status != "pending_approval":
         _emit_job_submitted_event(result.data.job_id, result.data.config_name, provider)
 
         # Audit log
@@ -893,4 +908,6 @@ async def submit_job(
             details={"provider": provider, "config_name": result.data.config_name},
         )
 
-    return _build_submit_response(result)
+    response = _build_submit_response(result)
+    response.config_warnings = command.config_warnings
+    return response

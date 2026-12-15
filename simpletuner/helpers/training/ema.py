@@ -146,6 +146,12 @@ class EMAModel:
         self.use_ema_warmup = use_ema_warmup
         self.inv_gamma = inv_gamma
         self.power = power
+        self.anyflow2_power = None
+        if getattr(args, "distillation_method", None) == "anyflow2":
+            import numpy as np
+
+            # Power-function EMA with the released recipe's relative standard deviation of 0.1.
+            self.anyflow2_power = float(np.roots([1, 7, -84, -88]).real.max()) + 1
         self.optimization_step = 0
         self.cur_decay_value = None  # set in `step()`
         self.foreach = foreach
@@ -335,6 +341,9 @@ class EMAModel:
         """
         if optimization_step is None:
             optimization_step = self.optimization_step
+
+        if self.anyflow2_power is not None:
+            return (1 - 1 / max(1, optimization_step)) ** self.anyflow2_power
 
         step = max(0, optimization_step - self.update_after_step - 1)
 

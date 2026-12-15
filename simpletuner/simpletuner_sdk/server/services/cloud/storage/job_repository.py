@@ -14,14 +14,18 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from simpletuner.worker_protocol import WORKER_JOB_ACTIVE_STATUSES
+
 from ..base import CloudJobStatus, JobType, UnifiedJob
+from ..spending import init_spending
 from .base import BaseSQLiteStore, get_default_db_path
+from .job_runtime import init_job_runtime
 
 logger = logging.getLogger(__name__)
 
 # Schema version for this repository
-# v8: Store independent tails for each worker assigned to a job
-SCHEMA_VERSION = 8
+# v9: Identify previously imported Replicate account history
+SCHEMA_VERSION = 9
 
 
 class JobRepository(BaseSQLiteStore):
@@ -198,6 +202,8 @@ class JobRepository(BaseSQLiteStore):
                 """
             )
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_worker_run_history_kind ON worker_run_history(kind)")
+            init_spending(conn)
+            init_job_runtime(conn)
             conn.commit()
         except Exception as exc:
             logger.error("Failed to initialize jobs schema: %s", exc)
@@ -289,6 +295,17 @@ class JobRepository(BaseSQLiteStore):
                 """
             )
             cursor.execute("DROP TABLE old_worker_job_logs")
+
+        if from_version < 9 <= to_version:
+            # The account importer stored exactly the prediction ID and model.
+            cursor.execute(
+                """UPDATE jobs SET metadata=json_set(metadata, '$.imported', 1)
+                   WHERE job_type='cloud' AND provider='replicate' AND user_id IS NULL
+                     AND config_name IS NULL AND queued_at IS NULL
+                     AND json_extract(metadata, '$.prediction_id')=job_id
+                     AND json_type(metadata, '$.model') IS NOT NULL
+                     AND (SELECT COUNT(*) FROM json_each(jobs.metadata))=2"""
+            )
 
     async def add(self, job: UnifiedJob) -> bool:
         """Add a new job to the repository.
@@ -446,6 +463,158 @@ class JobRepository(BaseSQLiteStore):
 
         await self.execute_in_transaction([record])
 
+    async def record_worker_checkpoint(
+        self,
+        job_id: str,
+        worker_id: str,
+        attempt: int,
+        request_id: str,
+        session_id: str | None,
+        *,
+        receipt: dict | None = None,
+    ) -> bool:
+        """Claim a checkpoint request or record its receipt for the same live assignment."""
+        state = {"id": request_id, "session_id": session_id, "attempt": attempt}
+        if receipt is not None:
+            state["receipt"] = receipt
+        where = (
+            "job_id = ? AND attempt = ? AND json_extract(metadata, '$.worker_id') = ? "
+            "AND status IN ('starting', 'training', 'running')"
+        )
+        params = [json.dumps(state), job_id, attempt, worker_id]
+        if receipt is None:
+            where += (
+                " AND json_type(metadata, '$.worker_rollover') IS NULL"
+                " AND (json_type(metadata, '$.durable_checkpoint') IS NULL "
+                "OR json_type(metadata, '$.durable_checkpoint.receipt') IS NOT NULL)"
+            )
+        else:
+            where += (
+                " AND json_extract(metadata, '$.durable_checkpoint.id') = ? "
+                "AND json_extract(metadata, '$.durable_checkpoint.session_id') IS ? "
+                "AND (json_type(metadata, '$.durable_checkpoint.receipt') IS NULL "
+                "OR json_extract(metadata, '$.durable_checkpoint.receipt') = json(?))"
+            )
+            params += [request_id, session_id, json.dumps(receipt)]
+
+        metadata = "json_set(metadata, '$.durable_checkpoint', json(?))"
+        if receipt is not None and "uri" in receipt:
+            metadata = "json_set(metadata, '$.durable_checkpoint', json(?), '$.last_durable_checkpoint', json(?))"
+            params.insert(1, json.dumps(state))
+
+        def record(conn):
+            return conn.execute(f"UPDATE jobs SET metadata = {metadata} WHERE {where}", params).rowcount == 1
+
+        (updated,) = await self.execute_in_transaction([record])
+        return updated
+
+    async def begin_worker_rollover(
+        self, job_id: str, worker_id: str, attempt: int, session_id: str, request_id: str
+    ) -> dict | None:
+        """Atomically mark a planned stop and claim its checkpoint request."""
+
+        def begin(conn):
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                """SELECT metadata FROM jobs WHERE job_id = ? AND attempt = ? AND provider = 'worker'
+                   AND status IN ('running', 'starting', 'training')
+                   AND json_extract(metadata, '$.worker_id') = ?
+                   AND json_extract(metadata, '$.worker_session_id') = ?
+                   AND json_extract(metadata, '$.worker_ids') IS NULL""",
+                (job_id, attempt, worker_id, session_id),
+            ).fetchone()
+            if not row:
+                return None
+            metadata = json.loads(row["metadata"])
+            if state := metadata.get("worker_rollover"):
+                return state
+            checkpoint = metadata.get("durable_checkpoint") or {}
+            if (
+                checkpoint.get("session_id") == session_id
+                and checkpoint.get("attempt") == attempt
+                and "receipt" not in checkpoint
+            ):
+                request = checkpoint
+            else:
+                request = {"id": request_id, "session_id": session_id, "attempt": attempt}
+            metadata["durable_checkpoint"] = request
+            state = {"request_id": request["id"], "session_id": session_id}
+            metadata["worker_rollover"] = state
+            conn.execute("UPDATE jobs SET metadata = ? WHERE job_id = ?", (json.dumps(metadata), job_id))
+            return state
+
+        (state,) = await self.execute_in_transaction([begin])
+        return state
+
+    async def finish_worker_rollover(
+        self, job_id: str, worker_id: str, attempt: int, session_id: str, now: datetime, *, incompatibility: str | None
+    ) -> bool:
+        """Claim the replacement attempt or fail if this process saved no usable checkpoint."""
+
+        def finish(conn):
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT status, metadata FROM jobs WHERE job_id = ? AND attempt = ? AND provider = 'worker'",
+                (job_id, attempt),
+            ).fetchone()
+            if not row or row["status"] not in WORKER_JOB_ACTIVE_STATUSES:
+                return False
+            metadata = json.loads(row["metadata"])
+            if metadata.get("worker_id") != worker_id or metadata.get("worker_session_id") != session_id:
+                return False
+            request = metadata.get("durable_checkpoint") or {}
+            rollover = metadata.pop("worker_rollover", {})
+            receipt = (
+                request.get("receipt", {})
+                if (
+                    rollover.get("session_id") == session_id
+                    and request.get("id") == rollover.get("request_id")
+                    and request.get("session_id") == session_id
+                    and request.get("attempt") == attempt
+                )
+                else {}
+            )
+            error = incompatibility
+            if not receipt.get("uri"):
+                error = (
+                    "Worker reached its lifetime without saving a durable checkpoint. Check the S3 publishing destination."
+                )
+            if error:
+                conn.execute(
+                    "UPDATE jobs SET status = 'failed', completed_at = ?, error_message = ? WHERE job_id = ?",
+                    (now.isoformat(), error, job_id),
+                )
+                return True
+
+            metadata.setdefault("worker_rollover_history", []).append(
+                {"attempt": attempt, "session_id": session_id, "checkpoint": receipt}
+            )
+            launch_input = (metadata.get("launch_inputs") or {}).get(worker_id, {})
+            metadata["worker_resume"] = {
+                "worker_id": worker_id,
+                "uri": receipt["uri"],
+                "config_sha256": launch_input.get("config_sha256"),
+                "dataset_sha256": launch_input.get("dataset_sha256"),
+            }
+            for field in (
+                "worker_id",
+                "worker_session_id",
+                "durable_checkpoint",
+                "needs_reconciliation",
+                "launch_inputs",
+            ):
+                metadata.pop(field, None)
+            conn.execute(
+                """UPDATE jobs SET status = 'pending', attempt = attempt + 1, metadata = ?,
+                          started_at = NULL, completed_at = NULL, error_message = NULL
+                   WHERE job_id = ?""",
+                (json.dumps(metadata), job_id),
+            )
+            return True
+
+        (claimed,) = await self.execute_in_transaction([finish])
+        return claimed
+
     async def update(
         self,
         job_id: str,
@@ -454,6 +623,7 @@ class JobRepository(BaseSQLiteStore):
         worker_id: str | None = None,
         worker_log_tail: str | None = None,
         expected_status: str | None = None,
+        expected_attempt: int | None = None,
     ) -> bool:
         """Update an existing job.
 
@@ -463,6 +633,7 @@ class JobRepository(BaseSQLiteStore):
             worker_id: Require the job to still be assigned to this worker.
             worker_log_tail: Record the worker's final output with its status update.
             expected_status: Require this status before applying the update.
+            expected_attempt: Require this attempt before applying the update.
 
         Returns:
             True if the update matched the job, its assignment and status.
@@ -497,6 +668,9 @@ class JobRepository(BaseSQLiteStore):
                 if expected_status is not None:
                     query += " AND status = ?"
                     values.append(expected_status)
+                if expected_attempt is not None:
+                    query += " AND attempt = ? AND status IN ('starting', 'training', 'running')"
+                    values.append(expected_attempt)
                 cursor.execute(query, values)
                 updated = cursor.rowcount > 0
                 if updated and worker_log_tail is not None:
@@ -571,7 +745,7 @@ class JobRepository(BaseSQLiteStore):
                 UPDATE jobs
                 SET error_message = CASE WHEN error_message = ? THEN NULL ELSE error_message END,
                     completed_at = CASE WHEN error_message = ? THEN NULL ELSE completed_at END
-                WHERE job_id = ? AND provider = 'worker'
+                WHERE job_id = ? AND provider IN ('worker', 'kubeflow')
                   AND status IN ('starting', 'training', 'running')
                   AND (
                     json_extract(metadata, '$.worker_id') = ?
@@ -606,6 +780,29 @@ class JobRepository(BaseSQLiteStore):
         tails = await self.get_worker_log_tails(job_id)
         return "\n".join(tails.values()) if tails else None
 
+    _WORKER_LOG_SOURCE = """COALESCE(NULLIF(worker_job_logs.worker_id, ''), CASE
+        WHEN jobs.status IN ('starting', 'running', 'training')
+          OR NOT COALESCE(json_array_length(jobs.metadata, '$.worker_ids'), 0)
+        THEN json_extract(jobs.metadata, '$.worker_id')
+    END)"""
+
+    async def latest_worker_log(self, worker_id: str, user_id: int | None) -> tuple[str, str] | None:
+        def _read():
+            with self.transaction() as conn:
+                row = conn.execute(
+                    f"""
+                    SELECT jobs.job_id, log_tail FROM worker_job_logs JOIN jobs USING (job_id)
+                    WHERE {self._WORKER_LOG_SOURCE} = ? AND (? IS NULL OR jobs.user_id = ?)
+                      AND jobs.provider IN ('worker', 'kubeflow') AND trim(log_tail) != ''
+                    ORDER BY COALESCE(jobs.started_at, jobs.created_at) DESC, worker_job_logs.worker_id DESC
+                    LIMIT 1
+                    """,
+                    (worker_id, user_id, user_id),
+                ).fetchone()
+                return (row["job_id"], row["log_tail"]) if row else None
+
+        return await asyncio.to_thread(_read)
+
     async def list_worker_log_tails(self, user_id: int | None, since: datetime) -> list[tuple[str, str, str]]:
         """Return visible active and recently finished log tails with a known source."""
 
@@ -613,12 +810,8 @@ class JobRepository(BaseSQLiteStore):
             conn = self._get_connection()
             try:
                 rows = conn.execute(
-                    """
-                    SELECT jobs.job_id, log_tail, COALESCE(NULLIF(worker_job_logs.worker_id, ''), CASE
-                        WHEN jobs.status IN ('starting', 'running', 'training')
-                          OR NOT COALESCE(json_array_length(jobs.metadata, '$.worker_ids'), 0)
-                        THEN json_extract(jobs.metadata, '$.worker_id')
-                    END) AS source_id
+                    f"""
+                    SELECT jobs.job_id, log_tail, {self._WORKER_LOG_SOURCE} AS source_id
                     FROM worker_job_logs JOIN jobs USING (job_id)
                     WHERE jobs.provider = 'worker' AND (? IS NULL OR jobs.user_id = ?)
                       AND NOT COALESCE(json_extract(jobs.metadata, '$.group_check'), 0)
@@ -698,6 +891,37 @@ class JobRepository(BaseSQLiteStore):
                 return [(self._row_to_job(row), json.loads(row["history_payload"])) for row in rows]
 
         return await asyncio.to_thread(_list)
+
+    async def worker_resume_runs(self, owner, environment, source_id=None):
+        def lookup():
+            conn = self._get_connection()
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT job_id, job_type, provider, status, config_name, created_at, started_at, user_id,
+                           json_object('output_destination', json_extract(metadata, '$.output_destination'),
+                                       'worker_id', json_extract(metadata, '$.worker_id'),
+                                       'worker_ids', json_extract(metadata, '$.worker_ids'),
+                                       'output_directory', json_extract(metadata, '$.output_directory'),
+                                       'worker_output_archive', json_extract(metadata, '$.worker_output_archive')) AS metadata
+                    FROM jobs
+                    WHERE user_id = ? AND config_name = ? AND provider = 'worker' AND (? IS NULL OR job_id = ?)
+                      AND started_at IS NOT NULL AND status IN ('completed', 'failed', 'cancelled')
+                      AND json_extract(metadata, '$.output_destination.kind') IN ('return', 'directory', 'hub', 's3')
+                    ORDER BY started_at DESC, job_id DESC
+                    """,
+                    (owner, environment, source_id, source_id),
+                )
+                return [
+                    UnifiedJob(
+                        **{**dict(row), "job_type": JobType(row["job_type"]), "metadata": json.loads(row["metadata"])}
+                    )
+                    for row in rows
+                ]
+            finally:
+                conn.close()
+
+        return await asyncio.to_thread(lookup)
 
     async def get_checkpoint_source_job(self, environment: str, user_id: int | None) -> UnifiedJob | None:
         """Prefer live training, then the last run that started in this environment."""
@@ -850,17 +1074,29 @@ class JobRepository(BaseSQLiteStore):
         return await asyncio.to_thread(_list)
 
     @staticmethod
-    def _list_filters(
-        job_type: JobType | None, status: str | None, user_id: int | None, provider: str | None
+    def list_filters(
+        job_type: JobType | None,
+        status: str | tuple[str, ...] | None,
+        user_id: int | None,
+        provider: str | None,
+        *,
+        requires_approval: bool | None = None,
     ) -> tuple[str, list[Any]]:
         query = "WHERE 1=1"
         params = []
         if job_type:
             query += " AND job_type = ?"
             params.append(job_type.value)
-        if status:
+        if isinstance(status, tuple):
+            placeholders = ", ".join("?" for _ in status)
+            query += f" AND status IN ({placeholders})"
+            params.extend(status)
+        elif status:
             query += " AND status = ?"
             params.append(status)
+        if requires_approval is not None:
+            query += " AND COALESCE(requires_approval, 0) = ?"
+            params.append(requires_approval)
         if user_id is not None:
             query += " AND user_id = ?"
             params.append(user_id)
@@ -875,7 +1111,7 @@ class JobRepository(BaseSQLiteStore):
         self, job_type: JobType | None, status: str | None, user_id: int | None, provider: str | None
     ) -> list[str]:
         """Snapshot matching IDs without fetching job metadata or limiting the result to one page."""
-        where, params = self._list_filters(job_type, status, user_id, provider)
+        where, params = self.list_filters(job_type, status, user_id, provider)
         terminal = sorted(CloudJobStatus.terminal_values())
         placeholders = ", ".join("?" for _ in terminal)
 
@@ -891,11 +1127,12 @@ class JobRepository(BaseSQLiteStore):
         limit: int = 100,
         offset: int = 0,
         job_type: Optional[JobType] = None,
-        status: Optional[str] = None,
+        status: str | tuple[str, ...] | None = None,
         user_id: Optional[int] = None,
         provider: Optional[str] = None,
         *,
         job_ids: Optional[List[str]] = None,
+        requires_approval: bool | None = None,
     ) -> List[UnifiedJob]:
         """List jobs with optional filtering and pagination.
 
@@ -903,10 +1140,11 @@ class JobRepository(BaseSQLiteStore):
             limit: Maximum number of jobs to return.
             offset: Number of jobs to skip for pagination.
             job_type: Filter by job type (local/cloud).
-            status: Filter by job status.
+            status: Filter by one or more job statuses.
             user_id: Filter by user ID (for job isolation).
             provider: Filter by cloud provider (e.g., 'runpod', 'lambda').
             job_ids: Limit the result to these jobs.
+            requires_approval: Filter by the job's approval flag.
 
         Returns:
             List of UnifiedJob objects.
@@ -919,7 +1157,7 @@ class JobRepository(BaseSQLiteStore):
             conn = self._get_connection()
             try:
                 cursor = conn.cursor()
-                where, params = self._list_filters(job_type, status, user_id, provider)
+                where, params = self.list_filters(job_type, status, user_id, provider, requires_approval=requires_approval)
                 query = "SELECT * FROM jobs " + where
 
                 if job_ids:
@@ -1203,6 +1441,7 @@ class JobRepository(BaseSQLiteStore):
                     """
                     SELECT * FROM jobs
                     WHERE job_type = 'local' AND status IN ('pending', 'queued')
+                      AND COALESCE(requires_approval, 0) = 0
                       AND COALESCE(provider, '') NOT IN ('kubeflow', 'worker')
                     ORDER BY priority DESC, queued_at ASC
                     """
@@ -1312,13 +1551,18 @@ class JobRepository(BaseSQLiteStore):
                 cursor = conn.cursor()
                 stats = {}
 
-                # Count by status
-                cursor.execute("SELECT status, COUNT(*) as cnt FROM jobs GROUP BY status")
-                stats["by_status"] = {row["status"]: row["cnt"] for row in cursor.fetchall()}
-
-                # Queue depth (pending/queued jobs)
-                cursor.execute("SELECT COUNT(*) as depth FROM jobs WHERE status IN ('pending', 'queued')")
-                stats["queue_depth"] = cursor.fetchone()["depth"]
+                cursor.execute(
+                    """
+                    SELECT CASE WHEN status IN ('pending', 'queued') AND requires_approval = 1 THEN 'blocked'
+                                ELSE status END AS queue_status,
+                           COUNT(*) AS cnt
+                    FROM jobs
+                    GROUP BY queue_status
+                    """
+                )
+                counts = {row["queue_status"]: row["cnt"] for row in cursor.fetchall()}
+                stats["by_status"] = counts
+                stats["queue_depth"] = counts.get("pending", 0) + counts.get("queued", 0)
 
                 # Running count
                 stats["running"] = stats["by_status"].get("running", 0)
@@ -1395,7 +1639,7 @@ class JobRepository(BaseSQLiteStore):
         return await loop.run_in_executor(None, _count)
 
     async def list_pending_by_priority(self, limit: int = 50) -> List[UnifiedJob]:
-        """List pending cloud jobs by priority for scheduling."""
+        """List dispatchable cloud jobs. Replicate submissions are already scheduled by the provider."""
         loop = asyncio.get_running_loop()
 
         def _list():
@@ -1406,7 +1650,10 @@ class JobRepository(BaseSQLiteStore):
                     """
                     SELECT * FROM jobs
                     WHERE status IN ('pending', 'queued')
+                      AND COALESCE(requires_approval, 0) = 0
                       AND job_type != 'local'
+                      AND COALESCE(provider, '') != 'replicate'
+                      AND completed_at IS NULL
                     ORDER BY priority DESC, queued_at ASC
                     LIMIT ?
                     """,
@@ -1497,6 +1744,7 @@ class JobRepository(BaseSQLiteStore):
                     """
                     SELECT job_id FROM jobs
                     WHERE status IN ('pending', 'queued')
+                      AND COALESCE(requires_approval, 0) = 0
                     ORDER BY priority DESC, queued_at ASC
                     """
                 )

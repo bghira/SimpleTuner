@@ -6,8 +6,6 @@ import asyncio
 import json
 import logging
 import os
-import signal
-import sys
 from contextlib import asynccontextmanager
 from enum import Enum
 from pathlib import Path
@@ -17,12 +15,9 @@ from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from .utils.paths import get_avatars_directory, get_simpletuner_root, get_static_directory, get_template_directory
+from .utils.paths import get_avatars_directory, get_static_directory, get_template_directory
 
 logger = logging.getLogger("SimpleTunerServer")
-
-# Track if we're shutting down to avoid duplicate cleanup
-_shutting_down = False
 
 # Record the first process that imported this module so the shutdown endpoint
 # can signal parent reload/watchdog processes when running in dev mode.
@@ -45,41 +40,6 @@ class ServerMode(Enum):
     TRAINER = "trainer"  # Training API only (port 8001)
     CALLBACK = "callback"  # Callback receiver only (port 8002)
     UNIFIED = "unified"  # Both APIs in single process
-
-
-def cleanup_training_processes():
-    """Terminate all active training processes."""
-    global _shutting_down
-    if _shutting_down:
-        return
-    _shutting_down = True
-
-    try:
-        from simpletuner.simpletuner_sdk import process_keeper
-
-        # Get all active processes
-        processes = process_keeper.list_processes(include_detached=False)
-        if processes:
-            logger.info(f"Terminating {len(processes)} active training process(es)...")
-            for job_id in processes.keys():
-                logger.info(f"Terminating training process: {job_id}")
-                try:
-                    # Use shorter timeout for faster shutdown
-                    process_keeper.terminate_process(job_id)
-                except Exception as e:
-                    logger.error(f"Error terminating process {job_id}: {e}")
-            logger.info("All training processes terminated.")
-        else:
-            logger.info("No active training processes to terminate.")
-    except Exception as e:
-        logger.error(f"Error during shutdown cleanup: {e}")
-
-
-def signal_handler(signum, frame):
-    """Handle shutdown signals."""
-    logger.info(f"Received signal {signum}, shutting down immediately...")
-    cleanup_training_processes()
-    sys.exit(0)
 
 
 def _coerce_cli_keys(config: dict[str, object]) -> dict[str, object]:
@@ -462,7 +422,7 @@ async def lifespan(app: FastAPI):
     from .services.agents.runner import dispatch as dispatch_agents
     from .services.agents.store import AgentStore
 
-    agent_dispatch = chat_dispatch = None
+    agent_dispatch = chat_dispatch = pool_dispatch = None
     if app.state.mode in (ServerMode.TRAINER, ServerMode.UNIFIED):
         app.state.agent_store = AgentStore(get_job_store().get_database_path())
         app.state.agent_interact_store = InteractStore(app.state.agent_store.get_database_path())
@@ -472,6 +432,10 @@ async def lifespan(app: FastAPI):
 
     if remote_access:
         remote_access.start()
+        if worker_manager:
+            from .routes.cloud.pools import dispatch_pool_workers
+
+            pool_dispatch = app.state.pool_dispatch = asyncio.create_task(dispatch_pool_workers(app))
 
     try:
         yield
@@ -481,6 +445,9 @@ async def lifespan(app: FastAPI):
         # Shutdown
         logger.info("SimpleTuner server shutting down...")
 
+        if pool_dispatch:
+            pool_dispatch.cancel()
+            await asyncio.gather(pool_dispatch, return_exceptions=True)
         if remote_access:
             await remote_access.close()
 
@@ -521,6 +488,10 @@ async def lifespan(app: FastAPI):
         except asyncio.CancelledError:
             pass
 
+        from .services.local_gpu_allocator import terminate_local_jobs_for_shutdown
+
+        await terminate_local_jobs_for_shutdown()
+
         # Close state backend (flushes pending writes, closes connections)
         try:
             from simpletuner.simpletuner_sdk.server.services.cloud.container import close_state_backend
@@ -559,7 +530,6 @@ async def lifespan(app: FastAPI):
             logger.debug("Error shutting down HuggingFace service: %s", e)
 
         await shutdown_sse_manager()
-        cleanup_training_processes()
 
 
 def create_app(

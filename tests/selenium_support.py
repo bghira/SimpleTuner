@@ -62,6 +62,7 @@ def _run_test_server(port: int, home_path: str, webui_config_path: str, mode: Se
     os.environ["PATH"] = os.pathsep.join((str(Path(home_path) / "bin"), os.environ.get("PATH", os.defpath)))
     os.environ["SIMPLETUNER_WEB_UI_CONFIG"] = webui_config_path
     os.environ["SIMPLETUNER_STATE_DIR"] = str(Path(home_path) / ".simpletuner")
+    os.environ.pop("REPLICATE_API_TOKEN", None)
     os.environ["TQDM_DISABLE"] = "1"
     # Prevent CUDA initialisation issues when running inside forked test workers.
     # Tests exercise the WebUI and do not need GPU access.
@@ -366,16 +367,17 @@ class SeleniumTestCase(unittest.TestCase):
 
     @staticmethod
     def _reset_browser_state(driver: webdriver.Remote) -> None:
-        try:
-            driver.get("about:blank")
-        except WebDriverException:
-            pass
+        # Clear the app's storage while the browser still has access to its origin.
         try:
             driver.delete_all_cookies()
         except WebDriverException:
             pass
         try:
             driver.execute_script("window.sessionStorage.clear(); window.localStorage.clear();")
+        except WebDriverException:
+            pass
+        try:
+            driver.get("about:blank")
         except WebDriverException:
             pass
 

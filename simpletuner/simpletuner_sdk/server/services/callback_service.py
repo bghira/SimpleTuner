@@ -201,6 +201,21 @@ class CallbackService:
         self._run_status_refresh_lock = asyncio.Lock()
         self._bootstrap_from_store()
 
+    def register_local_start(self, job_id: str, config_name: str, user_id: int | None) -> None:
+        """Show a submitted job before the trainer sends its first callback."""
+        with self._lock:
+            if self._job_status.get(job_id) in TERMINAL_STATUSES:
+                return
+            APIState.set_state("current_job_id", job_id)
+            if job_id in self._runs:
+                return
+            self._update_training_state(
+                CallbackEvent(type=EventType.TRAINING_STATUS, job_id=job_id),
+                "starting",
+                {"config_name": config_name, "user_id": user_id, "local_worker": True},
+                received_at=time.time(),
+            )
+
     def handle_incoming(
         self,
         raw_payload: Mapping[str, Any],
@@ -475,7 +490,9 @@ class CallbackService:
         }
 
         should_remove = stage.status == StageStatus.COMPLETED or stage.status == StageStatus.FAILED
-        should_remove = should_remove or (total and current >= total) or percent_value >= 100
+        # Sampling progress can reach 100% for each prompt in a validation run.
+        if stage.key != "validation":
+            should_remove = should_remove or (total and current >= total) or percent == 100
 
         if should_remove and stage.status != StageStatus.FAILED:
             state["status"] = StageStatus.COMPLETED.value
@@ -540,11 +557,37 @@ class CallbackService:
         else:
             return
         run["validation_at"] = timestamp
+        run["validation_status"] = event.stage.status.value if event.stage else None
         run["validation"] = (
             {"current": progress.current, "total": progress.total, "percent": progress.normalized_percent}
             if active
             else None
         )
+
+    @staticmethod
+    def _update_stage(run: dict, event: CallbackEvent, stage: dict | None, training_resumed: bool, terminal: bool) -> None:
+        timestamp = event.timestamp.timestamp()
+        if not terminal and timestamp < run.get("stage_at", 0):
+            return
+        if terminal or training_resumed or run.get("validation") is not None:
+            run["stage"] = None
+        elif stage and event.stage.key != "validation":
+            if stage["status"] in {StageStatus.PENDING, StageStatus.RUNNING}:
+                progress = event.stage.progress or ProgressData()
+                run["stage"] = {
+                    "key": event.stage.key,
+                    "label": stage["label"],
+                    "current": progress.current,
+                    "total": progress.total,
+                    "percent": progress.normalized_percent,
+                }
+            elif run.get("stage") and run["stage"]["key"] != event.stage.key:
+                return
+            else:
+                run["stage"] = None
+        else:
+            return
+        run["stage_at"] = timestamp
 
     def _update_training_state(
         self,
@@ -587,7 +630,10 @@ class CallbackService:
             progress = self._merge_progress_state(progress, event.progress, event.data)
             run["progress"] = progress
         terminal = status in TERMINAL_STATUSES
-        self._update_validation(run, event, progress is not None and progress["step"] > previous_step, terminal)
+        training_resumed = progress is not None and progress["step"] > previous_step
+        stage = self._stage_state(event.stage) if event.stage else None
+        self._update_validation(run, event, training_resumed, terminal)
+        self._update_stage(run, event, stage, training_resumed, terminal)
         failed = terminal and status not in {"completed", "success"}
         if terminal:
             run["terminal_index"] = event.index
@@ -599,7 +645,6 @@ class CallbackService:
         run["status"] = self._job_status[job_id] = status
         self._runs_revision += 1
 
-        stage = self._stage_state(event.stage) if event.stage else None
         if local and not replay and event.type != EventType.VALIDATION_IMAGE:
             APIState.set_state("training_status", status)
             if progress is not None or terminal:
@@ -676,7 +721,10 @@ class CallbackService:
                 local = not run.get("assigned_worker") and bool(run.get("local_worker") or run.get("local"))
                 progress = run.get("progress")
                 if progress is None:
-                    if run.get("validation") is None and not (local and run["status"] == "starting"):
+                    preparing = run["status"] in {"starting", "initializing"} and (
+                        local or run.get("stage_at", 0) > run.get("validation_at", 0)
+                    )
+                    if not (preparing or run.get("stage") or run.get("validation")):
                         continue
                     progress = self._merge_progress_state(None, ProgressData())
                 metrics = progress.get("metrics", {})
@@ -705,6 +753,9 @@ class CallbackService:
                         "received_at",
                         "validation",
                         "validation_at",
+                        "stage",
+                        "stage_at",
+                        "validation_status",
                     )
                 }
                 status = run["status"]

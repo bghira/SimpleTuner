@@ -38,6 +38,8 @@ simpletuner server --host 0.0.0.0 --port 8001 --ssl
 
 **Nombre de host público opcional.** Crea una cuenta de administrador en **Manage Users** e inicia sesión. Instala `cloudflared` desde Remote Access con Homebrew o APT, o sigue el enlace de instalación manual. En **GPU Workers → Remote access**, introduce un token de aprovisionamiento de Cloudflare y selecciona **Find zones and check access**. Elige la zona DNS, introduce un nombre de host libre y conecta el túnel. Limita el token a la cuenta y zona de destino con los permisos Cloudflare Tunnel Edit y DNS Edit. El token del conector se guarda cifrado. Guardar el token de aprovisionamiento es opcional.
 
+El enlace **Create a scoped token** también preselecciona permisos opcionales para listar buckets de R2, aplicaciones de Access, certificados mTLS, suscripciones de la cuenta y trabajos de Logpush. Cloudflare requiere Logs Edit incluso para listar los trabajos de Logpush. Quita ese permiso al crear el token si no necesitas esa comprobación.
+
 Una vez conectado, abre la WebUI desde el teléfono o copia el comando de registro de un nuevo worker. La URL sirve la WebUI y la API de workers, incluido el flujo de eventos. El entrenamiento distribuido sigue usando la red entre los equipos con GPU. Al desconectar, se detiene el conector local y se conservan el túnel y el registro DNS.
 
 En **Check remote access**, **Check Access and routes** muestra la cobertura de Cloudflare Access para el inicio de sesión del navegador y el stream del worker. **Run connector diagnostics** comprueba el túnel y el origen local.
@@ -140,6 +142,7 @@ OPTIONS:
   --worker-token TOKEN     Authentication token (or SIMPLETUNER_WORKER_TOKEN)
   --name NAME              Worker name (default: hostname)
   --persistent             Stay online between jobs (default: ephemeral)
+  --max-lifetime DURATION  Guarda un checkpoint y drena el worker tras este tiempo de actividad (implica --persistent)
   -v, --verbose            Enable debug logging
 ```
 
@@ -154,6 +157,14 @@ OPTIONS:
 - El worker permanece en línea esperando nuevos trabajos
 - Reconexion automática si cae la conexión
 - Úsalo para GPUs on-prem o instancias reservadas
+
+### Reinicios programados de workers { #scheduled-worker-restarts }
+
+Si un supervisor reinicia tu host de GPU cada seis horas, inicia el worker con `--max-lifetime 5.9h`. El plazo se mide desde el inicio del proceso del worker, no desde su última conexión. La opción implica `--persistent`. SimpleTuner no reinicia el host.
+
+Configura exactamente un destino externo compatible con S3 en los ajustes de publicación del trabajo. Al llegar al plazo, el worker deja de aceptar trabajos nuevos y solicita un checkpoint al terminar el siguiente paso de entrenamiento. El entrenamiento se pausa cuando se han subido el manifiesto y los archivos del checkpoint. Deja tiempo para la subida antes de que el supervisor detenga el worker. Cuando el supervisor inicia un proceso nuevo con la misma credencial y selección de GPU, el mismo trabajo reanuda desde ese checkpoint con su configuración de datos original. Si no se verifica un checkpoint, el trabajo falla en vez de empezar de nuevo.
+
+Úsalo con trabajos en un único worker, incluso si usan varias GPU de ese host. No coordina reinicios entre varios workers.
 
 ## Ciclo de vida del worker
 
@@ -233,9 +244,15 @@ El scheduler empareja trabajos con workers basado en:
 
 ## Lanzar un trabajo en varios workers
 
-Para reutilizar un grupo, abre **Hardware** en el entorno. Cierra la introducción si aparece y usa **Multi-node setup**. Marca los hosts, ordénalos con **Move up** y **Move down**, revisa las rutas de datos y salida compartida y pulsa **Save**. **Run** usa el grupo guardado. **Change workers for this run** cambia los hosts solo para esa ejecución. Si un host está ocupado, el grupo espera. Reconecta o reemplaza los hosts no disponibles. Las copias locales conservan el grupo y las exportaciones omiten los identificadores.
+Para reutilizar un grupo, abre **Hardware** en el entorno. Cierra la introducción si aparece y usa **Worker selection & multi-node setup**. Marca los hosts, ordénalos con **Move up** y **Move down**, revisa las rutas de datos y salida compartida y pulsa **Save**. **Run** usa el grupo guardado. **Change workers for this run** cambia los hosts solo para esa ejecución. Si un host está ocupado, el grupo espera. Reconecta o reemplaza los hosts no disponibles. Las copias locales conservan el grupo y las exportaciones omiten los identificadores.
 
-Para comprobar los datos antes de entrenar, selecciona uno o varios workers en **Hardware → Multi-node setup** y pulsa **Test datasets**. La prueba usa la configuración guardada del entorno y comprueba cada host en el orden de rango mostrado. Guarda los cambios de los datos antes de realizar la prueba. El botón **Datasets → Test connection** realiza la prueba desde el orquestador.
+Filtra la lista por nombre, ID, dirección, GPU, proveedor, estado o destino de salida. Combina términos como `H200 busy` para acotar los resultados. Los workers ocultos conservan su selección y su rango. Para usar un worker de Vast.ai bajo demanda de forma individual, elige **Run**. Para comprobar si puede unirse a un grupo, conéctalo y pulsa **Refresh**.
+
+Por defecto, los workers usan sus propias rutas de datos. Para datasets locales pequeños, selecciona **Local datasets → Copy from this server** en **Review worker launch**. Comprueba el tamaño por worker y elige cuántas horas o días conservar los archivos tras el entrenamiento. El valor predeterminado es un día. Cada worker asignado descarga los archivos multimedia y sus archivos `.txt` y `.caption`. Las demás rutas deben estar accesibles. **Test datasets** sigue comprobando las rutas originales.
+
+Usa agentes actualizados en workers de tu propiedad y subcarpetas visibles del directorio de datasets configurado en el servidor. Los análisis incompletos y los enlaces simbólicos impiden la copia. Mantén el origen sin cambios hasta que todos los workers terminen la descarga. Reutilizar la copia reinicia el plazo. Las copias activas están protegidas. Los agentes desconectados eliminan las copias caducadas al reconectarse. Si eliminas una instancia, su copia puede perderse antes.
+
+Para comprobar los datos antes de entrenar, selecciona uno o varios workers en **Hardware → Worker selection & multi-node setup** y pulsa **Test datasets**. La prueba usa la configuración guardada del entorno y comprueba cada host en el orden de rango mostrado. Guarda los cambios de los datos antes de realizar la prueba. El botón **Datasets → Test connection** realiza la prueba desde el orquestador.
 
 También puedes ejecutar `simpletuner workers test-datasets ENV WORKER_ID [WORKER_ID ...]`. Añade `--format json` para usarlo en scripts. Si algún host falla o está indisponible, el comando devuelve un código de salida distinto de cero. El worker usa la copia administrada de la configuración de datos si está disponible y lee su propia configuración en caso contrario. Se comprueban el acceso al origen y los permisos de caché local, incluido el directorio padre existente más cercano para una caché nueva. Una prueba de solo lectura puede dejar sin comprobar la escritura en cachés remotas. La prueba no inicia el entrenamiento ni crea directorios de caché locales.
 
@@ -479,6 +496,7 @@ Consulta [Audit Guide](AUDIT.md) para acceso a logs.
 | `/api/workers/job/{id}/status` | POST | Reportar progreso de trabajo |
 | `/api/workers/job/{id}/validation` | POST | Publicar resultados de validación |
 | `/api/workers/job/{id}/datasets` | POST | Enviar la configuración de datasets del trabajo |
+| `/api/workers/job/{id}/dataset-copy` | GET | Descargar los archivos de datos aprobados para una asignación activa |
 
 ### Endpoints de admin (requiere permiso `admin.workers`)
 

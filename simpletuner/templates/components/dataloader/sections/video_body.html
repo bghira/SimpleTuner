@@ -1,7 +1,7 @@
 <!-- Video Settings Body (for modal) -->
 <div class="modal-section-body" x-init="editingDataset.video = editingDataset.video || {}">
     <!-- Frame Configuration -->
-    <div class="section-group" x-show="matchesParamFilter('frame', 'clip', 'video', 'min', 'max')">
+    <div class="section-group">
         <h6 class="modal-section-title">Frame Configuration</h6>
         <div class="row g-2">
             <div class="col-md-4">
@@ -38,7 +38,7 @@
     </div>
 
     <!-- Bucketing -->
-    <div class="section-group" x-show="matchesParamFilter('bucket', 'strategy', 'frame', 'interval', 'resolution')">
+    <div class="section-group">
         <h6 class="modal-section-title">Bucketing</h6>
         <div class="row g-2">
             <div class="col-md-6">
@@ -66,15 +66,15 @@
     </div>
 
     <!-- Video Processing -->
-    <div class="section-group" x-show="matchesParamFilter('video', 'processing', 'i2v', 'augmentation', 'image')">
+    <div class="section-group">
         <h6 class="modal-section-title">Video Processing</h6>
         <div class="form-check">
             <input class="form-check-input"
                    type="checkbox"
-                   :id="'video-i2v-' + editingDataset.id"
+                   :id="'video-i2v-' + editingDataset._uiKey"
                    x-model="editingDataset.video.is_i2v"
                    @change="markAsUnsaved()">
-            <label class="form-check-label small" :for="'video-i2v-' + editingDataset.id">
+            <label class="form-check-label small" :for="'video-i2v-' + editingDataset._uiKey">
                 Enable I2V augmentation <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#video-dataset') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a>
             </label>
         </div>

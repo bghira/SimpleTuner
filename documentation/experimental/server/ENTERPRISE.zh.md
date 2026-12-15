@@ -107,7 +107,7 @@ server {
 **指标：**
 抓取 `GET /api/cloud/metrics/prometheus` 获取运维指标。
 *   `simpletuner_jobs_active`: 当前队列深度
-*   `simpletuner_cost_total_usd`: 成本追踪
+*   `simpletuner_cost_usd_total` — 过去 30 天的支出（美元，仪表型指标）。
 *   `simpletuner_uptime_seconds`: 运行时长
 
 **日志：**
@@ -203,9 +203,9 @@ SimpleTuner 采用层级角色系统。用户可通过 `GET/POST /api/users` 管
 
 | 角色 | 优先级 | 描述 |
 |------|----------|-------------|
-| **Viewer** | 10 | 只读访问任务历史与日志。 |
-| **Researcher** | 20 | 标准访问。可提交任务并管理自己的 API Key。 |
-| **Lead** | 30 | 可审批待处理任务并查看团队资源使用。 |
+| **Viewer** | 0 | 只读访问任务历史与日志。 |
+| **Researcher** | 10 | 标准访问。可提交任务并管理自己的 API Key。 |
+| **Lead** | 50 | 可审批待处理任务并查看团队资源使用。 |
 | **Admin** | 100 | 全部权限，包括用户管理与规则配置。 |
 
 ---
@@ -215,13 +215,23 @@ SimpleTuner 采用层级角色系统。用户可通过 `GET/POST /api/users` 管
 
 ### 审批流程
 
-通过审批规则控制成本与资源使用，规则在提交时评估。
+已认证用户通过 `POST /api/cloud/jobs/submit` 提交的 Replicate 任务若命中规则或 `require_approval` 配额，响应会包含 `status: "pending_approval"`。SimpleTuner 会加密提交的数据并等待审批，最长 24 小时。等待期间不会启动预测，也不会占用并发名额。
 
-**流程：**
-1.  用户提交任务 → 状态变为 `pending_approval`
-2.  Lead 查看 `GET /api/approvals/requests`
-3.  Lead 调用 `POST /.../approve` 或 `reject`
-4.  任务自动进入队列或被取消
+其他有权限的审核人可在“管理 → 审批”中或通过以下 API 处理请求。超额申请需要管理员审批。批准时会重新检查提交者权限、价格、硬件、配额和共享预算。估价上涨需要重新审批。拒绝或过期的请求不会启动任务。
+
+```http
+GET /api/approvals/requests?pending_only=true
+
+POST /api/approvals/requests/{id}/approve
+Content-Type: application/json
+
+{}
+
+POST /api/approvals/requests/{id}/reject
+Content-Type: application/json
+
+{"reason": "Over budget"}
+```
 
 <details>
 <summary>审批规则引擎</summary>
@@ -238,12 +248,14 @@ SimpleTuner 采用层级角色系统。用户可通过 `GET/POST /api/users` 管
 | `first_job` | 用户首次任务触发 |
 | `config_pattern` | 匹配配置名称模式 |
 | `provider` | 匹配指定提供方 |
+| `user_level` | 用户不具备指定级别时匹配 |
 
 **示例：超过 $50 的任务需要审批**
 
 ```bash
 curl -X POST http://localhost:8080/api/approvals/rules \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{
     "name": "high_cost",
     "condition": "cost_exceeds",
@@ -257,21 +269,9 @@ curl -X POST http://localhost:8080/api/approvals/rules \
 
 </details>
 
-<details>
-<summary>邮件审批（IMAP 工作流）</summary>
+请用 Web 界面、CLI 或 API 审批。回复邮件不能授权启动任务。Vast.ai 创建或唤醒工作节点、购买存储卷时会单独检查支出。诊断 Webhook 时请使用直接测试。Replicate 外部测试可能产生费用，要求拥有 `job.submit` 权限、配置 `hardware_info.cpu.cost_per_second` 并且无需审批即可支出。
 
-对于偏好邮件流程的团队，SimpleTuner 支持通过 IMAP IDLE 的邮件回复审批。
-
-**流程说明：**
-1. 任务提交触发审批
-2. 向审批人发送包含响应 token 的通知邮件
-3. IMAP 处理器使用 IDLE 监听收件箱
-4. 审批人回复 “approve” 或 “reject”（或 `yes`、`lgtm`、`+1`）
-5. 系统解析回复并处理审批
-
-在 **Administration → Notifications** 或 API 中配置。响应 token 24 小时过期且仅可使用一次。
-
-</details>
+工作节点重试（`POST /api/cloud/jobs/{job_id}/retry`）由工作节点调度器处理。通过提交 API 重新提交 Replicate 任务时适用与新提交相同的审批规则。更换键之前请阅读[重试说明](../cloud/IDEMPOTENCY_AND_QUOTAS.md)。
 
 ### 任务队列与并发
 
@@ -279,7 +279,7 @@ curl -X POST http://localhost:8080/api/approvals/rules \
 
 *   **优先级:** Admin > Lead > Researcher > Viewer
 *   **并发限制:** 全局与用户级别
-    *   UI 更新：**Cloud 选项卡 → Job Queue 面板**（仅管理员）
+    *   UI 更新：**Job Queue → Scheduler → Limits**（仅管理员）
     *   API 更新：`POST /api/queue/concurrency`，例如 `{"max_concurrent": 10, "user_max_concurrent": 3}`
 
 ### 任务状态轮询（无需 Webhook）
@@ -312,7 +312,8 @@ background:
 **Keycloak（OIDC）：**
 ```bash
 curl -X POST http://localhost:8080/api/auth/external/providers \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{
     "name": "keycloak",
     "provider_type": "oidc",
@@ -330,7 +331,8 @@ curl -X POST http://localhost:8080/api/auth/external/providers \
 **LDAP / Active Directory：**
 ```bash
 curl -X POST http://localhost:8080/api/auth/external/providers \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{
     "name": "corporate-ad",
     "provider_type": "ldap",
@@ -357,7 +359,8 @@ curl -X POST http://localhost:8080/api/auth/external/providers \
 **创建 Researcher：**
 ```bash
 curl -X POST http://localhost:8080/api/users \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{
     "email": "researcher@company.com",
     "username": "jsmith",
@@ -369,7 +372,8 @@ curl -X POST http://localhost:8080/api/users \
 **授予自定义权限：**
 ```bash
 curl -X POST http://localhost:8080/api/users/123/permissions \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{"permission_name": "admin.approve", "granted": true}'
 ```
 
@@ -402,14 +406,21 @@ def submit_and_wait(job_config, provider="replicate", **context):
     resp = requests.post(
         "http://localhost:8080/api/cloud/jobs/submit",
         params={"provider": provider},
-        json=job_config,
+        json={**job_config, "idempotency_key": context["run_id"]},
         headers={"X-API-Key": TOKEN}
     )
-    job_id = resp.json()["job_id"]
+    resp.raise_for_status()
+    result = resp.json()
+    if not result["success"]:
+        raise RuntimeError(result["error"])
+    if result["status"] == "pending_approval":
+        return result
+    job_id = result["job_id"]
 
     while True:
         status = requests.get(f"http://localhost:8080/api/cloud/jobs/{job_id}", headers={"X-API-Key": TOKEN})
-        state = status.json()["status"]
+        status.raise_for_status()
+        state = status.json()["job"]["status"]
         if state in ("completed", "failed", "cancelled"):
             return status.json()
         time.sleep(30)
@@ -454,20 +465,9 @@ Organization (quota ceiling)
 
 ### 上限模型
 
-配额使用上限模型：
-- **组织配额**：对所有成员的绝对上限
-- **团队配额**：团队成员上限（不能超过组织上限）
-- **用户/级别配额**：具体限制（受团队与组织上限约束）
+每种配额依次采用用户设置、适用角色中优先级最高的设置、全局默认值。组织和团队上限按**每位成员**跨提供商计算。所有阻止规则均有效。例如，警告阈值为 10 美元，所属团队的阻止上限分别为 20 和 80 美元，则达到 10 美元时警告，超过 20 美元的支出会被拒绝。设置高于组织上限的团队上限会返回 HTTP 400。只有组织能设置 `local_gpus`，按共享数量执行 `block`。
 
-**示例：**
-- 组织上限：100 并发任务
-- 团队上限：20 并发任务
-- 用户限制：50 并发任务 → **实际为 20**（受团队上限限制）
-
-**执行规则：**
-- 团队配额在设置时校验：超过组织上限返回 HTTP 400
-- 用户配额在运行时校验：有效上限为用户/团队/组织的最小值
-- 下调组织上限不会自动调整已有团队上限（需管理员手动更新）
+Replicate 和 Vast.ai 各有一个所有用户共享的美元预算，周期为最近 24 小时、7 天或 30 天。准入检查计入预留金额。Replicate 采用过去 90 天相同硬件配置下已完成任务的平均时长，无历史记录时预留 1 分钟。租赁也预留 1 分钟。日图将已完成任务的费用计入完成当天（UTC），并按天拆分计费区间。长时间运行和账单延迟可能导致超支。
 
 <details>
 <summary>API 示例</summary>
@@ -475,28 +475,32 @@ Organization (quota ceiling)
 **创建组织：**
 ```bash
 curl -X POST http://localhost:8080/api/orgs \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{"name": "ML Research", "slug": "ml-research"}'
 ```
 
 **设置组织配额上限：**
 ```bash
 curl -X POST http://localhost:8080/api/orgs/1/quotas \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{"quota_type": "concurrent_jobs", "limit_value": 100, "action": "block"}'
 ```
 
 **创建团队：**
 ```bash
 curl -X POST http://localhost:8080/api/orgs/1/teams \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{"name": "NLP Team", "slug": "nlp"}'
 ```
 
 **将用户加入团队：**
 ```bash
 curl -X POST http://localhost:8080/api/orgs/1/teams/1/members \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{"user_id": 123, "role": "member"}'
 ```
 
@@ -504,13 +508,9 @@ curl -X POST http://localhost:8080/api/orgs/1/teams/1/members \
 
 ### 配额与成本上限动作
 
-当达到配额或成本上限时，系统按照 `action` 决定行为：
+`warn` 和 `notify` 允许新支出，`block` 会拒绝新支出。除非管理员在阻止型提供商限额上单独启用 `cost_limit_stop_running`，否则正在运行的任务会继续。停止可能丢失进度，存储费用也可能继续产生。只有配额支持 `require_approval`。无法申请审批的操作若超过此费用配额，购买会被拒绝。
 
-| 动作 | 行为 |
-|--------|----------|
-| `warn` | 任务继续，但在日志/UI 中提示警告 |
-| `block` | 拒绝任务提交 |
-| `notify` | 任务继续，通知管理员 |
+请配置通知渠道和接收偏好。服务器约每 30 秒检查一次，达到 80% 时预警，达到 100% 时报告已达上限。成功送达后，仅在用量回落又再次上升时重复通知。管理员也需要订阅对应事件。提供商预警按已发生的支出计算，因此预留金额可能在预警前就阻止购买。
 
 <details>
 <summary>成本上限配置</summary>
@@ -518,17 +518,19 @@ curl -X POST http://localhost:8080/api/orgs/1/teams/1/members \
 成本上限可在 **Cloud 选项卡 → Settings** 或通过 API 配置：
 
 ```bash
-curl -X PUT http://localhost:8080/api/cloud/providers/<provider>/config \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+curl -X PUT http://localhost:8080/api/cloud/providers/replicate/config \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{
     "cost_limit_enabled": true,
     "cost_limit_amount": 500.00,
     "cost_limit_period": "monthly",
-    "cost_limit_action": "warn"
+    "cost_limit_action": "block",
+    "cost_limit_stop_running": false
   }'
 ```
 
-查询状态：`GET /api/cloud/cost-limit/status`
+查询状态：`GET /api/cloud/cost-limit/status?provider=replicate` / `GET /api/cloud/cost-limit/status?provider=vast`
 
 </details>
 
@@ -558,11 +560,11 @@ SimpleTuner 不支持任务依赖或多步骤工作流（一个任务输出作�
 | 功能 | UI 位置 | API |
 |---------|-------------|-----|
 | 组织与团队 | Administration → Orgs | `/api/orgs` |
-| 配额 | Administration → Quotas | `/api/orgs/{id}/quotas` |
+| 配额 | Administration → Quotas | `/api/quotas`, `/api/orgs/{id}/quotas`, `/api/orgs/{id}/teams/{team_id}/quotas` |
 | OIDC/LDAP | Administration → Auth | `/api/auth/external/providers` |
 | 用户 | Administration → Users | `/api/users` |
 | 审计日志 | Sidebar → Audit Log | `/api/audit` |
-| 队列 | Cloud 选项卡 → Job Queue | `/api/queue/concurrency` |
+| 队列 | Job Queue → Scheduler → Limits | `/api/queue/concurrency` |
 | 审批 | Administration → Approvals | `/api/approvals/requests` |
 
 当未配置认证（单用户模式）或用户具备管理员权限时才会显示 Administration 区域。
@@ -595,7 +597,7 @@ SimpleTuner 提供多通道通知，用于任务状态、审批、配额与系�
 
 | 渠道 | 用途 |
 |---------|----------|
-| **Email** | 审批请求、任务完成（SMTP/IMAP） |
+| **Email** | 审批请求、任务完成（SMTP） |
 | **Webhook** | CI/CD 集成（JSON + HMAC 签名） |
 | **Slack** | 团队通知（Incoming Webhook） |
 
@@ -620,7 +622,8 @@ SimpleTuner 提供多通道通知，用于任务状态、审批、配额与系�
 **Email：**
 ```bash
 curl -X POST http://localhost:8080/api/cloud/notifications/channels \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{
     "channel_type": "email",
     "name": "Primary Email",
@@ -633,7 +636,8 @@ curl -X POST http://localhost:8080/api/cloud/notifications/channels \
 **Slack：**
 ```bash
 curl -X POST http://localhost:8080/api/cloud/notifications/channels \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{
     "channel_type": "slack",
     "name": "Training Alerts",

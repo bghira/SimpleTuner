@@ -59,14 +59,10 @@
     let managerRegistered = false;
     let lastCardUpdate = 0;
     const CARD_UPDATE_THROTTLE = 100; // ms
-    const startupStages = new Map();
-    let startupJobId = null;
-    let startupStatusActive = false;
     let currentTrainingStatus = 'idle';
     const completedJobIds = new Set();
     let lastResetJobId = null;
     let suppressAnonymousProgress = false;
-    const TERMINAL_STAGE_STATUSES = new Set(['completed', 'complete', 'failed', 'error', 'cancelled', 'stopped', 'success', 'done', 'finished']);
     const seenToastIds = new Set(); // Track event IDs that have triggered toasts
 
     /**
@@ -114,35 +110,10 @@
         return true;
     }
 
-    function isStageActive(stage) {
-        if (!stage) {
-            return false;
-        }
-        const status = String(stage.status || '').toLowerCase().trim();
-        if (!status) {
-            return true;
-        }
-        return !TERMINAL_STAGE_STATUSES.has(status);
-    }
-
-    function hasActiveStartupStages() {
-        for (const stage of startupStages.values()) {
-            if (isStageActive(stage)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    function findLatestActiveStageEntry() {
-        const entries = Array.from(startupStages.entries());
-        for (let index = entries.length - 1; index >= 0; index -= 1) {
-            const entry = entries[index];
-            if (entry && isStageActive(entry[1])) {
-                return entry;
-            }
-        }
-        return null;
+    function isActiveStartupStage(stage) {
+        const key = stage?.key || stage?.progress_type;
+        if (!stage || key === 'validation' || /^stage_\d+$/.test(key)) return false;
+        return ['pending', 'running'].includes(stage.status);
     }
 
     function getTrainerStore() {
@@ -157,13 +128,7 @@
     }
 
     function syncButtonState(isTraining) {
-        if (window.trainerMain && window.trainerMain.actions) {
-            window.trainerMain.actions.updateButtonStates(isTraining);
-            return;
-        }
-
-        const validateBtn = document.getElementById('validateBtn');
-        if (validateBtn) validateBtn.disabled = isTraining;
+        window.trainerMain?.actions?.updateButtonStates(isTraining);
     }
 
     function emitTrainingStatus(status, detail) {
@@ -178,9 +143,10 @@
         const payload = Object.assign({}, detail || {});
 
         currentTrainingStatus = normalized;
-        startupStatusActive = ['starting', 'initializing'].includes(normalized);
 
         if (isActive && payload.job_id) {
+            const queued = document.querySelector('#training-status [data-local-training-queued]');
+            if (queued?.dataset.localTrainingQueued === payload.job_id) queued.remove();
             activeJobId = payload.job_id;
             completedJobIds.delete(payload.job_id);
             lastResetJobId = null;
@@ -192,14 +158,6 @@
 
         if (!isActive) {
             activeJobId = null;
-        }
-
-        const preserveDuringStartup = ['starting', 'initializing'];
-        const isRunningWithActiveStartup = normalized === 'running' && hasActiveStartupStages();
-        const shouldPreserveStartup = normalized === 'disconnected' || isRunningWithActiveStartup;
-
-        if (!preserveDuringStartup.includes(normalized) && !shouldPreserveStartup) {
-            clearStartupProgress();
         }
 
         if (store) {
@@ -223,369 +181,12 @@
         if (document && document.body) {
             document.body.dataset.trainingActive = isActive ? 'true' : 'false';
         }
-
-        renderStartupProgress();
-    }
-
-    function clearStartupProgress() {
-        startupStages.clear();
-        startupJobId = null;
-        startupStatusActive = false;
-        const container = document.getElementById('training-status');
-        if (!container) {
-            return;
-        }
-        const alert = container.querySelector('.startup-progress-alert');
-        if (!alert) {
-            return;
-        }
-        const list = alert.querySelector('.startup-progress-list');
-        if (list) {
-            list.remove();
-        }
-        if (alert.dataset.startupGenerated === 'true') {
-            alert.remove();
-        }
-    }
-
-    function prettifyStageLabel(value) {
-        if (!value) return 'Progress';
-        return String(value)
-            .replace(/[_-]+/g, ' ')
-            .replace(/\b\w/g, function(chr) {
-                return chr.toUpperCase();
-            });
-    }
-
-    function reflectStartupProgressInCard(stageKey, stage, jobId) {
-        if (!stage) {
-            return;
-        }
-
-        if (jobId && (!activeJobId || activeJobId !== jobId)) {
-            activeJobId = jobId;
-        }
-
-        const store = getTrainerStore();
-
-        if (store) {
-            store.isTraining = true;
-            // Don't show training progress during startup
-            // The Training Starting card will display the progress instead
-            // store.showTrainingProgress will be set to true when status changes to 'running'
-        }
-
-        // Note: We do NOT update the Training Progress card here
-        // During startup, only the "Training Starting" card in the status area should show
-        // The Training Progress card in the event dock should remain hidden until training actually starts
-    }
-
-    function resolveProgressTypeFromPayload(rawPayload) {
-        if (!rawPayload || typeof rawPayload !== 'object') {
-            return '';
-        }
-        const fromProgress = rawPayload.progress?.extra?.progress_type;
-        if (typeof fromProgress === 'string') {
-            return fromProgress;
-        }
-        const fromExtras = rawPayload.extras?.progress_type;
-        if (typeof fromExtras === 'string') {
-            return fromExtras;
-        }
-        const topLevel = rawPayload.progress_type;
-        return typeof topLevel === 'string' ? topLevel : '';
-    }
-
-    function renderStartupProgress() {
-        const container = document.getElementById('training-status');
-        if (!container) {
-            return;
-        }
-
-        let alert = container.querySelector('.startup-progress-alert');
-        if (!alert) {
-            alert = container.querySelector('.alert.alert-info');
-            if (alert) {
-                alert.classList.add('startup-progress-alert');
-                alert.dataset.startupConverted = 'true';
-            }
-        }
-
-        if (!alert) {
-            alert = document.createElement('div');
-            container.appendChild(alert);
-        }
-
-        alert.className = 'alert alert-info startup-progress-alert';
-        alert.dataset.startupGenerated = 'true';
-
-        if (!startupStatusActive && startupStages.size === 0) {
-            alert.remove();
-            return;
-        }
-
-        // Only clear and re-render if we have stages to display
-        // This preserves the "Training Starting" message from SSE events until stages arrive
-        if (startupStages.size === 0) {
-            return;
-        }
-
-        // Clear content only when we're about to render stages
-        alert.innerHTML = '';
-
-        const listEl = document.createElement('div');
-        listEl.className = 'startup-progress-list';
-        alert.appendChild(listEl);
-
-        startupStages.forEach((stage, type) => {
-            const stageWrapper = document.createElement('div');
-            stageWrapper.className = 'startup-progress-item mb-2';
-
-            const headerRow = document.createElement('div');
-            headerRow.className = 'd-flex justify-content-between align-items-center mb-1';
-
-            const title = document.createElement('span');
-            title.className = 'fw-semibold';
-            const keyText = String(type || '');
-            const baseLabel = stage.label && stage.label !== keyText ? stage.label : null;
-            const displayLabel = baseLabel || prettifyStageLabel(keyText);
-            title.textContent = displayLabel;
-            if (!baseLabel) {
-                const suffix = document.createElement('span');
-                suffix.className = 'text-muted small ms-2';
-                suffix.textContent = `(${keyText})`;
-                title.appendChild(suffix);
-            }
-
-            const badge = document.createElement('span');
-            const normalizedStatus = String(stage.status || '').toLowerCase();
-            const percentValue = Math.round(clampPercent(stage.percent));
-            let badgeClass = 'badge bg-info text-dark';
-            let statusLabel = 'Running';
-            if (normalizedStatus === 'completed' || normalizedStatus === 'complete') {
-                badgeClass = 'badge bg-success';
-                statusLabel = 'Completed';
-            } else if (normalizedStatus === 'failed' || normalizedStatus === 'error') {
-                badgeClass = 'badge bg-danger';
-                statusLabel = 'Failed';
-            } else if (normalizedStatus === 'cancelled' || normalizedStatus === 'stopped') {
-                badgeClass = 'badge bg-warning text-dark';
-                statusLabel = 'Cancelled';
-            } else if (normalizedStatus && normalizedStatus !== 'running') {
-                statusLabel = prettifyStageLabel(normalizedStatus);
-            }
-            badge.className = badgeClass;
-            badge.textContent = `${statusLabel} · ${percentValue}%`;
-            badge.title = `Status: ${statusLabel}`;
-
-            headerRow.appendChild(title);
-            headerRow.appendChild(badge);
-            stageWrapper.appendChild(headerRow);
-
-            const progressOuter = document.createElement('div');
-            progressOuter.className = 'progress progress-sm';
-
-            const bar = document.createElement('div');
-            bar.className = 'progress-bar';
-            if (isStageActive(stage)) {
-                bar.classList.add('progress-bar-striped', 'progress-bar-animated');
-            } else if (normalizedStatus === 'failed' || normalizedStatus === 'error') {
-                bar.classList.add('bg-danger');
-            } else if (normalizedStatus === 'cancelled' || normalizedStatus === 'stopped') {
-                bar.classList.add('bg-warning', 'text-dark');
-            } else {
-                bar.classList.add('bg-success');
-            }
-            bar.setAttribute('role', 'progressbar');
-            bar.style.width = `${clampPercent(stage.percent)}%`;
-            bar.setAttribute('aria-valuenow', stage.current || 0);
-            bar.setAttribute('aria-valuemin', '0');
-            bar.setAttribute('aria-valuemax', stage.total || 100);
-
-            progressOuter.appendChild(bar);
-
-            stageWrapper.appendChild(progressOuter);
-            listEl.appendChild(stageWrapper);
-        });
     }
 
     function handleLifecycleStageUpdate(data) {
-        if (data?.local === false) return;
-        console.log('[SSE-DEBUG] handleLifecycleStageUpdate called with:', JSON.stringify(data, null, 2));
-
-        if (!data) {
-            console.log('[SSE-DEBUG] No data provided, returning');
-            return;
-        }
-
-        console.log('[SSE-DEBUG] Current training status:', currentTrainingStatus);
-
-        const possibleKey = String((data.stage?.key || data.progress_type || data.label || data.key || ''));
-        const stageStatus = String((data.stage?.status || data.status || 'running')).toLowerCase();
-
-        console.log('[SSE-DEBUG] Stage key:', possibleKey, 'stageStatus:', stageStatus);
-
-        let stageJobId = data.job_id || startupJobId || activeJobId;
-
-        // If we get lifecycle updates while status is running, still process them so refreshes can restore startup UI
-        const isNewJob = data.job_id && activeJobId && data.job_id !== activeJobId;
-        const isRunning = currentTrainingStatus === 'running';
-        const hasKnownStages = startupStages.size > 0;
-
-        if (isRunning && !startupStatusActive && !isNewJob && !hasKnownStages) {
-            console.log('[SSE-DEBUG] Running state but received lifecycle stage; treating as startup activity');
-        }
-
-        // Check if this is a new job starting
-        if (data.job_id && activeJobId && data.job_id !== activeJobId && currentTrainingStatus === 'completed') {
-            console.log('[SSE-DEBUG] New job detected, resetting training state. Old job:', activeJobId, 'New job:', data.job_id);
-            // Reset the training state for the new job
-            currentTrainingStatus = 'starting';
-            completedJobIds.delete(data.job_id);
-            activeJobId = data.job_id;
-            startupJobId = data.job_id;
-            clearStartupProgress();
-        }
-
-        // During SSE replay, show all recent init stages briefly even if completed
-        // This ensures users see what happened during initialization
-        if (data.job_id && startupJobId && data.job_id !== startupJobId) {
-            console.log('[SSE-DEBUG] Job ID mismatch, clearing progress. Old:', startupJobId, 'New:', data.job_id);
-            clearStartupProgress();
-        }
-        if (data.job_id) {
-            startupJobId = data.job_id;
-            // If we don't have an active job ID yet, set it
-            if (!activeJobId) {
-                activeJobId = data.job_id;
-                currentTrainingStatus = 'starting';
-            }
-        }
-
-        // Extract stage data - it might be nested under 'stage' property
-        stageJobId = data.job_id || startupJobId || activeJobId;
-
-        const stageInfo = data.stage || data;
-        const progressInfo = stageInfo.progress || data.progress || {};
-
-        const key = String(stageInfo.key || data.progress_type || data.label || data.key || `stage_${startupStages.size}`);
-        console.log('[SSE-DEBUG] Stage key resolved to:', key);
-        console.log('[SSE-DEBUG] Stage info:', stageInfo);
-        console.log('[SSE-DEBUG] Progress info:', progressInfo);
-
-        if (key.startsWith('stage_')) {
-            const suffix = key.slice(6);
-            if (/^\d+$/.test(suffix)) {
-                console.log('[SSE-DEBUG] Skipping numeric stage:', key);
-                return;
-            }
-        }
-        const stagePercent = clampPercent(stageInfo.percent || progressInfo.percent || data.percent || 0);
-        // Use the stageStatus already declared above
-        const stageData = {
-            label: stageInfo.label || progressInfo.label || data.label || key,
-            percent: Math.round(stagePercent),
-            current: Number(stageInfo.current || progressInfo.current || data.current || 0),
-            total: Number(stageInfo.total || progressInfo.total || data.total || 0),
-            status: stageStatus,
-        };
-        console.log('[SSE-DEBUG] Constructed stage data:', stageData);
-
-        const stageComplete =
-            stageData.status === 'failed'
-            || stageData.status === 'completed'
-            || stageData.percent >= 100
-            || (stageData.total > 0 && stageData.current >= stageData.total);
-
-        console.log('[SSE-DEBUG] Stage complete?', stageComplete);
-
-        if (stageComplete) {
-            if (stageData.status !== 'failed') {
-                stageData.status = 'completed';
-                stageData.percent = 100;
-                if (stageData.total > 0) {
-                    stageData.current = stageData.total;
-                }
-            } else {
-                stageData.percent = Math.round(stagePercent);
-            }
-        }
-
-        const stageIsActive = isStageActive(stageData);
-        let stagesChanged = false;
-
-        if (stageIsActive) {
-            console.log('[SSE-DEBUG] Stage is active; pruning completed stages before updating list');
-            startupStages.forEach((entry, existingKey) => {
-                if (!isStageActive(entry)) {
-                    startupStages.delete(existingKey);
-                    stagesChanged = true;
-                }
-            });
-            const previous = startupStages.get(key);
-            startupStages.set(key, stageData);
-            if (!previous || previous.percent !== stageData.percent || previous.status !== stageData.status) {
-                stagesChanged = true;
-            }
-        } else {
-            const previous = startupStages.get(key);
-            startupStages.set(key, stageData);
-            if (!previous || previous.percent !== stageData.percent || previous.status !== stageData.status) {
-                stagesChanged = true;
-            }
-        }
-
-        if (stagesChanged) {
-            console.log('[SSE-DEBUG] Rendering startup progress after stage update');
-            renderStartupProgress();
-        }
-
-        console.log('[SSE-DEBUG] Current startup stages:', Array.from(startupStages.keys()));
-
-        const resolvedStageStatus = String(stageData.status || '').toLowerCase();
-        const shouldReflectStage = stageIsActive || resolvedStageStatus === 'failed';
-
-        if (shouldReflectStage) {
-            hideTrainingProgressCard();
-            reflectStartupProgressInCard(key, stageData, stageJobId);
-            const targetStatus = 'starting';
-            const statusLabel = 'Starting';
-            setTrainingState(targetStatus, { job_id: stageJobId });
-            setStatus(statusLabel, 'info');
-            return;
-        }
-
-        const nextActiveEntry = findLatestActiveStageEntry();
-        if (nextActiveEntry) {
-            const [nextKey, nextStageData] = nextActiveEntry;
-            hideTrainingProgressCard();
-            reflectStartupProgressInCard(nextKey, nextStageData, stageJobId);
-            const targetStatus = 'starting';
-            const statusLabel = 'Starting';
-            setTrainingState(targetStatus, { job_id: stageJobId });
-            setStatus(statusLabel, 'info');
-            return;
-        }
-
-        if (!['failed', 'error', 'cancelled', 'stopped'].includes(resolvedStageStatus)) {
-            if (startupStatusActive) {
-                setTrainingState('starting', { job_id: stageJobId });
-                setStatus('Starting', 'info');
-            } else {
-                console.log('[SSE-DEBUG] All startup stages complete; keeping training state running');
-                // If we are running and all stages are done, ensure we clear the startup UI
-                if (currentTrainingStatus === 'running' && !hasActiveStartupStages()) {
-                    clearStartupProgress();
-                    const trainingStatusEl = document.getElementById('training-status');
-                    if (trainingStatusEl) {
-                        // Only clear if it contains the startup alert, to avoid wiping other status messages
-                        const alert = trainingStatusEl.querySelector('.startup-progress-alert');
-                        if (alert) {
-                            alert.remove();
-                        }
-                    }
-                }
-            }
+        if (!data || data.local === false || completedJobIds.has(data.job_id)) return;
+        if (isActiveStartupStage(data.stage || data)) {
+            setTrainingState('starting', { job_id: data.job_id || activeJobId });
         }
     }
 
@@ -678,7 +279,6 @@
             suppressAnonymousProgress = true;
         }
         activeJobId = null;
-        clearStartupProgress();
 
         if (progressCard) {
             progressCard.classList.add('d-none');
@@ -886,14 +486,8 @@
             payload.grad_norm
         );
 
-        const messageType = String(payload.message_type || payload.type || '').toLowerCase();
-        const normalizedType = messageType.replace(/\./g, '_');
-        const progressType = resolveProgressTypeFromPayload(payload);
-        const normalizedPercent = clampPercent(percent);
-        const isStartupProgress = false;
-
         return {
-            percentage: isStartupProgress ? Math.round(normalizedPercent) : normalizedPercent,
+            percentage: clampPercent(percent),
             current_step: currentStep || 0,
             total_steps: totalSteps || 0,
             epoch: epoch || 0,
@@ -1052,7 +646,6 @@
     function syncTrainerProgress(progress, jobId, options) {
         const opts = options || {};
         const revealCard = opts.revealCard !== false;
-        const forceStartup = !!opts.forceStartup;
         let targetJobId = jobId || activeJobId;
         const store = getTrainerStore();
         const previous = (store && targetJobId && store.trainingProgress && targetJobId === activeJobId)
@@ -1083,12 +676,6 @@
             finalPercent = clampPercent(progress.percentage) || previous.percent || 0;
         }
 
-        // Determine if this is startup progress BEFORE using it
-        const messageType = String(progress.raw?.message_type || '').toLowerCase();
-        const normalizedType = messageType.replace(/\./g, '_');
-        const progressType = resolveProgressTypeFromPayload(progress.raw);
-        const isStartupProgress = forceStartup;
-
         const merged = {
             percent: finalPercent,
             step: progress.current_step ?? previous.step ?? 0,
@@ -1102,40 +689,13 @@
             effective_batch_size: progress.effective_batch_size ?? previous.effective_batch_size ?? null,
         };
 
-        // Debug logging removed to prevent console spam
-
         if (store) {
             store.trainingProgress = merged;
             store.isTraining = true;
-            if (!isStartupProgress && revealCard) {
-                console.log('[SSE-DEBUG] syncTrainerProgress setting showTrainingProgress=true', {
-                    isStartupProgress,
-                    revealCard,
-                    startupStages: Array.from(startupStages.keys()),
-                    progress: merged
-                });
-                clearStartupProgress();
-                store.showTrainingProgress = true;
-            } else if (!revealCard) {
-                console.log('[SSE-DEBUG] syncTrainerProgress hiding card (revealCard=false)');
-                store.showTrainingProgress = false;
-            } else {
-                console.log('[SSE-DEBUG] syncTrainerProgress - isStartupProgress=true, not showing card');
-            }
+            store.showTrainingProgress = revealCard;
         }
-
         window.dispatchEvent(new CustomEvent('training-progress', { detail: merged }));
-        const startupMode = isStartupProgress || startupStatusActive || hasActiveStartupStages();
-        if (!revealCard && startupMode) {
-            setTrainingState('starting', { job_id: targetJobId, progress: merged });
-        } else {
-            setTrainingState(startupMode ? 'starting' : 'running', { job_id: targetJobId, progress: merged });
-        }
-    }
-
-    function setStatus(statusText, severity) {
-        // Status badge was removed from the training progress card
-        // Connection status is now managed via Alpine store
+        setTrainingState(revealCard ? 'running' : 'starting', { job_id: targetJobId, progress: merged });
     }
 
     function updateProgressCard(progress, jobId) {
@@ -1148,17 +708,10 @@
 
         // Check progress.type first (from normalizeProgressPayload), then fall back to raw payload
         const eventType = String(progress.type || progress.raw?.type || progress.raw?.message_type || '').toLowerCase();
-        const progressType = resolveProgressTypeFromPayload(progress.raw);
-        const isStartupProgress = false;
-        const startupContext = startupStatusActive || hasActiveStartupStages();
         const percent = clampPercent(progress.percentage);
 
-        // Only hide card during startup if this is NOT a training.progress event
-        // training.progress events should always reveal the card (they indicate actual training)
-        const isTrainingProgressEvent = eventType === 'training.progress';
-        if (isStartupProgress || (startupContext && !isTrainingProgressEvent)) {
-            syncTrainerProgress(progress, jobId, { revealCard: false, forceStartup: true });
-            setStatus('Initialising', progress.raw?.severity);
+        if (['starting', 'initializing'].includes(currentTrainingStatus) && eventType !== 'training.progress') {
+            syncTrainerProgress(progress, jobId, { revealCard: false });
             return;
         }
 
@@ -1238,7 +791,6 @@
             elements.gradAbsmax.textContent = gradAbsmaxText;
         }
 
-        setStatus('Running', progress.raw?.severity);
         syncTrainerProgress(progress, jobId);
     }
 
@@ -1282,7 +834,6 @@
             case 'alert': {
                 const toastLevel = mapSeverityToBootstrap(payload.severity);
                 if (toastLevel === 'danger') {
-                    setStatus('Error', payload.severity);
                     setTrainingState('error', { job_id: jobId });
                     // Only show alert for new events
                     if (shouldShowToast(payload)) {
@@ -1300,7 +851,6 @@
             case 'job':
             case 'status': {
                 if (normalizedMessageType === 'configure_webhook') {
-                    setStatus('Starting', payload.severity);
                     setTrainingState('starting', { job_id: jobId });
                 } else if (
                     normalizedMessageType === 'training_status' ||
@@ -1323,8 +873,6 @@
                                 ? 'starting'
                                 : derivedStatus;
                         currentTrainingStatus = initialStatusForNewJob;
-                        // Clear any stale state from previous job
-                        clearStartupProgress();
                     }
 
                     // Only ignore status updates if it's the SAME job in a terminal state
@@ -1335,26 +883,11 @@
                     }
 
                     if (derivedStatus === 'starting' || derivedStatus === 'initializing') {
-                        setStatus('Initialising', payload.severity);
                         setTrainingState('starting', { job_id: jobId });
-                        // Update training-status div with starting message
-                        const trainingStatusEl = document.getElementById('training-status');
-                        if (trainingStatusEl) {
-                            const configName = payload.config_name || '';
-                            const displayName = configName ? ` (${configName})` : '';
-                            trainingStatusEl.innerHTML = `
-                                <div class="alert alert-info">
-                                    <h6><i class="fas fa-cog fa-spin"></i> Training Starting</h6>
-                                    <p>Your training job is being initialized.${displayName}</p>
-                                    <p class="mb-0"><small>Job ID: ${jobId || 'pending'}</small></p>
-                                </div>
-                            `;
-                        }
                         if (normalizedProgress && !normalizedProgress.reset) {
-                            syncTrainerProgress(normalizedProgress, jobId, { revealCard: false, forceStartup: true });
+                            syncTrainerProgress(normalizedProgress, jobId, { revealCard: false });
                         }
                     } else if (['training_failed', 'failed', 'error'].includes(derivedStatus)) {
-                        setStatus('Failed', 'danger');
                         resetTrainingProgressUI('failed', jobId);
                         const errorMessage = extractPrimaryMessage(payload) || 'Training failed. Check the event log for more details.';
                         const errorDetails = extractMessageList(payload);
@@ -1372,28 +905,9 @@
                             }
                         }
                     } else if (['cancelled', 'stopped', 'completed', 'complete'].includes(derivedStatus)) {
-                        const displayStatus = derivedStatus === 'completed' || derivedStatus === 'complete' ? 'Completed' : 'Stopped';
-                        const severity = derivedStatus === 'completed' || derivedStatus === 'complete' ? 'success' : 'warning';
-                        setStatus(displayStatus, severity);
                         resetTrainingProgressUI(derivedStatus, jobId);
                     } else {
-                        console.log('[SSE-DEBUG] handleCallbackEvent: derivedStatus not starting/failed/stopped, treating as running', {
-                            derivedStatus,
-                            messageType: normalizedMessageType,
-                            startupStages: Array.from(startupStages.keys())
-                        });
-                        // Don't clear immediately. Let the progress/lifecycle logic handle it.
-                        // clearStartupProgress();
-                        setStatus('Running', payload.severity);
                         setTrainingState('running', { job_id: jobId });
-
-                        // Only wipe container if no active stages
-                        if (!hasActiveStartupStages()) {
-                            const trainingStatusEl = document.getElementById('training-status');
-                            if (trainingStatusEl) {
-                                trainingStatusEl.innerHTML = '';
-                            }
-                        }
                         const store = getTrainerStore();
                         if (store) {
                             console.log('[SSE-DEBUG] handleCallbackEvent setting showTrainingProgress=true');
@@ -1422,16 +936,6 @@
                 // No-op for generic callbacks
             }
         }
-    }
-
-    if (!window.__simpletunerLifecycleTestHook) {
-        window.__simpletunerLifecycleTestHook = function(payload) {
-            try {
-                handleLifecycleStageUpdate(payload || {});
-            } catch (err) {
-                console.error('[SSE-DEBUG] lifecycle test hook dispatch failed:', err);
-            }
-        };
     }
 
     if (!window.__simpletunerTestCallbackHook) {
@@ -1489,7 +993,6 @@
                     message: message || 'Event stream disconnected',
                     source: 'sse-manager'
                 });
-                // Only clear lifecycle stages if this is a permanent disconnect (max retries reached)
                 // Don't clear on temporary network issues that will auto-reconnect
                 if (message && message.includes('Maximum retries')) {
                     resetTrainingProgressUI('disconnected', activeJobId);
@@ -1524,15 +1027,7 @@
         };
         trackListener('training.progress', trainingProgressHandler);
 
-        var lifecycleStageHandler = function(data) {
-            console.log('[SSE-DEBUG] lifecycle.stage event received:', data);
-            handleLifecycleStageUpdate(data);
-        };
-        trackListener('lifecycle.stage', lifecycleStageHandler);
-        console.log('[SSE-DEBUG] Registered lifecycle.stage listener');
-
-        var validationCompleteHandler = function(_data) {};
-        trackListener('validation_complete', validationCompleteHandler);
+        trackListener('lifecycle.stage', handleLifecycleStageUpdate);
 
         var notificationHandler = function(data) {
             // Notifications are displayed in the event dock, not as toasts
@@ -1547,7 +1042,6 @@
 
         var errorHandler = function(data) {
             if (data?.local === false) return;
-            setStatus('Error', 'danger');
             setTrainingState('error', { job_id: activeJobId });
             const errorMessage = extractPrimaryMessage(data) || 'Training service reported an error.';
             const errorDetails = extractMessageList(data);
@@ -1683,7 +1177,6 @@
             registeredListeners = [];
         }
         setTrainingState('idle', { job_id: activeJobId });
-        clearStartupProgress();
         managerRegistered = false;
     };
 
@@ -1699,180 +1192,19 @@
             if (!response.ok) return;
 
             const data = await response.json();
-            console.log('[SSE-DEBUG] checkInitialTrainingStatus received:', {
-                status: data.status,
-                has_startup_progress: !!data.startup_progress,
-                startup_stages_count: data.startup_progress ? Object.keys(data.startup_progress).length : 0,
-                has_progress: !!data.progress,
-                job_id: data.job_id
-            });
 
-            // If training is active, initialize the startup card and progress
-            if (data.startup_progress && typeof data.startup_progress === 'object') {
-                console.log('[SSE-DEBUG] Restoring startup stages from API:', Object.keys(data.startup_progress));
-                startupStages.clear();
-                const stageEntries = Object.entries(data.startup_progress)
-                    .filter(([key]) => !(typeof key === 'string' && key.startsWith('stage_') && /^\d+$/.test(key.slice(6))));
-
-                console.log('[SSE-DEBUG] Filtered stage entries:', stageEntries.length);
-
-                stageEntries.forEach(([key, stage]) => {
-                    if (!stage) return;
-                    const stageStatus = String(stage.status || 'running').toLowerCase();
-                    const percentValue = clampPercent(stage.percent);
-                    const totalValue = Number(stage.total || 0);
-                    const currentValue = Number(stage.current || 0);
-                    const stageData = {
-                        label: stage.label || key,
-                        percent: percentValue,
-                        current: currentValue,
-                        total: totalValue,
-                        status: stageStatus,
-                    };
-                    if (stageData.status !== 'failed' && (stageData.status === 'completed' || stageData.percent >= 100 || (stageData.total > 0 && stageData.current >= stageData.total))) {
-                        stageData.status = 'completed';
-                        stageData.percent = 100;
-                        if (stageData.total > 0) {
-                            stageData.current = stageData.total;
-                        }
-                    }
-                    console.log('[SSE-DEBUG] Restoring stage:', key, stageData);
-                    startupStages.set(key, stageData);
-                });
-
-                // Clean up restored stages to match "stream" behavior:
-                // If any stage is active, prune all inactive/completed stages.
-                const hasActive = Array.from(startupStages.values()).some(s => isStageActive(s));
-                if (hasActive) {
-                    const toRemove = [];
-                    startupStages.forEach((stage, key) => {
-                        if (!isStageActive(stage)) {
-                            toRemove.push(key);
-                        }
-                    });
-                    toRemove.forEach(k => startupStages.delete(k));
-                } else if (data.status === 'running') {
-                    // If running and no active startup stages, we assume startup is done.
-                    // Clear everything so we don't show a stale list of "Done" items.
-                    startupStages.clear();
-                }
-
-                console.log('[SSE-DEBUG] Total stages restored:', startupStages.size);
-                if (startupStages.size > 0) {
-                    startupJobId = data.job_id || startupJobId;
-                    renderStartupProgress();
-                    let latestKey;
-                    let latestStage;
-                    const activeEntry = findLatestActiveStageEntry();
-                    if (activeEntry) {
-                        [latestKey, latestStage] = activeEntry;
-                    } else {
-                        const fallback = Array.from(startupStages.entries()).pop();
-                        if (fallback) {
-                            [latestKey, latestStage] = fallback;
-                        }
-                    }
-                    if (latestKey && latestStage) {
-                        reflectStartupProgressInCard(latestKey, latestStage, data.job_id || startupJobId || activeJobId);
-                        if (isStageActive(latestStage)) {
-                            const statusLabel = 'Running';
-                            const trainingStatus = 'running';
-                            setTrainingState(trainingStatus, { job_id: data.job_id || startupJobId || activeJobId });
-                            setStatus(statusLabel, 'info');
-                        } else if (!['failed', 'error', 'cancelled', 'stopped'].includes(String(latestStage.status || '').toLowerCase())) {
-                            setTrainingState('running', { job_id: data.job_id || startupJobId || activeJobId });
-                            setStatus('Running', 'info');
-                        }
-                    }
-                }
-            }
-
-            // Handle terminal states first
             if (['cancelled', 'stopped', 'completed', 'complete', 'failed'].includes(data.status)) {
-                console.log('[SSE-DEBUG] Training in terminal state:', data.status);
-                const displayStatus = data.status === 'completed' || data.status === 'complete' ? 'Completed' :
-                                     data.status === 'failed' ? 'Failed' : 'Stopped';
-                const severity = data.status === 'completed' || data.status === 'complete' ? 'success' :
-                                data.status === 'failed' ? 'danger' : 'warning';
-                setStatus(displayStatus, severity);
                 setTrainingState(data.status, { job_id: data.job_id });
-
-                // Don't process progress for completed training
                 return;
             }
 
-            if (data.status === 'running' || data.status === 'starting') {
-                if (data.job_id) {
-                    activeJobId = data.job_id;
-                    if (data.status === 'starting') {
-                        startupJobId = data.job_id;
-                    }
-                    setTrainingState(data.status === 'running' ? 'running' : 'starting', { job_id: data.job_id });
-                }
-
-                const statusText = data.status === 'running' ? 'Running' : 'Starting';
-                setStatus(statusText, 'info');
-
-                if (data.status === 'running') {
-                    console.log('[SSE-DEBUG] Status is running, checking if we should show training progress...');
-
-                    // Only show training progress if there are NO active startup stages
-                    const activeStagesPresent = hasActiveStartupStages();
-                    const progressPayload = data.progress && typeof data.progress === 'object' ? data.progress : null;
-                    console.log('[SSE-DEBUG] Has active startup stages:', activeStagesPresent, 'Count:', startupStages.size);
-
-                    if (!activeStagesPresent && progressPayload) {
-                        console.log('[SSE-DEBUG] No active startup stages, showing training progress card (history will remain visible)');
-                        clearStartupProgress();
-                        const store = getTrainerStore();
-                        if (store) {
-                            console.log('[SSE-DEBUG] Setting store.showTrainingProgress = true');
-                            store.showTrainingProgress = true;
-                        }
-                        const card = ensureCard();
-                        if (card) {
-                            card.classList.remove('d-none');
-                        }
-
-                        // Process progress data - the API returns it with 'step' instead of 'current_step'
-                        if (progressPayload) {
-                            // Extract nested metrics (rate statistics are stored under progressPayload.metrics)
-                            const nestedMetrics = progressPayload.metrics || {};
-                            // Extract rate statistics
-                            const stepsPerSec = nestedMetrics.steps_per_second;
-                            const effBatchSize = nestedMetrics.effective_batch_size || nestedMetrics.total_batch_size;
-                            // Calculate samples_per_second if not provided
-                            let samplesPerSec = nestedMetrics.samples_per_second;
-                            if (samplesPerSec == null && stepsPerSec != null && effBatchSize != null) {
-                                samplesPerSec = stepsPerSec * effBatchSize;
-                            }
-                            // Extract grad_absmax (or grad_norm depending on config)
-                            const gradAbsmax = nestedMetrics.grad_absmax || nestedMetrics.grad_norm || progressPayload.grad_absmax || progressPayload.grad_norm;
-                            // Convert backend format to frontend format
-                            const progressData = {
-                                percentage: progressPayload.percent || 0,
-                                current_step: progressPayload.step || 0,
-                                total_steps: progressPayload.total_steps || 0,
-                                epoch: progressPayload.epoch || 0,
-                                total_epochs: progressPayload.total_epochs || 0,
-                                loss: progressPayload.loss,
-                                lr: progressPayload.learning_rate,
-                                step_speed_seconds: nestedMetrics.step_speed_seconds || nestedMetrics.seconds_per_step || nestedMetrics.iteration_step_time_seconds,
-                                steps_per_second: stepsPerSec,
-                                samples_per_second: samplesPerSec,
-                                effective_batch_size: effBatchSize,
-                                grad_absmax: gradAbsmax,
-                                raw: { job_id: data.job_id }
-                            };
-                            console.log('[SSE-DEBUG] Converted progress data:', progressData);
-                            updateProgressCard(progressData, data.job_id);
-                            syncTrainerProgress(progressData, data.job_id);
-                        }
-                    } else if (!activeStagesPresent) {
-                        console.log('[SSE-DEBUG] No startup stages reported but progress payload missing; deferring training progress card until updates arrive');
-                    } else {
-                        console.log('[SSE-DEBUG] Startup stages still active, NOT showing training progress card yet');
-                    }
+            if (['running', 'starting', 'initializing'].includes(data.status)) {
+                const preparing = Object.values(data.startup_progress || {}).some(isActiveStartupStage);
+                const status = preparing ? 'starting' : data.status;
+                setTrainingState(status, { job_id: data.job_id });
+                if (status === 'running' && data.progress) {
+                    const progress = normalizeProgressPayload({ ...data.progress, job_id: data.job_id });
+                    updateProgressCard(progress, data.job_id);
                 }
             }
         } catch (error) {

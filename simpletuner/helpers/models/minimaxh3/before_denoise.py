@@ -18,7 +18,7 @@ from diffusers.modular_pipelines.modular_pipeline_utils import ComponentSpec, In
 from diffusers.utils import logging
 from diffusers.utils.torch_utils import randn_tensor
 
-from .image import MiniMaxH3ImageScheduler
+from .image import MiniMaxH3ImageScheduler, pdd_head_for_sigma
 from .modular_pipeline import MiniMaxH3ModularPipeline, MiniMaxH3Ref2VAModularPipeline
 from .packing import (
     MINIMAX_H3_AUDIO_CHANNELS,
@@ -502,9 +502,13 @@ class MiniMaxH3SetTimestepsStep(ModularPipelineBlocks):
 
         components.scheduler.set_timesteps(block_state.num_inference_steps, device=device)
         block_state.timesteps = components.scheduler.timesteps
+        from simpletuner.helpers.distillation.anyflow2.scheduler import NativeAnyFlow2EulerScheduler
+
         block_state.pdd_step_indices = (
             components.scheduler.pdd_step_indices if isinstance(components.scheduler, MiniMaxH3ImageScheduler) else None
         )
+        if isinstance(components.scheduler, NativeAnyFlow2EulerScheduler):
+            block_state.pdd_step_indices = [pdd_head_for_sigma(sigma) for sigma in components.scheduler.sigmas[:-1].tolist()]
         if components.audio_scheduler is not None:
             components.audio_scheduler.set_timesteps(block_state.num_inference_steps, device=device)
             block_state.audio_timesteps = components.audio_scheduler.timesteps

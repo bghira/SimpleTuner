@@ -105,6 +105,12 @@ class Anima(ImageModelFoundation):
             return None
         return hidden_states_buffer.get(f"layer_{int(capture_layer)}")
 
+    def get_lora_target_layers(self):
+        targets = super().get_lora_target_layers()
+        if getattr(self.config, "distillation_method", None) == "anyflow2" and not self._get_peft_lora_target_modules():
+            return [*targets, "core.proj_out.basis_proj"]
+        return targets
+
     def flow_matching_timesteps_from_sigmas(
         self,
         sigmas: torch.Tensor,
@@ -779,6 +785,11 @@ class Anima(ImageModelFoundation):
             t5xxl_weights=prepared_batch.get("t5xxl_weights"),
             hidden_states_buffer=hidden_states_buffer,
             **self._get_flowmap_r_timestep_forward_kwargs(prepared_batch),
+            **(
+                {"anyflow2_intervals": prepared_batch["anyflow2_intervals"]}
+                if "anyflow2_intervals" in prepared_batch
+                else {}
+            ),
         )
         if hasattr(noise_pred, "sample"):
             noise_pred = noise_pred.sample
@@ -792,6 +803,8 @@ class Anima(ImageModelFoundation):
             and target_latents.dim() == 4
         ):
             noise_pred = noise_pred.squeeze(2)
+        if noise_pred.ndim == 6 and target_latents.ndim == 4:
+            noise_pred = noise_pred.squeeze(3)
         return {
             "model_prediction": noise_pred.float(),
             "crepa_hidden_states": self._select_crepa_hidden_states(prepared_batch, hidden_states_buffer),

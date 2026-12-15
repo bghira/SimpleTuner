@@ -9,7 +9,7 @@ from contextlib import aclosing
 from pathlib import Path
 from shutil import which
 from tempfile import TemporaryDirectory
-from typing import Awaitable, Callable
+from typing import Annotated, Awaitable, Callable
 from urllib.parse import urlsplit
 
 import requests
@@ -264,15 +264,59 @@ def training_jobs(environment: str, auth=Depends(agent_admin), store: AgentStore
     return {"jobs": store.training_jobs(environment, owner)}
 
 
+RunPageSize = Annotated[int, Query(ge=1, le=100)]
+
+
 @router.get("/runs")
-def runs(store: AgentStore = Depends(store_for_request)):
-    return {"runs": store.runs(), "unread_failure": store.unread_failure()}
+def runs(
+    store: AgentStore = Depends(store_for_request),
+    archived: bool = False,
+    page: Annotated[int, Query(ge=0, le=2**31 - 1)] = 0,
+    page_size: RunPageSize = 100,
+):
+    history = store.runs(archived=archived, limit=page_size + 1, offset=page * page_size)
+    has_completed = bool(history) if archived else store.has_current_runs("completed")
+    return {
+        "runs": history[:page_size],
+        "has_more": len(history) > page_size,
+        "unread_failure": store.unread_failure(),
+        "has_completed": has_completed,
+        "can_clear_history": has_completed or (not archived and store.has_current_runs("failed")),
+    }
+
+
+@router.post("/runs/archive-completed")
+def archive_completed_runs(
+    store: AgentStore = Depends(store_for_request), run_id: str | None = None, page_size: RunPageSize = 100
+):
+    archived = store.archive_completed_runs(run_id)
+    return {"archived": archived, **runs(store, page_size=page_size)}
+
+
+@router.post("/runs/clear-completed")
+def clear_completed_runs(
+    store: AgentStore = Depends(store_for_request), archived: bool = False, page_size: RunPageSize = 100
+):
+    cleared = store.clear_run_history(archived=archived, include_failed=False)
+    return {"cleared": cleared, **runs(store, archived, page_size=page_size)}
+
+
+@router.post("/runs/clear-history")
+def clear_history(store: AgentStore = Depends(store_for_request), page_size: RunPageSize = 100):
+    cleared = store.clear_run_history()
+    return {"cleared": cleared, **runs(store, page_size=page_size)}
 
 
 @router.get("/runs/unread-failure")
 def unread_failure(response: Response, store: AgentStore = Depends(store_for_request)):
     response.headers["Cache-Control"] = "no-store"
     return {"unread_failure": store.unread_failure()}
+
+
+@router.post("/runs/acknowledge-all")
+def acknowledge_all_runs(store: AgentStore = Depends(store_for_request)):
+    count = store.acknowledge_all_failures()
+    return {"acknowledged": count, "unread_failure": store.unread_failure()}
 
 
 @router.get("/runs/{run_id}")

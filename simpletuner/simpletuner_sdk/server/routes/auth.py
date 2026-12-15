@@ -471,6 +471,22 @@ async def create_api_key(
     )
 
 
+@router.delete("/api-keys/revoked")
+async def clear_revoked_api_keys(user: User = Depends(require_permission("api.keys.own"))) -> Dict[str, int]:
+    """Permanently remove the current user's revoked API keys."""
+    deleted = await _get_store().clear_revoked_api_keys(user.id)
+    if deleted:
+        await audit_log(
+            AuditEventType.REVOKED_API_KEYS_CLEARED,
+            f"Cleared {deleted} revoked API keys",
+            actor_id=user.id,
+            actor_username=user.username,
+            target_type="api_key",
+            details={"deleted": deleted},
+        )
+    return {"deleted": deleted}
+
+
 @router.delete("/api-keys/{key_id}")
 async def revoke_api_key(
     key_id: int,

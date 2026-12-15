@@ -36,149 +36,76 @@ window.adminApprovalMethods = {
     },
 
     async loadPendingApprovals() {
+        if (this.pendingApprovalsLoading) return;
         this.pendingApprovalsLoading = true;
+        this.pendingApprovalsError = '';
         try {
             const response = await fetch('/api/approvals/requests?pending_only=true');
-            if (response.ok) {
-                const data = await response.json();
-                this.pendingApprovals = data.requests || [];
-            }
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.detail || 'Unable to load pending requests');
+            this.pendingApprovals = data.requests;
+            this.pendingApprovalCount = data.pending_count;
+            this.pendingApprovalCost = this.approvalTotal(data.requests);
+            this.selectedApprovalIds = this.selectedApprovalIds.filter(id => data.requests.some(req => req.id === id));
         } catch (error) {
-            console.error('Failed to load pending approvals:', error);
+            this.pendingApprovals = [];
+            this.pendingApprovalCount = 0;
+            this.pendingApprovalCost = 0;
+            this.selectedApprovalIds = [];
+            this.pendingApprovalsError = error.message;
         } finally {
             this.pendingApprovalsLoading = false;
         }
     },
 
-    async approveRequest(requestId, notes = '') {
+    approvalRequester(request) {
+        const user = this.users.find(u => u.id === request.user_id);
+        return user?.username || 'User #' + request.user_id;
+    },
+
+    approvalProvider(request) {
+        return { vast: 'Vast.ai', replicate: 'Replicate' }[request.provider] || request.provider;
+    },
+
+    approvalTotal(requests) {
+        return requests.reduce((sum, req) => sum + req.estimated_cost, 0);
+    },
+
+    reviewApprovals(action, request) {
+        const requests = request ? [request] : this.pendingApprovals.filter(req => this.selectedApprovalIds.includes(req.id));
+        if (!requests.length || this.pendingApprovalsLoading) return;
+        this.approvalReview = { action, requests, bulk: !request, notes: '', error: '', saving: false };
+        this.$nextTick(() => this.$refs.requestReview.showModal());
+    },
+
+    async submitApprovalReview() {
+        const review = this.approvalReview;
+        const notes = review.notes.trim();
+        const reject = review.action === 'reject';
+        if (review.saving || (reject && !notes)) return;
+        const ids = review.requests.map(req => req.id);
+        const target = review.bulk ? 'bulk-' + review.action : ids[0] + '/' + review.action;
+        const body = reject ? { reason: notes } : { notes };
+        if (review.bulk) body.request_ids = ids;
+        review.error = '';
+        review.saving = true;
         try {
-            const response = await fetch(`/api/approvals/requests/${requestId}/approve`, {
+            const response = await fetch('/api/approvals/requests/' + target, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ notes }),
+                body: JSON.stringify(body),
             });
-            if (response.ok) {
-                if (window.showToast) window.showToast('Request approved', 'success');
-                await this.loadPendingApprovals();
-            } else {
-                const data = await response.json();
-                if (window.showToast) window.showToast(data.detail || 'Failed to approve', 'error');
-            }
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.detail || 'Unable to review requests');
+            this.$refs.requestReview.close();
+            const result = reject ? 'Rejected' : 'Approved';
+            const message = review.bulk ? `${result} ${data.succeeded} of ${data.total} requests` : result + ' request';
+            window.showToast(message, data.failed ? 'warning' : 'success');
+            await this.loadPendingApprovals();
         } catch (error) {
-            console.error('Failed to approve request:', error);
-            if (window.showToast) window.showToast('Failed to approve request', 'error');
-        }
-    },
-
-    async rejectRequest(requestId, reason = '') {
-        try {
-            const response = await fetch(`/api/approvals/requests/${requestId}/reject`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ reason }),
-            });
-            if (response.ok) {
-                if (window.showToast) window.showToast('Request rejected', 'success');
-                await this.loadPendingApprovals();
-            } else {
-                const data = await response.json();
-                if (window.showToast) window.showToast(data.detail || 'Failed to reject', 'error');
-            }
-        } catch (error) {
-            console.error('Failed to reject request:', error);
-            if (window.showToast) window.showToast('Failed to reject request', 'error');
-        }
-    },
-
-    toggleApprovalSelection(requestId) {
-        const idx = this.selectedApprovalIds.indexOf(requestId);
-        if (idx === -1) {
-            this.selectedApprovalIds.push(requestId);
-        } else {
-            this.selectedApprovalIds.splice(idx, 1);
-        }
-    },
-
-    toggleSelectAllApprovals() {
-        if (this.selectedApprovalIds.length === this.pendingApprovals.length) {
-            this.selectedApprovalIds = [];
-        } else {
-            this.selectedApprovalIds = this.pendingApprovals.map(r => r.id);
-        }
-    },
-
-    async bulkApproveRequests() {
-        if (this.selectedApprovalIds.length === 0) return;
-
-        const notes = prompt('Optional notes for all approvals:') || '';
-        this.bulkProcessing = true;
-
-        try {
-            const response = await fetch('/api/approvals/requests/bulk-approve', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    request_ids: this.selectedApprovalIds,
-                    notes: notes,
-                }),
-            });
-
-            if (response.ok) {
-                const data = await response.json();
-                if (window.showToast) {
-                    window.showToast(`Approved ${data.succeeded} of ${data.total} requests`, 'success');
-                }
-                this.selectedApprovalIds = [];
-                await this.loadPendingApprovals();
-            } else {
-                const data = await response.json();
-                if (window.showToast) window.showToast(data.detail || 'Bulk approve failed', 'error');
-            }
-        } catch (error) {
-            console.error('Failed to bulk approve:', error);
-            if (window.showToast) window.showToast('Bulk approve failed', 'error');
+            review.error = error.message;
         } finally {
-            this.bulkProcessing = false;
-        }
-    },
-
-    async bulkRejectRequests() {
-        if (this.selectedApprovalIds.length === 0) return;
-
-        const reason = prompt('Rejection reason (required):');
-        if (!reason) {
-            if (window.showToast) window.showToast('Rejection reason is required', 'warning');
-            return;
-        }
-
-        this.bulkProcessing = true;
-
-        try {
-            const response = await fetch('/api/approvals/requests/bulk-reject', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    request_ids: this.selectedApprovalIds,
-                    reason: reason,
-                }),
-            });
-
-            if (response.ok) {
-                const data = await response.json();
-                if (window.showToast) {
-                    window.showToast(`Rejected ${data.succeeded} of ${data.total} requests`, 'success');
-                }
-                this.selectedApprovalIds = [];
-                await this.loadPendingApprovals();
-            } else {
-                const data = await response.json();
-                if (window.showToast) window.showToast(data.detail || 'Bulk reject failed', 'error');
-            }
-        } catch (error) {
-            console.error('Failed to bulk reject:', error);
-            if (window.showToast) window.showToast('Bulk reject failed', 'error');
-        } finally {
-            this.bulkProcessing = false;
+            review.saving = false;
         }
     },
 
@@ -186,52 +113,48 @@ window.adminApprovalMethods = {
         this.editingApprovalRule = null;
         this.approvalRuleForm = {
             name: '',
-            trigger_type: 'cost_threshold',
-            trigger_value: '',
-            required_level: 'lead',
+            condition: 'cost_exceeds',
+            threshold: '',
+            required_approver_level: 'lead',
             priority: 0,
-            enabled: true,
+            is_active: true,
         };
         this.approvalRuleFormOpen = true;
     },
 
     showEditApprovalRuleForm(rule) {
         this.editingApprovalRule = rule;
-        this.approvalRuleForm = {
-            name: rule.name,
-            trigger_type: rule.trigger_type,
-            trigger_value: String(rule.trigger_value),
-            required_level: rule.required_level,
-            priority: rule.priority,
-            enabled: rule.enabled,
-        };
+        const {name, description, condition, threshold, required_approver_level, priority,
+            is_active, applies_to_level, applies_to_provider, exempt_levels} = rule;
+        this.approvalRuleForm = {name, description, condition, threshold, required_approver_level,
+            priority, is_active, applies_to_level, applies_to_provider, exempt_levels};
         this.approvalRuleFormOpen = true;
     },
 
+    approvalTriggers: {
+        cost_exceeds: {name: 'Estimated cost exceeds', threshold: 'Amount (USD)'},
+        daily_jobs_exceed: {name: 'Daily jobs exceed', threshold: 'Job count'},
+        hardware_type: {name: 'Hardware matches', threshold: 'Hardware pattern'},
+        provider: {name: 'Provider is', threshold: 'Provider ID'},
+        user_level: {name: 'User level is below', threshold: 'User level'},
+        config_pattern: {name: 'Config name matches', threshold: 'Config name pattern'},
+        first_job: {name: 'First job'},
+    },
+
+    approvalRuleError: '',
+
     async saveApprovalRule() {
+        this.approvalRuleError = '';
         this.saving = true;
         try {
-            const payload = {
-                ...this.approvalRuleForm,
-                trigger_value: this.approvalRuleForm.trigger_type === 'cost_threshold'
-                    ? parseFloat(this.approvalRuleForm.trigger_value)
-                    : this.approvalRuleForm.trigger_value,
-            };
-
-            let response;
-            if (this.editingApprovalRule) {
-                response = await fetch(`/api/approvals/rules/${this.editingApprovalRule.id}`, {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(payload),
-                });
-            } else {
-                response = await fetch('/api/approvals/rules', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(payload),
-                });
-            }
+            const payload = {...this.approvalRuleForm};
+            payload.threshold = payload.condition === 'first_job' ? '' : String(payload.threshold);
+            const url = '/api/approvals/rules' + (this.editingApprovalRule ? '/' + this.editingApprovalRule.id : '');
+            const response = await fetch(url, {
+                method: this.editingApprovalRule ? 'PATCH' : 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            });
 
             if (response.ok) {
                 if (window.showToast) {
@@ -241,11 +164,11 @@ window.adminApprovalMethods = {
                 await this.loadApprovalRules();
             } else {
                 const data = await response.json();
-                if (window.showToast) window.showToast(data.detail || 'Failed to save rule', 'error');
+                this.approvalRuleError = Array.isArray(data.detail) ? data.detail[0].msg : data.detail;
             }
         } catch (error) {
             console.error('Failed to save approval rule:', error);
-            if (window.showToast) window.showToast('Failed to save rule', 'error');
+            this.approvalRuleError = 'Could not save the approval rule. Try again.';
         } finally {
             this.saving = false;
         }
@@ -271,18 +194,8 @@ window.adminApprovalMethods = {
     },
 
     getTriggerTypeName(triggerType) {
-        // Use dynamic conditions if loaded
-        if (this.approvalConditions && this.approvalConditions.length > 0) {
-            const cond = this.approvalConditions.find(c => c.value === triggerType);
-            if (cond) return cond.label || cond.description;
-        }
-        // Fallback to static names
-        const names = {
-            'cost_threshold': 'Cost > $',
-            'hardware_type': 'Hardware',
-            'first_job': 'First Job',
-            'config_pattern': 'Config Pattern',
-        };
-        return names[triggerType] || triggerType;
+        return this.approvalTriggers[triggerType]?.name
+            || this.approvalConditions.find(c => c.value === triggerType)?.description
+            || triggerType;
     },
 };

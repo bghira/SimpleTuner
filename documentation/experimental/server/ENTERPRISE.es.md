@@ -107,7 +107,7 @@ server {
 **Métricas:**
 Scrapea `GET /api/cloud/metrics/prometheus` para insights operativos.
 *   `simpletuner_jobs_active`: Profundidad de cola actual.
-*   `simpletuner_cost_total_usd`: Seguimiento de gasto.
+*   `simpletuner_cost_usd_total` — Gasto en USD durante los últimos 30 días (indicador de tipo gauge).
 *   `simpletuner_uptime_seconds`: Disponibilidad.
 
 **Logging:**
@@ -203,9 +203,9 @@ SimpleTuner usa un sistema de roles jerárquico. Los usuarios pueden gestionarse
 
 | Rol | Prioridad | Descripción |
 |------|----------|-------------|
-| **Viewer** | 10 | Acceso de solo lectura al historial y logs de trabajos. |
-| **Researcher** | 20 | Acceso estándar. Puede enviar trabajos y gestionar sus propias API keys. |
-| **Lead** | 30 | Puede aprobar trabajos pendientes y ver uso de recursos del equipo. |
+| **Viewer** | 0 | Acceso de solo lectura al historial y logs de trabajos. |
+| **Researcher** | 10 | Acceso estándar. Puede enviar trabajos y gestionar sus propias API keys. |
+| **Lead** | 50 | Puede aprobar trabajos pendientes y ver uso de recursos del equipo. |
 | **Admin** | 100 | Acceso total al sistema, incluyendo gestión de usuarios y configuración de reglas. |
 
 ---
@@ -215,13 +215,23 @@ SimpleTuner usa un sistema de roles jerárquico. Los usuarios pueden gestionarse
 
 ### Flujos de aprobación
 
-Controla costos y uso de recursos requiriendo aprobaciones para criterios específicos. Las reglas se evalúan al momento del envío.
+Si un envío autenticado a Replicate mediante `POST /api/cloud/jobs/submit` coincide con una regla o una cuota `require_approval`, la respuesta contiene `status: "pending_approval"`. SimpleTuner cifra los datos del envío y deja la solicitud pendiente hasta 24 horas. Durante la espera no inicia predicciones ni mantiene reservada una plaza de ejecución.
 
-**Workflow:**
-1.  El usuario envía un trabajo -> el estado pasa a `pending_approval`.
-2.  Los leads consultan `GET /api/approvals/requests`.
-3.  El lead llama `POST /.../approve` o `reject`.
-4.  El trabajo continúa automáticamente a la cola o se cancela.
+Otra persona autorizada puede usar Administración → Aprobaciones o la API indicada aquí. Las excepciones de cuota requieren un administrador. Al aprobar se vuelven a comprobar los permisos del solicitante, el precio, el hardware, las cuotas y el presupuesto compartido. Si aumenta la estimación, se requiere otra revisión. El rechazo o el vencimiento impiden el inicio.
+
+```http
+GET /api/approvals/requests?pending_only=true
+
+POST /api/approvals/requests/{id}/approve
+Content-Type: application/json
+
+{}
+
+POST /api/approvals/requests/{id}/reject
+Content-Type: application/json
+
+{"reason": "Over budget"}
+```
 
 <details>
 <summary>Motor de reglas de aprobación</summary>
@@ -238,12 +248,14 @@ El motor evalúa los envíos contra reglas configuradas. Las reglas se procesan 
 | `first_job` | Dispara para el primer trabajo del usuario |
 | `config_pattern` | Coincide con patrones de nombre de config |
 | `provider` | Coincide con nombre de proveedor específico |
+| `user_level` | Se cumple cuando el usuario no tiene el nivel indicado |
 
 **Ejemplo: requerir aprobación para trabajos sobre $50:**
 
 ```bash
 curl -X POST http://localhost:8080/api/approvals/rules \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{
     "name": "high_cost",
     "condition": "cost_exceeds",
@@ -257,21 +269,9 @@ Las reglas pueden especificar `exempt_levels` para permitir que ciertos usuarios
 
 </details>
 
-<details>
-<summary>Aprobación basada en email (flujo IMAP)</summary>
+Usa la interfaz web, la CLI o la API para decidir. Las respuestas por correo no autorizan ejecuciones. Crear o reactivar un worker y adquirir volúmenes en Vast.ai pasa por controles de gasto fuera de este flujo. Para diagnosticar webhooks, usa la prueba directa. La prueba externa de Replicate puede generar cargos y requiere `job.submit`, `hardware_info.cpu.cost_per_second` configurado y permiso para gastar sin aprobación.
 
-Para equipos que prefieren flujos basados en correo, SimpleTuner soporta aprobación por respuestas de email usando IMAP IDLE.
-
-**Cómo funciona:**
-1. El envío del trabajo dispara el requisito de aprobación
-2. Se envía un email de notificación a aprobadores con un token de respuesta único
-3. El manejador IMAP monitorea la bandeja usando IDLE (notificaciones push)
-4. El aprobador responde con "approve" o "reject" (o aliases como `yes`, `lgtm`, `+1`)
-5. El sistema parsea la respuesta y procesa la aprobación
-
-Configura vía **Administration → Notifications** o API. Los tokens de respuesta expiran a las 24 horas y son de un solo uso.
-
-</details>
+Un reintento de worker (`POST /api/cloud/jobs/{job_id}/retry`) usa el planificador de workers. Un reintento de Replicate por la API de envío aplica las mismas reglas de aprobación que un envío nuevo. Consulta los [reintentos](../cloud/IDEMPOTENCY_AND_QUOTAS.md) antes de cambiar de clave.
 
 ### Cola de trabajos y concurrencia
 
@@ -279,7 +279,7 @@ El scheduler gestiona el uso justo de recursos. Consulta su [documentación dedi
 
 *   **Prioridad:** Admins > Leads > Researchers > Viewers.
 *   **Concurrencia:** Se aplican límites globales y por usuario.
-    *   Actualiza límites vía UI: **Cloud tab → Job Queue panel** (solo admin)
+    *   Actualiza límites vía UI: **Job Queue → Scheduler → Limits** (solo admin)
     *   Actualiza límites vía API: `POST /api/queue/concurrency` con `{"max_concurrent": 10, "user_max_concurrent": 3}`
 
 ### Sondeo de estado de trabajos (sin webhooks)
@@ -312,7 +312,8 @@ Gestiona credenciales de proveedores de nube de forma segura. Consulta **API Coo
 **Keycloak (OIDC):**
 ```bash
 curl -X POST http://localhost:8080/api/auth/external/providers \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{
     "name": "keycloak",
     "provider_type": "oidc",
@@ -330,7 +331,8 @@ curl -X POST http://localhost:8080/api/auth/external/providers \
 **LDAP / Active Directory:**
 ```bash
 curl -X POST http://localhost:8080/api/auth/external/providers \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{
     "name": "corporate-ad",
     "provider_type": "ldap",
@@ -357,7 +359,8 @@ curl -X POST http://localhost:8080/api/auth/external/providers \
 **Crear un Researcher:**
 ```bash
 curl -X POST http://localhost:8080/api/users \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{
     "email": "researcher@company.com",
     "username": "jsmith",
@@ -369,7 +372,8 @@ curl -X POST http://localhost:8080/api/users \
 **Conceder permiso personalizado:**
 ```bash
 curl -X POST http://localhost:8080/api/users/123/permissions \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{"permission_name": "admin.approve", "granted": true}'
 ```
 
@@ -402,14 +406,21 @@ def submit_and_wait(job_config, provider="replicate", **context):
     resp = requests.post(
         "http://localhost:8080/api/cloud/jobs/submit",
         params={"provider": provider},
-        json=job_config,
+        json={**job_config, "idempotency_key": context["run_id"]},
         headers={"X-API-Key": TOKEN}
     )
-    job_id = resp.json()["job_id"]
+    resp.raise_for_status()
+    result = resp.json()
+    if not result["success"]:
+        raise RuntimeError(result["error"])
+    if result["status"] == "pending_approval":
+        return result
+    job_id = result["job_id"]
 
     while True:
         status = requests.get(f"http://localhost:8080/api/cloud/jobs/{job_id}", headers={"X-API-Key": TOKEN})
-        state = status.json()["status"]
+        status.raise_for_status()
+        state = status.json()["job"]["status"]
         if state in ("completed", "failed", "cancelled"):
             return status.json()
         time.sleep(30)
@@ -454,20 +465,9 @@ Organization (quota ceiling)
 
 ### Modelo de techo
 
-Las cuotas usan un modelo de techo donde los límites de la org son techos absolutos:
-- **Cuota de org**: Techo absoluto para todos los miembros
-- **Cuota de equipo**: Techo para miembros del equipo (no puede superar a la org)
-- **Cuota de usuario/nivel**: Límites específicos (acotados por equipo y org)
+Para cada tipo de cuota se usa primero el límite del usuario, después el del rol aplicable de mayor prioridad y por último el global. Los topes de organización y equipo se aplican a **cada miembro** entre todos los proveedores. Todos los bloqueos se mantienen. Con un aviso a los 10 USD y bloqueos de equipo a los 20 y 80 USD, se avisa a los 10 y se impide superar los 20. Fijar un tope de equipo superior al de la organización devuelve HTTP 400. Solo la organización puede configurar `local_gpus`, un total compartido con acción `block`.
 
-**Ejemplo:**
-- Techo de org: 100 trabajos concurrentes
-- Techo de equipo: 20 trabajos concurrentes
-- Límite de usuario: 50 trabajos concurrentes → **Efectivo: 20** (aplica techo de equipo)
-
-**Reglas de enforcement:**
-- Las cuotas de equipo se validan al configurarlas: intentar fijar una cuota de equipo mayor que el techo de la org devuelve HTTP 400
-- Las cuotas de usuario se validan en runtime: el límite efectivo es el mínimo entre usuario, equipo y techos de org
-- Reducir el techo de org no reduce automáticamente techos de equipos existentes (admin debe actualizar manualmente)
+Replicate y Vast.ai tienen cada uno un presupuesto en USD compartido por todos los usuarios para las últimas 24 horas, 7 días o 30 días. Se incluyen las reservas al admitir trabajo. Replicate usa la duración media de los trabajos completados con el mismo perfil en los últimos 90 días o un minuto si no hay historial. Los alquileres reservan un minuto. El gráfico diario asigna los cargos de trabajos finalizados a la fecha de finalización UTC y reparte los intervalos medidos entre días. Las ejecuciones largas y los cargos tardíos pueden superar el presupuesto.
 
 <details>
 <summary>Ejemplos de API</summary>
@@ -475,28 +475,32 @@ Las cuotas usan un modelo de techo donde los límites de la org son techos absol
 **Crear organización:**
 ```bash
 curl -X POST http://localhost:8080/api/orgs \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{"name": "ML Research", "slug": "ml-research"}'
 ```
 
 **Configurar techo de cuota de org:**
 ```bash
 curl -X POST http://localhost:8080/api/orgs/1/quotas \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{"quota_type": "concurrent_jobs", "limit_value": 100, "action": "block"}'
 ```
 
 **Crear equipo:**
 ```bash
 curl -X POST http://localhost:8080/api/orgs/1/teams \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{"name": "NLP Team", "slug": "nlp"}'
 ```
 
 **Agregar usuario al equipo:**
 ```bash
 curl -X POST http://localhost:8080/api/orgs/1/teams/1/members \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{"user_id": 123, "role": "member"}'
 ```
 
@@ -504,13 +508,9 @@ curl -X POST http://localhost:8080/api/orgs/1/teams/1/members \
 
 ### Acciones de cuota y límite de costo
 
-Cuando se alcanza una cuota o límite de costo, la `action` configurada determina el comportamiento:
+`warn` y `notify` permiten nuevos gastos. `block` los rechaza. El trabajo en curso continúa salvo que un administrador active por separado `cost_limit_stop_running` para un límite de proveedor con bloqueo. Detenerlo puede causar pérdida de progreso y el almacenamiento puede seguir generando cargos. Solo las cuotas admiten `require_approval`. Si una operación no puede solicitar aprobación, superar esa cuota de gasto impide la compra.
 
-| Acción | Comportamiento |
-|--------|----------------|
-| `warn` | El trabajo continúa con advertencia en logs/UI |
-| `block` | Envío de trabajo rechazado |
-| `notify` | El trabajo continúa, admins alertados |
+Configura un canal y las preferencias de notificación. Cada 30 segundos aproximadamente, el servidor comprueba los umbrales del 80 % y el 100 %. Tras la entrega, el aviso solo se repite si el uso baja y vuelve a subir. Los administradores deben suscribirse. Las alertas del proveedor usan el gasto acumulado, por lo que una reserva puede bloquear la compra antes del aviso.
 
 <details>
 <summary>Configuración de límite de costo</summary>
@@ -518,17 +518,19 @@ Cuando se alcanza una cuota o límite de costo, la `action` configurada determin
 Los límites de costo pueden configurarse por proveedor vía **Cloud tab → Settings** o API:
 
 ```bash
-curl -X PUT http://localhost:8080/api/cloud/providers/<provider>/config \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+curl -X PUT http://localhost:8080/api/cloud/providers/replicate/config \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{
     "cost_limit_enabled": true,
     "cost_limit_amount": 500.00,
     "cost_limit_period": "monthly",
-    "cost_limit_action": "warn"
+    "cost_limit_action": "block",
+    "cost_limit_stop_running": false
   }'
 ```
 
-Revisa estado: `GET /api/cloud/cost-limit/status`
+Revisa estado: `GET /api/cloud/cost-limit/status?provider=replicate` / `GET /api/cloud/cost-limit/status?provider=vast`
 
 </details>
 
@@ -558,11 +560,11 @@ No hay soporte integrado para reanudar ejecuciones interrumpidas, fallidas o can
 | Feature | Ubicación UI | API |
 |---------|-------------|-----|
 | Organizations & Teams | Administration → Orgs | `/api/orgs` |
-| Quotas | Administration → Quotas | `/api/orgs/{id}/quotas` |
+| Quotas | Administration → Quotas | `/api/quotas`, `/api/orgs/{id}/quotas`, `/api/orgs/{id}/teams/{team_id}/quotas` |
 | OIDC/LDAP | Administration → Auth | `/api/auth/external/providers` |
 | Users | Administration → Users | `/api/users` |
 | Audit Logs | Sidebar → Audit Log | `/api/audit` |
-| Queue | Cloud tab → Job Queue | `/api/queue/concurrency` |
+| Queue | Job Queue → Scheduler → Limits | `/api/queue/concurrency` |
 | Approvals | Administration → Approvals | `/api/approvals/requests` |
 
 La sección Administration es visible cuando no hay auth configurado (modo single-user) o el usuario tiene privilegios admin.
@@ -595,7 +597,7 @@ SimpleTuner incluye un sistema de notificaciones multicanal para estado de traba
 
 | Canal | Caso de uso |
 |---------|----------|
-| **Email** | Solicitudes de aprobación, finalización de trabajos (SMTP/IMAP) |
+| **Email** | Solicitudes de aprobación, finalización de trabajos (SMTP) |
 | **Webhook** | Integración CI/CD (JSON + firmas HMAC) |
 | **Slack** | Notificaciones de equipo (webhooks entrantes) |
 
@@ -620,7 +622,8 @@ Configura vía **Administration → Notifications** o API.
 **Email:**
 ```bash
 curl -X POST http://localhost:8080/api/cloud/notifications/channels \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{
     "channel_type": "email",
     "name": "Primary Email",
@@ -633,7 +636,8 @@ curl -X POST http://localhost:8080/api/cloud/notifications/channels \
 **Slack:**
 ```bash
 curl -X POST http://localhost:8080/api/cloud/notifications/channels \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{
     "channel_type": "slack",
     "name": "Training Alerts",

@@ -1,0 +1,93 @@
+<datalist id="vast-pool-names">
+    <template x-for="name in preferences.pool_names" :key="name"><option :value="name"></option></template>
+</datalist>
+<section id="cloud-vast-hosts" class="cloud-card" role="tabpanel" aria-labelledby="vast-tab-hosts" x-show="vastPanel === 'hosts'">
+    <div class="cloud-card-body p-3">
+        <header class="vast-search-header">
+            <i class="fas fa-shield-halved" aria-hidden="true"></i>
+            <h3 class="h5 mb-0" tabindex="-1" id="cloud-vast-hosts-heading">Host bans</h3>
+            <p class="small text-muted mb-0">Banning a host removes it from your pools and future searches. Existing rentals stay active.</p>
+        </header>
+        <p role="alert" class="alert alert-warning" x-show="instancesError" x-text="instancesError"></p>
+        <dl class="vast-metrics">
+            <div><dt><i class="fas fa-server" aria-hidden="true"></i>Known hosts</dt><dd x-text="knownHosts.length"></dd></div>
+            <div><dt><i class="fas fa-earth-americas" aria-hidden="true"></i>Countries</dt><dd x-text="hostCountries.length"></dd></div>
+            <div><dt><i class="fas fa-ban" aria-hidden="true"></i>Banned hosts</dt><dd x-text="Object.keys(preferences.bans).length"></dd></div>
+        </dl>
+        <div class="vast-host-map">
+            <p class="small text-muted">Known hosts come from your pools, rentals and latest GPU search. Country counts include only hosts with a reported location.</p>
+            <div class="vast-actions">
+                <template x-for="country in hostCountries" :key="country.code">
+                    <span class="vast-region">
+                        <span aria-hidden="true" x-text="countryFlag(country.code)"></span>
+                        <span x-text="country.name"></span><strong x-text="country.count"></strong>
+                    </span>
+                </template>
+            </div>
+        </div>
+        <h4 class="h6">Exclude countries</h4>
+        <p class="small text-muted">Skip hosts in these countries for new GPU searches and rentals, including pool launches.
+            Hosts without a reported country remain eligible. Current rentals and pool memberships stay unchanged.</p>
+        <form class="vast-actions mb-3" @input.stop @change.stop
+              @submit.prevent="updateHosts('excluded-countries/' + countryToExclude, 'PUT')">
+            <select class="form-select" id="vast-exclude-country" aria-label="Country to exclude" required
+                    x-model="countryToExclude" :disabled="hostBusy">
+                <option value="">Choose a country</option>
+                <template x-for="country in availableCountries" :key="country.code">
+                    <option :value="country.code" x-text="countryFlag(country.code) + ' ' + country.name + ' (' + country.code + ')'"></option>
+                </template>
+            </select>
+            <button type="submit" class="btn btn-outline-danger" :disabled="!countryToExclude || hostBusy">Exclude country</button>
+        </form>
+        <div class="vast-actions mb-3" aria-live="polite">
+            <template x-for="code in preferences.excluded_countries || []" :key="code">
+                <button type="button" class="vast-region" :disabled="hostBusy" :aria-label="'Allow ' + countryName(code)"
+                        @click="updateHosts('excluded-countries/' + code, 'DELETE')">
+                    <span x-text="countryFlag(code) + ' ' + countryName(code)"></span>
+                    <i class="fas fa-xmark" aria-hidden="true"></i>
+                </button>
+            </template>
+        </div>
+        <h4 class="h6">Ban a host</h4>
+        <form class="row g-2 align-items-end mb-3" @input.stop @change.stop
+              @submit.prevent="updateHosts('hosts/' + banId + '/ban', 'PUT', {note: banNote.trim()})">
+            <div class="col-md-5">
+                <div class="d-flex flex-wrap align-items-center justify-content-between mb-2">
+                    <label class="form-label w-auto mb-0" :for="manualBan ? 'vast-ban-id' : 'vast-ban-host'" x-text="manualBan ? 'Host ID' : 'Known host'"></label>
+                    <button type="button" class="pool-inline-link small" @click="manualBan = !manualBan; banId = ''; banNote = ''"
+                            x-text="manualBan ? 'Choose a known host' : 'Enter ID manually'"></button>
+                </div>
+                <select class="form-select" id="vast-ban-host" x-show="!manualBan" :disabled="manualBan" required
+                        x-model.number="banId" @change="banNote = ''">
+                    <option value="">Choose a host</option>
+                    <template x-for="host in knownHosts" :key="host.id">
+                        <option :value="host.id" x-text="host.label"></option>
+                    </template>
+                </select>
+                <input class="form-control" type="number" min="1" required id="vast-ban-id" x-model.number="banId"
+                       x-show="manualBan" :disabled="!manualBan">
+            </div>
+            <div class="col-sm">
+                <label for="vast-ban-note" class="form-label">Reason</label>
+                <input class="form-control" required maxlength="300" id="vast-ban-note" x-ref="banNote"
+                       x-model="banNote" @input.stop @change.stop placeholder="e.g. Unreliable network">
+            </div>
+            <div class="col-sm-auto">
+                <button type="submit" class="btn btn-outline-danger" :disabled="hostBusy || !banId || !banNote.trim()">Ban host</button>
+            </div>
+        </form>
+        <p class="small text-muted" x-show="!knownHosts.length && !manualBan">Select a host from a pool, an instance or a search in the
+            <button class="pool-inline-link" type="button" @click="openVastPanel('offers')">GPU Marketplace</button>.
+        </p>
+        <h4 class="h6 pt-2">Banned hosts</h4>
+        <p class="small text-muted" x-show="!Object.keys(preferences.bans).length">No banned hosts.</p>
+        <template x-for="[id, note] in Object.entries(preferences.bans)" :key="id">
+            <div class="d-flex flex-wrap gap-3 align-items-center mb-2">
+                <strong x-text="'#' + id"></strong>
+                <span class="text-break" x-text="note"></span>
+                <button class="btn btn-outline-secondary btn-sm" type="button" :disabled="hostBusy"
+                        @click="updateHosts('hosts/' + id + '/ban', 'DELETE')">Unban</button>
+            </div>
+        </template>
+    </div>
+</section>

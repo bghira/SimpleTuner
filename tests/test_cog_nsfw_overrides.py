@@ -99,6 +99,25 @@ class TestCogNsfwOverrides(unittest.TestCase):
                     self.assertNotIn("--agent_config", training)
                     self.assertEqual(training["--model_type"], "lora")
 
+    def test_hub_login_is_restored_between_predictions_even_on_failure(self):
+        keys = ("HUGGINGFACEHUB_API_TOKEN", "HUGGINGFACE_HUB_TOKEN", "HF_TOKEN", "HF_API_TOKEN")
+        with TemporaryDirectory() as temp_dir, patch.dict(os.environ):
+            for key in keys:
+                os.environ.pop(key, None)
+            os.environ["HF_TOKEN"] = "original"
+            runner = self.cog.SimpleTunerCogRunner(dataset_root=temp_dir, output_root=temp_dir, config_root=temp_dir)
+            args = {"base_config_dict": {"--model_type": "lora"}, "dataloader_config_dict": []}
+
+            def load_model(config):
+                self.assertNotIn("fixture-download", repr(config))
+                self.assertEqual({os.getenv(key) for key in keys}, {"fixture-download"})
+                raise OSError("model load failed")
+
+            with patch.object(self.cog, "run_trainer_job", load_model), self.assertRaisesRegex(OSError, "model load failed"):
+                runner.run(**args, hf_token="fixture-download")
+            with patch.object(self.cog, "run_trainer_job", lambda config: [os.getenv(key) for key in keys]):
+                self.assertEqual(runner.run(**args)["training_result"], [None, None, "original", None])
+
     def test_run_applies_nsfw_overrides_after_user_config(self):
         with TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

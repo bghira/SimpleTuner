@@ -24,9 +24,9 @@ Provider setup पूरा करने के बाद यहाँ लौट
 Provider कॉन्फ़िगर होने के बाद:
 
 1. `http://localhost:8001` खोलें और **Cloud** tab पर जाएँ
-2. **Settings** (gear icon) → **Validate** में credentials verify करें
+2. API कुंजी जाँचने के लिए **Replicate → Account** खोलें।
 3. Model/Training/Dataloader tabs में training कॉन्फ़िगर करें
-4. **Train in Cloud** क्लिक करें
+4. **Run → Replicate** क्लिक करें
 5. Upload summary समीक्षा करें और **Submit** क्लिक करें
 
 **Upload limit (Replicate):** Packaged archive 100 MiB या उससे कम होना चाहिए। इससे बड़े uploads submission से पहले block हो जाते हैं।
@@ -50,7 +50,7 @@ Training पूरी होने के बाद, मॉडल को कि�
 
 मॉडल्स को वापस अपनी मशीन पर upload करवाएँ। इसके लिए server को internet पर expose करना होगा।
 
-ऑर्केस्ट्रेटर की टनल कनेक्ट करने या मौजूदा टनल इस्तेमाल करने के लिए **Cloud → Configuration → Webhook** में **Cloudflare Tunnel** खोलें। सार्वजनिक URL सहेजने के लिए **Use tunnel for Replicate** दबाएँ। किसी मौजूदा सर्वर का HTTPS मूल पता भी **Public URL** में डाल सकते हैं।
+ऑर्केस्ट्रेटर की टनल कनेक्ट करने या मौजूदा टनल इस्तेमाल करने के लिए **Cloud → Replicate → Job updates** में **Cloudflare Tunnel** खोलें। सार्वजनिक URL सहेजने के लिए **Use tunnel for Replicate** दबाएँ। किसी मौजूदा सर्वर का HTTPS मूल पता भी **Public URL** में डाल सकते हैं। हाथ से दर्ज किया गया पता लागू करने के लिए **Save URL** चुनें।
 
 Models `~/.simpletuner/cloud_outputs/` में आएँगे
 
@@ -67,14 +67,14 @@ Models `~/.simpletuner/cloud_outputs/` में आएँगे
 
 1. Model/Training/Dataloader tabs में **अपनी training कॉन्फ़िगर करें**
 2. **Cloud tab** पर जाएँ और provider चुनें
-3. **Train in Cloud** क्लिक करें ताकि pre-submit dialog खुले
+3. **Run → Replicate** क्लिक करें ताकि pre-submit dialog खुले
 4. **Upload summary** समीक्षा करें—local datasets पैक होकर अपलोड होंगे
 5. **Optional run name** सेट करें (tracking के लिए)
 6. **Submit** क्लिक करें
 
 ### Jobs मॉनिटर करना
 
-Job list में सभी cloud और local jobs दिखते हैं:
+क्लाउड और स्थानीय जॉब की निगरानी के लिए **Job Queue** खोलें।
 
 - **Status indicator**: Queued → Running → Completed/Failed
 - **Live progress**: Training step, loss values (यदि उपलब्ध)
@@ -85,14 +85,13 @@ Job list में सभी cloud और local jobs दिखते हैं:
 - Real-time logs ( **View Logs** क्लिक करें)
 - Actions: Cancel, Delete (completion के बाद)
 
-### Settings Panel
+### Replicate डैशबोर्ड
 
-Gear icon पर क्लिक करके देखें:
+**Training defaults** में GPU का मॉडल और संख्या चुनें। प्रति घंटे की कीमत में चुने गए सभी GPU शामिल हैं। ब्राउज़र अगले रन के लिए आपका चयन सहेजता है।
 
-- **API Key validation** और account status
-- Local model delivery के लिए **Webhook URL**
-- runaway खर्च से बचने के लिए **Cost limits**
-- **Hardware info** (GPU type, cost per hour)
+सक्रिय कॉन्फ़िगरेशन और ट्रेनिंग डेटासेट जाँचें। आउटपुट का गंतव्य देखने के लिए **Model delivery** खोलें या सार्वजनिक वेबहुक URL सेट करने के लिए **Job updates** खोलें।
+
+फ़ुटर में चुनी हुई अवधि का खर्च दिखता है। **Manage limit** से अलग साझा बजट तय होता है। **Account** में क्रेडेंशियल और गाइड हैं। **Billing** से Replicate नए टैब में खुलता है।
 
 ## API Workflow
 
@@ -198,29 +197,34 @@ on:
 jobs:
   train:
     runs-on: ubuntu-latest
+    env:
+      SIMPLETUNER_URL: ${{ secrets.SIMPLETUNER_URL }}
+      SIMPLETUNER_API_KEY: ${{ secrets.SIMPLETUNER_API_KEY }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Submit Training Job
-        env:
-          SIMPLETUNER_URL: ${{ secrets.SIMPLETUNER_URL }}
         run: |
-          RESPONSE=$(curl -s -X POST "$SIMPLETUNER_URL/api/cloud/jobs/submit?provider=replicate" \
+          RESPONSE=$(curl -fsS -H "X-API-Key: $SIMPLETUNER_API_KEY" -X POST "$SIMPLETUNER_URL/api/cloud/jobs/submit?provider=replicate" \
             -H 'Content-Type: application/json' \
             -d '{
               "config_name_to_load": "production-lora",
-              "idempotency_key": "gh-${{ github.sha }}",
+              "idempotency_key": "gh-${{ github.run_id }}",
               "tracker_run_name": "gh-run-${{ github.run_number }}"
             }')
 
-          JOB_ID=$(echo $RESPONSE | jq -r '.job_id')
+          if [ "$(jq -r '.status' <<< "$RESPONSE")" = "pending_approval" ]; then
+            echo "pending_approval"
+            exit 1
+          fi
+          JOB_ID=$(jq -er 'select(.success) | .job_id' <<< "$RESPONSE")
           echo "Submitted job: $JOB_ID"
           echo "JOB_ID=$JOB_ID" >> $GITHUB_ENV
 
       - name: Wait for Completion
         run: |
           while true; do
-            STATUS=$(curl -s "$SIMPLETUNER_URL/api/cloud/jobs/$JOB_ID" | jq -r '.job.status')
+            STATUS=$(curl -fsS -H "X-API-Key: $SIMPLETUNER_API_KEY" "$SIMPLETUNER_URL/api/cloud/jobs/$JOB_ID" | jq -er '.job.status')
             echo "Job status: $STATUS"
 
             case $STATUS in
@@ -301,8 +305,8 @@ Provider-specific समस्याओं (credentials, queuing, hardware) क�
 | `/api/cloud/jobs/{id}/logs` | GET | Job logs लाएँ |
 | `/api/cloud/jobs/{id}/cancel` | POST | Running job cancel करें |
 | `/api/cloud/jobs/{id}` | DELETE | Completed job delete करें |
-| `/api/metrics` | GET | Job और cost metrics प्राप्त करें |
-| `/api/cloud/metrics/cost-limit` | GET | वर्तमान cost limit status प्राप्त करें |
+| `/api/cloud/metrics` | GET | Job और cost metrics प्राप्त करें |
+| `/api/cloud/cost-limit/status?provider=replicate` / `/api/cloud/cost-limit/status?provider=vast` | GET | वर्तमान cost limit status प्राप्त करें |
 | `/api/cloud/providers/{provider}/config` | PUT | Provider settings अपडेट करें |
 | `/api/cloud/storage/{bucket}/{key}` | PUT | S3-compatible upload endpoint |
 

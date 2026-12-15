@@ -1,6 +1,7 @@
 const agentSections = ['interact', 'runs', 'configuration', 'templates'];
 let agentNavigationWrite = Promise.resolve();
 const agentLogBatchSize = 200;
+const agentRunPageSize = 10;
 
 document.addEventListener('alpine:init', () => {
     let scope = null;
@@ -79,11 +80,29 @@ function newAgentLog() {
 function agentLogEntries(page) {
     if (!page?.text) return [];
     const entries = [];
+    const pendingCommands = new Map();
     const lines = page.text.split('\n');
     const trailingPartial = (page.has_more || ['queued', 'running'].includes(page.status)) && !page.text.endsWith('\n');
     const addText = (text) => {
         if (entries.at(-1)?.type === 'text') entries.at(-1).text += text;
         else entries.push({ type: 'text', text });
+    };
+    const addCommand = (item, eventType) => {
+        let entry = pendingCommands.get(item.id);
+        if (!entry) {
+            if (typeof item.command !== 'string' || !item.command) return false;
+            entry = { type: 'command', text: item.command, output: '', expanded: false };
+            entries.push(entry);
+        }
+        entry.output = item.aggregated_output ?? item.output ?? entry.output;
+        entry.failure = item.status === 'failed' ? 'Failed' : '';
+        if (item.exit_code) entry.failure = `Exit ${item.exit_code}`;
+        if (item.id != null && (eventType === 'item.started' || eventType === 'item.updated')) {
+            pendingCommands.set(item.id, entry);
+        } else {
+            pendingCommands.delete(item.id);
+        }
+        return true;
     };
     for (const [index, line] of lines.entries()) {
         const last = index === lines.length - 1;
@@ -91,6 +110,10 @@ function agentLogEntries(page) {
         const data = partial ? undefined : parseAgentLogJSON(line);
         if (data && typeof data === 'object') {
             const item = data.item ?? data.part;
+            const execution = item ?? data;
+            if (execution.type === 'command_execution' && addCommand(execution, data.type)) {
+                continue;
+            }
             const message = data.message;
             const label = item?.type ?? message?.role ?? data.role ?? data.type ?? data.status ?? 'JSON event';
             const content = message?.content ?? data.content;
@@ -149,13 +172,16 @@ window.agentsComponent = function() {
         switchAgentSection(section) {
             if (!this.loaded || !this.canOpen(section) || section === this.agentSection) return;
             window.history.pushState(window.history.state, '', this.agentHref(section));
+            this.notice = '';
             this.agentSection = section;
             this.rememberSection(section);
         },
         readAgentLocation(preferred = null) {
             if (!this.loaded || window.location.hash !== '#agents') return;
             const requested = readSection() || preferred || 'configuration';
-            this.agentSection = this.canOpen(requested) ? requested : 'configuration';
+            const section = this.canOpen(requested) ? requested : 'configuration';
+            if (section !== this.agentSection) this.notice = '';
+            this.agentSection = section;
             if (readSection() !== this.agentSection) {
                 window.history.replaceState(window.history.state, '', this.agentHref(this.agentSection));
             }
@@ -224,6 +250,11 @@ window.agentsComponent = function() {
         variables: [],
         templates: [],
         runs: [],
+        hasCompletedRuns: false,
+        canClearHistory: false,
+        viewingArchive: false,
+        historyPage: 0,
+        hasMoreRuns: false,
         get unreadFailure() { return this.$store.agentRunStatus.unreadFailure; },
         editor: null,
         deletingTemplate: null,
@@ -245,6 +276,11 @@ window.agentsComponent = function() {
                 return;
             }
             await this.loadHeroCTAState();
+            this.$watch('agentSection', section => {
+                if (section === 'runs' && !this.selectedRun && this.runs.length) {
+                    this.$nextTick(() => this.work('Loading run details…', () => this.refreshSelectedRun()));
+                }
+            });
             await this.loadAgents();
         },
 
@@ -390,18 +426,22 @@ window.agentsComponent = function() {
             this.$nextTick(() => this.$refs.automaticSwitch.focus());
         },
 
-        async saveFailureRule() {
+        closeFailureRule() {
             const manageRuns = this.$refs.manageRuns;
+            this.failureRule = null;
+            this.$nextTick(() => requestAnimationFrame(() => manageRuns.focus()));
+        },
+
+        async saveFailureRule() {
             await this.work('Saving automatic repairs…', async () => {
                 const id = encodeURIComponent(this.repairTemplate.id);
                 const rule = { ...this.failureRule };
                 if (!rule.enabled) rule.threshold = this.repairTemplate.threshold;
                 const updated = await this.request('/templates/' + id + '/failure-trigger', 'PATCH', rule);
                 this.templates = this.templates.map(template => template.id === updated.id ? updated : template);
-                this.failureRule = null;
+                this.closeFailureRule();
                 this.notice = 'Automatic repair settings saved.';
             });
-            if (!this.failureRule) this.$nextTick(() => requestAnimationFrame(() => manageRuns.focus()));
         },
 
         get automaticTemplates() {
@@ -441,12 +481,13 @@ window.agentsComponent = function() {
             });
             if (!this.error && (!wizardSetup || this.backendReady)) {
                 this.setupStep = 0;
-                if (!wizardSetup) this.$nextTick(() => this.$refs.setupStart.focus());
+                if (!wizardSetup) this.$nextTick(() => requestAnimationFrame(() => this.$refs.setupStart.focus()));
             }
         },
 
-        switchSetupMode(advanced) {
-            if (advanced && this.setupStep > 0) {
+        setMode(easy) {
+            if (easy === this.showEasySetup) return;
+            if (!easy && this.setupStep > 0) {
                 this.config.backend = this.setupBackend;
                 this.config.model = this.setupModel;
                 this.config.max_context_tokens = this.setupContextTokens;
@@ -454,24 +495,18 @@ window.agentsComponent = function() {
             this.setupStep = 0;
             this.failureRule = null;
             this.error = this.notice = '';
-            if (this.wizardSetup) this.wizardSetupAdvanced = advanced;
-            if (advanced) {
-                if (!this.wizardSetup) this.dismissHeroCTA();
-                this.$nextTick(() => this.$refs.easySwitch.focus());
-            } else {
-                if (!this.wizardSetup) this.restoreHeroCTA();
-                this.$nextTick(() => this.$refs.setupStart.focus());
-            }
+            if (this.wizardSetup) this.wizardSetupAdvanced = !easy;
+            else if (easy) this.restoreHeroCTA();
+            else this.dismissHeroCTA();
         },
 
         async loadAgents() {
             await this.work('Loading agent settings…', async () => {
-                const [config, templates, runs] = await Promise.all([
-                    this.request('/config'), this.request('/templates'), this.request('/runs'),
+                const [config, templates] = await Promise.all([
+                    this.request('/config'), this.request('/templates'), this.fetchRunPage(),
                 ]);
                 this.applyConfig(config);
                 this.templates = templates.templates;
-                this.applyRuns(runs);
                 await agentNavigationWrite;
                 const response = await fetch('/api/webui/ui-state/agents');
                 if (!response.ok) throw new Error('Could not load your Agents tab preference.');
@@ -528,34 +563,60 @@ window.agentsComponent = function() {
             if (!this.canOpen('runs')) return;
             this.runForm.template_id = templateId;
             this.selectEnvironment(previousRun?.config_name || '', previousRun);
-            this.switchAgentSection('runs');
+            this.$refs.manualRun.showModal();
             this.$nextTick(() => this.$refs.runJob.focus());
         },
 
         async submitRun() {
             await this.work('Submitting agent run…', async () => {
-                this.showRun(await this.request('/runs', 'POST', this.runForm));
-                this.applyRuns(await this.request('/runs'));
+                const run = await this.request('/runs', 'POST', this.runForm);
+                this.$refs.manualRun.close();
+                this.showRun(run);
+                this.switchAgentSection('runs');
                 this.notice = 'Agent run submitted.';
+                await this.fetchRunPage(false, 0);
+                this.$refs.runList.scrollTop = 0;
             });
         },
 
-        applyRuns(data) {
+        async fetchRunPage(archived = this.viewingArchive, page = this.historyPage) {
+            const query = new URLSearchParams({ page_size: agentRunPageSize, page });
+            if (archived) query.set('archived', 'true');
+            const data = await this.request('/runs?' + query);
+            if (page > 0 && !data.runs.length) return this.fetchRunPage(archived, 0);
+            this.applyRuns(data, archived, page);
+        },
+
+        applyRuns(data, archived, page) {
+            this.viewingArchive = archived;
+            this.historyPage = page;
             this.runs = data.runs;
+            this.hasCompletedRuns = data.has_completed;
+            this.canClearHistory = data.can_clear_history;
+            this.hasMoreRuns = data.has_more;
             this.$store.agentRunStatus.setUnreadFailure(data.unread_failure);
+        },
+
+        async markAllRead() {
+            await this.work('Marking agent failures as read…', async () => {
+                const { acknowledged, unread_failure } = await this.request('/runs/acknowledge-all', 'POST');
+                this.$store.agentRunStatus.setUnreadFailure(unread_failure);
+                this.notice = acknowledged === 1 ? 'Marked 1 failure as read.' : `Marked ${acknowledged} failures as read.`;
+            });
         },
 
         async openRun(id) {
             await this.work('Loading run details…', async () => {
                 const path = `/runs/${encodeURIComponent(id)}`;
                 const run = await this.request(path);
+                const archived = run.history_state === 'archived';
                 this.showRun(run);
                 await this.$nextTick();
                 if (this.agentSection !== 'runs' || !this.$refs.runDetails?.getClientRects().length) return;
                 if (run.failure_version && !run.acknowledged_at) {
                     await this.request(path + '/acknowledge', 'POST', { version: run.failure_version });
                 }
-                this.applyRuns(await this.request('/runs'));
+                await this.fetchRunPage(archived, archived === this.viewingArchive ? this.historyPage : 0);
             });
         },
 
@@ -617,13 +678,53 @@ window.agentsComponent = function() {
             return agentLogEntries({text: this.selectedRun?.output, status: this.selectedRun?.status});
         },
 
-        async refreshRuns() {
-            await this.work('Refreshing agent runs…', async () => {
-                this.applyRuns(await this.request('/runs'));
-                if (this.selectedRun) {
-                    this.showRun(await this.request(`/runs/${encodeURIComponent(this.selectedRun.id)}`));
-                }
+        async loadRunHistory(archived, page = 0) {
+            await this.work('Loading run history…', async () => {
+                await this.fetchRunPage(archived, page);
+                await this.refreshSelectedRun();
             });
+        },
+
+        async archiveCompletedRuns(runId) {
+            await this.work('Archiving completed runs…', async () => {
+                const query = new URLSearchParams({ page_size: agentRunPageSize });
+                if (runId) query.set('run_id', runId);
+                const data = await this.request('/runs/archive-completed?' + query, 'POST');
+                this.applyRuns(data, false, 0);
+                await this.refreshSelectedRun();
+                this.notice = data.archived === 1 ? 'Archived 1 completed run.' : `Archived ${data.archived} completed runs.`;
+            });
+        },
+
+        async clearHistory() {
+            const scope = this.viewingArchive ? 'archived runs' : 'completed and failed runs in run history';
+            if (!window.confirm(`Clear all ${scope} and permanently delete their session logs and saved output?`)) return;
+            await this.work('Clearing run history…', async () => {
+                const query = new URLSearchParams({ page_size: agentRunPageSize });
+                const path = this.viewingArchive ? '/runs/clear-completed' : '/runs/clear-history';
+                if (this.viewingArchive) query.set('archived', 'true');
+                const data = await this.request(path + '?' + query, 'POST');
+                this.applyRuns(data, this.viewingArchive, 0);
+                await this.refreshSelectedRun();
+                this.notice = data.cleared === 1 ? 'Cleared 1 run.' : `Cleared ${data.cleared} runs.`;
+            });
+        },
+
+        async refreshSelectedRun() {
+            if (!this.runs.some(run => run.id === this.selectedRun?.id)) {
+                this.selectedRun = null;
+                this.runLog = newAgentLog();
+                this.$refs.runList.scrollTop = 0;
+            }
+            const id = this.selectedRun?.id ?? this.runs[0]?.id;
+            if (!id || (!this.selectedRun && this.unreadFailure?.id === id)) return;
+            const run = await this.request(`/runs/${encodeURIComponent(id)}`);
+            if (run.history_state === 'cleared' || (run.history_state === 'archived') !== this.viewingArchive) {
+                this.selectedRun = null;
+                this.runLog = newAgentLog();
+            } else {
+                this.showRun(run);
+            }
         },
     };
 };

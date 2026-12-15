@@ -705,6 +705,8 @@ class FluxTransformer2DModel(PatchableModule, ModelMixin, ConfigMixin, PeftAdapt
         guidance_embeds (`bool`, defaults to False): Whether to use guidance embeddings.
     """
 
+    ANYFLOW2_OUTPUT_PROJECTIONS = ("proj_out",)
+
     _supports_gradient_checkpointing = True
     _supports_ffn_gradient_checkpointing = True
     _supports_attention_activation_offload = True

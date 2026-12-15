@@ -38,6 +38,8 @@ simpletuner server --host 0.0.0.0 --port 8001 --ssl
 
 **可选的公网主机名。** 在 **Manage Users** 中创建管理员账户并登录。在 Remote Access 中使用 Homebrew 或 APT 安装 `cloudflared`，或打开手动安装链接。在 **GPU Workers → Remote access** 中输入 Cloudflare 配置令牌，点击 **Find zones and check access**。选择 DNS 区域，输入一个未使用的主机名并连接。将令牌限制在目标账户和区域，授予 Cloudflare Tunnel Edit 和 DNS Edit 权限。连接器令牌会加密保存在凭据库中。是否保存配置令牌由你决定。
 
+**Create a scoped token** 链接也会预选用于列出 R2 存储桶、Access 应用、mTLS 证书、账户订阅和 Logpush 作业的可选权限。即使只是列出 Logpush 作业，Cloudflare 也要求 Logs Edit 权限。如果不需要这项检查，请在创建令牌时移除该权限。
+
 连接后，你可以用手机打开公网 WebUI，也可以复制新工作节点的注册命令。该 URL 提供 WebUI 和工作节点 API，包括事件流。分布式训练仍使用 GPU 主机之间的网络。断开连接会停止本地连接器，并保留隧道和 DNS 记录以供下次使用。
 
 在 **Check remote access** 中，**Check Access and routes** 显示 Cloudflare Access 对浏览器登录和工作节点事件流的覆盖情况。**Run connector diagnostics** 检查隧道和本地源站。
@@ -140,6 +142,7 @@ OPTIONS:
   --worker-token TOKEN     认证 token（或 SIMPLETUNER_WORKER_TOKEN）
   --name NAME              Worker 名称（默认：主机名）
   --persistent             任务之间保持在线（默认：ephemeral）
+  --max-lifetime DURATION  进程运行指定时长后保存检查点并停止接收任务（隐含 --persistent）
   -v, --verbose            启用调试日志
 ```
 
@@ -154,6 +157,14 @@ OPTIONS:
 - 持续在线等待新任务
 - 断线后自动重连
 - 适合本地 GPU 或预留实例
+
+### 按计划重启工作节点 { #scheduled-worker-restarts }
+
+如果外部守护程序每六小时重启一次 GPU 主机，请使用 `--max-lifetime 5.9h` 启动工作节点。时长从工作节点进程启动时算起，而不是从最近一次连接时算起。该选项隐含 `--persistent`。SimpleTuner 不会重启主机。
+
+请在训练任务的发布设置中配置且仅配置一个外部 S3 兼容存储目标。到达期限后，工作节点会停止接收新任务，并在下一个训练步结束时请求保存检查点。清单和检查点文件上传完毕后，训练暂停。请在守护程序停止工作节点之前为上传留足时间。守护程序使用相同的工作节点凭据和 GPU 选择启动新进程后，同一任务会使用原数据集配置从检查点继续训练。如果没有经过验证的检查点，任务会失败，而不是从头开始。
+
+此选项适用于在单个工作节点上运行的任务，包括该主机使用多块 GPU 的情况。它不会协调多个工作节点的重启。
 
 ## Worker 生命周期
 
@@ -233,9 +244,15 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
 
 ## 在多个工作节点上启动同一个任务
 
-打开环境的 **Hardware** 标签页。如果显示介绍，请先关闭，然后在 **Multi-node setup** 中勾选主机，用 **Move up** 和 **Move down** 调整排名，确认数据路径及共享输出目录后点击 **Save**。**Run** 将使用保存的主机。**Change workers for this run** 仅更改本次运行的主机。若有主机忙碌，整组任务会排队；不可用的主机需要重新连接或替换。本地复制环境时会保留该组，导出的配置会省略工作节点 ID。
+打开环境的 **Hardware** 标签页。如果显示介绍，请先关闭，然后在 **Worker selection & multi-node setup** 中勾选主机，用 **Move up** 和 **Move down** 调整排名，确认数据路径及共享输出目录后点击 **Save**。**Run** 将使用保存的主机。**Change workers for this run** 仅更改本次运行的主机。若有主机忙碌，整组任务会排队；不可用的主机需要重新连接或替换。本地复制环境时会保留该组，导出的配置会省略工作节点 ID。
 
-训练前，可在 **Hardware → Multi-node setup** 中选中一个或多个工作节点，然后点击 **Test datasets**。检查会使用环境中已保存的数据集配置，按界面中的排名顺序检查各主机。如有数据集编辑，请先保存。**Datasets → Test connection** 则从协调服务器检查连接。
+可按工作节点名称、ID、地址、GPU、提供商、状态或输出位置筛选列表。组合使用多个关键词（例如 `H200 busy`）可以缩小范围。隐藏的节点会保留选中状态和排名。若要单独使用 Vast.ai 按需节点，请选择 **Run**。若要检查该节点能否加入组，请先连接节点，再点击 **Refresh**。
+
+默认情况下，工作节点使用各自的数据集路径。对于小型本地数据集，在 **Review worker launch** 中选择 **Local datasets → Copy from this server**。查看每个节点的传输大小，并设置训练结束后保留文件的小时数或天数，默认为一天。每个分配到任务的节点都会下载媒体文件及对应的 `.txt` 和 `.caption` 文件。其他路径需要预先可访问。**Test datasets** 仍会检查原始路径。
+
+请更新自己拥有的工作节点上的代理，并使用服务器所配置数据集目录下的非隐藏子目录。扫描不完整或存在符号链接时无法复制。所有节点下载完成前，请勿更改源文件。复用副本会重置计时，使用中的副本不会被删除。离线代理会在重新连接时删除过期副本。删除租用实例可能会提前清除副本。
+
+训练前，可在 **Hardware → Worker selection & multi-node setup** 中选中一个或多个工作节点，然后点击 **Test datasets**。检查会使用环境中已保存的数据集配置，按界面中的排名顺序检查各主机。如有数据集编辑，请先保存。**Datasets → Test connection** 则从协调服务器检查连接。
 
 也可以运行 `simpletuner workers test-datasets ENV WORKER_ID [WORKER_ID ...]`。用于脚本时可添加 `--format json`。任一主机检查失败或不可用时，命令会返回非零退出码。存在托管数据集快照时，工作节点使用该快照，否则读取节点自身的数据集配置。检查内容包括数据源访问及本地缓存权限，并会检查新缓存路径最近的现有父目录。只读检查可能无法确认远程缓存的写入权限。检查不会启动训练或创建本地缓存目录。
 
@@ -479,6 +496,7 @@ curl -s -X DELETE http://localhost:8001/api/admin/workers/w_abc123
 | `/api/workers/job/{id}/status` | POST | 上报任务进度 |
 | `/api/workers/job/{id}/validation` | POST | 发布验证结果 |
 | `/api/workers/job/{id}/datasets` | POST | 上报任务的数据集配置 |
+| `/api/workers/job/{id}/dataset-copy` | GET | 下载当前任务获准使用的数据集文件 |
 
 ### 管理端点（需要 `admin.workers` 权限）
 

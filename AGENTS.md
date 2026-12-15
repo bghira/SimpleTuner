@@ -8,7 +8,6 @@
 - Test command: `.venv/bin/python -m unittest -v -f`
 - Test average runtime: ~300 seconds
 - Preferred diff tool: `difft --display=inline` (difftastic)
-- Never commit or push on your own.
 
 ## Worktree management
 
@@ -52,7 +51,6 @@
 - All proposals for new code should have as well, proposal for code removal or refactoring of existing code to avoid bloat and duplication - in general, our codebase should be kept as minimal as possible, so that it is easy to maintain, review, and understand for newcomers
 - If fallbacks or defensive programming practices are proposed, they must be clearly justified: the fallback should be necessary and reasonable for a user to expect, not just "in case something goes wrong".
 - Break complex plans into concrete steps with exit criteria. Move through those steps within the authorized scope and ask for steering when a decision changes the goal or constraints.
-- If a dataloader/dataset configuration option is being added, it should have an update in the corresponding Dataset template for the WebUI.
 
 ## File preservation
 
@@ -103,6 +101,13 @@ Do not include absolute local paths in validation notes. Use repo-relative comma
 - For the most part, things should not be marked as CUDA-only unless it relies on third-party compiled CUDA kernels or similar. Don't be afraid to use the available accelerator eg. mps, cuda, if available on the system opportunistically.
 - Do not assume checkpoint resume supports changing topology or dataset settings. Changing DDP/FSDP/CP layout, world size, batch sizing, gradient accumulation, repeats, bucket splitting, shuffling, or dataloader configuration between save and resume can produce unexpected behavior; avoid adding compatibility fallbacks unless support for that specific change is explicitly required and verified.
 
+## WebUI design and configuration
+
+- Use [`$webui-design`](.agents/skills/webui-design/SKILL.md) for WebUI design, implementation, and review, including backend changes that affect user-configurable training or dataloader settings. Read the relevant references before choosing an implementation.
+- Compare related screens and look for shared components. Unify equivalent controls within scope using the stronger existing pattern. Flag wider inconsistencies with a concrete example, the user impact, and a recommendation. Leave unrelated redesigns for the user to decide.
+- Keep the dataset editor in sync with dataloader capabilities. Add or update controls for each user-facing setting on the applicable backends and dataset types. Test discovery, editing, saving, and reloading. Document intentional exclusions. Reassess the whole affected group for usability as options accumulate.
+- For visible changes, inspect browser screenshots of the affected flow on desktop and narrow screens across Dark, Light, and Tron. Check adjacent steps and interaction states. Report what you inspected and any limits alongside test results.
+
 ## Frontend testing
 
 ### Test types and their limitations
@@ -123,7 +128,7 @@ Do not include absolute local paths in validation notes. Use repo-relative comma
 
 Frontend changes involving event flow, form state, or Alpine reactivity MUST include Selenium E2E tests. Jest tests are insufficient - they test isolated functions, not the wired-up behavior.
 
-Run E2E tests: `.venv/bin/python -m unittest tests.test_webui_e2e -v`
+Run browser tests with `SIMPLETUNER_SELENIUM_TESTS=1 .venv/bin/python -m unittest -v tests.test_webui_e2e`. Check that the relevant scenarios actually ran. A skipped browser test leaves that behavior unverified.
 
 ### Form dirty state testing checklist
 

@@ -55,6 +55,7 @@ from simpletuner.helpers.models.ltxvideo2.upsampler import (
 )
 from simpletuner.helpers.models.ltxvideo2.vocoder import LTX2Vocoder, LTX2VocoderWithBWE
 from simpletuner.helpers.musubi_block_swap import apply_musubi_pretrained_defaults
+from simpletuner.helpers.scheduled_sampling.reflexflow import apply_reflexflow
 from simpletuner.helpers.training.flow_match import fix_flow_match_euler_schedule_bounds
 from simpletuner.helpers.training.multi_process import _get_rank, should_log
 from simpletuner.helpers.training.state_tracker import StateTracker
@@ -3008,6 +3009,14 @@ class LTXVideo2(VideoModelFoundation):
         if mask.shape != loss.shape[:2]:
             raise ValueError(f"LTX-2 video_loss_mask shape {mask.shape} does not match token loss shape {loss.shape[:2]}.")
         mask = mask.unsqueeze(-1)
+        loss = apply_reflexflow(
+            self,
+            prepared_batch,
+            model_pred,
+            loss,
+            mask=mask,
+            pack=lambda tensor: pack_ltx2_latents(tensor, patch_size, patch_size_t),
+        )
         return (loss * mask).mean(dim=[-2, -1]).div(mask.mean(dim=[-2, -1]).clamp(min=1e-8)).mean()
 
     def _compute_av_loss(self, prepared_batch: dict, model_output, apply_conditioning_mask: bool = True):
@@ -3041,6 +3050,9 @@ class LTXVideo2(VideoModelFoundation):
             audio_pred = torch.where(mask > 0, audio_pred, torch.zeros_like(audio_pred))
             audio_target = torch.where(mask > 0, audio_target, torch.zeros_like(audio_target))
         audio_loss = (audio_pred.float() - audio_target.float()) ** 2
+        audio_loss = apply_reflexflow(self, prepared_batch, audio_pred, audio_loss, audio=True)
+        if audio_mask is not None:
+            audio_loss = audio_loss.masked_fill(mask <= 0, 0)
         audio_loss = audio_loss.mean()
 
         return video_loss + audio_loss * weight, video_loss, audio_loss, weight

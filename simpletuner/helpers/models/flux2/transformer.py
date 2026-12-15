@@ -928,6 +928,8 @@ class Flux2Transformer2DModel(
             The dimensions to use for the rotary positional embeddings.
     """
 
+    ANYFLOW2_OUTPUT_PROJECTIONS = ("proj_out",)
+
     _supports_gradient_checkpointing = True
     _supports_attention_activation_offload = True
     _no_split_modules = ["Flux2TransformerBlock", "Flux2SingleTransformerBlock"]

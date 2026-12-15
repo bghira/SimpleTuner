@@ -128,6 +128,18 @@ class AdapterModelPrecisionTests(unittest.TestCase):
         torch.testing.assert_close(module.adapter, expected, rtol=0, atol=0)
         self.assertEqual(module.base.dtype, torch.bfloat16)
 
+    def test_anyflow2_wan_move_preserves_reference_precision(self):
+        trainer, module = self.trainer("no_change")
+        trainer.config.model_family = "wan"
+        trainer.config.distillation_method = "anyflow2"
+        module.scale_shift_table = torch.nn.Parameter(torch.tensor([1.0001]), requires_grad=False)
+        module.register_buffer("freqs_cos", torch.tensor([0.9999]))
+        with patch("simpletuner.helpers.training.trainer.AttentionBackendController.apply"):
+            trainer.move_models("accelerator")
+        self.assertEqual(module.scale_shift_table.dtype, torch.float32)
+        self.assertEqual(module.freqs_cos.dtype, torch.float32)
+        self.assertEqual(module.adapter.dtype, torch.bfloat16)
+
     def test_fp32_adamw_retains_updates_smaller_than_bf16_resolution(self):
         trainer, module = self.trainer()
         trainer._apply_adapter_model_precision()

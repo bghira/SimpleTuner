@@ -590,6 +590,8 @@ class Krea2Transformer2DModel(ModelMixin, ConfigMixin, AttentionMixin, PeftAdapt
             Epsilon used by all RMSNorm modules.
     """
 
+    ANYFLOW2_OUTPUT_PROJECTIONS = ("final_layer.linear",)
+
     _supports_gradient_checkpointing = True
     _supports_ffn_gradient_checkpointing = True
     _supports_attention_activation_offload = True

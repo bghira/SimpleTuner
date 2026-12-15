@@ -8,11 +8,9 @@
  * State modules (loaded first):
  *   state/setup-state.js
  *   state/provider-state.js
- *   state/jobs-state.js
  *   state/metrics-state.js
  *   state/publishing-state.js
  *   state/system-status-state.js
- *   state/queue-state.js
  *   state/upload-state.js
  *   state/ui-state.js
  *   state/modals-state.js
@@ -21,17 +19,13 @@
  *
  * Method modules:
  *   providers.js
- *   jobs.js
  *   job-submission.js
- *   job-logs.js
  *   metrics.js
  *   system-status.js
- *   queue.js
  *   admin-modal.js
  *   onboarding.js
  *   utilities.js
  *   job-notifications.js
- *   s3_config.js
  *
  * Main component:
  *   index.js (this file)
@@ -51,8 +45,6 @@ if (!window.cloudDashboardComponent) {
              */
             _loadCoreData() {
                 this.loadProviders();
-                this.validateApiKey();
-                this.loadJobs();
                 this.loadMetrics();
             },
 
@@ -63,13 +55,9 @@ if (!window.cloudDashboardComponent) {
             _loadOptionalData() {
                 this.loadSystemStatus();
                 this.loadPublishingStatus();
-                this.loadDatasetStatus();
                 this.loadHints();
                 this.loadOnboardingState();
                 this.loadAvailableConfigs();
-                this.loadPendingApprovals();
-                this.fetchPollingStatus();
-                this.refreshQueueStats();
             },
 
             /**
@@ -80,9 +68,7 @@ if (!window.cloudDashboardComponent) {
                     this.initJobNotifications();
                 }
                 this.startPolling();
-                this.startInlineProgressPolling();
                 this.startHealthCheckAutoRefresh();
-                this.updateSetupStatus();
             },
 
             /**
@@ -90,9 +76,13 @@ if (!window.cloudDashboardComponent) {
              * Groups calls into: core data, optional data, background tasks.
              */
             _runCoreInitialization() {
+                this.skipHardwarePrompt = localStorage.getItem(this.hardwarePromptKey()) === 'true';
                 this._loadCoreData();
                 this._loadOptionalData();
                 this._startBackgroundTasks();
+                this.initSSEConnectionMonitor();
+                this.$watch('$store.trainer.activeEnvironment', () => this.loadPublishingStatus());
+                this.$watch('activeProvider', () => this.loadProviderConfig());
             },
 
             async init() {
@@ -104,13 +94,6 @@ if (!window.cloudDashboardComponent) {
                 }
 
                 this._runCoreInitialization();
-                this.initSSEConnectionMonitor();
-
-                this.$watch('activeProvider', () => {
-                    this.jobsInitialized = false;
-                    this.loadJobs();
-                    this.loadProviderConfig();
-                });
             },
 
             initSSEConnectionMonitor() {
@@ -262,13 +245,6 @@ if (!window.cloudDashboardComponent) {
 
                             // Run full initialization now that we're logged in
                             this._runCoreInitialization();
-                            this.initSSEConnectionMonitor();
-
-                            this.$watch('activeProvider', () => {
-                                this.jobsInitialized = false;
-                                this.loadJobs();
-                                this.loadProviderConfig();
-                            });
                         }
                     } else {
                         const data = await response.json().catch(() => ({}));
@@ -305,20 +281,14 @@ if (!window.cloudDashboardComponent) {
                     if (response.ok) {
                         const data = await response.json();
                         if (data.success) {
-                            // Setup complete, mark as no longer needing setup
+                            Alpine.store('cloudAuth').completeFirstAdminSetup(data.user);
+                            this.setupState.currentUser = data.user;
                             this.setupState.needsSetup = false;
                             if (window.showToast) {
                                 window.showToast('Admin account created successfully!', 'success');
                             }
                             // Re-run full initialization
                             this._runCoreInitialization();
-                            this.initSSEConnectionMonitor();
-
-                            this.$watch('activeProvider', () => {
-                                this.jobsInitialized = false;
-                                this.loadJobs();
-                                this.loadProviderConfig();
-                            });
                         }
                     } else {
                         const data = await response.json();
@@ -333,7 +303,6 @@ if (!window.cloudDashboardComponent) {
 
             destroy() {
                 this.stopPolling();
-                this.stopInlineProgressPolling();
                 this.stopHealthCheckAutoRefresh();
 
                 // Clean up SSE connection monitor
@@ -359,9 +328,10 @@ if (!window.cloudDashboardComponent) {
             startPolling() {
                 this.stopPolling();
                 this.pollingInterval = setInterval(() => {
-                    this.loadJobs(true);
                     this.loadMetrics();
-                    this.loadPendingApprovals();
+                    if (!this.workerMarketplace && !this.settingsSection && !this.costLimit.saving && !this.costLimit.loading) {
+                        this.loadCostLimitStatus();
+                    }
                 }, 30000);
             },
 
@@ -372,73 +342,24 @@ if (!window.cloudDashboardComponent) {
                 }
             },
 
-            startInlineProgressPolling() {
-                this.stopInlineProgressPolling();
-                this.inlineProgressInterval = setInterval(() => {
-                    this.fetchInlineProgress();
-                }, 5000);
-            },
-
-            stopInlineProgressPolling() {
-                if (this.inlineProgressInterval) {
-                    clearInterval(this.inlineProgressInterval);
-                    this.inlineProgressInterval = null;
+            openReplicateDetail(section, trigger) {
+                if (this.replicateDetail === section) {
+                    this.closeReplicateDetail();
+                    return;
                 }
+                this.replicateDetail = section;
+                this.detailTrigger = trigger;
+                this.$nextTick(() => {
+                    this.$refs.replicateDetail.focus({preventScroll: true});
+                    this.$refs.replicateDetail.scrollIntoView({block: 'nearest'});
+                });
             },
 
-            async fetchInlineProgress() {
-                const runningJobs = this.jobs.filter(j => j.status === 'running');
-                if (runningJobs.length === 0) return;
-
-                for (const job of runningJobs) {
-                    try {
-                        const response = await fetch(`/api/cloud/jobs/${job.job_id}/inline-progress`);
-                        if (response.ok) {
-                            const data = await response.json();
-                            const idx = this.jobs.findIndex(j => j.job_id === job.job_id);
-                            if (idx !== -1) {
-                                this.jobs[idx].inline_stage = data.stage;
-                                this.jobs[idx].inline_log = data.last_log;
-                                this.jobs[idx].inline_progress = data.progress;
-                            }
-                        }
-                    } catch (error) {
-                        // Silently ignore
-                    }
-                }
+            closeReplicateDetail() {
+                this.replicateDetail = '';
+                this.detailTrigger?.focus();
+                this.detailTrigger = null;
             },
-
-            updateSetupStatus() {
-                const trainerStore = window.Alpine?.store('trainer');
-                this.setupStatus.datasetsConfigured = trainerStore?.datasets?.length > 0;
-                this.setupStatus.activeConfigExists = this.availableConfigs?.length > 0;
-                this.setupStatus.outputConfigured =
-                    this.publishingStatus.push_to_hub ||
-                    this.publishingStatus.s3_configured ||
-                    (this.savedWebhookUrl && this.savedWebhookUrl.trim().length > 0) ||
-                    this.publishingStatus.local_upload_available;
-            },
-
-            // Note: hasDatasets getter moved to final return object
-
-            async loadDatasetStatus() {
-                this.datasetStatus.loading = true;
-                try {
-                    const response = await fetch('/api/datasets/plan');
-                    if (response.ok) {
-                        const data = await response.json();
-                        const datasets = data.datasets || [];
-                        this.datasetStatus.configured = datasets.length > 0;
-                        this.datasetStatus.count = datasets.length;
-                    }
-                } catch (error) {
-                    console.error('Failed to load dataset status:', error);
-                } finally {
-                    this.datasetStatus.loading = false;
-                }
-            },
-
-            // Note: hasActiveConfig, hasOutputDestination, allSetupComplete, onboardingComplete getters moved to final return object
 
             // --- Advanced Configuration Methods ---
             async loadAdvancedConfig() {
@@ -536,47 +457,6 @@ if (!window.cloudDashboardComponent) {
                 this.advancedConfig.webhook_allowed_ips = this.advancedConfig.webhook_allowed_ips.filter(i => i !== ip);
                 await this.saveAdvancedSetting('webhook_allowed_ips', this.advancedConfig.webhook_allowed_ips);
             },
-
-            debounceJobSearch() {
-                if (this.jobSearchDebounceTimer) {
-                    clearTimeout(this.jobSearchDebounceTimer);
-                }
-                this.jobSearchDebounceTimer = setTimeout(() => {
-                    this.filterJobsDebounced();
-                }, 200);
-            },
-
-            filterJobsDebounced() {
-                // Triggers reactivity
-            },
-
-            handleSheetTouchStart(e) {
-                const handle = e.target.closest('.sheet-handle') || e.target.classList.contains('sheet-handle');
-                if (handle) {
-                    this.sheetDragging = true;
-                    this.sheetStartY = e.touches[0].clientY;
-                    this.sheetCurrentY = 0;
-                }
-            },
-
-            handleSheetTouchMove(e) {
-                if (!this.sheetDragging) return;
-                const deltaY = e.touches[0].clientY - this.sheetStartY;
-                if (deltaY > 0) {
-                    this.sheetCurrentY = deltaY;
-                    this.sheetTransformStyle = `transform: translateY(${deltaY}px)`;
-                }
-            },
-
-            handleSheetTouchEnd() {
-                if (!this.sheetDragging) return;
-                this.sheetDragging = false;
-                if (this.sheetCurrentY > 100) {
-                    this.selectedJob = null;
-                }
-                this.sheetTransformStyle = '';
-                this.sheetCurrentY = 0;
-            },
         };
 
         // Merge all modules together
@@ -584,56 +464,31 @@ if (!window.cloudDashboardComponent) {
             ...state,
             ...coreMethods,
             ...(window.cloudProviderMethods || {}),
-            ...(window.cloudJobMethods || {}),
             ...(window.cloudSubmissionMethods || {}),
-            ...(window.cloudLogMethods || {}),
             ...(window.cloudMetricsMethods || {}),
             ...(window.cloudSystemMethods || {}),
-            ...(window.cloudQueueMethods || {}),
             ...(window.cloudAdminModalMethods || {}),
             ...(window.cloudOnboardingMethods || {}),
             ...(window.cloudUtilityMethods || {}),
             ...(window.cloudJobNotificationMethods || {}),
-            ...(window.cloudS3ConfigMethods || {}),
-            // Computed properties from utilities module
-            get activeJobs() {
-                return this.jobs.filter(j => ['pending', 'uploading', 'queued', 'running'].includes(j.status));
+            get selectedProviderTab() {
+                return this.providers.find(provider => provider.id === (this.workerMarketplace || this.activeProvider));
             },
-            get completedJobs() {
-                return this.jobs.filter(j => ['completed', 'failed', 'cancelled'].includes(j.status));
+
+            get testingConnection() {
+                return !!this.testingProviderConnections[this.selectedProviderTab?.id];
             },
-            get filteredJobs() {
-                let filtered = [...this.jobs];
-                if (this.statusFilter) {
-                    filtered = filtered.filter(j => j.status === this.statusFilter);
-                }
-                if (this.jobSearchQuery && this.jobSearchQuery.trim()) {
-                    const query = this.jobSearchQuery.toLowerCase().trim();
-                    filtered = filtered.filter(j => {
-                        const jobId = (j.job_id || '').toLowerCase();
-                        const configName = (j.config_name || '').toLowerCase();
-                        const trackerName = this.jobDisplayName(j).toLowerCase();
-                        const status = (j.status || '').toLowerCase();
-                        const provider = (j.provider || '').toLowerCase();
-                        return jobId.includes(query) || configName.includes(query) ||
-                               trackerName.includes(query) || status.includes(query) ||
-                               provider.includes(query);
-                    });
-                }
-                filtered.sort((a, b) => {
-                    const dateA = new Date(a.created_at || 0);
-                    const dateB = new Date(b.created_at || 0);
-                    return this.jobsSortOrder === 'desc' ? dateB - dateA : dateA - dateB;
-                });
-                return filtered;
+            get connectionTestLabel() {
+                const provider = this.selectedProviderTab;
+                if (!provider) return '';
+                return this.testingConnection ? `Testing ${provider.name} API connection…`
+                    : `Test ${provider.name} API connection · ${this.sseStatusLabel}`;
             },
-            get failedCount() {
-                return this.jobs.filter(j => j.status === 'failed').length;
+            get sseStatusLabel() {
+                const status = this.sseConnection?.status || 'unknown';
+                const message = this.sseConnection?.message?.trim() || status[0].toUpperCase() + status.slice(1);
+                return 'Real-time updates: ' + message;
             },
-            get runningCount() {
-                return this.jobs.filter(j => j.status === 'running').length;
-            },
-            // Getters that were in coreMethods - moved here to avoid spread evaluation
             get sseStatusColor() {
                 if (!this.sseConnection) return 'secondary';
                 const statusColors = {
@@ -667,24 +522,52 @@ if (!window.cloudDashboardComponent) {
                     form.password === form.confirmPassword
                 );
             },
-            get hasDatasets() {
-                if (!this.datasetStatus) return false;
-                if (this.datasetStatus.configured) return true;
-                const trainerStore = window.Alpine?.store('trainer');
-                return trainerStore?.datasets?.length > 0;
+            get replicateProfile() {
+                return this.getSelectedReplicateHardwareProfile();
             },
-            get hasActiveConfig() {
-                return this.availableConfigs?.length > 0;
+            get replicateCounts() {
+                const base = this.getSelectedReplicateBaseHardware();
+                return this.getReplicateHardwareProfiles()
+                    .filter(profile => profile.id.split('-')[0] === base)
+                    .map(profile => profile.num_gpus);
             },
-            get hasOutputDestination() {
-                if (!this.publishingStatus) return false;
-                return this.publishingStatus.push_to_hub ||
-                       this.publishingStatus.s3_configured ||
-                       (this.savedWebhookUrl && this.savedWebhookUrl.trim().length > 0) ||
-                       this.publishingStatus.local_upload_available;
+            get replicateCount() {
+                return this.replicateProfile?.num_gpus;
             },
-            get allSetupComplete() {
-                return this.hasDatasets && this.hasActiveConfig && this.hasOutputDestination;
+            set replicateCount(count) {
+                if (this.replicateCount === count) return;
+                const base = this.getSelectedReplicateBaseHardware();
+                this.saveHardwareProfile(count === 1 ? base : base + '-x' + count);
+            },
+            get replicateRunSummary() {
+                const trainer = this.$store.trainer;
+                const sources = trainer.datasets.filter(dataset =>
+                    !dataset.disabled && ['image', 'video', 'audio', 'caption'].includes(dataset.dataset_type)
+                );
+                let issue;
+                if (trainer.datasetLoadFailed) {
+                    issue = 'Load failed';
+                } else if (trainer.datasetJsonError || Object.keys(trainer.datasetValidationErrors).length ||
+                           trainer.loadValidationErrors.some(error => error.level === 'error')) {
+                    issue = 'Review errors';
+                } else if (trainer.hasUnsavedChanges) {
+                    issue = 'Unsaved changes';
+                } else if (trainer.loadValidationErrors.some(error => error.level === 'warning')) {
+                    issue = 'Review warnings';
+                } else if (!sources.length) {
+                    issue = 'Add training data';
+                }
+                const local = sources.every(dataset => dataset.type === 'local') ? ' local' : '';
+                const count = sources.length + local + (sources.length === 1 ? ' dataset' : ' datasets');
+                const output = this.publishingStatus;
+                return {
+                    configuration: trainer.activeEnvironment || 'Choose configuration',
+                    datasets: trainer.datasetsLoading ? 'Loading…' : issue || count,
+                    needsData: !trainer.datasetsLoading && Boolean(issue),
+                    delivery: output.loading ? 'Checking…' : output.output_destination || 'Status unavailable',
+                    needsDelivery: !output.loading && !(output.push_to_hub ? output.hub_model_id :
+                        output.s3_configured || output.local_upload_available),
+                };
             },
             get onboardingComplete() {
                 if (!this.onboarding) return false;
@@ -732,36 +615,11 @@ if (!window.cloudDashboardComponent) {
                 if (label && cost) return `${label} (${cost})`;
                 return label || cost || 'N/A';
             },
-            // From queue.js - queue getters
-            get visiblePendingJobs() {
-                if (this.hasAdminAccess) {
-                    return this.queuePendingJobs || [];
-                }
-                const userId = this.currentUser?.id;
-                return (this.queuePendingJobs || []).map(job => ({
-                    ...job,
-                    is_own: job.user_id === userId,
-                })).filter(job => job.is_own);
+            get currentUser() {
+                return this.$store.cloudAuth.currentUser;
             },
-            get visibleBlockedJobs() {
-                if (this.hasAdminAccess) {
-                    return this.queueBlockedJobs || [];
-                }
-                const userId = this.currentUser?.id;
-                return (this.queueBlockedJobs || []).map(job => ({
-                    ...job,
-                    is_own: job.user_id === userId,
-                })).filter(job => job.is_own);
-            },
-            get userQueuePosition() {
-                if (this.hasAdminAccess) return null;
-                const userId = this.currentUser?.id;
-                const ownJob = (this.queuePendingJobs || []).find(job => job.user_id === userId);
-                return ownJob?.position || null;
-            },
-            get userEstimatedWait() {
-                if (!this.userQueuePosition || !this.queueStats?.avg_wait_seconds) return null;
-                return this.userQueuePosition * this.queueStats.avg_wait_seconds;
+            get hasAdminAccess() {
+                return this.$store.cloudAuth.shouldShowAdminTab;
             },
             // From job-notifications.js - notification settings
             get notificationsEnabled() {
@@ -791,7 +649,6 @@ if (!window.cloudDashboardComponent) {
             return {
                 setupState: { loading: false, needsSetup: false, error: 'Component failed to load: ' + err.message, form: {} },
                 sseConnection: { status: 'unknown', message: '', lastUpdated: null },
-                jobs: [],
                 providers: [],
                 init() { console.error('Cloud dashboard failed to initialize'); },
             };

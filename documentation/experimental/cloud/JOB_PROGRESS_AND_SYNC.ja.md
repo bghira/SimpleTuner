@@ -149,19 +149,12 @@ curl -X POST http://localhost:8001/api/cloud/jobs/sync
 
 #### Web UI の同期ボタン
 
-Cloud ダッシュボードには、孤立したジョブを発見するための同期ボタンがあります:
-
-1. ジョブ一覧ツールバーの **Sync** ボタンをクリック
-2. 同期中はスピナーが表示
-3. 成功時にトースト通知 *"Discovered N jobs from Replicate"* が表示
-4. ジョブ一覧とメトリクスが自動更新
+**Job Queue → More actions → Sync Replicate** を選択します。 SimpleTuner は `POST /api/cloud/jobs/sync` を呼び出し、検出したジョブ数を表示して、一覧と合計実行時間を更新します。
 
 **用途:**
 - Replicate API または Web コンソールから直接送信したジョブの検出
 - DB リセット後の復旧
 - 共有チームの Replicate アカウントからのインポート
-
-同期ボタンは内部的に `POST /api/cloud/jobs/sync` を呼び出し、その後ジョブ一覧とダッシュボード指標を再読み込みします。
 
 ### 2. アクティブジョブ状態同期（`sync_active`）
 
@@ -333,8 +326,8 @@ await stop_background_tasks()
 |----------|---------------------|
 | 初回ページロード | `GET /jobs`（同期なしで高速） |
 | 定期更新（30 秒） | `GET /jobs?sync_active=true` |
-| ユーザーの "Refresh" クリック | `POST /jobs/sync` で発見 |
-| 実行中ジョブ詳細 | Inline Progress API（5 秒） |
+| ユーザーの "Sync Replicate" クリック | `POST /jobs/sync` で発見 |
+| 実行中ジョブ詳細 | Inline Progress API（10 秒） |
 | 本番環境 | Background poller + webhooks |
 
 ### 2. 過度なポーリングを避ける

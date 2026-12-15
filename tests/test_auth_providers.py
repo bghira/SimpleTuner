@@ -855,6 +855,41 @@ class TestAuthProviderManagerAsync(unittest.IsolatedAsyncioTestCase):
 
         AuthProviderManager._instance = None
 
+    async def test_provider_patch_preserves_omitted_settings(self):
+        from simpletuner.simpletuner_sdk.server.routes.external_auth import (
+            ProviderConfigRequest,
+            list_providers,
+            update_provider,
+        )
+
+        provider = ProviderConfig(
+            name="Research SSO",
+            provider_type="oidc",
+            auto_create_users=False,
+            default_levels=["viewer"],
+            level_mapping={"lead": ["reviewers"]},
+            config={"issuer": "https://id.example.org", "client_secret": "sample", "client_id": "research"},
+        )
+        self.manager.add_provider(provider)
+        summary = (await list_providers()).providers[0].model_dump()
+        self.assertEqual(summary, {"name": provider.name, "type": "oidc", "enabled": True, "auto_create_users": False})
+
+        identity = {"name": provider.name, "provider_type": "oidc"}
+        await update_provider(provider.name, ProviderConfigRequest(**identity, enabled=False))
+        await update_provider(provider.name, ProviderConfigRequest(**identity, config={"scopes": ["openid", "email"]}))
+        saved = self.manager.get_provider(provider.name).config
+        self.assertFalse(saved.enabled)
+        self.assertFalse(saved.auto_create_users)
+        self.assertEqual(saved.default_levels, ["viewer"])
+        self.assertEqual(saved.level_mapping, {"lead": ["reviewers"]})
+        self.assertEqual(saved.config["client_secret"], "sample")
+        self.assertEqual(saved.config["issuer"], "https://id.example.org")
+        self.assertEqual(saved.config["scopes"], ["openid", "email"])
+
+        await update_provider(provider.name, ProviderConfigRequest(**identity, level_mapping={}, default_levels=[]))
+        self.assertEqual(saved.default_levels, [])
+        self.assertEqual(saved.level_mapping, {})
+
     async def test_authenticate_unknown_provider(self):
         """Test authentication with unknown provider."""
         success, user, error = await self.manager.authenticate(

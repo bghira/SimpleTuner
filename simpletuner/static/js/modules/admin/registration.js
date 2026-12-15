@@ -1,55 +1,67 @@
-/**
- * Admin Panel - Registration Settings Module
- *
- * Handles public registration settings (enable/disable, default level).
- */
-
+/** Public registration settings and the unsaved form in Manage Users. */
 window.adminRegistrationMethods = {
+    registrationSettings: null,
+    registrationDraft: null,
+    registrationLoading: false,
+    registrationSaving: false,
+    registrationError: '',
+
+    resetRegistrationDraft() {
+        const { enabled, default_level } = this.registrationSettings;
+        this.registrationDraft = { enabled, default_level };
+        this.registrationError = '';
+    },
+
+    registrationChanged() {
+        return this.registrationDraft.enabled !== this.registrationSettings.enabled ||
+            this.registrationDraft.default_level !== this.registrationSettings.default_level;
+    },
+
     async loadRegistrationSettings() {
         this.registrationLoading = true;
+        this.registrationError = '';
         try {
             const response = await fetch('/api/cloud/settings/registration');
-            if (response.ok) {
-                const data = await response.json();
-                this.registrationSettings = {
-                    enabled: data.enabled || false,
-                    default_level: data.default_level || 'researcher',
-                    email_configured: data.email_configured || false,
-                    email_required_warning: data.email_required_warning || null,
-                };
-            }
-        } catch (error) {
-            console.error('Failed to load registration settings:', error);
+            if (!response.ok) throw new Error(response.statusText);
+            this.registrationSettings = await response.json();
+            this.resetRegistrationDraft();
+        } catch {
+            this.registrationError = 'Could not load registration settings.';
         } finally {
             this.registrationLoading = false;
         }
     },
 
     async saveRegistrationSettings() {
+        if (this.registrationSaving || !this.registrationChanged()) return;
+        this.registrationSaving = true;
+        this.registrationError = '';
         try {
             const response = await fetch('/api/cloud/settings/registration', {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    enabled: this.registrationSettings.enabled,
-                    default_level: this.registrationSettings.default_level,
-                }),
+                body: JSON.stringify(this.registrationDraft),
             });
-            if (response.ok) {
-                const data = await response.json();
-                // Update with any warnings from server
-                this.registrationSettings.email_configured = data.email_configured;
-                this.registrationSettings.email_required_warning = data.email_required_warning;
-
-                const status = this.registrationSettings.enabled ? 'enabled' : 'disabled';
-                if (window.showToast) window.showToast(`Public registration ${status}`, 'success');
-            } else {
-                const data = await response.json();
-                if (window.showToast) window.showToast(data.detail || 'Failed to save settings', 'error');
+            const data = await response.json();
+            if (!response.ok) {
+                this.registrationError = typeof data.detail === 'string' ? data.detail : 'Could not save registration settings.';
+                return;
             }
-        } catch (error) {
-            console.error('Failed to save registration settings:', error);
-            if (window.showToast) window.showToast('Failed to save settings', 'error');
+            this.registrationSettings = data;
+            this.resetRegistrationDraft();
+            window.showToast?.('Registration settings saved', 'success');
+        } catch {
+            this.registrationError = 'Could not save registration settings. Try again.';
+        } finally {
+            this.registrationSaving = false;
         }
+    },
+
+    configureRegistrationEmail() {
+        if (this.registrationChanged() && !confirm('Discard unsaved registration changes and configure email?')) return;
+        const url = new URL(window.location.href);
+        url.searchParams.set('add-channel', 'email');
+        window.history.replaceState(window.history.state, '', url);
+        this.$store.trainer.activateTab('notifications');
     },
 };

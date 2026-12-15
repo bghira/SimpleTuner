@@ -6,8 +6,10 @@ All provider metadata should be defined here and referenced elsewhere.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional
+
+from ...utils.docs import docs_url
 
 
 @dataclass
@@ -20,6 +22,7 @@ class ProviderDefinition:
     coming_soon: bool = False
     default_hardware: str = ""
     default_hardware_id: str = ""
+    supports_job_submission: bool = True
 
     # Dynamic fields - set at runtime
     model: Optional[str] = None
@@ -27,6 +30,8 @@ class ProviderDefinition:
     hardware: Optional[str] = None
     cost_per_hour: Optional[float] = None
     configured: bool = False
+    billing_url: str | None = None
+    guide_path: str | None = None
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for API response."""
@@ -40,6 +45,9 @@ class ProviderDefinition:
             "cost_per_hour": self.cost_per_hour,
             "configured": self.configured,
             "coming_soon": self.coming_soon,
+            "supports_job_submission": self.supports_job_submission,
+            "billing_url": self.billing_url,
+            "guide_url": docs_url(self.guide_path) if self.guide_path else None,
         }
 
 
@@ -52,6 +60,16 @@ PROVIDER_DEFINITIONS: Dict[str, ProviderDefinition] = {
         coming_soon=False,
         default_hardware="L40S (48GB)",
         default_hardware_id="gpu-l40s",
+        billing_url="https://replicate.com/account/billing",
+        guide_path="experimental/cloud/REPLICATE.md",
+    ),
+    "vast": ProviderDefinition(
+        id="vast",
+        name="Vast.ai",
+        description="Find on-demand GPUs for SimpleTuner workers",
+        supports_job_submission=False,
+        billing_url="https://cloud.vast.ai/billing/",
+        guide_path="experimental/cloud/#browse-vastai-gpus",
     ),
     "simpletuner_io": ProviderDefinition(
         id="simpletuner_io",
@@ -70,8 +88,8 @@ def get_provider_ids() -> List[str]:
 
 
 def get_available_provider_ids() -> List[str]:
-    """Get list of provider IDs that are not coming_soon."""
-    return [p.id for p in PROVIDER_DEFINITIONS.values() if not p.coming_soon]
+    """Get provider IDs that currently accept direct training submissions."""
+    return [p.id for p in PROVIDER_DEFINITIONS.values() if p.supports_job_submission and not p.coming_soon]
 
 
 def get_provider_definition(provider_id: str) -> Optional[ProviderDefinition]:
@@ -84,7 +102,17 @@ def is_valid_provider(provider_id: str) -> bool:
     return provider_id in PROVIDER_DEFINITIONS
 
 
-async def get_enriched_providers() -> List[Dict[str, Any]]:
+async def replicate_configured(user_id: int | None) -> bool:
+    """Check the same personal and shared credentials for Run and Cloud."""
+    from .credential_resolver import get_credential_resolver
+    from .secrets import get_secrets_manager
+
+    return await get_credential_resolver().get_replicate_credential_name(user_id) is not None or bool(
+        get_secrets_manager().get_replicate_token()
+    )
+
+
+async def get_enriched_providers(user_id: int | None = None) -> List[Dict[str, Any]]:
     """Get all providers with dynamic runtime data.
 
     This enriches the static definitions with:
@@ -93,12 +121,7 @@ async def get_enriched_providers() -> List[Dict[str, Any]]:
     - Hardware info and costs
     """
     from ...routes.cloud._shared import get_job_store
-    from .replicate_client import (
-        DEFAULT_HARDWARE_INFO,
-        DEFAULT_MODEL,
-        get_default_hardware_cost_per_hour,
-        get_hardware_info_async,
-    )
+    from .replicate_client import DEFAULT_MODEL, get_hardware_info_async, profile_rate
     from .replicate_profiles import (
         DEFAULT_REPLICATE_HARDWARE_PROFILE,
         get_replicate_hardware_profile,
@@ -123,35 +146,19 @@ async def get_enriched_providers() -> List[Dict[str, Any]]:
                 default_profile = get_replicate_hardware_profile(DEFAULT_REPLICATE_HARDWARE_PROFILE)
 
             hardware_info = await get_hardware_info_async(store)
-            l40s_info = hardware_info.get(definition.default_hardware_id, {})
-            cost_per_hour = await get_default_hardware_cost_per_hour(store)
+            cost_per_hour = profile_rate(default_profile.id, hardware_info) * 3600
             profile_options = list_replicate_hardware_profiles()
-            base_costs = {
-                "h100": (hardware_info.get("gpu-h100") or DEFAULT_HARDWARE_INFO["gpu-h100"]).get("cost_per_second", 0.001525)
-                * 3600,
-                "l40s": (hardware_info.get("gpu-l40s") or DEFAULT_HARDWARE_INFO["gpu-l40s"]).get(
-                    "cost_per_second", 0.000972222
-                )
-                * 3600,
-            }
             for option in profile_options:
-                base_profile = "h100" if option["id"].startswith("h100") else "l40s"
-                multiplier = 1
-                if "-x" in option["id"]:
-                    try:
-                        multiplier = int(option["id"].rsplit("-x", 1)[1])
-                    except (TypeError, ValueError):
-                        multiplier = 1
-                option["cost_per_hour"] = round(base_costs[base_profile] * multiplier, 2)
-                option["cost_per_second"] = (base_costs[base_profile] / 3600) * multiplier
+                option["cost_per_second"] = profile_rate(option["id"], hardware_info)
+                option["cost_per_hour"] = round(option["cost_per_second"] * 3600, 2)
 
             provider_data.update(
                 {
                     "model": default_profile.model or DEFAULT_MODEL,
                     "version": version_override,
-                    "hardware": l40s_info.get("name", definition.default_hardware),
+                    "hardware": default_profile.hardware_type,
                     "cost_per_hour": round(cost_per_hour, 2),
-                    "configured": bool(get_secrets_manager().get_replicate_token()),
+                    "configured": await replicate_configured(user_id),
                     "hardware_profile": default_profile.id,
                     "hardware_profiles": profile_options,
                 }

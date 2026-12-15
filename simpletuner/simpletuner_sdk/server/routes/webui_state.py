@@ -398,6 +398,8 @@ class DefaultsUpdate(BaseModel):
     allow_dataset_paths_outside_dir: Optional[bool] = None
     show_documentation_links: Optional[bool] = None
     accelerate_overrides: Optional[Dict[str, object]] = None
+    admin_tab_enabled: Optional[bool] = None
+    cloud_data_consent: Optional[Literal["ask", "allow", "deny"]] = None
     cloud_tab_enabled: Optional[bool] = None
     cloud_webhook_url: Optional[str] = None
     git_mirror_enabled: Optional[bool] = None
@@ -438,8 +440,8 @@ async def update_defaults(payload: DefaultsUpdate, _user: User = Depends(get_cur
             normalized_path = os.path.abspath(os.path.expanduser(payload.configs_dir.strip()))
             defaults.configs_dir = normalized_path
         if payload.output_dir is not None:
-            normalized_path = os.path.abspath(os.path.expanduser(payload.output_dir.strip()))
-            defaults.output_dir = normalized_path
+            output_dir = payload.output_dir.strip()
+            defaults.output_dir = os.path.abspath(os.path.expanduser(output_dir)) if output_dir else None
         if payload.datasets_dir is not None:
             if payload.datasets_dir.strip():
                 normalized_path = os.path.abspath(os.path.expanduser(payload.datasets_dir.strip()))
@@ -472,6 +474,10 @@ async def update_defaults(payload: DefaultsUpdate, _user: User = Depends(get_cur
             defaults.show_documentation_links = bool(payload.show_documentation_links)
         if payload.accelerate_overrides is not None:
             defaults.accelerate_overrides = _normalise_accelerate_overrides(payload.accelerate_overrides)
+        if payload.admin_tab_enabled is not None and _user.is_admin:
+            defaults.admin_tab_enabled = payload.admin_tab_enabled
+        if payload.cloud_data_consent is not None:
+            defaults.cloud_data_consent = payload.cloud_data_consent
         if payload.cloud_tab_enabled is not None:
             defaults.cloud_tab_enabled = bool(payload.cloud_tab_enabled)
         if payload.cloud_webhook_url is not None:

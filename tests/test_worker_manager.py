@@ -1,5 +1,6 @@
 import asyncio
 import unittest
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -18,6 +19,7 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
         """Set up test fixtures."""
         self.mock_worker_repository = AsyncMock()
         self.mock_job_store = AsyncMock()
+        self.mock_job_store.spending.authorize = Mock(return_value=nullcontext(Mock(warning=None)))
         self.mock_sse_manager = AsyncMock()
 
         self.worker_manager = WorkerManager(
@@ -41,6 +43,7 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
         worker_type: WorkerType = WorkerType.PERSISTENT,
         provider: str = None,
         current_job_id: str = None,
+        bound_job_id: str = None,
         last_heartbeat: datetime = None,
         created_at: datetime = None,
     ) -> Worker:
@@ -52,6 +55,7 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
             worker_type: Worker type
             provider: Infrastructure provider
             current_job_id: Current job ID
+            bound_job_id: Server-owned job binding
             last_heartbeat: Last heartbeat timestamp
             created_at: Creation timestamp
 
@@ -72,6 +76,7 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
             provider=provider,
             labels={},
             current_job_id=current_job_id,
+            bound_job_id=bound_job_id,
             last_heartbeat=last_heartbeat,
             created_at=created_at,
         )
@@ -136,6 +141,36 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
                     "master_port": 29500,
                 },
             )
+
+    async def test_group_maps_volume_caches_only_for_the_opted_in_rank(self):
+        from simpletuner.simpletuner_sdk.server.services.cloud.vast_volume import VAST_DATA
+
+        worker = self._create_worker(worker_id="lead", provider="vast")
+        worker.vast_rental = {"volume_data": True, "volume_id": 12}
+        workers = [worker, self._create_worker(worker_id="peer")]
+        for host in workers:
+            host.gpu_info.update(accelerator="cuda", distributed_address=host.worker_id)
+        job = self._create_job(metadata={"target_worker_ids": ["lead", "peer"]})
+        job.user_id = worker.user_id
+        event = {"config": {"output_dir": "run"}, "dataloader": [{"id": "main", "instance_data_dir": "data"}]}
+        with (
+            patch.object(self.worker_manager, "_resolve_selected_workers", return_value=workers),
+            patch.object(self.worker_manager, "_submit_event", return_value=event),
+            patch("simpletuner.simpletuner_sdk.server.routes.workers.is_worker_connected", return_value=True),
+            patch("simpletuner.simpletuner_sdk.server.routes.workers.push_group_commands", return_value=True) as push,
+        ):
+            await self.worker_manager._dispatch_group(job)
+        commands = push.call_args.args[0]
+        self.assertEqual(
+            self.mock_job_store.update_job.await_args.args[1]["metadata"]["worker_providers"], ["vast", "worker"]
+        )
+        main, text = commands["lead"]["dataloader"]
+        self.assertTrue(Path(main["cache_dir_vae"]).is_relative_to(VAST_DATA))
+        self.assertTrue(Path(text["cache_dir"]).is_relative_to(VAST_DATA))
+        self.assertEqual(commands["lead"]["config"]["output_dir"], "run")
+        self.assertNotIn("dataset_copy", commands["lead"])
+        self.assertEqual(commands["peer"]["dataloader"], [{"id": "main", "instance_data_dir": "data"}])
+        self.assertEqual(commands["peer"]["config"], {"output_dir": "run"})
 
     async def test_group_rechecks_submit_permission_before_reserving_hosts(self):
         job = self._create_job(metadata={"target_worker_ids": ["a", "b"]})
@@ -248,6 +283,15 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
             "worker-1",
             {"status": WorkerStatus.OFFLINE},
         )
+
+    async def test_pool_worker_uses_its_own_startup_deadline(self):
+        now = datetime.now(timezone.utc)
+        worker = self._create_worker(
+            worker_type=WorkerType.EPHEMERAL, status=WorkerStatus.CONNECTING, created_at=now - timedelta(minutes=8)
+        )
+        worker.labels["worker_pool"] = "shared"
+        await self.worker_manager._check_worker(worker, now)
+        self.mock_worker_repository.delete_worker.assert_not_called()
 
     async def test_check_worker_connecting_not_timed_out(self) -> None:
         """Test worker in CONNECTING state that has not timed out."""
@@ -548,6 +592,15 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(updates["metadata"]["retry_count"], 2)
         self.assertEqual(updates["metadata"]["some_key"], "some_value")
 
+    async def test_disabled_output_return_is_omitted_from_worker_configs(self):
+        for key in ("return_worker_outputs", "--return_worker_outputs"):
+            for value in (False, "false", True):
+                config = {key: value, "model_family": "sdxl"}
+                job = self._create_job(metadata={"config": config})
+                event = await self.worker_manager._submit_event(job)
+                self.assertEqual(event["config"], config if value is True else {"model_family": "sdxl"})
+                self.assertIn(key, job.metadata["config"])
+
     async def test_dispatch_pending_jobs(self) -> None:
         """Test dispatching pending jobs to workers."""
         job = self._create_job(job_id="job-1", status="pending", provider="worker")
@@ -724,10 +777,128 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
         self.assertIn("started_at", updates)
         self.assertIn("metadata", updates)
         self.assertEqual(updates["metadata"]["worker_id"], "worker-1")
+        self.assertEqual(updates["metadata"]["worker_providers"], ["worker"])
         payload = mock_push.call_args.args[1]
         self.assertEqual(payload["gpu_ids"], [2])
         self.assertTrue(payload["gpu_circuit_breaker_enabled"])
         self.assertEqual(payload["gpu_slowdown_polls"], 3)
+
+    async def test_vast_volume_dispatch_preserves_the_saved_config_and_external_paths(self):
+        from simpletuner.simpletuner_sdk.server.services.cloud.vast_volume import VAST_DATA, volume_event
+
+        worker = self._create_worker(provider="vast")
+        worker.vast_rental = {"volume_data": True, "volume_id": 12}
+        worker.gpu_info["dataset_copy"] = True
+        rows = [
+            {"id": "media", "instance_data_dir": "photos", "cache_dir_vae": "relative/latents"},
+            {"id": "text", "dataset_type": "text_embeds", "cache_dir": "/shared/text"},
+            {"id": "remote", "type": "aws", "cache_dir_vae": "bucket-prefix"},
+            {"id": "manual", "cache_dir_vae": "{env:SSD}/vae"},
+            {"id": "stream", "type": "webshart", "webshart": {"metadata_cache_dir": "meta", "shard_cache_dir": "/ssd"}},
+            {"id": "hf", "type": "huggingface", "huggingface": {"cache_dir": "downloads"}},
+        ]
+        event = {"config": {"cache_dir": "run-cache"}, "dataloader": rows, "dataset_copy": {"fingerprint": "abc"}}
+        job = self._create_job(metadata={**event, "output_destination": {"kind": "return"}, "hf_token": "fixture"})
+        job.user_id = worker.user_id
+        with (
+            patch("simpletuner.simpletuner_sdk.server.routes.workers.is_worker_connected", return_value=True),
+            patch("simpletuner.simpletuner_sdk.server.routes.workers.push_to_worker", return_value=True) as push,
+        ):
+            self.assertTrue(await self.worker_manager._dispatch_job_to_worker(job, worker))
+        sent = push.await_args.args[1]
+        root = Path(sent["config"]["cache_dir"]).parent
+        self.assertTrue(root.is_relative_to(VAST_DATA))
+        self.assertEqual(sent["dataset_copy"]["owner"], worker.user_id)
+        mapped = sent["dataloader"]
+        self.assertEqual(mapped[0]["instance_data_dir"], "photos")
+        self.assertEqual(mapped[0]["cache_dir_vae"], str(root / "relative/latents"))
+        self.assertEqual(mapped[1:4], rows[1:4])
+        self.assertEqual(mapped[4]["webshart"]["metadata_cache_dir"], str(root / "meta"))
+        self.assertEqual(mapped[4]["webshart"]["shard_cache_dir"], "/ssd")
+        self.assertEqual(mapped[5]["huggingface"]["cache_dir"], str(root / "downloads"))
+        self.assertEqual(rows[0]["cache_dir_vae"], "relative/latents")
+        self.assertEqual(job.metadata["config"]["cache_dir"], "run-cache")
+        self.assertIs(volume_event(worker, event, 92, job.config_name), event)
+        self.assertEqual(volume_event(worker, event, worker.user_id, job.config_name)["dataloader"], mapped)
+        changed = {**event, "dataset_copy": {"fingerprint": "changed"}}
+        self.assertNotEqual(volume_event(worker, changed, worker.user_id, job.config_name)["dataloader"], mapped)
+
+    async def test_vast_job_gets_hub_login_at_dispatch_without_persisting_it(self):
+        from simpletuner.simpletuner_sdk.server.services.cloud.credential_resolver import CredentialResolver
+
+        job = self._create_job(metadata={"config": {"model_family": "cosmos2"}, "output_destination": {"kind": "return"}})
+        job.user_id = 1
+        worker = self._create_worker(provider="vast")
+        users = AsyncMock()
+        users.get_user.return_value = Mock(is_admin=True, is_active=True)
+        users.get_provider_credential.return_value = None
+        resolver = CredentialResolver(users)
+        with (
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.cloud.credential_resolver.get_credential_resolver",
+                return_value=resolver,
+            ),
+            patch.object(resolver, "_get_secrets_manager") as secrets,
+            patch("huggingface_hub.get_token", return_value="fixture-hub-login"),
+            patch("simpletuner.simpletuner_sdk.server.routes.workers.is_worker_connected", return_value=True),
+            patch("simpletuner.simpletuner_sdk.server.routes.workers.push_to_worker", return_value=True) as push,
+        ):
+            secrets.return_value.get.return_value = None
+            self.assertTrue(await self.worker_manager._dispatch_job_to_worker(job, worker))
+        payload = push.await_args.args[1]
+        self.assertEqual(payload.pop("hf_token"), "fixture-hub-login")
+        self.assertEqual(self.mock_job_store.update_job.await_args.args[1]["metadata"]["worker_providers"], ["vast"])
+        self.assertNotIn("fixture-hub-login", repr(payload))
+        self.assertNotIn("fixture-hub-login", repr(job.metadata))
+        self.assertNotIn("fixture-hub-login", repr(self.mock_job_store.update_job.await_args))
+
+    async def test_worker_hub_login_is_scoped_to_the_submitter(self):
+        from simpletuner.simpletuner_sdk.server.services.cloud.credential_resolver import CredentialResolver
+
+        users = AsyncMock()
+        users.get_user.return_value = Mock(is_admin=False, is_active=True)
+        resolver = CredentialResolver(users)
+        with (
+            patch.object(resolver, "_get_secrets_manager") as secrets,
+            patch("huggingface_hub.get_token") as login,
+        ):
+            users.get_provider_credential.return_value = None
+            self.assertIsNone(await resolver.get_worker_hf_token(2))
+            users.get_provider_credential.return_value = "personal"
+            self.assertEqual(await resolver.get_worker_hf_token(2), "personal")
+            users.get_provider_credential.assert_awaited_with(user_id=2, provider="huggingface", credential_name="api_token")
+            users.get_user.return_value.is_active = False
+            self.assertIsNone(await resolver.get_worker_hf_token(2))
+            secrets.assert_not_called()
+            login.assert_not_called()
+
+    async def test_worker_hub_login_respects_worker_ownership_and_publishing_tokens(self):
+        job = self._create_job(metadata={"output_destination": {"kind": "return"}})
+        job.user_id = 1
+        workers = [self._create_worker(provider="vast"), self._create_worker(provider="replicate", worker_id="peer")]
+        with patch(
+            "simpletuner.simpletuner_sdk.server.services.cloud.credential_resolver.get_credential_resolver"
+        ) as resolver:
+            login = AsyncMock(return_value="download")
+            resolver.return_value.get_worker_hf_token = login
+            event = await self.worker_manager._submit_event(job, workers)
+            self.assertEqual(event["hf_token"], "download")
+            login.assert_awaited_once_with(1)
+            login.reset_mock()
+            job.metadata["group_check"] = True
+            self.assertIsNone((await self.worker_manager._submit_event(job, workers))["hf_token"])
+            del job.metadata["group_check"]
+            workers[1].user_id = 2
+            self.assertIsNone((await self.worker_manager._submit_event(job, workers))["hf_token"])
+            workers[1].user_id = 1
+            workers[1].provider = None
+            self.assertIsNone((await self.worker_manager._submit_event(job, workers))["hf_token"])
+            with patch(
+                "simpletuner.simpletuner_sdk.server.services.worker_manager.worker_delivery",
+                return_value={"hf_token": "publish"},
+            ):
+                self.assertEqual((await self.worker_manager._submit_event(job, workers[:1]))["hf_token"], "publish")
+            login.assert_not_awaited()
 
     async def test_dispatch_skips_job_reclaimed_by_original_worker(self) -> None:
         job = self._create_job(job_id="job-1", status="pending")
@@ -961,6 +1132,7 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
             worker_type=WorkerType.EPHEMERAL,
             provider="kubeflow",
             current_job_id="job-1",
+            bound_job_id="job-1",
             created_at=datetime.now(timezone.utc) - timedelta(seconds=600),
         )
 
@@ -976,13 +1148,14 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
         worker = self._create_worker(
             status=WorkerStatus.CONNECTING,
             worker_type=WorkerType.EPHEMERAL,
-            provider="kubeflow",
+            provider="test-provider",
             current_job_id="job-1",
+            bound_job_id="job-1",
         )
         job = self._create_job(
             job_id="job-1",
             status="queued",
-            provider="kubeflow",
+            provider="test-provider",
             metadata={
                 "config": {"model_family": "sdxl"},
                 "worker_id": "worker-1",
@@ -1008,7 +1181,7 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
         self.mock_worker_repository.get_idle_worker_for_job.assert_not_called()
         self.assertEqual(push.await_args.args[0], "worker-1")
         self.assertEqual(push.await_args.args[1]["job_id"], "job-1")
-        self.assertEqual(push.await_args.args[1]["provider"], "kubeflow")
+        self.assertEqual(push.await_args.args[1]["provider"], "test-provider")
 
 
 if __name__ == "__main__":

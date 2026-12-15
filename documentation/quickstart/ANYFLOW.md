@@ -111,3 +111,35 @@ This is approximate and rank-dependent. The default script target set matches Si
 - The public NVIDIA AnyFlow model license is noncommercial; check the upstream model card before publishing derived adapters.
 - AnyFlow validation is wired through the distiller scheduler hook for registered FlowMap-capable pipelines. Custom or external validation paths still need to pass `r_timestep` or `timestep_r` into the model component.
 - The on-policy stage currently requires a standard PEFT LoRA so its discriminator can share the frozen base transformer.
+
+## AnyFlow 2 · Trajectory distillation
+
+Start with the working image, video or audio config for your model and flavour. Set `distillation_method` to `anyflow2` and remove the v1 `stage` and `deltatime_type` options. Keep the native dataloader, including reference images, edit masks, keyframes, speech or music conditioning. Omit `data_free_latent_shape` for these models.
+
+```json
+{
+  "distillation_method": "anyflow2",
+  "validation_guidance": 1.0,
+  "validation_num_inference_steps": 4,
+  "distillation_config": {
+    "anyflow2": {"rollout_step_choices": [4], "guidance_scale": 1.0}
+  }
+}
+```
+
+SimpleTuner validation activates the interval head automatically. When calling a native pipeline directly with the trained head and scheduler installed, wrap the pipeline call in `with pipe.scheduler.prediction_context():`.
+
+### Wan T2V / Anima
+
+The Wan reference uses 16 examples per global optimizer batch, teacher guidance 5 and four inference steps at guidance 1. Convert the released Wan EMA snapshot, then use the resulting file as `init_lora` on the original 14B base. The Anima preset starts from native Anima weights.
+
+```bash
+python scripts/convert_anyflow2_wan.py AnyFlow2-Wan2.1-T2V-14B-4step.pt wan-anyflow2.safetensors
+```
+
+Use the family’s caption-backed example. The basis count, shift and final raw step scale are stored in exported adapters.
+
+- `wan/t2v-480p-14b-2.1/default/anyflow2.peft-lora`
+- `anima/base-v1.0/default/anyflow2.peft-lora`
+
+Point `data_backend_config` at the copied `dataloader.json` and set its `instance_data_dir` to your caption corpus. The four bundled JSONL prompts are for smoke testing. The Wan preset uses one example per role per rank. For the reference global batch of 16, use 16 data-parallel ranks, or adjust the per-rank batch size and accumulation for your hardware. Each optimizer consumes its own batch of prompts.

@@ -195,8 +195,6 @@ document.addEventListener('alpine:init', () => {
 
                 initialize() {
                     this.parseInitial();
-                    this.syncHiddenField();
-                    this.updateFullRepo();
                     this.loadNamespaces();
                 },
 
@@ -254,8 +252,7 @@ document.addEventListener('alpine:init', () => {
                         this.error = error.message || 'Unable to load namespaces';
                     } finally {
                         this.loading = false;
-                        // Update fullRepo after loading completes to sync with selected namespace
-                        this.updateFullRepo();
+                        if (this.selectedNamespace && !this.initialValue && this.repoName) this.updateFullRepo();
                     }
                 },
 
@@ -289,11 +286,7 @@ document.addEventListener('alpine:init', () => {
 
                     const namespace = (this.selectedNamespace || '').trim();
 
-                    if (namespace && repo) {
-                        this.fullRepo = `${namespace}/${repo}`;
-                    } else {
-                        this.fullRepo = '';
-                    }
+                    this.fullRepo = namespace && repo ? `${namespace}/${repo}` : repo;
 
                     this.clearStatus();
                     this.syncHiddenField();

@@ -47,9 +47,6 @@ def segmented_timestep_selection(actual_num_timesteps, bsz, weights, config, use
         # logger.debug(f"Segment from {start} to {end}")
         segment_weights = weights[end : start + 1]
 
-        # Normalize segment weights to ensure they sum to 1
-        segment_weights /= segment_weights.sum()
-
         # Sample one timestep from the segment
         segment_timesteps = torch.arange(end, start + 1)
         selected_timestep = torch.multinomial(segment_weights, 1).item()

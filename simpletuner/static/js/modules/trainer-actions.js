@@ -84,9 +84,7 @@ export class TrainerActions {
      * Update button states based on training status
      */
     updateButtonStates(isTraining) {
-        const validateBtn = document.getElementById('validateBtn');
         const cancelBtn = document.querySelector('#cancelBtn:not([hx-post])');
-        if (validateBtn) validateBtn.disabled = isTraining;
         if (cancelBtn) cancelBtn.disabled = !isTraining;
     }
 

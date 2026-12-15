@@ -1,0 +1,105 @@
+{% macro target_fields(prefix, remote=false) %}
+<label>Target name<input class="form-control" id="{{ prefix }}-name" x-model="draft.name" :readonly="editing"></label>
+{% if not remote %}
+<template x-if="draft.kind === 'directory'">
+    <div x-data="datasetWizardComponent(true)">
+        <label for="{{ prefix }}-path">Directory on the training machine</label>
+        <div class="input-group">
+            <input class="form-control" id="{{ prefix }}-path" x-model="draft.path">
+            <button type="button" class="btn btn-outline-secondary"
+                    @click="openFileBrowser('path', {dataset: draft, context: 'storage'})">Browse server folders</button>
+        </div>
+        <small>Each run gets a subdirectory. For a worker, enter a path available on that machine.</small>
+        {% with storage_browser=true %}{% include 'partials/directory_browser.html' %}{% endwith %}
+    </div>
+</template>
+{% endif %}
+<template x-if="draft.kind === 'hub'">
+    <div class="d-grid gap-2">
+        <label>Worker write token
+            <input class="form-control" type="password" autocomplete="new-password" x-model="draft.hub_token" {% if remote %}required{% endif %}>
+        </label>
+        <small>Workers receive this token. Use a token scoped to the model repository. Local and Replicate runs use their existing Hub login.</small>
+        <details>
+            <summary>Hub account for repository setup</summary>
+            <label class="w-100">Hub account token<input type="password" class="form-control" autocomplete="new-password" x-model="hubAccountToken"></label>
+            <small>Leave blank to use your saved Hub login. This token is used only to browse and create repositories.</small>
+        </details>
+        <button type="button" class="btn btn-outline-secondary" @click="hub('namespaces')">List Hub namespaces</button>
+        <label x-show="namespaces.length">Personal account or organization
+            <select class="form-select" x-model="namespace" @change="repos = []; modelSearch = ''; moreModels = false; if (namespace) hub('models')">
+                <option value="">Choose a namespace</option>
+                <template x-for="item in namespaces" :key="item"><option :value="item" x-text="item"></option></template>
+            </select>
+        </label>
+        <div x-show="namespace" class="input-group">
+            <input type="search" class="form-control" aria-label="Filter model names" placeholder="Filter model names" x-model="modelSearch" @keydown.enter.prevent="hub('models')">
+            <button type="button" class="btn btn-outline-secondary" @click="hub('models')">Search models</button>
+        </div>
+        <small x-show="namespace && moreModels">Showing the first 100 matches.</small>
+        <label x-show="namespace">Available models
+            <select class="form-select" :value="draft.repo" @change="draft.repo = $event.target.value">
+                <option value="">Choose a model</option>
+                <template x-for="repo in repos" :key="repo"><option :value="repo" x-text="repo" :selected="repo === draft.repo"></option></template>
+            </select>
+        </label>
+        <div class="input-group" x-show="namespace">
+            <input class="form-control" aria-label="New model name" placeholder="New model name" x-model="newRepo">
+            <button type="button" class="btn btn-outline-secondary" :disabled="!newRepo" @click="hub('create')">Create private model</button>
+        </div>
+        <label>Repository<input class="form-control" placeholder="owner/model" x-model="draft.repo"></label>
+        <label><input type="checkbox" x-model="draft.checkpoints"> Publish model checkpoints</label>
+        <label><input type="checkbox" x-model="draft.full_training_state"> Publish full training checkpoints for worker resume</label>
+        <small>Includes optimizer and training state. Use a private repository you trust.</small>
+    </div>
+</template>
+<template x-if="draft.kind === 's3'">
+    <div class="d-grid gap-2">
+        <template x-if="setupKind === 'r2' && !editing">
+            <div class="d-grid gap-2">
+                <label>Bucket jurisdiction
+                    <select class="form-select" x-model="jurisdiction" @change="clearBuckets()">
+                        {% for key, label in [('default','Default'),('eu','European Union'),('us','United States'),('fedramp','FedRAMP')] %}
+                        <option value="{{ key }}">{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </label>
+                <button type="button" class="btn btn-outline-secondary" @click="discover()">List buckets using saved token</button>
+                <details :open="!!error && !connectedAccount">
+                    <summary>Connect a Cloudflare account</summary>
+                    <label class="w-100">Cloudflare account ID<input class="form-control" x-model="accountId"></label>
+                    <label class="w-100">Account API token<input type="password" autocomplete="new-password" class="form-control" x-model="accountToken"></label>
+                    <small>Grant Workers R2 Storage Write for bucket management and Account API Tokens Write for worker credentials. The orchestrator encrypts this token in your vault.</small>
+                    <button type="button" class="btn btn-outline-secondary" :disabled="!accountId || !accountToken" @click="discover(true)">Save token and list buckets</button>
+                </details>
+                <div class="d-grid gap-2" x-show="connectedAccount">
+                    <small x-text="'Cloudflare account · ' + connectedAccount"></small>
+                    <label>Bucket<select class="form-select" x-model="draft.bucket">
+                        <option value="">Choose a bucket</option>
+                        <template x-for="bucket in buckets" :key="bucket"><option :value="bucket" :selected="bucket === draft.bucket" x-text="bucket"></option></template>
+                    </select></label>
+                    <div class="input-group">
+                        <input class="form-control" aria-label="New bucket name" placeholder="New bucket name" x-model="newBucket">
+                        <button type="button" class="btn btn-outline-secondary" :disabled="!newBucket" @click="createBucket()">Create bucket</button>
+                    </div>
+                </div>
+            </div>
+        </template>
+        <small x-show="setupKind === 'r2' && !editing">Saving creates a worker credential with object read and write access to the selected bucket. Revoke it in Cloudflare under Account API Tokens.</small>
+        <strong x-show="setupKind === 'r2' && editing" x-text="draft.bucket"></strong>
+        <template x-if="setupKind === 's3'">
+            <div class="d-grid gap-2">
+                <label>Bucket<input class="form-control" x-model="draft.bucket"></label>
+                <label>HTTPS endpoint (leave blank for AWS)<input class="form-control" x-model="draft.endpoint"></label>
+                <label>Region<input class="form-control" x-model="draft.region"></label>
+                <label>Access key ID<input class="form-control" type="password" autocomplete="new-password" x-model="draft.access_key" :required="!editing"></label>
+                <label>Secret access key<input class="form-control" type="password" autocomplete="new-password" x-model="draft.secret_key" :required="!editing"></label>
+                <small>The server encrypts these keys and sends them to the selected workers for publishing.</small>
+            </div>
+        </template>
+        <label>Key prefix<input class="form-control" x-model="draft.path"></label>
+        <label><input type="checkbox" x-model="draft.checkpoints"> Publish completed checkpoints during training</label>
+        <label><input type="checkbox" x-model="draft.validations"> Publish validation samples during training</label>
+    </div>
+</template>
+{% endmacro %}

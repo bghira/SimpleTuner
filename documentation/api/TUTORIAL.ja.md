@@ -132,7 +132,7 @@ WantedBy=multi-user.target
 version: '3.8'
 services:
   simpletuner:
-    image: ghcr.io/bghira/simpletuner:latest
+    image: ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
     command: simpletuner server --host 0.0.0.0 --port 8001
     deploy:
       resources:
@@ -892,6 +892,16 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
 ```
 
 ラベルはglobパターンをサポートします（`*`は任意の文字に一致）。
+
+### ワーカーに永続チェックポイントを要求する
+
+ワーカーの外部に再開可能なチェックポイントを保存するには、ジョブの `publishing_config` に外部の S3 互換ストレージを 1 つだけ設定します。現在のワーカーと後継のワーカーの両方がその保存先にアクセスできる必要があります。最新のワーカーエージェントを使用してください。
+
+```bash
+curl -s -X POST 'http://localhost:8001/api/training/checkpoint/run?job_id=JOB_ID&worker_id=WORKER_ID&durable=true'
+```
+
+レスポンスには `checkpoint_request_id` が含まれます。`GET /api/cloud/jobs/<job_id>` をポーリングして、該当する `job.metadata.durable_checkpoint.receipt` に `uri` と `step` が含まれるまで待ちます。`error` の場合はアップロードに失敗しています。要求へのレスポンスだけでワーカーを停止しないでください。
 
 ## 便利なエンドポイント一覧
 

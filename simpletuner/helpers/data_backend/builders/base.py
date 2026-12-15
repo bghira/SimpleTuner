@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, Optional
 
+from simpletuner.helpers.data_backend.aws import normalise_s3_prefixes
 from simpletuner.helpers.data_backend.base import BaseDataBackend
 from simpletuner.helpers.data_backend.config.base import BaseBackendConfig
 from simpletuner.helpers.data_backend.dataset_types import (
@@ -120,6 +121,8 @@ def create_metadata_provider(
     if not is_caption_dataset and not native_webshart and aligned_source is None:
         data_backend.bind_source_inventory(get_arg_value(args, "output_dir"), bucket_report)
 
+    if isinstance(cache_root, (list, tuple)):
+        cache_root = normalise_s3_prefixes(cache_root)[0]
     video_config = backend_dict.get("video", {})
     train_batch_size = resolve_dataset_train_batch_size(backend_dict, args, dataset_type, dataset_id)
     return MetadataBackendCls(

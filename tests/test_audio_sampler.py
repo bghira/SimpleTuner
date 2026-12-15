@@ -123,7 +123,7 @@ class TestAudioSampler(unittest.TestCase):
             next(iterator)
 
     def test_missing_reloaded_metadata_does_not_require_image_crop_coordinates(self):
-        self.mock_tracker.get_args.return_value.model_family = "minimaxmusic"
+        self.mock_tracker.get_args.return_value.model_family = "ace_step"
         self.mock_metadata.get_metadata_by_filepath.side_effect = lambda _: None
         sampler = MultiAspectSampler(
             dataset_runtime=DatasetRuntime("test_backend", self.mock_data, self.mock_metadata, {"dataset_type": "audio"}),

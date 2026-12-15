@@ -769,6 +769,8 @@ class QwenImage21Transformer2DModel(
             Modulate text and condition-image tokens from `t = 0`. Required for KV caching.
     """
 
+    ANYFLOW2_OUTPUT_PROJECTIONS = ("proj_out",)
+
     _supports_gradient_checkpointing = True
     _no_split_modules = ["QwenImage21TransformerBlock"]
     _skip_layerwise_casting_patterns = ["pos_embed", "norm"]

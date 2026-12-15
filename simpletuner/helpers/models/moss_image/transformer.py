@@ -250,6 +250,8 @@ class MOSSImageTransformer(ModelMixin, ConfigMixin, PeftAdapterMixin, AttentionM
     each sample's true text length in its rotary coordinates.
     """
 
+    ANYFLOW2_OUTPUT_PROJECTIONS = ("final_linear_video",)
+
     _supports_gradient_checkpointing = True
     _supports_ffn_gradient_checkpointing = True
     _supports_attention_activation_offload = True

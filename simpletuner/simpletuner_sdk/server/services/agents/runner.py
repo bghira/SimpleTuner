@@ -243,7 +243,7 @@ async def execute(store, run_id, origin):
                 final=True,
             )
         final_response = FinalResponse(cfg.backend)
-        argv, stdin = build_invocation(cfg, prompt, workspace, outcomes=True)
+        argv, stdin = build_invocation(cfg, prompt, workspace, outcomes=True, unattended=True)
         env = run_environment(api_url, token, cfg.backend)
         proc = await asyncio.create_subprocess_exec(
             *argv,

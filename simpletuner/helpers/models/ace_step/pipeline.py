@@ -30,6 +30,9 @@ from loguru import logger
 from tqdm import tqdm
 from transformers import AutoTokenizer, UMT5EncoderModel
 
+# from diffusers.pipelines.pipeline_utils import DiffusionPipeline
+from simpletuner.helpers.distillation.anyflow2.scheduler import NativeAnyFlow2EulerScheduler, raw_schedule
+
 from .apg_guidance import MomentumBuffer, apg_forward, cfg_double_condition_forward, cfg_forward, cfg_zero_star
 from .constants import (
     V15_AUDIO_SAMPLES_PER_LATENT,
@@ -43,8 +46,6 @@ from .cpu_offload import cpu_offload
 from .language_segmentation import LangSegment, language_filters
 from .lyrics_utils.lyric_tokenizer import VoiceBpeTokenizer
 from .music_dcae.music_dcae_pipeline import MusicDCAE
-
-# from diffusers.pipelines.pipeline_utils import DiffusionPipeline
 from .schedulers.scheduling_flow_match_euler_discrete import FlowMatchEulerDiscreteScheduler
 from .schedulers.scheduling_flow_match_heun_discrete import FlowMatchHeunDiscreteScheduler
 from .schedulers.scheduling_flow_match_pingpong import FlowMatchPingPongScheduler
@@ -805,10 +806,11 @@ class ACEStepPipeline(LoraLoaderMixin):
         target_guidance_scale = guidance_scale
         bsz = encoder_text_hidden_states.shape[0]
 
-        scheduler = FlowMatchEulerDiscreteScheduler(
-            num_train_timesteps=1000,
-            shift=3.0,
-        )
+        if isinstance(self.scheduler, NativeAnyFlow2EulerScheduler):
+            scheduler = self.scheduler
+            scheduler_type = "euler"
+        else:
+            scheduler = FlowMatchEulerDiscreteScheduler(num_train_timesteps=1000, shift=3.0)
 
         T_steps = infer_steps
         frame_length = src_latents.shape[-1]
@@ -860,6 +862,9 @@ class ACEStepPipeline(LoraLoaderMixin):
 
             if i < n_min:
                 continue
+            if isinstance(scheduler, NativeAnyFlow2EulerScheduler):
+                scheduler.set_begin_index(i)
+                scheduler._init_step_index(t)
 
             t_i = t / 1000
 
@@ -972,6 +977,17 @@ class ACEStepPipeline(LoraLoaderMixin):
         infer_steps,
     ):
 
+        if isinstance(self.scheduler, NativeAnyFlow2EulerScheduler):
+            scheduler = self.scheduler
+            steps = int(sigma_max * infer_steps)
+            if sigma_max == 0:
+                return gt_latents, scheduler.timesteps[:0], scheduler, 0
+            steps = max(1, steps)
+            raw_start = sigma_max / (scheduler.config.shift - (scheduler.config.shift - 1) * sigma_max)
+            grid = raw_schedule(steps, scheduler.config.final_step_size_scale) * raw_start
+            scheduler.set_timesteps(sigmas=grid, device=self.device)
+            return torch.lerp(gt_latents, noise, sigma_max), scheduler.timesteps, scheduler, steps
+
         if scheduler_type == "euler":
             scheduler = FlowMatchEulerDiscreteScheduler(
                 num_train_timesteps=1000,
@@ -1059,7 +1075,9 @@ class ACEStepPipeline(LoraLoaderMixin):
 
         bsz = encoder_text_hidden_states.shape[0]
 
-        if scheduler_type == "euler":
+        if isinstance(self.scheduler, NativeAnyFlow2EulerScheduler):
+            scheduler = self.scheduler
+        elif scheduler_type == "euler":
             scheduler = FlowMatchEulerDiscreteScheduler(
                 num_train_timesteps=1000,
                 shift=3.0,
@@ -1336,6 +1354,9 @@ class ACEStepPipeline(LoraLoaderMixin):
                     zt_src = (1 - t_i) * x0 + (t_i) * z0
                     target_latents = zt_edit + zt_src - x0
                     logger.info(f"repaint start from {n_min} add {t_i} level of noise")
+                if isinstance(scheduler, NativeAnyFlow2EulerScheduler):
+                    scheduler.set_begin_index(i)
+                    scheduler._init_step_index(t)
 
             # expand the latents if we are doing classifier free guidance
             latents = target_latents
@@ -1458,7 +1479,7 @@ class ACEStepPipeline(LoraLoaderMixin):
                     timestep=t,
                     sample=target_latents,
                     return_dict=False,
-                    omega=omega_scale,
+                    **({} if isinstance(scheduler, NativeAnyFlow2EulerScheduler) else {"omega": omega_scale}),
                     generator=random_generators[0],
                 )[0]
 

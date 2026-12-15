@@ -509,6 +509,8 @@ class RopeEmbedder:
 
 
 class ZImageTransformer2DModel(ModelMixin, ConfigMixin, PeftAdapterMixin, FromOriginalModelMixin):
+    ANYFLOW2_OUTPUT_PROJECTIONS = ("all_final_layer.*.linear",)
+
     _supports_gradient_checkpointing = True
     _supports_ffn_gradient_checkpointing = True
     _supports_attention_activation_offload = True

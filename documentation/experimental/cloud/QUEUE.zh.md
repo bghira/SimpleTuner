@@ -1,7 +1,7 @@
 # 队列系统
 
 > **状态：** Experimental
-> **可用：** Web UI（Cloud 选项卡）
+> **可用：** Web UI（Job Queue 选项卡）
 
 队列系统负责云训练任务的调度、并发限制与公平分配。即使在单用户模式下也始终启用，支持夜间排队与受控资源使用。
 
@@ -15,7 +15,7 @@
 
 ## 队列状态
 
-在 Cloud 选项卡的操作栏点击 **队列图标** 可打开队列面板，显示：
+打开 **Job Queue**，选择 **Queued** 查看排队中的任务，或选择 **Approvals** 审核请求。管理员可在 **Scheduler → Limits** 中设置并发限制，在 **Scheduler → Operations** 中管理轮询、调度和清理。**Job Queue** 上的运行时间图表会随所选来源、状态和时间范围更新。
 
 | 指标 | 说明 |
 |--------|-------------|
@@ -158,7 +158,7 @@ POST /api/queue/{job_id}/cancel
 POST /api/queue/{job_id}/approve
 ```
 
-管理员专用。批准需要审批的任务（例如超出成本阈值）。
+此端点用于解除调度器中条目的 `blocked` 状态。如果提交 Replicate 任务后返回 `pending_approval`，请通过 `GET /api/approvals/requests?pending_only=true` 获取**请求 ID**，再调用 `POST /api/approvals/requests/{id}/approve`。队列任务 ID 无法授权这笔支出。
 
 ### 拒绝阻塞任务
 

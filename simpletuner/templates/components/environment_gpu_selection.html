@@ -19,6 +19,11 @@
             this.edit({device_ids: ids, count: ids.length || this.selection.count});
         }
     }" x-init="$store.trainer.ensureGpuInventory()">
+    <p class="form-text mb-2" x-show="hints.ez_mode">
+        <span x-text="$store.trainer.gpuInventory.loading ? 'Detecting devices…' :
+            ($store.trainer.gpuInventory.error || (devices.length ? devices.length + ' detected · ' + [...new Set(devices.map(d => d.name))].join(', ') : 'No GPUs detected'))"></span>
+        <span x-show="selection.use_global" x-text="(defaults.mode === 'auto' ? ' · Auto · ' : ' · ') + count + (count === 1 ? ' process' : ' processes')"></span>
+    </p>
     <p class="form-text" x-show="$store.trainer.hasRemoteWorkers" x-cloak>
         Configure GPU assignments for each selected worker in <a href="#workers">GPU Workers</a>.
     </p>
@@ -28,12 +33,13 @@
                    :checked="selection.use_global" @change="edit({use_global: $event.target.checked})">
             Use global defaults
         </label>
-        <div class="form-text mb-2" x-show="!$store.trainer.hasRemoteWorkers">Local runs inherit the GPU selection from <a href="#ui_settings">UI Settings</a>.</div>
+        <div class="form-text mb-2" x-show="!$store.trainer.hasRemoteWorkers">Local runs inherit the GPU selection from <a href="?settings=workers#ui_settings" @click.prevent="$store.trainer.openSettings('workers')">Settings → GPU Workers</a>.</div>
         <input type="number" class="form-control w-auto mw-100" id="{{ field_id }}" min="1" step="1"
-               :value="count" placeholder="From UI Settings"
+               x-show="!hints.ez_mode || !selection.use_global"
+               data-search-target="use-global-gpu-defaults" :value="count" placeholder="From Settings"
                :disabled="selection.use_global || selection.device_ids.length > 0"
                @input="edit({count: $event.target.value === '' ? null : $event.target.valueAsNumber})">
-        <fieldset class="mt-2" :disabled="selection.use_global" x-show="devices.length || visibleIds.length">
+        <fieldset class="mt-2" :disabled="selection.use_global" x-show="(!hints.ez_mode || !selection.use_global) &amp;&amp; devices.length || visibleIds.length">
             <legend class="form-label small float-none">Local GPU IDs</legend>
             {% include 'components/gpu_id_options.html' %}
         </fieldset>

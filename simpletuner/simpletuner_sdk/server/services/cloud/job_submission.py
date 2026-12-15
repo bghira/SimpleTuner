@@ -5,6 +5,7 @@ Handles the business logic of submitting jobs to cloud providers.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import uuid
@@ -13,12 +14,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
+from simpletuner.helpers.publishing.hub_destination import HubModelDestination
+
 from .base import CloudJobStatus, JobType, UnifiedJob
+from .credential_resolver import get_credential_resolver
 from .factory import ProviderFactory
+from .spending import BudgetDenied
 
 if TYPE_CHECKING:
     from .async_job_store import AsyncJobStore
     from .base import CloudJobInfo
+    from .cloud_upload_service import CloudUploadService
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +50,11 @@ class SubmissionContext:
     upload_id: Optional[str] = None
     idempotency_key: Optional[str] = None
     hardware_profile: Optional[str] = None
+
+    approved: bool = False
+    provider_attempted: bool = False
+    rate: Optional[float] = None
+    estimate: Optional[float] = None
 
     # Quota tracking
     reservation_id: Optional[str] = None
@@ -89,6 +100,21 @@ class JobSubmissionService:
     def __init__(self, store: "AsyncJobStore"):
         self.store = store
 
+    async def quote(self, ctx: SubmissionContext):
+        """Pin the same profile and estimate for approval, reservation and launch."""
+        from .replicate_client import profile_rate
+        from .replicate_profiles import normalize_replicate_hardware_profile
+
+        if ctx.provider != "replicate":
+            ctx.estimate = 0
+            return
+        config = await self.store.get_provider_config(ctx.provider)
+        ctx.hardware_profile = normalize_replicate_hardware_profile(ctx.hardware_profile or config.get("hardware_profile"))
+        ctx.rate = profile_rate(ctx.hardware_profile, config.get("hardware_info", {}))
+        duration = await self.store.average_prediction_duration(ctx.provider, ctx.hardware_profile)
+        ctx.estimate = ctx.rate * (duration or 60)
+        return duration
+
     async def submit(
         self,
         ctx: SubmissionContext,
@@ -130,15 +156,39 @@ class JobSubmissionService:
         upload_id = ctx.upload_id or str(uuid.uuid4())
         ctx.upload_id = upload_id
         upload_job_id: Optional[str] = None
-        from .cloud_upload_service import CloudUploadService
+        from .cloud_upload_service import CloudUploadService, ReplicateUploadBackend
 
-        upload_service = CloudUploadService()
+        credential = None
+        if ctx.provider == "replicate" and ctx.user_id is not None:
+            credential = await get_credential_resolver().resolve_replicate_credential(ctx.user_id)
+            if not credential:
+                return SubmissionResult(success=False, error="No effective Replicate credential. Check My API Credentials.")
+
+        from ..output_storage import apply_output_default, output_credentials
+
+        config = dict(ctx.config)
+        try:
+            destination = apply_output_default(config, ctx.user_id, ctx.provider, uuid.uuid4().hex)
+            delivery = output_credentials(ctx.user_id, destination)
+            if destination:
+                if destination["kind"] == "return" and not ctx.webhook_url:
+                    raise ValueError("Returning Replicate outputs requires a public webhook URL.")
+                ctx.tracker_metadata["output_destination"] = destination
+            hub_destination, hf_token = await self._prepare_hub_publishing(config)
+            if hf_token is None and ctx.provider == "replicate" and ctx.user_id is not None:
+                hf_token = await get_credential_resolver().get_worker_hf_token(ctx.user_id)
+        except ValueError as exc:
+            return SubmissionResult(success=False, error=str(exc))
+        local_output_url, upload_token = self._setup_publishing_config(config, ctx.webhook_url)
+
+        backend = ReplicateUploadBackend(api_token=credential.token) if credential else None
+        upload_service = CloudUploadService(backend=backend)
         if upload_service.has_local_data(ctx.dataloader_config):
             upload_job_id = upload_id
             await self._create_upload_job(ctx, upload_job_id, snapshot_metadata)
 
         # Handle data upload if needed
-        upload_result = await self._handle_data_upload(ctx, upload_id, progress_callback, upload_job_id)
+        upload_result = await self._handle_data_upload(ctx, upload_service, upload_id, progress_callback, upload_job_id)
         if upload_result.error:
             return SubmissionResult(success=False, error=upload_result.error)
         data_url = upload_result.data_url
@@ -148,14 +198,6 @@ class JobSubmissionService:
             if cancelled_job and cancelled_job.status == CloudJobStatus.CANCELLED.value:
                 return SubmissionResult(success=False, error="Job cancelled during upload")
 
-        # Prepare config for submission
-        config = dict(ctx.config)
-        local_output_url, upload_token = self._setup_publishing_config(config, ctx.webhook_url)
-
-        # Get HF token if pushing to hub
-        hf_token = self._get_hf_token_if_needed(config)
-        hub_model_id = config.get("hub_model_id") or config.get("--hub_model_id")
-
         # Load lycoris config if specified
         lycoris_config_data = self._load_lycoris_config(config)
 
@@ -164,63 +206,71 @@ class JobSubmissionService:
         if ctx.provider == "replicate" and hasattr(client, "_version"):
             version_override = provider_config.get("version_override")
             client._version = version_override or None
-            if not ctx.hardware_profile:
-                ctx.hardware_profile = provider_config.get("hardware_profile")
+        if ctx.estimate is None:
+            await self.quote(ctx)
 
-        # Submit to provider
         try:
-            cloud_job = await client.run_job(
-                config=config,
-                dataloader=ctx.dataloader_config,
-                data_archive_url=data_url,
-                webhook_url=ctx.webhook_url,
-                hf_token=hf_token,
-                hub_model_id=hub_model_id,
-                lycoris_config=lycoris_config_data,
-                hardware_profile=ctx.hardware_profile,
-            )
-            if circuit:
-                await circuit.record_success()
-        except Exception as provider_exc:
-            if circuit:
-                await circuit.record_failure(provider_exc)
-            logger.error("Failed to submit job to %s: %s", ctx.provider, provider_exc, exc_info=True)
+            async with self.store.spending.authorize(ctx.provider, ctx.user_id, ctx.estimate, approved=ctx.approved) as hold:
+                ctx.provider_attempted = True
+                try:
+                    cloud_job = await client.run_job(
+                        config=config,
+                        dataloader=ctx.dataloader_config,
+                        data_archive_url=data_url,
+                        webhook_url=ctx.webhook_url,
+                        hf_token=hf_token,
+                        **({"output_credentials": delivery} if delivery else {}),
+                        hub_model_id=hub_destination.repo_id if hub_destination else None,
+                        lycoris_config=lycoris_config_data,
+                        hardware_profile=ctx.hardware_profile,
+                        **({"credential": credential} if credential else {}),
+                    )
+                    if circuit:
+                        await circuit.record_success()
+                except Exception as provider_exc:
+                    if circuit:
+                        await circuit.record_failure(provider_exc)
+                    logger.error("Failed to submit job to %s: %s", ctx.provider, provider_exc, exc_info=True)
+                    if upload_job_id:
+                        await self._mark_upload_job_failed(upload_job_id, str(provider_exc))
+                    return SubmissionResult(success=False, error=str(provider_exc))
+
+                if ctx.provider == "replicate":
+                    cloud_job.metadata.update(usd_per_second=ctx.rate, budget_usd=hold.amount)
+                cloud_job.output_url = (
+                    local_output_url or cloud_job.output_url or (hub_destination.url if hub_destination else None)
+                )
+                job_id_for_tracking = cloud_job.job_id
+                if upload_job_id:
+                    job_id_for_tracking = upload_job_id
+                    await self._update_upload_job_from_provider(
+                        upload_job_id,
+                        cloud_job,
+                        ctx,
+                        snapshot_metadata,
+                        upload_token,
+                    )
+                else:
+                    # Build unified job and store it
+                    unified_job = UnifiedJob.from_cloud_job(cloud_job)
+                    unified_job.config_name = ctx.config_name
+
+                    if ctx.user_id:
+                        unified_job.user_id = ctx.user_id
+                    if upload_token:
+                        unified_job.upload_token = upload_token
+                    if snapshot_metadata:
+                        unified_job.metadata["snapshot"] = snapshot_metadata
+                    unified_job.metadata.update(ctx.tracker_metadata)
+                    if ctx.hardware_profile:
+                        unified_job.metadata["hardware_profile"] = ctx.hardware_profile
+
+                    await self.store.add_job(unified_job)
+
+        except BudgetDenied as exc:
             if upload_job_id:
-                await self._mark_upload_job_failed(upload_job_id, str(provider_exc))
-            return SubmissionResult(success=False, error=str(provider_exc))
-
-        job_id_for_tracking = cloud_job.job_id
-        if upload_job_id:
-            job_id_for_tracking = upload_job_id
-            await self._update_upload_job_from_provider(
-                upload_job_id,
-                cloud_job,
-                ctx,
-                snapshot_metadata,
-                local_output_url,
-                hub_model_id,
-                upload_token,
-            )
-        else:
-            # Build unified job and store it
-            unified_job = UnifiedJob.from_cloud_job(cloud_job)
-            unified_job.config_name = ctx.config_name
-
-            if ctx.user_id:
-                unified_job.user_id = ctx.user_id
-            if upload_token:
-                unified_job.upload_token = upload_token
-            if local_output_url:
-                unified_job.output_url = local_output_url
-            elif hub_model_id:
-                unified_job.output_url = f"https://huggingface.co/{hub_model_id}"
-            if snapshot_metadata:
-                unified_job.metadata["snapshot"] = snapshot_metadata
-            unified_job.metadata.update(ctx.tracker_metadata)
-            if ctx.hardware_profile:
-                unified_job.metadata["hardware_profile"] = ctx.hardware_profile
-
-            await self.store.add_job(unified_job)
+                await self._mark_upload_job_failed(upload_job_id, str(exc))
+            return SubmissionResult(success=False, error=str(exc))
 
         # Enqueue the job for processing
         await self._enqueue_job(
@@ -238,11 +288,13 @@ class JobSubmissionService:
             status=cloud_job.status.value,
             data_uploaded=data_uploaded,
             quota_warnings=ctx.quota_warnings,
+            cost_limit_warning=hold.warning,
         )
 
     async def _handle_data_upload(
         self,
         ctx: SubmissionContext,
+        upload_service: CloudUploadService,
         upload_id: str,
         progress_callback: Optional[Callable[[str, int, int, str], None]] = None,
         upload_job_id: Optional[str] = None,
@@ -257,9 +309,6 @@ class JobSubmissionService:
         Returns:
             _UploadResult with upload status, URL, or error
         """
-        from .cloud_upload_service import CloudUploadService
-
-        upload_service = CloudUploadService()
 
         if not upload_service.has_local_data(ctx.dataloader_config):
             return _UploadResult(uploaded=False, data_url=None)
@@ -327,8 +376,6 @@ class JobSubmissionService:
         cloud_job: CloudJobInfo,
         ctx: SubmissionContext,
         snapshot_metadata: Dict[str, Any],
-        local_output_url: Optional[str],
-        hub_model_id: Optional[str],
         upload_token: Optional[str],
     ) -> None:
         metadata = dict(cloud_job.metadata or {})
@@ -354,10 +401,8 @@ class JobSubmissionService:
         }
         if upload_token:
             updates["upload_token"] = upload_token
-        if local_output_url:
-            updates["output_url"] = local_output_url
-        elif hub_model_id:
-            updates["output_url"] = f"https://huggingface.co/{hub_model_id}"
+        if cloud_job.output_url:
+            updates["output_url"] = cloud_job.output_url
 
         await self.store.update_job(job_id, updates)
 
@@ -466,6 +511,34 @@ class JobSubmissionService:
 
         return snapshot_metadata
 
+    async def _prepare_hub_publishing(self, config: Dict[str, Any]) -> tuple[HubModelDestination | None, str | None]:
+        """Pin the Hub repository in the submitted config using its publishing token."""
+        push_to_hub = config.get("push_to_hub", config.get("--push_to_hub", False))
+        if isinstance(push_to_hub, str):
+            push_to_hub = push_to_hub.strip().lower() in ("true", "1", "yes", "on")
+        if "push_to_hub" in config or "--push_to_hub" in config:
+            config.pop("push_to_hub", None)
+            config["--push_to_hub"] = bool(push_to_hub)
+        if not push_to_hub:
+            return None, None
+
+        hf_token = self._get_hf_token()
+        if not hf_token:
+            raise ValueError("Hugging Face publishing requires an access token.")
+        repo_id = (
+            config.get("hub_model_id")
+            or config.get("--hub_model_id")
+            or config.get("tracker_project_name")
+            or config.get("--tracker_project_name")
+        )
+        if not repo_id:
+            raise ValueError("Set a Hugging Face model repository for publishing.")
+
+        destination = await asyncio.to_thread(HubModelDestination.resolve, repo_id, token=hf_token)
+        config.pop("hub_model_id", None)
+        config["--hub_model_id"] = destination.repo_id
+        return destination, hf_token
+
     def _setup_publishing_config(
         self, config: Dict[str, Any], webhook_url: Optional[str]
     ) -> tuple[Optional[str], Optional[str]]:
@@ -474,57 +547,30 @@ class JobSubmissionService:
         Returns:
             Tuple of (local_output_url, upload_token)
         """
-        from pathlib import Path
+        import secrets
 
-        from ..webui_state import WebUIStateStore
+        from ...routes.cloud.helpers import get_local_upload_dir
+        from .local_delivery import orchestrator_destination
 
-        hub_model_id = config.get("hub_model_id") or config.get("--hub_model_id")
-        push_to_hub = config.get("push_to_hub") or config.get("--push_to_hub", False)
-        existing_publishing_config = config.get("publishing_config") or config.get("--publishing_config")
-        has_publishing = push_to_hub or existing_publishing_config
+        if (
+            not webhook_url
+            or config.get("--push_to_hub")
+            or config.get("publishing_config")
+            or config.get("--publishing_config")
+        ):
+            return None, None
 
-        local_output_url = None
-        upload_token = None
+        token = secrets.token_urlsafe(32)
+        prefix = uuid.uuid4().hex
+        destination = orchestrator_destination(webhook_url, prefix, token)
+        config["publishing_config"] = [destination]
+        config.pop("output_dir", None)
+        config.pop("--output_dir", None)
+        return str(get_local_upload_dir() / destination["bucket"] / prefix), token
 
-        if webhook_url and not has_publishing:
-            import secrets as secrets_mod
-            from urllib.parse import urlparse, urlunparse
-
-            parsed = urlparse(webhook_url)
-            s3_endpoint = urlunparse((parsed.scheme, parsed.netloc, "/api/cloud/storage", "", "", ""))
-            upload_token = secrets_mod.token_urlsafe(32)
-
-            local_publishing_config = [
-                {
-                    "provider": "s3",
-                    "bucket": "outputs",
-                    "endpoint_url": s3_endpoint,
-                    "access_key": "local",
-                    "secret_key": upload_token,
-                    "use_ssl": parsed.scheme == "https",
-                }
-            ]
-
-            config["publishing_config"] = local_publishing_config
-            logger.info("Auto-injected local publishing config with per-job token: %s", s3_endpoint)
-
-            try:
-                defaults = WebUIStateStore().load_defaults()
-                if defaults.cloud_upload_dir:
-                    upload_dir = Path(defaults.cloud_upload_dir).expanduser()
-                    local_output_url = str(upload_dir / "outputs")
-            except Exception:
-                pass
-
-        return local_output_url, upload_token
-
-    def _get_hf_token_if_needed(self, config: Dict[str, Any]) -> Optional[str]:
-        """Get HF token if pushing to hub."""
+    def _get_hf_token(self) -> Optional[str]:
+        """Get the token sent to the provider for Hub publishing."""
         import os
-
-        push_to_hub = config.get("push_to_hub") or config.get("--push_to_hub", False)
-        if not push_to_hub:
-            return None
 
         for env_key in (
             "HF_TOKEN",

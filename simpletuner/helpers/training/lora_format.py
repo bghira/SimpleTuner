@@ -223,8 +223,12 @@ def _resolve_alpha_for_module(module_key: str, weight: Any, adapter_metadata: Op
         base_alpha = adapter_metadata.get("lora_alpha", None)
         alpha_pattern = adapter_metadata.get("alpha_pattern", {}) or {}
 
-    if module_key in alpha_pattern:
-        return _as_float(alpha_pattern[module_key])
+    if alpha_pattern:
+        from peft.utils.other import get_pattern_key
+
+        pattern_key = get_pattern_key(alpha_pattern.keys(), module_key)
+        if pattern_key in alpha_pattern:
+            return _as_float(alpha_pattern[pattern_key])
     if base_alpha is not None:
         try:
             return _as_float(base_alpha)

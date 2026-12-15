@@ -8,7 +8,7 @@ import time
 from uuid import uuid4
 
 from ..cloud.storage.base import BaseSQLiteStore
-from .event_waits import delete_wait, initialize_waits, ready_wait, register_wait
+from .event_waits import STATUS_EVENT_SQL, delete_wait, initialize_waits, ready_wait, register_wait
 from .outcomes import Outcome
 from .templates import (
     DEFAULT_LOG_RETENTION_JOBS,
@@ -27,15 +27,6 @@ RUN_SUMMARY = (
 TRAINING_JOBS_SCOPE = """config_name = ? AND (? IS NULL OR user_id = ?)
                          AND COALESCE(provider, '') != 'captionflow'
                          AND NOT COALESCE(json_extract(metadata, '$.group_check'), 0)"""
-STATUS_EVENTS = {
-    "pending": "job.queued",
-    "queued": "job.queued",
-    "running": "job.started",
-    "training": "job.started",
-    "completed": "job.completed",
-    "failed": "job.failed",
-    "cancelled": "job.cancelled",
-}
 
 
 class AgentStore(BaseSQLiteStore):
@@ -69,16 +60,24 @@ class AgentStore(BaseSQLiteStore):
             )
             db.execute("BEGIN IMMEDIATE")
             initialize_waits(db)
+            if "trigger_error" not in {row["name"] for row in db.execute("PRAGMA table_info(agent_signals)")}:
+                db.execute("ALTER TABLE agent_signals ADD COLUMN trigger_error TEXT")
             columns = {row["name"] for row in db.execute("PRAGMA table_info(agent_runs)")}
             for name, kind in (
+                ("trigger_error", "TEXT"),
                 ("attempt", "INTEGER"),
                 ("outcome", "TEXT"),
                 ("failure_version", "TEXT"),
                 ("acknowledged_at", "REAL"),
                 ("runner_pid", "INTEGER"),
+                ("history_state", "TEXT NOT NULL DEFAULT 'current'"),
             ):
                 if name not in columns:
                     db.execute(f"ALTER TABLE agent_runs ADD COLUMN {name} {kind}")
+            if "history_cleared" in columns and "history_state" not in columns:
+                db.execute("UPDATE agent_runs SET history_state='archived' WHERE history_cleared=1")
+                db.execute("ALTER TABLE agent_runs DROP COLUMN history_cleared")
+            db.execute("CREATE INDEX IF NOT EXISTS agent_run_history ON agent_runs(history_state)")
             db.execute("CREATE INDEX IF NOT EXISTS agent_run_job_attempt ON agent_runs(job_id,attempt)")
             db.execute(
                 """CREATE INDEX IF NOT EXISTS agent_run_unread ON agent_runs(touched)
@@ -106,23 +105,24 @@ class AgentStore(BaseSQLiteStore):
                    WHERE json_type(data, '$.description') IS NULL""",
                 (REPAIR.prompt, REPAIR.description),
             )
-            cases = " ".join(f"WHEN '{status}' THEN '{event}'" for status, event in STATUS_EVENTS.items())
-            state_event = f"(CASE NEW.status {cases} END)"
             for name, operation, event in (
                 ("submitted", "INSERT", "'job.submitted'"),
-                ("initial", "INSERT", state_event),
-                ("transition", "UPDATE OF status", state_event),
+                ("initial", "INSERT", STATUS_EVENT_SQL),
+                ("transition", "UPDATE OF status", STATUS_EVENT_SQL),
             ):
+                db.execute(f"DROP TRIGGER IF EXISTS agent_job_{name}")
                 changed = "AND OLD.status != NEW.status" if name == "transition" else ""
+                trigger_error = "NULL" if name == "submitted" else "CASE WHEN NEW.status='failed' THEN NEW.error_message END"
                 db.execute(
                     f"""
-                    CREATE TRIGGER IF NOT EXISTS agent_job_{name} AFTER {operation} ON jobs
+                    CREATE TRIGGER agent_job_{name} AFTER {operation} ON jobs
                     WHEN (SELECT json_extract(data,'$.enabled') FROM agent_config WHERE id=1)
+                        AND NOT COALESCE(json_extract(NEW.metadata, '$.imported'), 0)
                         AND json_extract(NEW.metadata,'$.parent_job_id') IS NULL {changed}
                     BEGIN
-                        INSERT OR IGNORE INTO agent_signals(template_id,job_id,event,series)
+                        INSERT OR IGNORE INTO agent_signals(template_id,job_id,event,series,trigger_error)
                         SELECT t.id, NEW.job_id, {event},
-                            json_array(NEW.user_id,NEW.provider,COALESCE(NEW.config_name,NEW.job_id))
+                            json_array(NEW.user_id,NEW.provider,COALESCE(NEW.config_name,NEW.job_id)), {trigger_error}
                         FROM agent_templates t WHERE json_extract(t.data,'$.enabled') AND (
                             {event} IN (SELECT value FROM json_each(t.data,'$.events'))
                             OR ({event}='job.completed' AND 'job.failed' IN (SELECT value FROM json_each(t.data,'$.events')))
@@ -130,6 +130,16 @@ class AgentStore(BaseSQLiteStore):
                     END
                 """
                 )
+
+            # Retire automatic work queued by older account imports, preserving run history.
+            imported = "SELECT job_id FROM jobs WHERE json_extract(metadata, '$.imported')=1"
+            db.execute(
+                f"UPDATE agent_signals SET processed=1,trigger_error=NULL WHERE processed=0 AND job_id IN ({imported})"
+            )
+            db.execute(
+                f"""UPDATE agent_runs SET status='cancelled' WHERE event!='manual'
+                    AND status='queued' AND job_id IN ({imported})"""
+            )
 
     def config(self):
         with self.transaction() as db:
@@ -225,11 +235,11 @@ class AgentStore(BaseSQLiteStore):
         )
 
     @staticmethod
-    def _enqueue(db, template_id, job_id, event, template):
+    def _enqueue(db, template_id, job_id, event, template, trigger_error=None):
         run_id = uuid4().hex
         db.execute(
-            "INSERT INTO agent_runs(id,template_id,job_id,event,status,template) VALUES(?,?,?,?,'queued',?)",
-            (run_id, template_id, job_id, event, template),
+            "INSERT INTO agent_runs(id,template_id,job_id,event,status,template,trigger_error) VALUES(?,?,?,?,'queued',?,?)",
+            (run_id, template_id, job_id, event, template, trigger_error),
         )
         return run_id
 
@@ -308,8 +318,10 @@ class AgentStore(BaseSQLiteStore):
                         (*series, event),
                     ).fetchone()[0]
                     if n % template["threshold"] == 0:
-                        self._enqueue(db, signal["template_id"], signal["job_id"], event, signal["data"])
-                db.execute("UPDATE agent_signals SET processed=1 WHERE seq=?", (signal["seq"],))
+                        self._enqueue(
+                            db, signal["template_id"], signal["job_id"], event, signal["data"], signal["trigger_error"]
+                        )
+                db.execute("UPDATE agent_signals SET processed=1,trigger_error=NULL WHERE seq=?", (signal["seq"],))
             row = db.execute(
                 """SELECT r.id,r.touched FROM agent_runs r
                    LEFT JOIN agent_event_waits w ON w.kind='run' AND w.target_id=r.id
@@ -321,9 +333,46 @@ class AgentStore(BaseSQLiteStore):
             if row:
                 return (row["id"], row["touched"]) if with_selection else row["id"]
 
-    def runs(self):
+    def runs(self, *, archived=False, limit=100, offset=0):
         with self.transaction() as db:
-            return [dict(row) for row in db.execute(f"SELECT {RUN_SUMMARY} FROM agent_runs ORDER BY rowid DESC LIMIT 100")]
+            return [
+                dict(row)
+                for row in db.execute(
+                    f"SELECT {RUN_SUMMARY} FROM agent_runs WHERE history_state=? ORDER BY rowid DESC LIMIT ? OFFSET ?",
+                    ("archived" if archived else "current", limit, offset),
+                )
+            ]
+
+    def has_current_runs(self, status):
+        with self.transaction() as db:
+            return (
+                db.execute(
+                    "SELECT 1 FROM agent_runs WHERE status=? AND history_state='current' LIMIT 1", (status,)
+                ).fetchone()
+                is not None
+            )
+
+    def archive_completed_runs(self, run_id=None):
+        query = "UPDATE agent_runs SET history_state='archived' WHERE status='completed' AND history_state='current'"
+        with self.transaction() as db:
+            if run_id is None:
+                return db.execute(query).rowcount
+            return db.execute(query + " AND id=?", (run_id,)).rowcount
+
+    def clear_run_history(self, *, archived=False, include_failed=True):
+        status_filter = "status IN ('completed','failed')" if include_failed else "status='completed'"
+        eligible = f"history_state=? AND {status_filter}"
+        state = "archived" if archived else "current"
+        with self.transaction() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                f"DELETE FROM agent_log_sessions WHERE run_id IN (SELECT id FROM agent_runs WHERE {eligible})",
+                (state,),
+            )
+            return db.execute(
+                f"UPDATE agent_runs SET history_state='cleared',output='',trigger_error=NULL,failure_version=NULL WHERE {eligible}",
+                (state,),
+            ).rowcount
 
     def unread_failure(self):
         with self.transaction() as db:
@@ -333,6 +382,14 @@ class AgentStore(BaseSQLiteStore):
                    ORDER BY touched DESC, rowid DESC LIMIT 1"""
             ).fetchone()
             return dict(row) if row else None
+
+    def acknowledge_all_failures(self):
+        with self.transaction() as db:
+            return db.execute(
+                """UPDATE agent_runs SET acknowledged_at=?
+                   WHERE failure_version IS NOT NULL AND acknowledged_at IS NULL""",
+                (time.time(),),
+            ).rowcount
 
     def acknowledge(self, run_id, version):
         with self.transaction() as db:
@@ -359,7 +416,12 @@ class AgentStore(BaseSQLiteStore):
         with self.transaction() as db:
             db.execute("BEGIN")
             row = db.execute(
-                f"SELECT {RUN_SUMMARY},output,outcome,acknowledged_at FROM agent_runs WHERE id=?",
+                f"""SELECT {RUN_SUMMARY},output,outcome,acknowledged_at,history_state,trigger_error,
+                           CASE WHEN trigger_error IS NULL AND event IN ('job.failed','host.unavailable')
+                                     AND history_state!='cleared' THEN
+                               (SELECT error_message FROM jobs WHERE job_id=agent_runs.job_id AND status='failed')
+                           END AS current_job_error
+                    FROM agent_runs WHERE id=?""",
                 (run_id,),
             ).fetchone()
             if not row:
@@ -424,10 +486,11 @@ class AgentStore(BaseSQLiteStore):
     def _prune_logs(db, retention):
         expired = db.execute(
             """UPDATE agent_log_sessions SET expired=1 WHERE expired=0
-               AND run_id NOT IN (SELECT id FROM agent_runs WHERE status IN ('waiting','running'))
+               AND run_id NOT IN (SELECT id FROM agent_runs WHERE status IN ('waiting','running') OR history_state='archived')
                AND job_id NOT IN (
-                   SELECT job_id FROM agent_log_sessions WHERE expired=0
-                   GROUP BY job_id ORDER BY MAX(rowid) DESC LIMIT ?
+                   SELECT s.job_id FROM agent_log_sessions s JOIN agent_runs r ON r.id=s.run_id
+                   WHERE s.expired=0 AND r.history_state='current'
+                   GROUP BY s.job_id ORDER BY MAX(s.rowid) DESC LIMIT ?
                ) RETURNING run_id""",
             (retention,),
         )
@@ -447,7 +510,7 @@ class AgentStore(BaseSQLiteStore):
             db.execute("BEGIN")
             row = db.execute(
                 """SELECT r.status,s.expired FROM agent_runs r LEFT JOIN agent_log_sessions s ON s.run_id=r.id
-                   WHERE r.id=?""",
+                   WHERE r.id=? AND r.history_state!='cleared'""",
                 (run_id,),
             ).fetchone()
             if not row:

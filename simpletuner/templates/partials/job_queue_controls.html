@@ -1,0 +1,105 @@
+{% macro limit(key, label, help, maximum) %}
+<div class="scheduler-setting">
+    <label for="limit-{{ key }}">{{ label }}<small>{{ help }}</small></label>
+    <div class="queue-stepper">
+        {% for delta, verb, icon in [(-1, 'Decrease', 'minus'), (1, 'Increase', 'plus')] %}
+        {% if delta == 1 %}
+        <input id="limit-{{ key }}" type="number" min="1" max="{{ maximum }}" required
+               x-model.number="queueSettings.{{ key }}" @input.stop @change.stop>
+        {% endif %}
+        <button type="button" aria-label="{{ verb }} {{ label | lower }}"
+                :disabled="queueSettings.{{ key }} {{ '<= 1' if delta < 0 else '>= ' ~ maximum }}"
+                @click="queueSettings.{{ key }} += {{ delta }}">
+            <i class="fas fa-{{ icon }}" aria-hidden="true"></i>
+        </button>
+        {% endfor %}
+    </div>
+</div>
+{% endmacro %}
+
+<section id="queue-controls" x-show="showQueuePanel && canManage" x-cloak aria-labelledby="queue-controls-heading">
+    <div class="queue-heading">
+        <i class="fas fa-sliders" aria-hidden="true"></i>
+        <h2 id="queue-controls-heading">Scheduler</h2>
+        <button type="button" class="queue-icon close-scheduler" aria-label="Close scheduler" @click="toggleQueuePanel()">
+            <i class="fas fa-xmark" aria-hidden="true"></i>
+        </button>
+    </div>
+    <div class="scheduler-sections" role="group" aria-label="Scheduler settings">
+        {% for section in ['limits', 'operations'] %}
+        <button type="button" x-ref="{{ section }}" @click="schedulerTab = '{{ section }}'"
+                :aria-pressed="schedulerTab === '{{ section }}'">{{ section | title }}</button>
+        {% endfor %}
+    </div>
+    <p role="alert" x-show="queueErrors.stats">Could not refresh scheduling limits. Refresh to try again.</p>
+    <template x-if="queueStats">
+        <form class="queue-controls" x-show="schedulerTab === 'limits'" @submit.prevent="updateConcurrencyLimits()">
+            <fieldset :disabled="savingQueueSettings">
+                {{ limit('max_concurrent', 'Concurrent jobs', 'Across all providers', 100) }}
+                <div class="scheduler-capacity">
+                    <div class="slot-bar" aria-hidden="true">
+                        <template x-for="n in Math.min(100, Math.max(0, Math.floor(queueSettings.max_concurrent)))" :key="n">
+                            <span :class="{busy: n <= queueStats.running}"></span>
+                        </template>
+                    </div>
+                    <div class="d-flex justify-content-between">
+                        <span x-text="queueStats.running + ' running'"></span>
+                        <span x-text="queueStats.running > queueSettings.max_concurrent ? 'New jobs will wait' :
+                                      (queueSettings.max_concurrent - queueStats.running) + ' slots free'"></span>
+                    </div>
+                </div>
+                {{ limit('user_max_concurrent', 'Jobs per user', 'Across all teams', 20) }}
+                <div class="scheduler-setting">
+                    <label for="queue-fair">Fair-share scheduling<small>Apply a separate limit to each team.</small></label>
+                    <button class="queue-switch" type="button" role="switch" id="queue-fair" aria-label="Fair-share scheduling"
+                            :aria-checked="queueSettings.enable_fair_share"
+                            @click="queueSettings.enable_fair_share = !queueSettings.enable_fair_share"></button>
+                </div>
+                <template x-if="queueSettings.enable_fair_share">
+                    {{ limit('team_max_concurrent', 'Jobs per team', 'Shared by all team members', 50) }}
+                </template>
+            </fieldset>
+            <div class="job-actions" x-show="limitsChanged">
+                <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="savingQueueSettings"
+                        @click="queueSettings = {...savedSettings}">Discard</button>
+                <button type="submit" class="btn btn-sm btn-primary" :disabled="savingQueueSettings"
+                        x-text="savingQueueSettings ? 'Saving…' : 'Save changes'"></button>
+            </div>
+        </form>
+    </template>
+    <div x-show="schedulerTab === 'operations'">
+        <div class="scheduler-setting">
+            <label for="queue-polling">Background polling
+                <small x-text="pollingStatus.loading ? 'Updating…' : pollingStatus.active ? 'Checking cloud job status' : 'Cloud polling inactive'"></small>
+            </label>
+            <button type="button" class="queue-switch" role="switch" id="queue-polling" aria-label="Background polling"
+                    :aria-checked="pollingStatus.preference ?? pollingStatus.active"
+                    :disabled="pollingStatus.loading" @click="togglePolling()"></button>
+        </div>
+        <div class="scheduler-setting">
+            <div>Dispatch jobs<small>Start eligible jobs using saved limits.</small></div>
+            <button type="button" class="btn btn-sm btn-outline-secondary" @click="processQueue()" :disabled="processingQueue">
+                <i class="fas fa-play me-1" aria-hidden="true"></i>Run now
+            </button>
+        </div>
+        <div class="scheduler-setting">
+            <div>Queue cleanup<small>Remove old scheduler entries.</small>
+                <small role="status" x-show="lastCleanupResult" x-text="lastCleanupResult?.deleted + ' entries removed'"></small>
+            </div>
+            <button type="button" class="btn btn-sm btn-outline-danger" @click="$refs.cleanup.showModal()">Review…</button>
+        </div>
+    </div>
+    <dialog class="training-launch-dialog p-3" x-ref="cleanup" aria-labelledby="cleanup-title">
+        <h2 id="cleanup-title" class="h5">Clean up scheduler entries</h2>
+        <form @submit.prevent="cleanupQueue()">
+            <label class="form-label" for="cleanup-days">Older than (days)</label>
+            <input class="form-control" id="cleanup-days" type="number" min="1" max="365" required
+                   x-model.number="cleanupDays" @input.stop @change.stop>
+            <p class="small my-3">Job history and runtime totals are kept.</p>
+            <div class="d-flex gap-2 justify-content-end">
+                <button type="button" class="btn btn-sm btn-secondary" @click="$refs.cleanup.close()">Cancel</button>
+                <button type="submit" class="btn btn-sm btn-danger" :disabled="cleaningQueue">Clean up</button>
+            </div>
+        </form>
+    </dialog>
+</section>

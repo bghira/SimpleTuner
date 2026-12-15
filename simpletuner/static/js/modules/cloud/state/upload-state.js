@@ -9,6 +9,9 @@ window.cloudUploadStateFactory = function() {
         submitting: false,
         submitError: null,
         quickSubmitMode: localStorage.getItem('cloud_quick_submit_mode') === 'true',
+        replicateHardwareDefault: localStorage.getItem('cloud_replicate_hardware_profile') || '',
+        hardwarePrompt: { profile: '', skip: false },
+        skipHardwarePrompt: false,
         uploadProgress: {
             active: false,
             stage: '',
@@ -36,7 +39,7 @@ window.cloudUploadStateFactory = function() {
             snapshotMessage: '',
             trackerRunName: '',
             configName: '',
-            hardwareProfile: localStorage.getItem('cloud_replicate_hardware_profile') || '',
+            hardwareProfile: '',
             dataConsent: 'ask',
             dataUploadPreview: null,
             dataConsentConfirmed: false,

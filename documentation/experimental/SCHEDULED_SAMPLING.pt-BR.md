@@ -41,8 +41,11 @@ Adicione o seguinte ao seu `config.json`:
 
 #### `scheduled_sampling_max_step_offset` (Integer)
 **Padrao:** `0` (Desativado)
-O numero maximo de steps para rollout. Se definido como `10`, o trainer escolhera um comprimento de rollout aleatorio entre 0 e 10 para cada amostra.
-> **Recomendacao:** Comece pequeno (ex.: `5` a `10`). Mesmo rollouts curtos ajudam o modelo a aprender a corrigir erros sem desacelerar demais o treino.
+Cada exemplo selecionado recebe de 1 a `scheduled_sampling_max_step_offset` passos de rollout. O limite de ruído pode encurtar o percurso.
+
+#### `scheduled_sampling_step_stride`
+
+Inteiro positivo, padrão `1`. Define os intervalos de treino por passo de rollout independentemente da validação. Com 1000 intervalos de fluxo, um salto de 32 e um máximo de 1 passo, uma única passagem leva a fração de ruído de 0,512 a 0,480. A difusão discreta usa índices do agendador. Se a origem ultrapassar o limite de ruído, o primeiro passo fica mais curto.
 
 #### `scheduled_sampling_probability` (Float)
 **Padrao:** `0.0`
@@ -57,23 +60,21 @@ Se definido, a probabilidade sobe linearmente de `scheduled_sampling_prob_start`
 
 #### `scheduled_sampling_sampler` (String)
 **Padrao:** `unipc`
-O solver usado para os steps de rollout.
+DDPM usa o método selecionado. Fluxo e EDM usam Euler na fração de ruído.
 *   **Opcoes:** `unipc` (recomendado, rapido e preciso), `euler`, `dpm`.
-*   `unipc` e geralmente o melhor trade-off entre velocidade e precisao para esses pequenos bursts de amostragem.
 
-### Flow Matching + ReflexFlow
+### ReflexFlow
 
-Para modelos flow-matching (`--prediction_type flow_matching`), o scheduled sampling agora suporta mitigacao de exposure bias no estilo ReflexFlow:
+ReflexFlow só se aplica aos exemplos com rollout. É ativado por padrão para fluxo. Para predição de epsilon, v ou amostra limpa, use `scheduled_sampling_reflexflow=true`.
 
-*   `scheduled_sampling_reflexflow`: Habilita melhorias ReflexFlow durante o rollout (auto-habilitado para modelos flow-matching quando scheduled sampling esta ativo; passe `--scheduled_sampling_reflexflow=false` para sair).
 *   `scheduled_sampling_reflexflow_alpha`: Escala o peso da loss baseada em exposure bias (compensacao de frequencia).
 *   `scheduled_sampling_reflexflow_beta1`: Escala o regularizador direcional anti-drift (padrao 10.0 para espelhar o paper).
 *   `scheduled_sampling_reflexflow_beta2`: Escala a loss compensada por frequencia (padrao 1.0).
 
-Esses reutilizam as predicoes/latentes de rollout ja calculados, evitando um passe de gradiente extra, e ajudam a manter rollouts enviesados alinhados a trajetoria limpa enquanto enfatizam componentes de baixa frequencia ausentes no inicio do denoising.
+O SimpleTuner converte previsões em velocidades em direção ao ruído para alinhar as direções. O peso da perda nativa no estado gerado é o quadrado de 1 mais alfa vezes a diferença absoluta normalizada entre velocidades. A referência não recebe gradientes. Essa adaptação do [ReflexFlow](https://arxiv.org/abs/2512.04904) usa uma única passagem com gradientes.
 
 ### Impacto de desempenho
 
-AVISO: Habilitar rollout requer rodar o modelo em modo inferencia *dentro* do loop de treinamento.
+Cada passo processa o lote inteiro, inclusive linhas concluídas. A maior profundidade entre os processos determina o custo. A compensação de frequência adiciona uma passagem de referência se alfa for diferente de zero. Sem linhas ativas em nenhum processo, não há passagens extras.
 
-Se voce definir `max_step_offset=10`, o modelo pode rodar ate 10 passes forward extras por step de treinamento. Isso reduz seu `it/s` (iteracoes por segundo). Ajuste `scheduled_sampling_probability` para equilibrar velocidade de treino vs. ganhos de qualidade.
+O HDiT+ permite combinar amostragem programada com candidatos de ruído XM. Os candidatos de uma imagem compartilham a profundidade. A saída final seleciona o ruído vencedor após a ponderação do ReflexFlow. As saídas anteriores usam esse ruído com a perda nativa. Dois candidatos dobram o tamanho do lote de rollout.

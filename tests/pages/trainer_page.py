@@ -264,12 +264,7 @@ class TrainerPage(BasePage):
                         }));
                       }
 
-                      const successHtml = `
-                        <div class="alert alert-info">
-                          <h6><i class="fas fa-cog fa-spin"></i> Training Starting</h6>
-                          <p class="mb-0"><small>Job ID: harness-job</small></p>
-                        </div>
-                      `;
+                      const successHtml = '<span hidden data-local-training-started="harness-job"></span>';
                       return Promise.resolve(new Response(successHtml, {
                         status: 200,
                         headers: { 'Content-Type': 'text/html' }
@@ -337,7 +332,7 @@ class TrainerPage(BasePage):
                 "          const items = errors.map(msg => `<li>${msg}</li>`).join('');"
                 '          trainingStatus.innerHTML = `<div class="alert alert-danger"><h6><i class="fas fa-exclamation-triangle"></i> Cannot Start Training</h6><ul class="mb-0">${items}</ul></div>`;'
                 "        } else {"
-                '          trainingStatus.innerHTML = `<div class="alert alert-info"><h6><i class="fas fa-cog fa-spin"></i> Training Starting</h6><p class="mb-0"><small>Job ID: harness-job</small></p></div>`;'
+                '          trainingStatus.innerHTML = `<span hidden data-local-training-started="harness-job"></span>`;'
                 "        }"
                 "      }"
                 "      window.__trainerHarnessLocalJob = errors.length ? null : 'harness-job';"
@@ -771,7 +766,7 @@ class TrainerPage(BasePage):
         self.click_element(*self.START_TRAINING_BUTTON)
         self.wait.until(
             lambda driver: driver.execute_script(
-                "return !!document.querySelector('.toast-body') || !!document.querySelector('#training-status .alert');"
+                "return !!document.querySelector('.toast-body, #training-status .alert, [data-local-training-started]');"
             )
         )
         try:
@@ -1667,7 +1662,7 @@ class DatasetsTab(BasePage):
     # Modal
     DATASET_MODAL = (By.CSS_SELECTOR, ".dataset-modal")
     DATASET_MODAL_BACKDROP = (By.CSS_SELECTOR, ".dataset-modal-backdrop")
-    MODAL_TABS = (By.CSS_SELECTOR, ".dataset-modal .modal-tabs button")
+    MODAL_TABS = (By.CSS_SELECTOR, ".dataset-modal [data-editor-tab]")
     MODAL_CLOSE = (By.CSS_SELECTOR, ".dataset-modal .btn-close")
     MODAL_DONE = (By.CSS_SELECTOR, ".dataset-modal .modal-footer .btn-primary")
 
@@ -1968,20 +1963,15 @@ class DatasetsTab(BasePage):
         )
 
     def switch_modal_tab(self, tab_name: str) -> None:
-        """Switch to a specific tab in the modal."""
-        self.driver.execute_script(
-            "const comp = window.dataloaderSectionComponentInstance;" "if (comp) { comp.modalTab = arguments[0]; }",
-            tab_name.lower(),
+        button = self.wait.until(
+            EC.element_to_be_clickable((By.CSS_SELECTOR, f'.dataset-modal [data-editor-tab="{tab_name}"]'))
         )
+        button.click()
 
     def get_modal_tab(self) -> str:
-        """Get the current modal tab."""
-        return (
-            self.driver.execute_script(
-                "const comp = window.dataloaderSectionComponentInstance;" "return comp ? comp.modalTab : 'basic';"
-            )
-            or "basic"
-        )
+        return self.wait.until(
+            EC.presence_of_element_located((By.CSS_SELECTOR, '.dataset-modal [data-editor-tab][aria-selected="true"]'))
+        ).get_attribute("data-editor-tab")
 
     def get_modal_tabs(self) -> list:
         """Get a list of visible modal tabs."""

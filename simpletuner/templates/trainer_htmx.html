@@ -208,6 +208,11 @@ document.addEventListener('alpine:init', () => {
             submitting: false,
             error: null,
         },
+        initialsFor(user) {
+            const name = user?.display_name?.trim() || user?.username || 'U';
+            const [first, second] = name.split(/\s+/);
+            return (second ? first[0] + second[0] : first.slice(0, 2)).toUpperCase();
+        },
         get isAdmin() {
             return this.currentUser?.is_admin === true;
         },
@@ -248,19 +253,26 @@ document.addEventListener('alpine:init', () => {
                 // Auth API not available - assume no auth configured
                 this.authStatus.inUse = false;
             }
-            this.authStatus.checked = true;
         },
         async loadCurrentUser() {
             if (this.loaded) return;
             try {
                 const response = await fetch('/api/users/me');
                 if (response.ok) {
-                    this.currentUser = await response.json();
+                    const user = await response.json();
+                    if (!this.loaded) this.currentUser = user;
                 }
             } catch (error) {
                 // Auth not configured or user not logged in - that's fine
             }
             this.loaded = true;
+        },
+        completeFirstAdminSetup(user) {
+            this.currentUser = user;
+            this.loaded = true;
+            this.authStatus.checked = true;
+            this.authStatus.inUse = true;
+            this.authStatus.userCount = 1;
         },
         async submitLogin() {
             if (!this.loginForm.username || !this.loginForm.password) {
@@ -320,10 +332,9 @@ document.addEventListener('alpine:init', () => {
                 console.error('Logout failed:', error);
             }
         },
-        init() {
-            // Load auth status and current user on store initialization
-            this.loadAuthStatus();
-            this.loadCurrentUser();
+        async init() {
+            await Promise.all([this.loadAuthStatus(), this.loadCurrentUser()]);
+            this.authStatus.checked = true;
         },
         /**
          * Wait for auth status to be checked.
@@ -704,6 +715,7 @@ function trainerComponent() {
         },
          // Tab management
          activeTab: trainerTabFromLocation() || localStorage.getItem('activeTab') || 'basic',
+         replicateRun: null,
 
         switchTab(tabName, updateHash = true) {
             console.log('Alpine store switchTab called with:', tabName);
@@ -721,12 +733,14 @@ function trainerComponent() {
             }
 
             this.activeTab = tabName;
+            if (tabName !== 'cloud') this.replicateRun = null;
             localStorage.setItem('activeTab', tabName);
 
             // Update URL if needed
             if (updateHash && window.location.hash.slice(1) !== tabName) {
                 const url = new URL(window.location.href);
                 if (tabName !== 'agents') url.searchParams.delete('agents');
+                if (tabName !== 'ui_settings') url.searchParams.delete('settings');
                 url.hash = tabName;
                 history.replaceState(history.state, '', url);
             }
@@ -741,6 +755,16 @@ function trainerComponent() {
                     }
                 });
             });
+        },
+        get showAdministrationTools() {
+            const auth = Alpine.store('cloudAuth');
+            return auth.shouldShowAdminTab && (auth.authStatus.inUse || this.defaults?.admin_tab_enabled !== false);
+        },
+        openSettings(section) {
+            const url = new URL(window.location.href);
+            url.searchParams.set('settings', section);
+            history.replaceState(history.state, '', url);
+            this.activateTab('ui_settings');
         },
         activateTab(tabName, updateHash = true) {
             const tabButton = document.querySelector(`.tab-btn[data-tab="${tabName}"]`);
@@ -810,8 +834,10 @@ function trainerComponent() {
                     (run.progress.step === previous.progress.step && run.updated_at >= previous.updated_at) ? run : previous;
                 const state = !isActiveTrainingRun(run) ? run : !isActiveTrainingRun(previous) ? previous : latest;
                 const phase = (run.validation_at ?? 0) >= (previous.validation_at ?? 0) ? run : previous;
+                const lifecycle = (run.stage_at ?? 0) >= (previous.stage_at ?? 0) ? run : previous;
                 byJob.set(run.job_id, {
                     ...latest, validation_at: phase.validation_at, validation: phase.validation, worker: run.worker || previous.worker, gpu: run.gpu || previous.gpu,
+                    stage: lifecycle.stage, stage_at: lifecycle.stage_at,
                     worker_names: run.worker_names || previous.worker_names,
                     config_name: run.config_name || previous.config_name, status: state.status,
                     terminal: state.terminal, updated_at: state.updated_at, is_local: run.is_local ?? previous.is_local,
@@ -825,10 +851,12 @@ function trainerComponent() {
                     ?? (metrics.steps_per_second > 0 ? 1 / metrics.steps_per_second : null);
                 const batch = metrics.effective_batch_size ?? metrics.total_batch_size;
                 const samplesPerSecond = metrics.samples_per_second ?? (batch != null && stepSpeed > 0 ? batch / stepSpeed : null);
-                const displayPercent = run.validation ? run.validation.percent : run.progress.percent;
+                const preparing = ['starting', 'initializing'].includes(run.status) && !run.progress.total_steps;
+                const stage = run.stage ?? (preparing ? { label: 'Starting…', percent: null } : null);
+                const displayPercent = (run.validation || stage || run.progress).percent;
                 const timestamp = run.received_at ?? run.updated_at;
                 const lastUpdateAt = timestamp > 0 ? new Date(timestamp * 1000) : null;
-                return { ...run, displayPercent, stepSpeed, samplesPerSecond, lastUpdateAt };
+                return { ...run, stage, displayPercent, stepSpeed, samplesPerSecond, lastUpdateAt };
             });
         },
         connectionStatus: 'connected',
@@ -907,6 +935,7 @@ function trainerComponent() {
         configValues: {},
         showConfigJsonModal: false,
         configJsonDraft: '',
+        removedConfigFields: new Set(),
         configJsonError: '',
         _modelDetailsCache: {},
          overlayVisible: false,
@@ -1006,6 +1035,7 @@ function trainerComponent() {
                 this.formDirty = false;
                 this._skipNextClean = false;
                 this.changedFieldNames.clear();
+                this.removedConfigFields.clear();
                 delete this._preservingFormState;
 
                 // Broadcast environment change event for other components
@@ -1137,11 +1167,8 @@ function trainerComponent() {
                 return;
             }
 
-            // Always refresh configuration to ensure we have the latest values
-            try {
+            if (!this.formDirty || !this.activeEnvironmentConfig) {
                 await this.fetchActiveEnvironmentConfig();
-            } catch (error) {
-                console.error('Failed to fetch active configuration before opening JSON modal:', error);
             }
 
             if (!this.activeEnvironmentConfig || typeof this.activeEnvironmentConfig !== 'object') {
@@ -1228,6 +1255,17 @@ function trainerComponent() {
         resetConfigJsonDraft() {
             try {
                 const normalized = this.normalizeConfigForJson(this.activeEnvironmentConfig);
+                for (const key of this.changedFieldNames) {
+                    const field = this.formValueStore[key];
+                    if (field?.kind !== 'json' || !field.value.trim() || this.removedConfigFields.has(key)) continue;
+                    const name = this.toBareConfigKey(key);
+                    try {
+                        normalized[name] = JSON.parse(field.value);
+                    } catch (error) {
+                        window.showToast('Correct the JSON in ' + name + ' before opening View JSON.', 'error');
+                        return false;
+                    }
+                }
                 this.configJsonDraft = JSON.stringify(normalized, null, 2);
                 this.configJsonError = '';
                 return true;
@@ -1290,6 +1328,15 @@ function trainerComponent() {
             }
 
             const normalized = this.normalizeConfigInput(parsed);
+            for (const key of Object.keys(this.activeEnvironmentConfig || {})) {
+                const canonical = this.canonicalizeKey(key);
+                if (canonical && !Object.hasOwn(normalized, canonical)) {
+                    this.removedConfigFields.add(canonical);
+                }
+            }
+            for (const key of Object.keys(normalized)) {
+                this.removedConfigFields.delete(key);
+            }
             this.activeEnvironmentConfig = normalized;
             this.formValueStore = {};
             this.configValues = { ...normalized };
@@ -1845,7 +1892,7 @@ function trainerComponent() {
                 }
 
                 // Check cache_dir_vae for local datasets (except text_embeds/image_embeds)
-                if (type === 'local' && !['text_embeds', 'image_embeds'].includes(datasetType)) {
+                if (type === 'local' && ['image', 'video', 'conditioning'].includes(datasetType)) {
                     if (!dataset.cache_dir_vae || !dataset.cache_dir_vae.trim()) {
                         validations.push({
                             field: `${id}.cache_dir_vae`,
@@ -2020,12 +2067,18 @@ function trainerComponent() {
             }
             if (dataset.type === 'webshart') {
                 dataset.webshart ||= {};
-                for (const key of ['cache_dir', 'shard_cache_gb', 'parallel_downloads']) {
-                    if (!(key in dataset.webshart) && dataset[key] !== undefined) {
+                for (const key of ['cache_dir', 'shard_cache_gb', 'parallel_downloads', 'buffer_size', 'max_file_size', 'subfolder', 'hf_token']) {
+                    if (dataset[key] !== undefined && (['hf_token', 'subfolder'].includes(key) || !(key in dataset.webshart))) {
                         dataset.webshart[key] = dataset[key];
                     }
                     delete dataset[key];
                 }
+                const optimize = dataset.webshart_optimize_captions ?? dataset.webshart_optimise_captions
+                    ?? dataset.webshart.optimize_captions ?? dataset.webshart.optimise_captions;
+                if (optimize != null) dataset.webshart.optimize_captions = optimize;
+                delete dataset.webshart_optimize_captions;
+                delete dataset.webshart_optimise_captions;
+                delete dataset.webshart.optimise_captions;
                 for (const key of ['source', 'metadata']) {
                     if (dataset[key] === undefined && dataset.webshart[key] !== undefined) {
                         dataset[key] = dataset.webshart[key];
@@ -2486,9 +2539,7 @@ function trainerComponent() {
                 }
             }
 
-            if (!normalized._uiKey) {
-                normalized._uiKey = `${datasetId || 'dataset'}-${index}-${Math.random().toString(36).slice(2, 8)}`;
-            }
+            normalized._uiKey = `ds-${index}-${Math.random().toString(36).slice(2, 8)}`;
 
             return normalized;
         },
@@ -2762,6 +2813,9 @@ function trainerComponent() {
                 }
 
                 const normalizedDatasetType = (cleaned.dataset_type || '').toLowerCase();
+                if (cleaned.maximum_image_size && !cleaned.target_downsample_size && !cleaned.disabled) {
+                    validationErrors[datasetId + '.target_downsample_size'] = 'Set a downsample target when using a maximum size.';
+                }
 
                 if (normalizedDatasetType === 'conditioning') {
                     cleaned.default = this.normalizeBoolean(cleaned.default);
@@ -2806,6 +2860,12 @@ function trainerComponent() {
                     delete cleaned.default;
                 }
 
+                if (cleaned.dataset_type !== 'video') delete cleaned.video;
+                if (!['audio', 'video'].includes(cleaned.dataset_type)) delete cleaned.audio;
+                if (cleaned.dataset_type !== 'audio') {
+                    delete cleaned.audio_caption_fields;
+                    delete cleaned.lyrics_column;
+                }
                 if (cleaned.dataset_type === 'video') {
                     const videoOptions = sanitizeVideoOptions(dataset.video);
                     if (videoOptions) {
@@ -3254,6 +3314,25 @@ function trainerComponent() {
                     delete cleaned.auth_token;
                 }
 
+                if (cleaned.type !== 'memory') {
+                    delete cleaned.memory_filesystem_path;
+                    delete cleaned.memory_filesystem_size;
+                    delete cleaned.memory_filesystem_sudo;
+                }
+                if (cleaned.type !== 'huggingface') {
+                    delete cleaned.huggingface;
+                    delete cleaned.video_column;
+                    delete cleaned.audio_column;
+                }
+                if (cleaned.dataset_type !== 'caption') {
+                    delete cleaned.data_generator;
+                    delete cleaned.caption_file_extensions;
+                }
+                if (cleaned.type !== 'aws') {
+                    delete cleaned.aws_session_token;
+                    delete cleaned.aws_max_pool_connections;
+                    delete cleaned.text_cache_use_listing;
+                }
                 if (cleaned.type === 'webshart') {
                     const assignWebshart = (key) => {
                         const value = this._coerceString(dataset[key]);
@@ -3283,8 +3362,14 @@ function trainerComponent() {
                     if (Number.isFinite(shardCacheGb) && shardCacheGb >= 0) webshart.shard_cache_gb = shardCacheGb;
                     else delete webshart.shard_cache_gb;
                     const format = this._coerceString(dataset.webshart?.format);
+                    const transformLimit = this._coerceFloat(options.transform_cache_gb);
+                    if (format === 'parquet' && transformLimit > 0) webshart.transform_cache_gb = transformLimit;
+                    else delete webshart.transform_cache_gb;
+                    if (options.materialize_index && ['shard_local', 'rank_shard_local'].includes(options.sampling_policy)) {
+                        webshart.materialize_index = true;
+                    } else delete webshart.materialize_index;
                     const repackedBudget = this._coerceFloat(options.repacked_cache_gb);
-                    if (format === 'parquet' && repackedBudget > 0) webshart.repacked_cache_gb = repackedBudget;
+                    if (format === 'parquet' && repackedBudget > 0 && shardCacheGb !== 0 && !cleaned.source?.startsWith('s3://')) webshart.repacked_cache_gb = repackedBudget;
                     else delete webshart.repacked_cache_gb;
                     if (format) webshart.format = format;
                     else delete webshart.format;
@@ -3326,10 +3411,11 @@ function trainerComponent() {
                         delete cleaned.filter_func.caption_exclude_substrings;
                         if (!Object.keys(cleaned.filter_func).length) delete cleaned.filter_func;
                     }
-                    ['aws_region_name', 'aws_endpoint_url', 'aws_access_key_id', 'aws_secret_access_key', 'aws_session_token'].forEach(assignWebshart);
-                    const connections = this._coerceInt(dataset.aws_max_pool_connections);
-                    if (Number.isFinite(connections)) cleaned.aws_max_pool_connections = connections;
-                    else delete cleaned.aws_max_pool_connections;
+                    if (format === 'parquet' && [cleaned.source, cleaned.metadata].some(path => path?.startsWith('s3://'))) {
+                        ['aws_region_name', 'aws_endpoint_url', 'aws_access_key_id', 'aws_secret_access_key', 'aws_session_token'].forEach(assignWebshart);
+                        const connections = this._coerceInt(dataset.aws_max_pool_connections);
+                        if (Number.isFinite(connections)) cleaned.aws_max_pool_connections = connections;
+                    }
 
                     if (dataset.webshart?.caption_key !== undefined) {
                         webshart.caption_key = this.sanitizeValueForSave(dataset.webshart.caption_key);
@@ -3346,6 +3432,13 @@ function trainerComponent() {
                     delete cleaned.source;
                     delete cleaned.metadata;
                     delete cleaned.webshart;
+                    delete cleaned.webshart_optimize_captions;
+                    if (dataset._backendDrafts?.webshart && cleaned.filter_func) {
+                        for (const key of ['max_p_watermark', 'max_white_fraction', 'max_black_fraction', 'caption_exclude_substrings']) {
+                            delete cleaned.filter_func[key];
+                        }
+                        if (!Object.keys(cleaned.filter_func).length) delete cleaned.filter_func;
+                    }
                     delete cleaned.shard_cache_gb;
                     delete cleaned.parallel_downloads;
                 }
@@ -3380,6 +3473,7 @@ function trainerComponent() {
         },
         markDatasetsDirty(options = {}) {
             const { refresh = true } = options || {};
+            this.datasetRevision++;
             this.hasUnsavedChanges = true;
             if (refresh && this.dataLoaderMode !== 'json') {
                 this.refreshDatasetsJson();
@@ -3553,11 +3647,15 @@ function trainerComponent() {
         _captionFiltersPromise: null,
          datasetBlueprints: [],
          datasetsLoading: false,
+         datasetLoadFailed: false,
          _datasetsReloadInFlight: null,
          remoteDatasetConfig: null,
          workerDatasetPrompt: null,
          workerDatasetCopyPending: false,
          dataLoaderMode: 'builder', // 'builder' or 'json'
+         datasetJsonError: '',
+         datasetSaving: false,
+         datasetRevision: 0,
          dataLoaderJson: '',
          hasUnsavedChanges: false,
          loadValidationErrors: [], // Validation errors returned when loading config
@@ -3579,7 +3677,7 @@ function trainerComponent() {
          })(),
          eventDockCollapsed: (() => {
              const stored = localStorage.getItem('eventDockCollapsed');
-             return stored === 'true';
+             return stored === null ? window.matchMedia('(max-width: 48rem)').matches : stored === 'true';
          })(),
          eventDockIsResizing: false,
          toggleEventDock() {
@@ -3711,12 +3809,69 @@ function trainerComponent() {
                 const targets = await response.json();
                 if (request !== this._manualTargetsRequest) return;
                 this.trainingControlTargets = targets;
+                for (const notice of document.querySelectorAll('[data-vast-launch]')) {
+                    this.refreshVastLaunch(notice, request);
+                }
             } catch (error) {
                 if (request !== this._manualTargetsRequest) return;
                 console.warn('Could not load training nodes:', error);
                 this.trainingControlTargets = [];
             }
             if (!this.manualTargets.length) this.manualMenu = null;
+        },
+        async refreshVastLaunch(notice, request) {
+            const id = notice.dataset.vastLaunch;
+            if (this.trainingControlTargets.some(target => target.job_id === id)) {
+                notice.hidden = true;
+                return;
+            }
+
+            // A launch can fail between two control-target refreshes.
+            try {
+                const response = await ApiClient.fetch(
+                    '/api/cloud/jobs/' + encodeURIComponent(id), {cache: 'no-store'}, {forceApi: true}
+                );
+                if (response.status === 404) {
+                    notice.remove();
+                    return;
+                }
+                if (!response.ok) throw new Error(response.statusText);
+                const {job} = await response.json();
+                if (request !== this._manualTargetsRequest || !notice.isConnected) return;
+                const message = notice.querySelector('span');
+                if (job.status === 'failed') {
+                    delete notice.dataset.vastLaunch;
+                    const quote = job.metadata?.vast_quote_details && job.metadata.vast_quote_id;
+                    notice.classList.replace('alert-info', quote ? 'alert-warning' : 'alert-danger');
+                    if (quote) {
+                        const action = notice.querySelector('[data-vast-replacement]');
+                        action.querySelector('button').dataset.quote = quote;
+                        action.dispatchEvent(new CustomEvent('vast-quote', {detail: job.metadata.vast_quote_details}));
+                        action.hidden = false;
+                        message.hidden = true;
+                    } else {
+                        message.textContent = 'Training failed. ' + (job.error_message || 'Check the job logs.');
+                        if (job.metadata?.vast_retryable) notice.querySelector('[data-vast-capacity]').hidden = false;
+                        if (job.metadata?.vast_repair_required) notice.querySelector('[data-vast-repair]').hidden = false;
+                    }
+                    notice.hidden = false;
+                } else if (['completed', 'cancelled'].includes(job.status)) {
+                    notice.remove();
+                } else {
+                    notice.hidden = !['pending', 'queued'].includes(job.status);
+                    const retry = job.metadata?.vast_retry;
+                    const waiting = notice.querySelector('[data-vast-waiting]');
+                    waiting.hidden = !retry;
+                    notice.querySelector('[data-vast-starting]').hidden = !!retry;
+                    if (retry) {
+                        const when = seconds => new Date(seconds * 1000).toLocaleString();
+                        const limit = retry.max_attempts ? ' of ' + retry.max_attempts : ' · Until ' + when(retry.deadline);
+                        waiting.textContent = '· Retry ' + (retry.attempts + 1) + limit + ' · Next check at ' + when(retry.next_at);
+                    }
+                }
+            } catch (error) {
+                console.warn('Could not refresh Vast launch:', error);
+            }
         },
         toggleManualAction(action, button) {
             if (this.manualTargets.length === 1 && !this.manualTargets[0].provider) {
@@ -3898,17 +4053,17 @@ function trainerComponent() {
             }
             return timePart;
         },
-        get connectionStatusLabel() {
-            if (this.connectionStatus === 'connected') {
-                return 'Connected';
+        get connectionBadge() {
+            switch (this.connectionStatus) {
+                case 'connected':
+                    return { label: 'Connected', color: 'bg-success', icon: 'fa-link' };
+                case 'disconnected':
+                    return { label: 'Disconnected', color: 'bg-danger', icon: 'fa-link-slash' };
+                case 'reconnecting':
+                    return { label: 'Reconnecting', color: 'bg-warning text-dark', icon: 'fa-arrows-rotate' };
+                default:
+                    return { label: this.connectionStatus || 'Unknown', color: 'bg-secondary', icon: 'fa-question' };
             }
-            if (this.connectionStatus === 'disconnected') {
-                return 'Disconnected';
-            }
-            if (this.connectionStatus === 'reconnecting') {
-                return 'Reconnecting';
-            }
-            return this.connectionStatus || 'Unknown';
         },
         get connectionUptimeSeconds() {
             if (this.connectionStatus !== 'connected') {
@@ -3934,7 +4089,7 @@ function trainerComponent() {
             if (this.connectionStatus === 'connected' && this.connectionUptimeLabel) {
                 return null;
             }
-            return this.connectionMessage || null;
+            return this.connectionMessage || this.connectionBadge.label;
         },
         get systemStatusItems() {
             if (!this.systemStatus) {
@@ -3945,7 +4100,7 @@ function trainerComponent() {
             items.push({
                 key: 'load',
                 label: 'Load 5m',
-                shortLabel: 'L',
+                icon: 'fas fa-computer',
                 value: load,
                 formatted: load !== null ? load.toFixed(2) : '—',
                 tooltip: '5 minute system load average',
@@ -3954,7 +4109,7 @@ function trainerComponent() {
             items.push({
                 key: 'memory',
                 label: 'Mem',
-                shortLabel: 'M',
+                icon: 'fas fa-microchip',
                 value: memory,
                 formatted: memory !== null ? `${Math.round(memory)}%` : '—',
                 tooltip: 'System memory usage',
@@ -3990,7 +4145,7 @@ function trainerComponent() {
                 items.push({
                     key: `gpu-${gpu.index ?? index}`,
                     label: displayLabel,
-                    shortLabel: `G${gpu.index ?? index}`,
+                    shortLabel: gpus.length > 1 ? gpu.index ?? index : '',
                     value: util,
                     memory: mem,
                     formatted: formattedDisplay,
@@ -4074,7 +4229,7 @@ function trainerComponent() {
                 const response = await fetch(`/api/checkpoints/for-resume?environment=${encodeURIComponent(environment)}`);
                 const data = await response.json();
                 if (!response.ok) throw new Error(data.detail || 'Could not list checkpoints.');
-                return data.checkpoints;
+                return data.checkpoints.map(choice => ({...choice, job: data.job_id}));
             })();
             this._resumeCheckpointsRequest = request;
             try {
@@ -4082,6 +4237,10 @@ function trainerComponent() {
             } finally {
                 if (this._resumeCheckpointsRequest?.promise === request.promise) this._resumeCheckpointsRequest = null;
             }
+        },
+        rememberResumeChoice(select) {
+            const option = select.selectedOptions[0];
+            this.resumeSelection = {environment: this.activeEnvironment, name: select.value, job: option?.dataset.sourceJob};
         },
         async updateResumeCheckpointField(select, environment) {
             if (!environment) return;
@@ -4098,6 +4257,7 @@ function trainerComponent() {
                     if (Array.from(select.options).some(option => option.value === checkpoint.name)) continue;
                     const option = new Option(checkpoint.label, checkpoint.name);
                     option.dataset.checkpointChoice = '';
+                    option.dataset.sourceJob = checkpoint.job || '';
                     select.add(option);
                 }
             } catch (error) {
@@ -4127,6 +4287,7 @@ function trainerComponent() {
             const request = { environment, path, resolveEnvironment, controller: new AbortController() };
             this._datasetsReloadInFlight = request;
             this.datasetsLoading = true;
+            this.datasetLoadFailed = false;
             const { signal } = request.controller;
             const isCurrent = () => !signal.aborted && this.activeEnvironment === environment;
             const readJson = async (url) => {
@@ -4137,6 +4298,8 @@ function trainerComponent() {
 
             request.promise = (async () => {
                 this.remoteDatasetConfig = null;
+                this.datasetJsonError = '';
+                this.datasetRevision++;
                 this.datasets = [];
                 this.dataLoaderJson = JSON.stringify([], null, 2);
                 this.hasUnsavedChanges = false;
@@ -4196,6 +4359,7 @@ function trainerComponent() {
                     }
                 } catch (error) {
                     if (isCurrent()) {
+                        this.datasetLoadFailed = true;
                         console.error('Error loading dataset configuration:', error);
                         window.showToast('Failed to load dataset configuration', 'error');
                     }
@@ -4290,19 +4454,21 @@ function trainerComponent() {
                 }
 
                 const normalized = this.normalizeDataset(dataset, this.datasets.length);
+                normalized._new = true;
                 this.datasets.push(normalized);
                 this.ensureTextEmbedDefaults(this.datasets);
-                this.hasUnsavedChanges = true;
-                this.refreshDatasetsJson();
+                this.markDatasetsDirty();
                 window.showToast(`Added ${type} dataset (unsaved)`, 'info');
+                return true;
             } catch (error) {
                 console.error('Error adding dataset:', error);
                 window.showToast('Failed to add dataset', 'error');
             }
         },
-        async duplicateDataset(datasetId) {
+        async duplicateDataset(rowKey) {
+            if (this.datasetConfigReadOnly) return;
             try {
-                const index = this.datasets.findIndex(d => d.id === datasetId);
+                const index = this.datasets.findIndex(d => d._uiKey === rowKey);
                  if (index === -1) {
                      window.showToast('Dataset not found', 'error');
                      return;
@@ -4310,6 +4476,9 @@ function trainerComponent() {
 
                 const clone = JSON.parse(JSON.stringify(this.datasets[index]));
                 delete clone._uiKey;
+                delete clone._backendDrafts;
+                clone._new = true;
+                clone._collapsed = false;
                 clone._showAdvanced = false;
                 if (Array.isArray(clone.conditioning)) {
                     clone.conditioning.forEach((entry) => {
@@ -4332,28 +4501,20 @@ function trainerComponent() {
                 normalizedClone._connectionDetails = null;
                 normalizedClone._connectionTesting = false;
                 this.datasets.splice(index + 1, 0, normalizedClone);
-                this.hasUnsavedChanges = true;
-                this.refreshDatasetsJson();
+                this.markDatasetsDirty();
                 window.showToast('Dataset duplicated (unsaved)', 'info');
             } catch (error) {
                 console.error('Error duplicating dataset:', error);
                 window.showToast('Failed to duplicate dataset', 'error');
             }
         },
-        async removeDataset(datasetId) {
-            if (!confirm('Are you sure you want to remove this dataset?')) {
-                return; // User cancelled
-            }
-
-            try {
-                this.datasets = this.datasets.filter(d => d.id !== datasetId);
-                this.hasUnsavedChanges = true;
-                this.refreshDatasetsJson();
-                window.showToast('Dataset removed (unsaved)', 'info');
-            } catch (error) {
-                console.error('Error removing dataset:', error);
-                window.showToast('Failed to remove dataset', 'error');
-            }
+        removeDataset(rowKey) {
+            if (this.datasetConfigReadOnly) return false;
+            const index = this.datasets.findIndex(d => d._uiKey === rowKey);
+            if (index < 0 || !confirm(`Remove dataset “${this.datasets[index].id}” from this configuration?`)) return false;
+            this.datasets.splice(index, 1);
+            this.markDatasetsDirty();
+            return true;
         },
         showDatasetSaveResult(result) {
             if (result.restart_required) {
@@ -4365,7 +4526,7 @@ function trainerComponent() {
         },
         async saveDatasets({ showToast = true, createBackup = false, skipConfirmation = false } = {}) {
             if (this.datasetConfigReadOnly) return;
-            // Show confirmation dialog unless skipped
+            if (this.datasetSaving || this.datasetsLoading) return;
             if (!skipConfirmation) {
                 // Show the save dialog and wait for user response
                 this.showSaveDialog = true;
@@ -4377,10 +4538,11 @@ function trainerComponent() {
                  });
              }
 
-            // Perform the actual save
+            const payloadDatasets = this.readDatasetDraft();
+            if (!payloadDatasets) return;
+            const revision = this.datasetRevision;
+            this.datasetSaving = true;
             try {
-                const payloadDatasets = this.prepareDatasetsForSave();
-                this.datasetValidationErrors = {};
                 const response = await fetch('/api/datasets/plan', {
                     method: 'POST',
                     headers: {
@@ -4392,85 +4554,88 @@ function trainerComponent() {
                     })
                 });
 
+                const result = await response.json();
                 if (response.ok) {
-                    this.hasUnsavedChanges = false;
-                    this.datasetValidationErrors = {}; // Clear validation errors
-                    const result = await response.json();
+                    if (revision === this.datasetRevision) {
+                        if (this.dataLoaderMode === 'json') this.datasets = this.normalizeDatasets(payloadDatasets);
+                        this.hasUnsavedChanges = false;
+                        this.datasetValidationErrors = {};
+                        this.loadValidationErrors = [];
+                        for (const dataset of this.datasets) {
+                            delete dataset._new;
+                            delete dataset._editedSections;
+                            if (dataset._backendDrafts?.webshart && dataset.type !== 'webshart') {
+                                const saved = payloadDatasets.find(row => row.id === dataset.id);
+                                dataset.filter_func = saved.filter_func;
+                            }
+                            delete dataset._backendDrafts;
+                        }
+                    }
                     if (showToast) this.showDatasetSaveResult(result);
-                    this.refreshDatasetsJson();
-                } else {
-                    const error = await response.json();
-
-                     // Handle validation errors specifically
-                     if (response.status === 422 && error.detail?.validations) {
-                         const validationErrors = {};
-                         let errorMessages = [];
-
-                         error.detail.validations.forEach(v => {
-                             if (v.field) {
-                                 // Store field-specific errors
-                                 validationErrors[v.field] = v.message;
-                                 // Extract dataset ID from field name (e.g., "dataset-123.dataset_type")
-                                 const parts = v.field.split('.');
-                                 if (parts.length > 1) {
-                                     errorMessages.push(`${parts[0]}: ${v.message}`);
-                                 } else {
-                                     errorMessages.push(v.message);
-                                 }
-                             }
-                         });
-
-                         this.datasetValidationErrors = validationErrors;
-
-                         // Show informative error message
-                         const errorCount = errorMessages.length;
-                         if (errorCount > 0) {
-                             window.showToast(`Validation failed (${errorCount} error${errorCount > 1 ? 's' : ''}): ${errorMessages.join(', ')}`, 'error');
-                         } else {
-                             window.showToast('Validation failed. Please check required fields.', 'error');
-                         }
-                     } else {
-                         window.showToast(error.detail?.message || 'Failed to save datasets', 'error');
-                     }
-                 }
+                } else if (revision === this.datasetRevision) {
+                    const errors = result.detail?.validations?.filter(issue => issue.level === 'error');
+                    if (errors?.length) {
+                        this.loadValidationErrors = errors;
+                        if (this.dataLoaderMode === 'json') {
+                            this.datasetJsonError = errors.map(issue => issue.field + ' · ' + issue.message).join(' · ');
+                            document.querySelector('#dataloaderSection .json-editor')?.focus();
+                        }
+                        this.datasetValidationErrors = Object.fromEntries(errors.map(issue => [issue.field, issue.message]));
+                        window.showToast(errors.map(issue => issue.field + ' · ' + issue.message).join(', '), 'error');
+                    } else {
+                        window.showToast(result.detail?.message || 'Failed to save datasets', 'error');
+                    }
+                }
             } catch (error) {
                 console.error('Error saving datasets:', error);
                 window.showToast('Failed to save dataset configuration', 'error');
+            } finally {
+                this.datasetSaving = false;
             }
         },
-        async saveJsonDatasets() {
-            if (this.datasetConfigReadOnly) return;
-            try {
-                // Parse JSON to validate it
-                const parsedDatasets = JSON.parse(this.dataLoaderJson);
-
-                // Update datasets array
-                this.datasets = this.normalizeDatasets(parsedDatasets);
-                this.hasUnsavedChanges = true;
-                this.refreshDatasetsJson();
-
-                // Call regular save with confirmation
-                await this.saveDatasets({ showToast: true, skipConfirmation: true });
-            } catch (e) {
-                window.showToast('Invalid JSON format. Please fix the JSON and try again.', 'error');
-            }
-        },
-        switchDataLoaderMode(mode) {
-            this.dataLoaderMode = mode;
-            if (this.datasetConfigReadOnly) return;
-            if (mode === 'json') {
-                this.refreshDatasetsJson();
-            } else if (mode === 'builder') {
+        readDatasetDraft() {
+            if (this.dataLoaderMode === 'json') {
                 try {
-                    const parsedDatasets = JSON.parse(this.dataLoaderJson);
-                    this.datasets = this.normalizeDatasets(parsedDatasets);
-                    // Mark as having unsaved changes when successfully importing from JSON
-                    this.hasUnsavedChanges = true;
-                    this.refreshDatasetsJson();
-                } catch (e) {
-                    window.showToast('Invalid JSON format', 'error');
+                    const parsed = JSON.parse(this.dataLoaderJson);
+                    if (!Array.isArray(parsed) || parsed.some(row => !row || typeof row !== 'object' || Array.isArray(row))) {
+                        throw new Error('Expected an array of dataset objects.');
+                    }
+                    this.datasetJsonError = '';
+                    return parsed;
+                } catch (error) {
+                    this.datasetJsonError = error.message;
+                    document.querySelector('#dataloaderSection .json-editor')?.focus();
+                    return null;
                 }
             }
+            const prepared = this.prepareDatasetsForSave();
+            if (Object.keys(this.datasetValidationErrors).length) {
+                this.loadValidationErrors = Object.entries(this.datasetValidationErrors)
+                    .map(([field, message]) => ({ field, message, level: 'error' }));
+                window.showToast(Object.values(this.datasetValidationErrors).join(' · '), 'error');
+                return null;
+            }
+            return prepared;
+        },
+        formatDatasetJson() {
+            const draft = this.readDatasetDraft();
+            if (draft) this.dataLoaderJson = JSON.stringify(draft, null, 2);
+        },
+        switchDataLoaderMode(mode) {
+            if (this.datasetConfigReadOnly || mode === this.dataLoaderMode) return;
+            const draft = this.readDatasetDraft();
+            if (!draft) return;
+            if (mode === 'json') {
+                this.dataLoaderJson = JSON.stringify(draft, null, 2);
+            } else {
+                try {
+                    this.datasets = this.normalizeDatasets(draft);
+                } catch (error) {
+                    this.datasetJsonError = error.message;
+                    return;
+                }
+            }
+            this.dataLoaderMode = mode;
         },
         async initializeWebUIState() {
             try {
@@ -4638,19 +4803,19 @@ function trainerComponent() {
             };
             this.onboardingForm.value = normalized;
         },
-        serializeAccelerateOnboardingValue() {
-            const mode = (this.onboardingAccelerate.mode || 'auto').toLowerCase();
+        serializeAccelerateSelection(selection) {
+            const mode = (selection.mode || 'auto').toLowerCase();
             const validModes = ['auto', 'manual', 'disabled', 'hardware'];
             const normalizedMode = validModes.includes(mode) ? mode : 'auto';
-            const uniqueDeviceIds = Array.isArray(this.onboardingAccelerate.deviceIds)
-                ? Array.from(new Set(this.onboardingAccelerate.deviceIds
+            const uniqueDeviceIds = Array.isArray(selection.deviceIds)
+                ? Array.from(new Set(selection.deviceIds
                     .map((value) => {
                         const parsed = parseInt(value, 10);
                         return Number.isNaN(parsed) ? null : parsed;
                     })
                     .filter((value) => value !== null)))
                 : [];
-            const manualCount = parseInt(this.onboardingAccelerate.manualCount, 10);
+            const manualCount = parseInt(selection.manualCount, 10);
             const hasManualCount = Number.isFinite(manualCount) && manualCount > 0;
             if (normalizedMode === 'hardware') {
                 return { mode: 'hardware' };
@@ -4666,7 +4831,6 @@ function trainerComponent() {
                 } else if (hasManualCount) {
                     numProcesses = manualCount;
                 } else {
-                    this.overlayError = 'Select at least one GPU or provide a process count.';
                     return null;
                 }
             } else {
@@ -4735,8 +4899,9 @@ function trainerComponent() {
             this.overlaySaving = true;
             this.overlayError = '';
             if (completedStep.input_type === 'accelerate_auto') {
-                const payload = this.serializeAccelerateOnboardingValue();
+                const payload = this.serializeAccelerateSelection(this.onboardingAccelerate);
                 if (!payload) {
+                    this.overlayError = 'Select at least one GPU or provide a process count.';
                     this.overlaySaving = false;
                     return;
                 }
@@ -4891,7 +5056,7 @@ function trainerComponent() {
                 this.overlaySaving = false;
              }
          },
-         async loadPreset(presetName) {
+        async loadPreset(presetName, name) {
             try {
                 const presets = {
                     'simple-local': [
@@ -5011,17 +5176,16 @@ function trainerComponent() {
                 };
 
                 if (presets[presetName]) {
-                    // Check if current datasets exist before loading preset
-                    if (this.datasets && this.datasets.length > 0) {
-                        if (!confirm('Are you sure? Your current dataloader config will be unlinked.')) {
-                            return; // User cancelled, don't load preset
-                        }
-                    }
+                    const count = this.datasets.length;
+                    if (count && !window.confirm(
+                        `Replace ${count} dataset${count === 1 ? '' : 's'} with “${name}”? Unsaved edits will be lost. The file changes only when you save.`
+                    )) return;
 
                     this.datasets = this.normalizeDatasets(JSON.parse(JSON.stringify(presets[presetName])));
                     this.refreshDatasetsJson();
                     this.hasUnsavedChanges = true;
                     window.showToast(`Loaded ${presetName} preset (unsaved)`, 'info');
+                    return true;
                 }
             } catch (error) {
                 console.error('Error loading preset:', error);
@@ -5064,6 +5228,8 @@ function trainerComponent() {
             // Return emoji icon for dataset type
             const icons = {
                 'image': '🖼️',
+                'caption': '💬',
+                'audio': '🎵',
                 'video': '🎬',
                 'conditioning': '🎨',
                 'text_embeds': '💾',
@@ -5075,8 +5241,8 @@ function trainerComponent() {
         // Form change tracking methods
         _suppressDirtyTracking: false,  // Set during tab initialization to prevent false dirty marking
 
-        markFormDirty() {
-            if (this._suppressDirtyTracking) {
+        markFormDirty(userEdit = false) {
+            if (this._suppressDirtyTracking && !userEdit) {
                 return;
             }
             this.formDirty = true;
@@ -5124,7 +5290,9 @@ function trainerComponent() {
             if (!formElement) return;
 
             const formData = new FormData(formElement);
-            let isDirty = this.workerGroupDraft?.environment === this.activeEnvironment || this.localGpuDraft?.environment === this.activeEnvironment;
+            let isDirty = this.removedConfigFields.size > 0 ||
+                this.workerGroupDraft?.environment === this.activeEnvironment ||
+                this.localGpuDraft?.environment === this.activeEnvironment;
 
             // Check for changes
             for (const [key, value] of formData.entries()) {
@@ -5173,7 +5341,7 @@ function trainerComponent() {
             const processed = new Set();
             elements.forEach((el) => {
                 const name = el.name;
-                if (!name || processed.has(name)) {
+                if (el.form !== form || !name || processed.has(name)) {
                     return;
                 }
                 processed.add(name);
@@ -5216,23 +5384,45 @@ function trainerComponent() {
                 return { kind: 'multiple', value: selected };
             }
 
-            return { kind: 'single', value: first.value };
+            return { kind: first.dataset.fieldType === 'text_json' ? 'json' : 'single', value: first.value };
         },
 
         updateStoredValue(field) {
-            if (!field || !field.name) {
-                return;
+            const key = this.canonicalizeKey(field.name);
+            const descriptor = this.getFieldDescriptor(field.form, field.name);
+            this.formValueStore[key] = descriptor;
+            return descriptor;
+        },
+
+        resetEasyModeFields(tab) {
+            for (const marker of tab.querySelectorAll('[data-easy-field]')) {
+                const field = document.getElementById(marker.dataset.easyField);
+                const value = JSON.parse(marker.dataset.easyDefault);
+                if (field.type === 'checkbox') field.checked = value;
+                else field.value = value ?? '';
+                field.dispatchEvent(new Event('input', { bubbles: true }));
             }
-            const form = document.getElementById('trainer-form');
-            if (!form) return;
+        },
 
-            // Canonicalize key for storage consistency
-            const key = this.canonicalizeKey(field.name) || field.name;
+        recordConfigEdit(key, value) {
+            // The wizard can supply both spellings. Keep the canonical key authoritative.
+            const bare = this.toBareConfigKey(key);
+            delete this.activeEnvironmentConfig[bare];
+            delete this.configValues[bare];
+            this.activeEnvironmentConfig[key] = value;
+            this.configValues[key] = value;
+            this.removedConfigFields.delete(key);
+            this.changedFieldNames.add(key);
+        },
 
-            this.formValueStore = {
-                ...this.formValueStore,
-                [key]: this.getFieldDescriptor(form, field.name),
-            };
+        fieldConfigValue(field, descriptor) {
+            if (descriptor.kind === 'checkbox' && !descriptor.multi) {
+                return descriptor.value.length > 0;
+            }
+            if (field.type === 'number' || field.type === 'range') {
+                return field.value === '' ? '' : field.valueAsNumber;
+            }
+            return descriptor.value;
         },
 
         canonicalizeKey(name) {
@@ -5308,10 +5498,11 @@ function trainerComponent() {
                     });
                 } else {
                     nodes.forEach((node) => {
-                        const oldValue = node.value;
-                        node.value = entry.value ?? '';
-                        if (oldValue !== (entry.value ?? '')) {
-                            // console.log(`Restored ${name}: "${oldValue}" -> "${entry.value ?? ''}"`);
+                        // Configuration can load before the field metadata identifies a switch.
+                        if (node.type === 'checkbox') {
+                            node.checked = this.normalizeBoolean(entry.value);
+                        } else {
+                            node.value = entry.value ?? '';
                         }
                     });
                 }
@@ -5326,15 +5517,33 @@ function trainerComponent() {
                 }
             });
 
+            for (const key of this.removedConfigFields) {
+                if (Object.hasOwn(this.activeEnvironmentConfig || {}, key)) continue;
+                const bare = this.cssEscape(this.toBareConfigKey(key));
+                form.querySelectorAll(`[name="--${bare}"], [name="${bare}"]`).forEach(node => {
+                    if (node.type === 'checkbox' || node.type === 'radio') {
+                        node.checked = false;
+                    } else {
+                        node.value = '';
+                    }
+                });
+            }
             window.dispatchEvent(new CustomEvent('trainer-form-values-applied'));
         },
 
         handleFieldInput(event) {
-            if (event && event.target && event.target.name) {
-                this.updateStoredValue(event.target);
-                // Track this field as changed for visual highlighting
-                const canonicalName = this.canonicalizeKey(event.target.name) || event.target.name;
-                this.changedFieldNames.add(canonicalName);
+            const field = event.target;
+            const key = this.canonicalizeKey(field.name);
+            if (key && (event.isTrusted || !this._suppressDirtyTracking)) {
+                const descriptor = this.updateStoredValue(field);
+                const registeredName = field.closest('[data-field-name]')?.dataset.fieldName;
+                if (this.activeEnvironmentConfig && registeredName === this.toBareConfigKey(key)) {
+                    this.recordConfigEdit(key, this.fieldConfigValue(field, descriptor));
+                }
+                if (event.isTrusted && this._suppressDirtyTracking) {
+                    // The tab can accept keyboard input before HTMX finishes restoring it.
+                    this.markFormDirty(true);
+                }
             }
             this.checkFormDirty();
         },
@@ -5409,6 +5618,19 @@ function trainerComponent() {
                     formData.append(name, entry.value != null ? String(entry.value) : '');
                 }
             });
+        },
+
+        mergeConfigFormData(formData) {
+            this.normalizeCheckboxFormData(formData);
+            this.ensureCompleteFormData(formData);
+            this.appendConfigValuesToFormData(formData, this.activeEnvironmentConfig || {});
+            this.normalizeCheckboxFormData(formData);
+            for (const key of this.removedConfigFields) {
+                if (Object.hasOwn(this.activeEnvironmentConfig || {}, key)) continue;
+                formData.delete(key);
+                formData.delete(this.toBareConfigKey(key));
+                formData.append('__removed_config_fields__', key);
+            }
         },
 
         normalizeCheckboxFormData(formData) {
@@ -5760,21 +5982,10 @@ function trainerComponent() {
             const resolve = this.configSaveDialogResolve;
             this.configSaveDialogResolve = null;
 
-            // Include Easy Mode modified fields as forceFields so config values override stale DOM
-            const easyModeFields = this._easyModeModifiedFields
-                ? Array.from(this._easyModeModifiedFields)
-                : [];
-
-            // Call the actual save
             this.doSaveConfig({
                 createBackup: this.createConfigBackupOption,
-                preserveDefaults: this.preserveDefaultsOption,
-                forceFields: easyModeFields
+                preserveDefaults: this.preserveDefaultsOption
             }).then(() => {
-                // Clear the tracked fields after successful save
-                if (this._easyModeModifiedFields) {
-                    this._easyModeModifiedFields.clear();
-                }
                 if (resolve) resolve();
             });
         },
@@ -5803,13 +6014,6 @@ function trainerComponent() {
                     // Signal server to replace the config instead of merging
                     formData.append('__replace_active_config__', 'true');
 
-                    if (options.preserveDefaults) {
-                        formData.append('preserve_defaults', 'true');
-                    }
-                    if (options.createBackup) {
-                        formData.append('create_backup', 'true');
-                    }
-
                     console.log('[TRAINER] Saving config in replace mode (ignoring form DOM)');
                     this.appendConfigValuesToFormData(formData, this.activeEnvironmentConfig);
 
@@ -5824,49 +6028,13 @@ function trainerComponent() {
                 } else {
                     // Normal mode: Merge form DOM with config
                     formData = new FormData(formElement);
-
-                    // Normalize checkboxes to single true/false entries
-                    this.normalizeCheckboxFormData(formData);
-
-                    // Ensure values from other tabs are included
-                    this.ensureCompleteFormData(formData);
-
-                    // Remove forced fields from FormData so they are repopulated from the active config
-                    // This is used by the wizard to ensure its changes take precedence over stale DOM values
-                    if (options.forceFields && Array.isArray(options.forceFields)) {
-                        const variants = new Set();
-                        options.forceFields.forEach(field => {
-                            if (!field) return;
-                            variants.add(field);
-                            if (!field.startsWith('--')) {
-                                variants.add(`--${field}`);
-                            } else {
-                                variants.add(field.substring(2));
-                            }
-                        });
-
-                        // Remove all variants from formData
-                        variants.forEach(variant => {
-                            if (formData.has(variant)) {
-                                console.log(`[TRAINER] forcing update for ${variant} (removing from FormData)`);
-                                formData.delete(variant);
-                            }
-                        });
-                    }
-
-                    // Add save options
-                    if (options.preserveDefaults) {
-                        formData.append('preserve_defaults', 'true');
-                    }
-                    if (options.createBackup) {
-                        formData.append('create_backup', 'true');
-                    }
-
-                    // Ensure values from the active config are present
-                    this.appendConfigValuesToFormData(formData, this.activeEnvironmentConfig);
-
-                    // Final checkbox normalization after all merges
-                    this.normalizeCheckboxFormData(formData);
+                    this.mergeConfigFormData(formData);
+                }
+                if (options.preserveDefaults) {
+                    formData.append('preserve_defaults', 'true');
+                }
+                if (options.createBackup) {
+                    formData.append('create_backup', 'true');
                 }
 
                 Object.entries(this.localGpuFormFields).forEach(([key, value]) => formData.set(key, value));
@@ -6000,6 +6168,7 @@ function trainerComponent() {
                     if (response.ok) {
                         this.workerGroupDraft = null;
                         this.localGpuDraft = null;
+                        this.removedConfigFields.clear();
                         this.markFormClean();
                         window.showToast('Configuration saved', 'success');
 
@@ -6958,14 +7127,15 @@ function trainerComponent() {
                     🧙 Wizard
                 </button>
 
-                {% for tab in tabs %}
+                {# Settle Cloud before Alpine hides inactive provider panels, or HTMX resets their inline styles. #}
+                {% macro sidebar_tab(tab) %}
                 <button type="button"
                         class="tab-btn"
                         data-tab="{{ tab.name }}"
                         :class="{ 'active': activeTab === '{{ tab.name }}' }"
                         hx-get="/web/trainer/tabs/{{ tab.name }}"
                         hx-target="#tab-content"
-                        hx-swap="innerHTML"
+                        hx-swap="innerHTML{% if tab.name == 'cloud' %} settle:0ms{% endif %}"
                         hx-on::before-request="
                             const trainer = Alpine.store('trainer');
                             if (trainer && typeof trainer.captureFormValues === 'function') {
@@ -6978,95 +7148,112 @@ function trainerComponent() {
                         @click="switchTab('{{ tab.name }}'); closeSidebar()">
                     <i class="{{ tab.icon }}"></i> {{ tab.title }}
                 </button>
+                {% endmacro %}
+                {% for tab in tabs if tab.name != 'ui_settings' %}
+                    {{ sidebar_tab(tab) }}
                 {% endfor %}
             </div>
 
-            <!-- Admin Section (at bottom of sidebar) -->
-            <!-- Shows when: no auth configured (single-user mode) OR auth configured and user is admin -->
-            <div class="nav-section nav-section-bottom" x-show="$store.cloudAuth.shouldShowAdminTab" x-cloak>
+            <div class="nav-section nav-section-bottom">
                 <div class="nav-section-title">Administration</div>
-                <button type="button"
-                        class="tab-btn users-btn"
-                        data-tab="users"
-                        :class="{ 'active': activeTab === 'users' }"
-                        hx-get="/web/trainer/tabs/users"
-                        hx-target="#tab-content"
-                        hx-swap="innerHTML"
-                        @click="switchTab('users'); closeSidebar()"
-                        title="Manage users, levels, rules, and access control">
-                    <i class="fas fa-users-cog"></i> Manage Users
-                </button>
-                <button type="button"
-                        class="tab-btn notifications-btn"
-                        data-tab="notifications"
-                        :class="{ 'active': activeTab === 'notifications' }"
-                        hx-get="/web/trainer/tabs/notifications"
-                        hx-target="#tab-content"
-                        hx-swap="innerHTML"
-                        @click="switchTab('notifications'); closeSidebar()"
-                        title="Configure notification channels and event routing">
-                    <i class="fas fa-bell"></i> Notifications
-                </button>
-                <button type="button"
-                        class="tab-btn agents-btn"
-                        data-tab="agents"
-                        :class="{ 'active': activeTab === 'agents' }"
-                        x-effect="$store.agentRunStatus.setScope($store.agentRunStatus.adminScope)"
-                        @visibilitychange.document="$store.agentRunStatus.refresh()"
-                        hx-get="/web/trainer/tabs/agents"
-                        hx-target="#tab-content"
-                        hx-swap="innerHTML"
-                        @click="switchTab('agents'); closeSidebar()"
-                        title="Configure coding assistants and manage their runs">
-                    <i class="fas fa-robot"></i> Agents
-                    <span class="ms-1 text-warning" x-show="$store.agentRunStatus.unreadFailure" x-cloak data-testid="agents-tab-warning">
-                        <span aria-hidden="true">⚠️</span><span class="visually-hidden">Unread agent failure</span>
-                    </span>
-                </button>
-                <button type="button"
-                        class="tab-btn quotas-btn"
-                        data-tab="quotas"
-                        :class="{ 'active': activeTab === 'quotas' }"
-                        hx-get="/web/trainer/tabs/quotas"
-                        hx-target="#tab-content"
-                        hx-swap="innerHTML"
-                        @click="switchTab('quotas'); closeSidebar()"
-                        title="Manage spending limits and job quotas">
-                    <i class="fas fa-tachometer-alt"></i> Quotas
-                </button>
-                <button type="button"
-                        class="tab-btn workers-btn"
-                        data-tab="workers"
-                        :class="{ 'active': activeTab === 'workers' }"
-                        hx-get="/web/trainer/tabs/workers"
-                        hx-target="#tab-content"
-                        hx-swap="innerHTML"
-                        @click="switchTab('workers'); closeSidebar()"
-                        title="Manage GPU workers for distributed training">
-                    <i class="fas fa-server"></i> GPU Workers
-                </button>
-                <button type="button"
-                        class="tab-btn audit-btn"
-                        data-tab="audit"
-                        :class="{ 'active': activeTab === 'audit' }"
-                        hx-get="/web/trainer/tabs/audit"
-                        hx-target="#tab-content"
-                        hx-swap="innerHTML"
-                        @click="switchTab('audit'); closeSidebar()"
-                        title="View security events and audit trail">
-                    <i class="fas fa-scroll"></i> Audit Log
-                </button>
-                <button type="button"
-                        class="tab-btn metrics-btn"
-                        data-tab="metrics"
-                        :class="{ 'active': activeTab === 'metrics' }"
-                        hx-get="/web/trainer/tabs/metrics"
-                        hx-target="#tab-content"
-                        hx-swap="innerHTML"
-                        @click="switchTab('metrics'); closeSidebar()"
-                        title="Configure Prometheus metrics export">
-                    <i class="fas fa-chart-line"></i> Metrics
-                </button>
+                <div x-show="$store.trainer.showAdministrationTools" x-cloak>
+                    <button type="button"
+                            class="tab-btn users-btn"
+                            data-tab="users"
+                            :class="{ 'active': activeTab === 'users' }"
+                            hx-get="/web/trainer/tabs/users"
+                            hx-target="#tab-content"
+                            hx-swap="innerHTML"
+                            @click="switchTab('users'); closeSidebar()"
+                            title="Manage users, levels, rules, and access control">
+                        <i class="fas fa-users-cog"></i> Manage Users
+                    </button>
+                    <button type="button"
+                            class="tab-btn notifications-btn"
+                            data-tab="notifications"
+                            :class="{ 'active': activeTab === 'notifications' }"
+                            hx-get="/web/trainer/tabs/notifications"
+                            hx-target="#tab-content"
+                            hx-swap="innerHTML"
+                            @click="switchTab('notifications'); closeSidebar()"
+                            title="Configure notification channels and event routing">
+                        <i class="fas fa-bell"></i> Notifications
+                    </button>
+                    <button type="button"
+                            class="tab-btn agents-btn"
+                            data-tab="agents"
+                            :class="{ 'active': activeTab === 'agents' }"
+                            x-effect="$store.agentRunStatus.setScope($store.agentRunStatus.adminScope)"
+                            @visibilitychange.document="$store.agentRunStatus.refresh()"
+                            hx-get="/web/trainer/tabs/agents"
+                            hx-target="#tab-content"
+                            hx-swap="innerHTML"
+                            @click="switchTab('agents'); closeSidebar()"
+                            title="Configure coding assistants and manage their runs">
+                        <i class="fas fa-robot"></i> Agents
+                        <span class="ms-1 text-warning" x-show="$store.agentRunStatus.unreadFailure" x-cloak data-testid="agents-tab-warning">
+                            <span aria-hidden="true">⚠️</span><span class="visually-hidden">Unread agent failure</span>
+                        </span>
+                    </button>
+                    <button type="button"
+                            class="tab-btn quotas-btn"
+                            data-tab="quotas"
+                            :class="{ 'active': activeTab === 'quotas' }"
+                            hx-get="/web/trainer/tabs/quotas"
+                            hx-target="#tab-content"
+                            hx-swap="innerHTML"
+                            @click="switchTab('quotas'); closeSidebar()"
+                            title="Manage spending limits and job quotas">
+                        <i class="fas fa-tachometer-alt"></i> Quotas
+                    </button>
+                    <button type="button"
+                            class="tab-btn workers-btn"
+                            data-tab="workers"
+                            :class="{ 'active': activeTab === 'workers' }"
+                            hx-get="/web/trainer/tabs/workers"
+                            hx-target="#tab-content"
+                            hx-swap="innerHTML"
+                            @click="switchTab('workers'); closeSidebar()"
+                            title="Manage GPU workers for distributed training">
+                        <i class="fas fa-server"></i> GPU Workers
+                    </button>
+                    <button type="button"
+                            class="tab-btn storage-btn"
+                            data-tab="storage"
+                            :class="{ 'active': activeTab === 'storage' }"
+                            hx-get="/web/trainer/tabs/storage"
+                            hx-target="#tab-content"
+                            hx-swap="innerHTML"
+                            @click="switchTab('storage'); closeSidebar()"
+                            title="Manage training output destinations">
+                        <i class="fas fa-hard-drive"></i> Storage
+                    </button>
+                    <button type="button"
+                            class="tab-btn audit-btn"
+                            data-tab="audit"
+                            :class="{ 'active': activeTab === 'audit' }"
+                            hx-get="/web/trainer/tabs/audit"
+                            hx-target="#tab-content"
+                            hx-swap="innerHTML"
+                            @click="switchTab('audit'); closeSidebar()"
+                            title="View security events and audit trail">
+                        <i class="fas fa-scroll"></i> Audit Log
+                    </button>
+                    <button type="button"
+                            class="tab-btn metrics-btn"
+                            data-tab="metrics"
+                            :class="{ 'active': activeTab === 'metrics' }"
+                            hx-get="/web/trainer/tabs/metrics"
+                            hx-target="#tab-content"
+                            hx-swap="innerHTML"
+                            @click="switchTab('metrics'); closeSidebar()"
+                            title="Configure Prometheus metrics export">
+                        <i class="fas fa-chart-line"></i> Metrics
+                    </button>
+                </div>
+                {% for tab in tabs if tab.name == 'ui_settings' %}
+                    {{ sidebar_tab(tab) }}
+                {% endfor %}
             </div>
         </nav>
     </aside>
@@ -7297,10 +7484,7 @@ function trainerComponent() {
                          // filling in anything not materialized in the DOM.
                          const formData = new FormData(formElement);
                          if (trainerStore) {
-                             trainerStore.normalizeCheckboxFormData?.(formData);
-                             trainerStore.ensureCompleteFormData?.(formData);
-                             trainerStore.appendConfigValuesToFormData?.(formData, trainerStore.activeEnvironmentConfig || {});
-                             trainerStore.normalizeCheckboxFormData?.(formData);
+                             trainerStore.mergeConfigFormData(formData);
                          }
 
                          const config = {};
@@ -7516,6 +7700,7 @@ function trainerComponent() {
                             x-show="activeTab === 'datasets' && !$store.trainer.datasetConfigReadOnly"
                             x-transition
                             @click="$store.trainer.saveDatasets && $store.trainer.saveDatasets({ showToast: true, skipConfirmation: true })"
+                            :disabled="$store.trainer.datasetSaving || $store.trainer.datasetsLoading"
                             title="Save dataset configuration"
                             aria-label="Save dataset configuration">
                         <i class="fas fa-database"></i>
@@ -7530,6 +7715,7 @@ function trainerComponent() {
                             :class="formDirty && !$store.trainer.hasValidationErrors ? 'is-active' : ''"
                             :disabled="!formDirty || $store.trainer.hasValidationErrors"
                             @click="saveConfig()"
+                            title="Save configuration"
                             aria-label="Save configuration">
                         <i class="fas fa-save"></i>
                         <span class="btn-text">Save</span>
@@ -7541,14 +7727,14 @@ function trainerComponent() {
                 </div>
 
                 <!-- User Profile Dropdown (visible when auth is enabled and user logged in) -->
-                <div class="user-profile-dropdown dropdown ms-3"
+                <div class="user-profile-dropdown dropdown"
                      x-show="$store.cloudAuth.authStatus.inUse && $store.cloudAuth.currentUser"
                      x-cloak>
                     <button type="button"
                             class="btn btn-sm btn-outline-secondary d-flex align-items-center gap-2 dropdown-toggle"
                             data-bs-toggle="dropdown"
                             aria-expanded="false"
-                            title="Account menu">
+                            id="account-menu" aria-label="Account menu" title="Account menu">
                         <!-- Avatar or Initials -->
                         <template x-if="$store.cloudAuth.currentUser?.avatar_url">
                             <img :src="$store.cloudAuth.currentUser.avatar_url" alt="Avatar" class="rounded-circle" style="width: 24px; height: 24px; object-fit: cover;">
@@ -7556,9 +7742,9 @@ function trainerComponent() {
                         <template x-if="!$store.cloudAuth.currentUser?.avatar_url">
                             <span class="user-avatar-initials rounded-circle d-flex align-items-center justify-content-center"
                                   style="width: 24px; height: 24px; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); font-size: 0.65rem; color: white; font-weight: 600;"
-                                  x-text="($store.cloudAuth.currentUser?.display_name || $store.cloudAuth.currentUser?.username || 'U').substring(0, 2).toUpperCase()"></span>
+                                  x-text="$store.cloudAuth.initialsFor($store.cloudAuth.currentUser)"></span>
                         </template>
-                        <span class="btn-text d-none d-md-inline" x-text="$store.cloudAuth.currentUser?.display_name || $store.cloudAuth.currentUser?.username || 'Account'"></span>
+                        <span class="btn-text text-truncate d-none d-md-inline" x-text="$store.cloudAuth.currentUser?.display_name || $store.cloudAuth.currentUser?.username || 'Account'"></span>
                     </button>
                     <ul class="dropdown-menu dropdown-menu-end dropdown-menu-dark">
                         <li>
@@ -7598,8 +7784,8 @@ function trainerComponent() {
         <!-- Content Wrapper -->
         <div class="content-wrapper">
             <!-- Validation Results -->
-            <div id="validation-results"></div>
-            <div id="training-status" class="mt-3"></div>
+            <div id="validation-results" class="training-alerts"></div>
+            <div id="training-status" class="training-alerts mt-3"></div>
 
             <!-- Training Progress -->
             <section class="training-progress-section" @training-runs.window="updateTrainingRuns('callback', $event.detail)"
@@ -7642,10 +7828,10 @@ function trainerComponent() {
                                     <dd>
                                         <progress max="100"
                                                   x-effect="if (run.displayPercent == null) { $el.removeAttribute('value') } else { $el.value = run.displayPercent }"
-                                                  :aria-label="(run.validation ? 'Validation progress for ' : 'Training progress for ') + run.job_id"></progress>
+                                                  :aria-label="(run.validation ? 'Validation progress for ' : run.stage ? run.stage.label + ' for ' : 'Training progress for ') + run.job_id"></progress>
                                         <b x-show="run.displayPercent != null" x-text="Math.round(run.displayPercent * 100) / 100 + '%'"></b>
                                     </dd>
-                                    <dd x-show="!run.validation && run.status !== 'running'" x-text="run.status"></dd>
+                                    <dd x-show="!run.validation && !run.stage && run.status !== 'running'" x-text="run.status"></dd>
                                 </div>
                             </dl>
                             <div class="training-run-footer">
@@ -7655,7 +7841,15 @@ function trainerComponent() {
                                         <span x-show="run.validation.current != null">Validation step <b x-text="run.validation.current"></b><template x-if="run.validation.total != null"><span> / <b x-text="run.validation.total"></b></span></template></span>
                                     </div>
                                 </template>
-                                <div class="training-run-metrics" x-show="!run.validation && (run.status !== 'starting' || run.progress.total_steps > 0)">
+                                <template x-if="!run.validation && run.stage">
+                                    <div class="training-run-metrics">
+                                        <span class="text-wrap text-break" x-text="run.stage.label"></span>
+                                        <span x-show="run.stage.current != null && run.stage.total > 0">
+                                            <b x-text="run.stage.current?.toLocaleString()"></b> / <b x-text="run.stage.total?.toLocaleString()"></b>
+                                        </span>
+                                    </div>
+                                </template>
+                                <div class="training-run-metrics" x-show="!run.validation && !run.stage">
                                     <span>Step <b x-text="run.progress.step.toLocaleString()"></b> / <b x-text="run.progress.total_steps.toLocaleString()"></b></span>
                                     <span>Epoch <b x-text="run.progress.epoch"></b></span>
                                     <span>Loss <b x-text="run.progress.loss?.toFixed(4) ?? '—'"></b></span>
@@ -7677,7 +7871,7 @@ function trainerComponent() {
                 {% include 'components/action_buttons_htmx.html' %}
             {% endwith %}
 
-            <!-- Training Form -->
+            <form id="settings-preferences" hidden @submit.prevent></form>
             <form id="trainer-form">
                 <!-- Tab Content -->
                 <div id="tab-content" class="tab-content-wrapper" tabindex="-1">
@@ -7863,18 +8057,13 @@ function trainerComponent() {
             :style="eventDockStyle">
             <div class="event-dock-toolbar">
                 <div class="event-dock-title">
-                    <i class="fas fa-terminal"></i>
-                    <span>Training Events</span>
-                    <span class="badge ms-2 connection-status-badge"
-                          :class="{
-                              'bg-success': connectionStatus === 'connected',
-                              'bg-danger': connectionStatus === 'disconnected',
-                              'bg-warning text-dark': connectionStatus === 'reconnecting',
-                              'bg-secondary': !['connected', 'disconnected', 'reconnecting'].includes(connectionStatus)
-                          }"
-                          :title="connectionStatusTitle"
-                          :aria-label="connectionStatusLabel">
-                        <span x-text="connectionStatusLabel"></span>
+                    <i class="fas fa-terminal" aria-hidden="true"></i>
+                    <span class="dock-full-label">Training Events</span>
+                    <span class="badge ms-2 connection-status-badge" :class="connectionBadge.color"
+                          :title="connectionStatusTitle">
+                        <span class="dock-full-label" x-text="connectionBadge.label"></span>
+                        <i class="fas dock-compact-label" :class="connectionBadge.icon"
+                           role="img" :aria-label="connectionBadge.label"></i>
                         <span class="connection-uptime-tooltip"
                               x-show="connectionUptimeLabel"
                               x-text="connectionUptimeLabel"></span>
@@ -7885,8 +8074,18 @@ function trainerComponent() {
                         <div class="sysstat-items">
                             <template x-for="item in systemStatusItems" :key="item.key">
                                 <span class="sysstat-item" :title="item.tooltip || ''">
-                                    <span class="label label-full" x-text="item.label"></span>
-                                    <span class="label label-short" x-text="item.shortLabel || item.label.charAt(0)"></span>
+                                    <span class="label dock-full-label" x-text="item.label"></span>
+                                    <span class="label dock-compact-label" role="img" :aria-label="item.label">
+                                        <i :class="item.icon" aria-hidden="true"></i>
+                                        <svg x-show="item.key.startsWith('gpu-')" width="1.4em" height="1em" viewBox="0 0 24 18"
+                                             fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"
+                                             stroke-linecap="round" aria-hidden="true">
+                                            <path d="M1 1h3v16m0-13h18v10H4m3 0v3h8v-3"/>
+                                            <circle cx="16" cy="9" r="3"/>
+                                            <path d="M7 7h3m-3 4h2"/>
+                                        </svg>
+                                        <span x-text="item.shortLabel"></span>
+                                    </span>
                                     <span class="value" x-text="item.formatted"></span>
                                 </span>
                             </template>
@@ -7898,15 +8097,17 @@ function trainerComponent() {
                     </template>
                 </div>
                 <div class="event-dock-actions">
-                    {% for action, label, icon in [('checkpoint', 'Trigger Checkpoint', 'fa-save'), ('validation', 'Trigger Validation', 'fa-check-circle')] %}
+                    {% for action, label, compact_label, icon in [('checkpoint', 'Trigger Checkpoint', 'Checkpoint', 'fa-save'), ('validation', 'Trigger Validation', 'Generate', 'fa-check-circle')] %}
                     <div class="manual-action" x-show="manualTargets.length" x-cloak
                          @click.outside="if (manualMenu === '{{ action }}') manualMenu = null"
                          @keydown.escape="if (manualMenu === '{{ action }}') { manualMenu = null; $refs.{{ action }}Button.focus(); $event.stopPropagation() }">
                         <button type="button" class="btn btn-sm btn-outline-light" x-ref="{{ action }}Button"
-                                aria-label="{{ label }}" title="{{ label }} after the next gradient sync"
+                                title="{{ label }} after the next gradient sync"
                                 :aria-expanded="manualMenu === '{{ action }}'" aria-controls="{{ action }}-targets"
                                 :disabled="manualPending" @click.stop="toggleManualAction('{{ action }}', $el)">
-                            <i class="fas {{ icon }}" aria-hidden="true"></i> <span>{{ label }}</span>
+                            <i class="fas {{ icon }}" aria-hidden="true"></i>
+                            <span class="dock-full-label">{{ label }}</span>
+                            <span class="dock-compact-label">{{ compact_label }}</span>
                             <i x-show="manualTargets.length > 1 || manualTargets[0]?.provider" class="fas fa-caret-down" aria-hidden="true"></i>
                         </button>
                         <div id="{{ action }}-targets" class="dropdown-menu show manual-target-menu"
@@ -7975,10 +8176,10 @@ function trainerComponent() {
                             <i class="fas fa-copy"></i>
                             <span class="copy-button-label">Copy</span>
                         </button>
-                    </div>
-                    <div class="event-filter-checkbox form-check mb-0">
-                        <input class="form-check-input" type="checkbox" id="eventIncludeLowerLevels">
-                        <label class="form-check-label" for="eventIncludeLowerLevels">Include lower log levels</label>
+                        <div class="event-filter-checkbox">
+                            <input class="form-check-input" type="checkbox" id="eventIncludeLowerLevels">
+                            <label class="form-check-label" for="eventIncludeLowerLevels">Include lower log levels</label>
+                        </div>
                     </div>
                 </div>
                 <div id="eventList"
@@ -8016,9 +8217,8 @@ function trainerComponent() {
 
 {% block extra_js %}
 <!-- Load dataloader builder scripts -->
-<script src="/static/js/server-config.js?v={{ asset_version }}"></script>
-<script src="/static/js/utils/api.js?v={{ asset_version }}"></script>
 <script src="/static/js/dataloader-builder.js?v={{ asset_version }}"></script>
+<script src="/static/js/dataloader-section-component.js?v={{ asset_version }}"></script>
 <script src="/static/js/dataloader-htmx-init.js?v={{ asset_version }}"></script>
 <script src="/static/js/worker-group.js?v={{ asset_version }}"></script>
 <script src="/static/js/event-handler.js?v={{ asset_version }}"></script>
@@ -8089,22 +8289,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
             if (trainerStore) {
                 try {
-                    if (typeof trainerStore.normalizeCheckboxFormData === 'function') {
-                        trainerStore.normalizeCheckboxFormData.call(trainerStore, formData);
-                    }
-                    if (typeof trainerStore.ensureCompleteFormData === 'function') {
-                        trainerStore.ensureCompleteFormData.call(trainerStore, formData);
-                    }
-                    if (typeof trainerStore.appendConfigValuesToFormData === 'function') {
-                        trainerStore.appendConfigValuesToFormData.call(
-                            trainerStore,
-                            formData,
-                            trainerStore.activeEnvironmentConfig || {},
-                        );
-                    }
-                    if (typeof trainerStore.normalizeCheckboxFormData === 'function') {
-                        trainerStore.normalizeCheckboxFormData.call(trainerStore, formData);
-                    }
+                    trainerStore.mergeConfigFormData(formData);
                 } catch (error) {
                     console.warn('Unable to prepare complete trainer form data for HTMX request:', error);
                 }
@@ -8130,7 +8315,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
             const existingParameters = event.detail.parameters || {};
             for (const [key, value] of Object.entries(existingParameters)) {
-                if (!(key in mergedParameters)) {
+                if (!(key in mergedParameters) && !trainerStore?.removedConfigFields.has(trainerStore.canonicalizeKey(key))) {
                     mergedParameters[key] = value;
                 }
             }
@@ -8353,6 +8538,8 @@ window.showToast = window.showToast || function(message, type) {
 <script src="/static/js/modules/publishing.js?v={{ asset_version }}"></script>
 <script src="/static/js/modules/webhooks.js?v={{ asset_version }}"></script>
 <script src="/static/js/modules/checkpoints.js?v={{ asset_version }}"></script>
+<script src="/static/js/modules/cloud/state/queue-state.js?v={{ asset_version }}"></script>
+<script src="/static/js/modules/cloud/queue.js?v={{ asset_version }}"></script>
 <script src="/static/js/modules/job_queue.js?v={{ asset_version }}"></script>
 <script src="/static/js/modules/streaming-validation-lightbox.js?v={{ asset_version }}"></script>
 <script src="/static/js/lycoris-configurator.js?v={{ asset_version }}"></script>
@@ -8397,6 +8584,8 @@ if (window.shouldUseModules && window.shouldUseModules()) {
 {% include 'partials/optimizer_presets_modal.html' %}
 {% include 'partials/user_profile_modal.html' %}
 {% include 'partials/api_keys_modal.html' %}
+{% include 'partials/worker_output_modal.html' %}
+{% include 'partials/vast_retry_dialog.html' %}
 {% include 'partials/change_password_modal.html' %}
 
 {% endblock %}

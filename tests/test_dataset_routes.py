@@ -66,6 +66,7 @@ class DatasetBrowseTestCase(APITestCase, unittest.TestCase):
         # Create a subdirectory
         subdir = self.datasets_dir / "test-dataset"
         subdir.mkdir()
+        (self.datasets_dir / "parent-link").symlink_to(self.temp_dir, target_is_directory=True)
 
         response = self.client.get("/api/datasets/browse")
 

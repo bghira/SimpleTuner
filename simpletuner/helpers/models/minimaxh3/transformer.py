@@ -1226,6 +1226,8 @@ class MiniMaxH3Transformer3DModel(ModelMixin, ConfigMixin, AttentionMixin, PeftA
             Enables FlowMap/AnyFlow interval conditioning. Must be `"r"` or `"t-r"`.
     """
 
+    ANYFLOW2_OUTPUT_PROJECTIONS = ("proj_out", "pdd_proj_out.*")
+
     _supports_gradient_checkpointing = True
     _supports_ffn_gradient_checkpointing = True
     _supports_attention_activation_offload = True

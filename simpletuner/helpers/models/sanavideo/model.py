@@ -26,6 +26,7 @@ from simpletuner.helpers.models.common import (
 )
 from simpletuner.helpers.models.sanavideo.pipeline import SanaVideoPipeline
 from simpletuner.helpers.models.sanavideo.transformer import SanaVideoTransformer3DModel
+from simpletuner.helpers.scheduled_sampling.reflexflow import apply_reflexflow
 from simpletuner.helpers.training.flow_match import fix_flow_match_euler_schedule_bounds
 from simpletuner.helpers.training.multi_process import should_log
 
@@ -531,6 +532,7 @@ class SanaVideo(VideoModelFoundation):
 
         loss = weighting * (model_pred.float() - target.float()) ** 2
 
+        loss = apply_reflexflow(self, prepared_batch, model_pred, loss)
         loss = loss.mean(dim=list(range(1, len(loss.shape)))).mean()
         return loss
 

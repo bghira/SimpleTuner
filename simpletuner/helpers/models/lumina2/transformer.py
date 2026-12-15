@@ -495,6 +495,8 @@ class Lumina2Transformer2DModel(ModelMixin, ConfigMixin, PeftAdapterMixin, FromO
             overall scale of the model's operations.
     """
 
+    ANYFLOW2_OUTPUT_PROJECTIONS = ("norm_out.linear_2",)
+
     _supports_gradient_checkpointing = True
     _no_split_modules = ["Lumina2TransformerBlock"]
     _skip_layerwise_casting_patterns = ["x_embedder", "norm"]

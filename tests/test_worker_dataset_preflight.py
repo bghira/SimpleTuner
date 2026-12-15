@@ -19,6 +19,21 @@ from simpletuner.worker_dataset_preflight import Check, DatasetProbeResult, Prob
 
 
 class DatasetPreflightProbeTests(unittest.TestCase):
+    def test_resolution_list_checks_each_effective_latent_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "768").touch()
+            config = {
+                "id": "images",
+                "instance_data_dir": directory,
+                "cache_dir_vae": directory,
+                "resolution": [512, 768, 512],
+            }
+            result = probe_datasets({}, [config])
+            self.assertEqual([item.id for item in result.datasets], ["images-512", "images-768"])
+            self.assertEqual(
+                [item.caches[0].check for item in result.datasets], [Check.CACHE_PARENT_ACCESSIBLE, Check.CACHE_DENIED]
+            )
+
     def test_worker_local_dataset_checks_input_and_cache_without_creating_files(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -185,6 +200,22 @@ class DatasetPreflightDispatchTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(
             patch("simpletuner.simpletuner_sdk.server.services.training_service.get_config_store", return_value=self.store)
         )
+
+    async def test_volume_preflight_checks_only_the_selected_workers_managed_caches(self):
+        from simpletuner.simpletuner_sdk.server.services.cloud.vast_volume import VAST_DATA
+
+        host = self.hosts[0]
+        host.provider, host.user_id = "vast", self.user.id
+        host.vast_rental = {"volume_id": 12, "volume_data": True}
+        request = service.DatasetPreflightRequest(environment="configured", worker_ids=["first", "second"])
+        with patch.object(service, "_check_host") as check:
+            await service.preflight_worker_datasets(request, self.user)
+        config, rows = check.await_args_list[0].args[2:4]
+        self.assertTrue(Path(config["cache_dir"]).is_relative_to(VAST_DATA))
+        self.assertNotIn("cache_dir_vae", rows[0])
+        self.assertEqual(rows[1]["dataset_type"], "text_embeds")
+        self.assertTrue(Path(rows[1]["cache_dir"]).is_relative_to(VAST_DATA))
+        self.assertEqual(check.await_args_list[1].args[3], self.dataloader)
 
     async def test_dispatch_runs_agent_subprocess_and_preserves_ranks(self):
         first = workers.WorkerStream(1, dataset_preflight=True)

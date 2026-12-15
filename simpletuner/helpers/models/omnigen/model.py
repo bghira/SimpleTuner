@@ -18,6 +18,7 @@ from simpletuner.helpers.acceleration import (
 from simpletuner.helpers.models.common import ImageModelFoundation, ModelTypes, PipelineTypes, PredictionTypes
 from simpletuner.helpers.models.omnigen.collator import OmniGenTrainingCollator
 from simpletuner.helpers.models.omnigen.transformer import OmniGenTransformer2DModel
+from simpletuner.helpers.scheduled_sampling.reflexflow import apply_reflexflow
 
 logger = logging.getLogger(__name__)
 
@@ -246,6 +247,9 @@ class OmniGen(ImageModelFoundation):
             t = torch.sigmoid(u)
         return t, t
 
+    # The native batch stores the clean fraction in both sigmas and model time.
+    SCHEDULED_SAMPLING_DATA_FRACTION = True
+
     def flow_matching_timesteps_from_sigmas(
         self,
         sigmas: torch.Tensor,
@@ -336,21 +340,10 @@ class OmniGen(ImageModelFoundation):
 
     def loss(self, prepared_batch, model_output, apply_conditioning_mask=True):
         """OmniGen-specific loss calculation"""
-        # Get the model prediction
-        model_pred = model_output["model_prediction"]
-
-        # Calculate target as in OmniGen
+        prediction = model_output["model_prediction"]
         target = self.get_flow_matching_target(prepared_batch)
-        # print(f"Model pred: min={model_pred.min().item():.4f}, max={model_pred.max().item():.4f}, mean={model_pred.mean().item():.4f}, std={model_pred.std().item():.4f}")
-        # print(f"Target: min={target.min().item():.4f}, max={target.max().item():.4f}, mean={target.mean().item():.4f}, std={target.std().item():.4f}")
-        # print(f"Loss contribution: {((model_pred - target)**2).mean().item():.4f}")
-        # Calculate MSE loss
-        loss = torch.nn.functional.mse_loss(model_pred.float(), target.float(), reduction="none")
-
-        # Average over all dimensions
-        loss = loss.mean()
-
-        return loss
+        loss = torch.nn.functional.mse_loss(prediction.float(), target.float(), reduction="none")
+        return apply_reflexflow(self, prepared_batch, prediction, loss).mean()
 
     def _prepare_xm_noise_candidates(self, prepared_batch: dict, *, family_name: str | None = None) -> dict:
         self._validate_xm_support()

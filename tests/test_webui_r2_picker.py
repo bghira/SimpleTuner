@@ -36,7 +36,6 @@ class R2PickerTestCase(WebUITestCase):
             page.wait_for_tab("datasets")
             driver.execute_script(
                 """
-                document.querySelector('#datasets-tab-content .hero-dismiss-btn')?.click();
                 Alpine.store('cloudAuth').authStatus.inUse=true;
                 Alpine.store('cloudAuth').currentUser={is_admin:true,username:'operator'};
                 const wrapper=document.querySelector('[data-dataset-id="images"]').closest('.dataset-list-item-wrapper');
@@ -46,12 +45,6 @@ class R2PickerTestCase(WebUITestCase):
                 window.fetch = (url,opts) => typeof url==='string' && url.includes('/r2-buckets?')
                     ? Promise.resolve(Response.json({buckets:['training'],endpoint:'https://account.r2.cloudflarestorage.com'}))
                     : original(url,opts);
-            """
-            )
-            driver.execute_script(
-                """
-                const row=document.querySelector('[data-dataset-id="images"]').closest('.dataset-list-item-wrapper');
-                [...row.querySelectorAll('button')].find(b=>b.textContent.trim()==='Storage').click();
             """
             )
             wait = WebDriverWait(driver, 10)

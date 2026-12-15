@@ -13,6 +13,7 @@ from diffusers.utils import USE_PEFT_BACKEND, is_torch_version, logging, scale_l
 from diffusers.utils.torch_utils import maybe_allow_in_graph
 from einops import repeat
 
+from simpletuner.helpers.models.anyflow2 import NativeIntervalProjection
 from simpletuner.helpers.models.flowmap import (
     blend_flowmap_embeddings,
     clone_flowmap_embedder,
@@ -977,6 +978,8 @@ class HiDreamImageBlock(PatchableModule):
 
 
 class HiDreamImageTransformer2DModel(PatchableModule, ModelMixin, ConfigMixin, PeftAdapterMixin, FromOriginalModelMixin):
+    ANYFLOW2_OUTPUT_PROJECTIONS = ("final_layer.linear",)
+
     _supports_gradient_checkpointing = True
     _no_split_modules = ["HiDreamImageBlock"]
     _cp_plan = {
@@ -1895,7 +1898,11 @@ class HiDreamImageTransformer2DModel(PatchableModule, ModelMixin, ConfigMixin, P
         # 8. Final processing with optional checkpointing
         hidden_states = hidden_states[:, :image_tokens_seq_len, ...]
 
-        if self.training and self.gradient_checkpointing:
+        if (
+            self.training
+            and self.gradient_checkpointing
+            and not isinstance(self.final_layer.linear, NativeIntervalProjection)
+        ):
 
             def create_custom_forward_final(hidden_states):
                 def custom_forward(final_layer):

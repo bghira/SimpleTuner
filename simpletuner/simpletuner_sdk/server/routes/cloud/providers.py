@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
+import math
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 
-from ...services.cloud.base import CloudJobStatus
+from ...services.cloud.auth import get_optional_user
+from ...services.cloud.auth.models import User
+from ...services.cloud.credential_resolver import get_credential_resolver
 from ...services.cloud.factory import ProviderFactory
 from ...services.cloud.replicate_client import managed_replicate_webhook
 from ...services.cloud.secrets import get_secrets_manager
@@ -35,16 +37,13 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-# Default webhook-check Cog model
-WEBHOOK_CHECK_MODEL = "simpletuner/webhook-check"
-
 
 @router.get("/providers", response_model=ProvidersListResponse)
-async def list_providers() -> ProvidersListResponse:
+async def list_providers(user: User | None = Depends(get_optional_user)) -> ProvidersListResponse:
     """List available cloud providers."""
     from ...services.cloud.provider_registry import get_enriched_providers
 
-    providers = await get_enriched_providers()
+    providers = await get_enriched_providers(user.id if user else None)
     return ProvidersListResponse(providers=providers)
 
 
@@ -57,7 +56,9 @@ async def get_provider_config(provider: str) -> ProviderConfigResponse:
 
 
 @router.put("/providers/{provider}/config", response_model=ProviderConfigResponse)
-async def update_provider_config(provider: str, update: ProviderConfigUpdate) -> ProviderConfigResponse:
+async def update_provider_config(
+    provider: str, update: ProviderConfigUpdate, user: User | None = Depends(get_optional_user)
+) -> ProviderConfigResponse:
     """Update configuration for a specific provider."""
     import ipaddress
 
@@ -71,6 +72,11 @@ async def update_provider_config(provider: str, update: ProviderConfigUpdate) ->
     if update.preferences is not None:
         config["preferences"] = update.preferences
 
+    if any(k.startswith("cost_limit_") or k == "hardware_info" for k in update.model_fields_set):
+        if not user or not user.has_permission("admin.config"):
+            raise HTTPException(403, "Changing shared spending limits and rates requires admin.config.")
+    if update.cost_limit_stop_running is not None:
+        config["cost_limit_stop_running"] = update.cost_limit_stop_running
     # Cost limit settings
     if update.cost_limit_enabled is not None:
         config["cost_limit_enabled"] = update.cost_limit_enabled
@@ -85,9 +91,9 @@ async def update_provider_config(provider: str, update: ProviderConfigUpdate) ->
             )
         config["cost_limit_period"] = update.cost_limit_period
     if update.cost_limit_action is not None:
-        if update.cost_limit_action not in {"warn", "block"}:
+        if update.cost_limit_action not in {"warn", "block", "notify"}:
             raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail="Cost limit action must be 'warn' or 'block'"
+                status_code=status.HTTP_400_BAD_REQUEST, detail="Cost limit action must be 'warn', 'notify' or 'block'"
             )
         config["cost_limit_action"] = update.cost_limit_action
 
@@ -103,7 +109,8 @@ async def update_provider_config(provider: str, update: ProviderConfigUpdate) ->
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=f"Hardware info for '{hw_id}' must include 'cost_per_second'",
                 )
-            if not isinstance(hw_info["cost_per_second"], (int, float)) or hw_info["cost_per_second"] < 0:
+            rate = hw_info["cost_per_second"]
+            if type(rate) not in (int, float) or not math.isfinite(rate) or rate < 0:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=f"cost_per_second for '{hw_id}' must be a non-negative number",
@@ -208,6 +215,16 @@ async def update_provider_config(provider: str, update: ProviderConfigUpdate) ->
     if update.max_runtime_minutes is not None:
         config["max_runtime_minutes"] = update.max_runtime_minutes
 
+    if (
+        (update.cost_limit_enabled or update.cost_limit_amount is not None)
+        and config.get("cost_limit_enabled")
+        and not config.get("cost_limit_amount")
+    ):
+        raise HTTPException(400, "Set a positive USD amount before enabling a limit.")
+    if not config.get("cost_limit_enabled") or config.get("cost_limit_action") != "block":
+        if update.cost_limit_stop_running:
+            raise HTTPException(400, "Automatic stopping requires an enabled blocking limit.")
+        config.pop("cost_limit_stop_running", None)
     await store.save_provider_config(provider, config)
 
     # Reload HTTP client factory to pick up new settings
@@ -392,158 +409,35 @@ async def test_webhook_connection(provider: str) -> WebhookTestResponse:
 
 
 @router.post("/providers/{provider}/test-webhook-external", response_model=ExternalWebhookTestResponse)
-async def test_webhook_external(provider: str) -> ExternalWebhookTestResponse:
-    """Test webhook reachability from Replicate's infrastructure."""
-    from ...services.cloud.http_client import get_async_client
+async def test_webhook_external(
+    provider: str, user: User | None = Depends(get_optional_user)
+) -> ExternalWebhookTestResponse:
+    """Run the same metered diagnostic as the webhook service."""
+    from ...services.cloud.webhook_test_service import get_webhook_test_service
 
     if provider != "replicate":
-        return ExternalWebhookTestResponse(
-            success=False,
-            message="External test only supported for Replicate",
-            error=f"Provider '{provider}' does not support external webhook testing",
-        )
-
-    store = get_job_store()
-    config = await store.get_provider_config(provider)
-    webhook_url = config.get("webhook_url")
-
-    if not webhook_url:
-        return ExternalWebhookTestResponse(
-            success=False, message="No webhook URL configured", error="Configure a webhook URL in provider settings first"
-        )
-
-    api_token = get_secrets_manager().get_replicate_token()
-    if not api_token:
-        return ExternalWebhookTestResponse(
-            success=False, message="No API token", error="REPLICATE_API_TOKEN environment variable not set"
-        )
-
-    try:
-        webhook_check_model = config.get("webhook_check_model", WEBHOOK_CHECK_MODEL)
-
-        async with get_async_client(timeout=120.0) as client:
-            model_response = await client.get(
-                f"https://api.replicate.com/v1/models/{webhook_check_model}",
-                headers={"Authorization": f"Bearer {api_token}"},
-            )
-
-            if model_response.status_code == 404:
-                return ExternalWebhookTestResponse(
-                    success=False,
-                    message="Webhook check model not found",
-                    error=f"Model '{webhook_check_model}' not found. Deploy the webhook-check Cog first.",
-                )
-            elif model_response.status_code != 200:
-                return ExternalWebhookTestResponse(
-                    success=False,
-                    message="Failed to get model info",
-                    error=f"HTTP {model_response.status_code}: {model_response.text[:200]}",
-                )
-
-            model_data = model_response.json()
-            latest_version = model_data.get("latest_version", {}).get("id")
-
-            if not latest_version:
-                return ExternalWebhookTestResponse(
-                    success=False,
-                    message="No model version available",
-                    error=f"Model '{webhook_check_model}' has no versions. Push a version first.",
-                )
-
-            prediction_response = await client.post(
-                "https://api.replicate.com/v1/predictions",
-                headers={"Authorization": f"Bearer {api_token}", "Content-Type": "application/json"},
-                json={
-                    "version": latest_version,
-                    "input": {
-                        "webhook_url": managed_replicate_webhook(webhook_url, probe=True) or webhook_url,
-                        "timeout_seconds": 30.0,
-                    },
-                },
-            )
-
-            if prediction_response.status_code != 201:
-                return ExternalWebhookTestResponse(
-                    success=False,
-                    message="Failed to start test",
-                    error=f"HTTP {prediction_response.status_code}: {prediction_response.text[:200]}",
-                )
-
-            prediction = prediction_response.json()
-            prediction_id = prediction.get("id")
-
-            start_time = time.time()
-            max_wait = 60.0
-            poll_interval = 1.0
-
-            while time.time() - start_time < max_wait:
-                status_response = await client.get(
-                    f"https://api.replicate.com/v1/predictions/{prediction_id}",
-                    headers={"Authorization": f"Bearer {api_token}"},
-                )
-
-                if status_response.status_code != 200:
-                    await asyncio.sleep(poll_interval)
-                    continue
-
-                status_data = status_response.json()
-                pred_status = status_data.get("status")
-
-                # Normalize external status using CloudJobStatus
-                normalized_status = CloudJobStatus.from_external(pred_status) if pred_status else None
-
-                if normalized_status == CloudJobStatus.COMPLETED:
-                    output = status_data.get("output", {})
-                    return ExternalWebhookTestResponse(
-                        success=output.get("success", False),
-                        message=(
-                            "Webhook reachable from Replicate"
-                            if output.get("success")
-                            else "Webhook not reachable from Replicate"
-                        ),
-                        latency_ms=output.get("latency_ms"),
-                        status_code=output.get("status_code"),
-                        error=output.get("error"),
-                        prediction_id=prediction_id,
-                        details=output.get("details"),
-                    )
-                elif normalized_status == CloudJobStatus.FAILED:
-                    return ExternalWebhookTestResponse(
-                        success=False,
-                        message="Test prediction failed",
-                        error=status_data.get("error", "Unknown error"),
-                        prediction_id=prediction_id,
-                    )
-                elif normalized_status == CloudJobStatus.CANCELLED:
-                    return ExternalWebhookTestResponse(
-                        success=False, message="Test was cancelled", prediction_id=prediction_id
-                    )
-
-                await asyncio.sleep(poll_interval)
-
-            return ExternalWebhookTestResponse(
-                success=False,
-                message="Test timed out",
-                error=f"Prediction did not complete within {max_wait} seconds",
-                prediction_id=prediction_id,
-            )
-
-    except Exception as exc:
-        logger.exception("External webhook test failed")
-        return ExternalWebhookTestResponse(success=False, message="Test failed", error=str(exc))
+        return ExternalWebhookTestResponse(success=False, message="External test only supported for Replicate")
+    config = await get_job_store().get_provider_config(provider)
+    if not config.get("webhook_url"):
+        return ExternalWebhookTestResponse(success=False, message="No webhook URL configured")
+    result = await get_webhook_test_service().external(config["webhook_url"], user)
+    return ExternalWebhookTestResponse(
+        success=result.success,
+        message="Webhook reachable from Replicate" if result.success else "External webhook check failed",
+        latency_ms=result.latency_ms,
+        status_code=result.status_code,
+        error=result.error,
+        prediction_id=result.prediction_id,
+        details=result.details,
+    )
 
 
 @router.get("/providers/replicate/validate", response_model=ValidateResponse)
-async def validate_replicate_key() -> ValidateResponse:
-    """Check if REPLICATE_API_TOKEN is set and valid."""
-    api_token = get_secrets_manager().get_replicate_token()
-
-    if not api_token:
-        return ValidateResponse(valid=False, error="REPLICATE_API_TOKEN environment variable not set")
-
+async def validate_replicate_key(user: User | None = Depends(get_optional_user)) -> ValidateResponse:
+    """Validate the caller's effective Replicate credential."""
     try:
         client = ProviderFactory.get_provider("replicate")
-        user_info = await client.validate_credentials()
+        user_info = await client.validate_credentials(user_id=user.id if user else None)
 
         if user_info.get("error"):
             return ValidateResponse(valid=False, error=user_info.get("error"))
@@ -691,12 +585,13 @@ async def delete_simpletuner_io_token() -> SaveTokenResponse:
 
 @router.get("/providers/replicate/versions", response_model=ModelVersionsResponse)
 async def list_replicate_versions(
-    model_id: Optional[str] = Query(None, description="Model ID (owner/model). Defaults to configured model.")
+    model_id: Optional[str] = Query(None, description="Model ID (owner/model). Defaults to configured model."),
+    user: User | None = Depends(get_optional_user),
 ) -> ModelVersionsResponse:
     """List available versions for a Replicate model, sorted newest first."""
-    api_token = get_secrets_manager().get_replicate_token()
+    api_token = await get_credential_resolver().get_replicate_token(user.id if user else None)
     if not api_token:
-        return ModelVersionsResponse(error="REPLICATE_API_TOKEN not set")
+        return ModelVersionsResponse(error="No Replicate credential configured")
 
     from ...services.cloud.replicate_client import ReplicateCogClient
 
@@ -706,7 +601,7 @@ async def list_replicate_versions(
         version_override = provider_config.get("version_override")
 
         client = ReplicateCogClient()
-        versions = await client.list_model_versions(model_id)
+        versions = await client.list_model_versions(model_id, api_token=api_token)
 
         return ModelVersionsResponse(
             versions=[ModelVersionInfo(**v) for v in versions],
@@ -720,16 +615,16 @@ async def list_replicate_versions(
 
 
 @router.get("/providers/replicate/billing")
-async def get_replicate_billing() -> Dict[str, Any]:
+async def get_replicate_billing(user: User | None = Depends(get_optional_user)) -> Dict[str, Any]:
     """Get Replicate billing/credit information."""
-    api_token = get_secrets_manager().get_replicate_token()
+    api_token = await get_credential_resolver().get_replicate_token(user.id if user else None)
 
     if not api_token:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="REPLICATE_API_TOKEN not set")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="No Replicate credential configured")
 
     try:
         client = ProviderFactory.get_provider("replicate")
-        return await client.get_billing_info()
+        return await client.get_billing_info(api_token=api_token)
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Error fetching billing info: {exc}")
 

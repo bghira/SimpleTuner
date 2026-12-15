@@ -1269,6 +1269,7 @@ def collate_fn(batch, *, dataset=None):
         "prompts": captions,
         "text_conditioning_mask": torch.tensor([bool(caption) for caption in captions], dtype=torch.bool),
         "text_encoder_output": all_text_encoder_outputs,
+        **({"negative_text_encoder_output": unconditional_text_encoder_outputs} if load_unconditional_embeddings else {}),
         "prompt_embeds": all_text_encoder_outputs.get("prompt_embeds"),
         "negative_prompt_embeds": unconditional_text_encoder_outputs.get("prompt_embeds"),
         "negative_text_token_tags": unconditional_text_encoder_outputs.get("text_token_tags"),

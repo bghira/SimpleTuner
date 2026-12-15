@@ -24,9 +24,9 @@ Apos concluir o setup do provedor, volte aqui para enviar jobs.
 Com seu provedor configurado:
 
 1. Abra `http://localhost:8001` e va para a aba **Cloud**
-2. Verifique suas credenciais em **Settings** (icone de engrenagem) → **Validate**
+2. Abra **Replicate → Account** para verificar a chave de API.
 3. Configure seu treinamento nas abas Model/Training/Dataloader
-4. Clique em **Train in Cloud**
+4. Clique em **Run → Replicate**
 5. Revise o resumo de upload e clique em **Submit**
 
 **Limite de upload (Replicate):** Arquivos empacotados devem ter 100 MiB ou menos. Uploads maiores sao bloqueados antes do envio.
@@ -50,7 +50,7 @@ Enviar direto para sua conta HuggingFace:
 
 Faça os modelos voltarem para sua maquina. Requer expor seu servidor para a internet.
 
-Em **Cloud → Configuration → Webhook**, abra **Cloudflare Tunnel** para conectar ou reutilizar o túnel do orquestrador. Clique em **Use tunnel for Replicate** para salvar a URL pública. Também é possível inserir uma origem HTTPS existente em **Public URL**.
+Em **Cloud → Replicate → Job updates**, abra **Cloudflare Tunnel** para conectar ou reutilizar o túnel do orquestrador. Clique em **Use tunnel for Replicate** para salvar a URL pública. Também é possível inserir uma origem HTTPS existente em **Public URL**. Clique em **Save URL** para aplicar um endereço digitado manualmente.
 
 Modelos chegam em `~/.simpletuner/cloud_outputs/`
 
@@ -67,14 +67,14 @@ Faça upload para qualquer endpoint compativel com S3 (AWS S3, MinIO, Backblaze 
 
 1. **Configure seu treinamento** nas abas Model/Training/Dataloader
 2. **Navegue para a aba Cloud** e selecione seu provedor
-3. **Clique em Train in Cloud** para abrir o dialogo pre-envio
+3. **Clique em Run → Replicate** para abrir o dialogo pre-envio
 4. **Revise o resumo de upload** — datasets locais serao empacotados e enviados
 5. **Opcionalmente defina um run name** para tracking
 6. **Clique em Submit**
 
 ### Monitorando jobs
 
-A lista de jobs mostra todos os jobs em nuvem e locais com:
+Abra **Job Queue** para acompanhar os jobs locais e na nuvem.
 
 - **Indicador de status**: Queued → Running → Completed/Failed
 - **Progresso ao vivo**: Step de treinamento, valores de loss (quando disponiveis)
@@ -85,14 +85,13 @@ Clique em um job para ver detalhes:
 - Logs em tempo real (clique em **View Logs**)
 - Acoes: Cancel, Delete (apos conclusao)
 
-### Painel de configuracoes
+### Painel da Replicate
 
-Clique no icone de engrenagem para acessar:
+Escolha o modelo e a quantidade de GPUs em **Training defaults**. O preço por hora inclui todas as GPUs selecionadas. O navegador guarda a seleção para as próximas execuções.
 
-- **Validacao de API key** e status de conta
-- **Webhook URL** para entrega local do modelo
-- **Limites de custo** para evitar gastos descontrolados
-- **Info de hardware** (tipo de GPU, custo por hora)
+Confira a configuração ativa e os conjuntos de dados de treinamento. Abra **Model delivery** para conferir o destino ou **Job updates** para definir a URL pública do webhook.
+
+O rodapé mostra os gastos do período selecionado. **Manage limit** controla um orçamento compartilhado separado. **Account** contém as credenciais e o guia. **Billing** abre a Replicate em outra aba.
 
 ## Fluxo da API
 
@@ -198,29 +197,34 @@ on:
 jobs:
   train:
     runs-on: ubuntu-latest
+    env:
+      SIMPLETUNER_URL: ${{ secrets.SIMPLETUNER_URL }}
+      SIMPLETUNER_API_KEY: ${{ secrets.SIMPLETUNER_API_KEY }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Submit Training Job
-        env:
-          SIMPLETUNER_URL: ${{ secrets.SIMPLETUNER_URL }}
         run: |
-          RESPONSE=$(curl -s -X POST "$SIMPLETUNER_URL/api/cloud/jobs/submit?provider=replicate" \
+          RESPONSE=$(curl -fsS -H "X-API-Key: $SIMPLETUNER_API_KEY" -X POST "$SIMPLETUNER_URL/api/cloud/jobs/submit?provider=replicate" \
             -H 'Content-Type: application/json' \
             -d '{
               "config_name_to_load": "production-lora",
-              "idempotency_key": "gh-${{ github.sha }}",
+              "idempotency_key": "gh-${{ github.run_id }}",
               "tracker_run_name": "gh-run-${{ github.run_number }}"
             }')
 
-          JOB_ID=$(echo $RESPONSE | jq -r '.job_id')
+          if [ "$(jq -r '.status' <<< "$RESPONSE")" = "pending_approval" ]; then
+            echo "pending_approval"
+            exit 1
+          fi
+          JOB_ID=$(jq -er 'select(.success) | .job_id' <<< "$RESPONSE")
           echo "Submitted job: $JOB_ID"
           echo "JOB_ID=$JOB_ID" >> $GITHUB_ENV
 
       - name: Wait for Completion
         run: |
           while true; do
-            STATUS=$(curl -s "$SIMPLETUNER_URL/api/cloud/jobs/$JOB_ID" | jq -r '.job.status')
+            STATUS=$(curl -fsS -H "X-API-Key: $SIMPLETUNER_API_KEY" "$SIMPLETUNER_URL/api/cloud/jobs/$JOB_ID" | jq -er '.job.status')
             echo "Job status: $STATUS"
 
             case $STATUS in
@@ -301,8 +305,8 @@ Para problemas especificos do provedor (credenciais, fila, hardware), veja a doc
 | `/api/cloud/jobs/{id}/logs` | GET | Buscar logs do job |
 | `/api/cloud/jobs/{id}/cancel` | POST | Cancelar um job em execucao |
 | `/api/cloud/jobs/{id}` | DELETE | Deletar um job concluido |
-| `/api/metrics` | GET | Obter metricas de job e custo |
-| `/api/cloud/metrics/cost-limit` | GET | Obter status do limite de custo atual |
+| `/api/cloud/metrics` | GET | Obter metricas de job e custo |
+| `/api/cloud/cost-limit/status?provider=replicate` / `/api/cloud/cost-limit/status?provider=vast` | GET | Obter status do limite de custo atual |
 | `/api/cloud/providers/{provider}/config` | PUT | Atualizar configuracoes do provedor |
 | `/api/cloud/storage/{bucket}/{key}` | PUT | Endpoint de upload compativel com S3 |
 

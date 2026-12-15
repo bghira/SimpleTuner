@@ -1,3 +1,4 @@
+{% from 'macros/workspace_header.html' import workspace_header %}
 <!-- templates/quotas_tab.html - Quotas Management -->
 <!-- CSS auto cache-busted by autoCacheBustCSS() on HTMX load -->
 <link rel="stylesheet" href="/static/css/form-sections.css" id="css-form-sections-quotas">
@@ -6,80 +7,31 @@
 <div class="tab-fragment"
      id="quotas-tab-content"
      data-tab-name="quotas"
-     x-data="{ ...adminPanelComponent(), activeTab: 'quotas' }"
-     x-init="init()">
+     x-data="{ ...adminPanelComponent(), activeTab: 'quotas', showQuotaHelp: false }">
 
-    <!-- Page Header -->
-    <div class="admin-header">
-        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
-            <div>
-                <h4 class="mb-1"><i class="fas fa-tachometer-alt me-2"></i>Quotas</h4>
-                <p class="text-muted small mb-0">Manage spending limits, job quotas, and resource constraints</p>
-            </div>
-            <div class="d-flex gap-3 align-items-center">
-                <!-- Inline Stats -->
-                <div class="d-flex gap-3 align-items-center">
-                    <div class="stat-item">
-                        <span class="stat-value" x-text="quotas.length"></span>
-                        <span class="stat-label">Quotas</span>
-                    </div>
-                    <div class="stat-item">
-                        <span class="stat-value" x-text="quotas.filter(q => q.target_type === 'global').length"></span>
-                        <span class="stat-label">Global</span>
-                    </div>
-                    <div class="stat-item">
-                        <span class="stat-value" x-text="quotas.filter(q => q.target_type === 'level').length"></span>
-                        <span class="stat-label">Per-Level</span>
-                    </div>
-                    <div class="stat-item">
-                        <span class="stat-value" x-text="quotas.filter(q => q.target_type === 'user').length"></span>
-                        <span class="stat-label">Per-User</span>
-                    </div>
-                </div>
-                <button class="btn btn-sm btn-outline-secondary"
-                        x-show="hints.quotas === false"
-                        @click="hints.quotas = true"
-                        title="Show hint">
-                    <i class="fas fa-question-circle me-1"></i>Show Hint
-                </button>
-            </div>
-        </div>
+    {% call workspace_header('Quotas', 'tachometer-alt') %}
+        <button type="button" class="btn btn-sm btn-outline-secondary" :aria-expanded="showQuotaHelp"
+                aria-controls="quota-help" @click="showQuotaHelp = !showQuotaHelp">
+            <i class="fas fa-question-circle me-1" aria-hidden="true"></i>Help
+        </button>
+        <button type="button" class="btn btn-sm btn-primary" @click="showCreateQuotaForm()">
+            <i class="fas fa-plus me-1" aria-hidden="true"></i>Add Quota
+        </button>
+    {% endcall %}
+
+    <div id="quota-help" class="admin-hint small mb-3" x-show="showQuotaHelp" x-cloak>
+        <p>Set daily or monthly spending limits in USD, cap simultaneous jobs or limit submissions per hour or day.
+            Organization and team limits still apply to each user.</p>
+        <p class="mb-0">Block rejects jobs over the limit. Notify allows them and alerts recipients.
+            Warn allows them with a warning. Require approval queues them for review.</p>
     </div>
-
-    <!-- Quotas Hint (reformatted) -->
-    <div class="admin-hint" x-show="hints.quotas" x-transition>
-        <div class="admin-hint-content">
-            <div class="d-flex justify-content-between align-items-start">
-                <div>
-                    <h6 class="mb-2"><i class="fas fa-lightbulb text-warning me-2"></i>About Quotas</h6>
-                    <p class="small mb-2">
-                        Limit spending and job submissions. Quotas can be global, per-level, or per-user.
-                        User-specific quotas take highest priority.
-                    </p>
-                    <div class="row g-3 small">
-                        <div class="col-md-6">
-                            <strong>Quota Types:</strong>
-                            <ul class="mb-0 ps-3 mt-1">
-                                <li><code>COST_MONTHLY</code> / <code>COST_DAILY</code> - USD limits</li>
-                                <li><code>CONCURRENT_JOBS</code> - Max simultaneous jobs</li>
-                                <li><code>JOBS_PER_DAY</code> / <code>JOBS_PER_HOUR</code> - Rate limits</li>
-                            </ul>
-                        </div>
-                        <div class="col-md-6">
-                            <strong>Actions When Exceeded:</strong>
-                            <ul class="mb-0 ps-3 mt-1">
-                                <li><strong>BLOCK</strong> - Reject the job</li>
-                                <li><strong>WARN</strong> - Allow with warning</li>
-                                <li><strong>REQUIRE_APPROVAL</strong> - Queue for approval</li>
-                            </ul>
-                        </div>
-                    </div>
-                </div>
-                <button class="btn btn-sm btn-link text-muted" @click="hints.quotas = false" title="Dismiss">
-                    <i class="fas fa-times"></i>
-                </button>
-            </div>
+    <div class="admin-stats-bar mb-3">
+        {% for scope, label in [('', 'Quotas'), ('global', 'Global'), ('level', 'Per-level'), ('user', 'Per-user')] %}
+        <div class="stat-item">
+            <span class="stat-value" x-text="quotas{% if scope %}.filter(q => q.scope === '{{ scope }}'){% endif %}.length"></span>
+            <span class="stat-label">{{ label }}</span>
         </div>
+        {% endfor %}
     </div>
 
     <!-- Main Content -->
@@ -88,16 +40,13 @@
         <div class="card bg-dark border-secondary mb-3">
             <div class="card-header py-2 border-secondary d-flex justify-content-between align-items-center">
                 <span class="small fw-medium"><i class="fas fa-user-check me-2"></i>User Quota Status</span>
-                <button class="btn btn-sm btn-primary" @click="showCreateQuotaForm()">
-                    <i class="fas fa-plus me-1"></i>Add Quota
-                </button>
             </div>
             <div class="card-body py-2">
                 <div class="row g-2 align-items-end">
                     <div class="col-md-4">
-                        <label class="form-label small mb-1">Select User</label>
+                        <label class="form-label small mb-1" for="quota-lookup-user">Select User</label>
                         <select class="form-select form-select-sm bg-dark text-light border-secondary"
-                                x-model="quotaLookupUserId"
+                                id="quota-lookup-user" x-model="quotaLookupUserId"
                                 @change="lookupUserQuotas()">
                             <option value="">-- Select a user --</option>
                             <template x-for="u in users" :key="u.id">
@@ -115,7 +64,7 @@
                                     <i class="fas" :class="quotaLookupResult.can_submit ? 'fa-check' : 'fa-ban'"></i>
                                     <span x-text="quotaLookupResult.can_submit ? 'Can Submit' : 'Blocked'"></span>
                                 </span>
-                                <button class="btn btn-sm btn-outline-info" @click="quotaLookupDetailOpen = true"
+                                <button type="button" class="btn btn-sm btn-outline-info" @click="quotaLookupDetailOpen = true"
                                         x-show="quotaLookupResult.statuses && quotaLookupResult.statuses.length > 0">
                                     <i class="fas fa-list me-1"></i>View Details
                                 </button>
@@ -153,7 +102,7 @@
                         <tr>
                             <td colspan="5" class="text-center py-4 text-muted">
                                 <i class="fas fa-tachometer-alt me-2"></i>No quotas configured
-                                <div class="mt-2 small">Default limits apply: 5 concurrent jobs, 20/day, $500/month</div>
+                                <div class="mt-2 small">Cloud submissions default to five concurrent jobs per user.</div>
                             </td>
                         </tr>
                     </template>
@@ -161,15 +110,15 @@
                         <tr>
                             <td><span class="fw-medium" x-text="getQuotaTypeName(quota.quota_type)"></span></td>
                             <td>
-                                <span class="badge bg-secondary" x-text="quota.target_type"></span>
-                                <span class="small ms-1" x-show="quota.target_id" x-text="quota.target_name || quota.target_id"></span>
+                                <span class="badge bg-secondary" x-text="quota.scope"></span>
+                                <span class="small ms-1" x-show="quota.scope !== 'global'" x-text="quota[quota.scope + '_id']"></span>
                             </td>
                             <td><span class="fw-medium" x-text="quota.limit_value"></span></td>
                             <td><span class="badge" :class="getQuotaActionClass(quota.action)" x-text="quota.action"></span></td>
                             <td>
-                                <div class="btn-group btn-group-sm">
-                                    <button class="btn btn-outline-primary" @click="showEditQuotaForm(quota)" title="Edit"><i class="fas fa-edit"></i></button>
-                                    <button class="btn btn-outline-danger" @click="deleteQuota(quota)" title="Delete"><i class="fas fa-trash"></i></button>
+                                <div class="btn-group btn-group-sm" x-show="['user','level','global'].includes(quota.scope)">
+                                    <button type="button" class="btn btn-outline-primary" @click="showEditQuotaForm(quota)" title="Edit"><i class="fas fa-edit"></i></button>
+                                    <button type="button" class="btn btn-outline-danger" @click="deleteQuota(quota)" title="Delete"><i class="fas fa-trash"></i></button>
                                 </div>
                             </td>
                         </tr>

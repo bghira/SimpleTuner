@@ -403,6 +403,23 @@ La primera tag "dog" permanece fija mientras las tags restantes se mezclan.
 
 ### `resolution`
 
+Usa un número o una cadena numérica para conservar el ID original del conjunto de datos. Para entrenar con los mismos datos a varios tamaños, asigna a `resolution` una lista no vacía. En la WebUI, escribe los valores separados por comas, como `768, 1024`. Todos los tamaños usan el mismo `resolution_type`, por ejemplo `[0.5, 1.0]` para `area`.
+
+```json
+{
+  "id": "photos",
+  "type": "local",
+  "instance_data_dir": "data/photos",
+  "resolution_type": "pixel_area",
+  "resolution": [768, 1024, 768],
+  "cache_dir_vae": "cache/vae/photos"
+}
+```
+
+Se crean `photos-768` y `photos-1024` en ese orden, con los mismos ajustes y directorios VAE separados en `cache/vae/photos/768` y `cache/vae/photos/1024`. Los duplicados cuentan una sola vez. Incluso una lista de un elemento añade el sufijo al ID. Puedes elegir la posición del tamaño con una ruta como `cache/vae/{resolution}/photos`. Se comparten `text_embeds` e `image_embeds`. Para datos de condicionamiento emparejados, asigna la misma lista a ambas entradas y usa el ID de condicionamiento original.
+
+En este ejemplo, si configuras `cache_file_suffix` como `buckets`, se generan `buckets-768` y `buckets-1024`. Usa `{resolution}` para elegir la posición del tamaño en el sufijo. En S3, indica en `cache_dir_vae` un prefijo relativo al bucket. Si `aws_data_prefix` contiene varios prefijos de origen, los índices y metadatos de agrupación se guardan en el primero. Las claves de la caché VAE conservan cada prefijo de origen para distinguir archivos con el mismo nombre.
+
 - **resolution_type=area:** El tamaño final de la imagen se determina por el conteo de megapíxeles: un valor de 1.05 aquí corresponderá a buckets de aspecto alrededor de 1024^2 (1024x1024) de área total de píxeles, ~1_050_000 píxeles.
 - **resolution_type=pixel_area:** Como `area`, el tamaño final se determina por su área, pero mide en píxeles en lugar de megapíxeles. Un valor de 1024 aquí generará buckets de aspecto alrededor de 1024^2 (1024x1024) de área total de píxeles, ~1_050_000 píxeles.
 - **resolution_type=pixel:** El tamaño final de la imagen se determinará por el borde más corto siendo este valor.
@@ -830,7 +847,6 @@ En este ejemplo, el dataset de 512px se usa para los pasos 1-300, luego el datas
 - También puede escribirse `is_regularization_data`
 - Habilita entrenamiento parent-teacher para que el objetivo de predicción prefiera el resultado del modelo base congelado para un dataset dado.
   - La mayoría de familias de difusión requieren actualmente adaptadores LyCORIS.
-  - El entrenamiento `language_model` de MiniMax Music 3 admite lotes de regularización con LoRA PEFT estándar, incluida la selección de rutas XM. Su objetivo es la distribución de siguiente token del planner base congelado.
 
 ### `delete_unwanted_images`
 
@@ -1419,6 +1435,8 @@ Para un ejemplo básico de cómo usar un dataset de Hugging Face, configura `"ty
 
 ### Datasets Webshart { #webshart-datasets }
 
+En la interfaz web, abre el conjunto de datos y usa **Find a setting** con una etiqueta o clave JSON. En **Source & format** se definen el origen, el formato y la subcarpeta opcional `webshart.subfolder`. **Cache & downloads** incluye `webshart.parallel_downloads`, el límite de caché de fragmentos y, para Tar, `webshart.buffer_size` y `webshart.max_file_size` (bytes). Un límite de cero activa las lecturas por rangos. Borra el valor para restaurar el predeterminado. La optimización de subtítulos de Tar está en **Captions & mapping**.
+
 Las consultas de captions usan la caché de metadatos por shard de Webshart en lugar de un mapa de captions de todo el dataset en SimpleTuner. Los archivos JSON de captions antiguos de SimpleTuner permanecen en disco y se ignoran. Los entrenamientos con captions nativos de Webshart omiten las estadísticas inferidas de palabras de activación en los metadatos de los checkpoints.
 
 Con una política de muestreo nativa, la preparación VAE lee la vista aceptada en lotes acotados de formas compatibles y divide el trabajo independientemente del orden de entrenamiento. El mantenimiento de la caché VAE anterior agrupa por shard las tareas pendientes.
@@ -1479,6 +1497,9 @@ Los datasets Webshart cargan shards tar estilo WebDataset mediante el paquete `w
 - Webshart Parquet también admite `caption_exclude_substrings` y `max_p_watermark` en `filter_func`. El primero descarta filas si algún texto contiene una frase indicada, sin distinguir mayúsculas. Use el segundo solo en fuentes con una columna numérica `p_watermark`. Se excluyen valores ausentes o inválidos. El filtrado se realiza durante la preparación de la caché de texto o al abrir cada ventana de fragmentos en el entrenamiento en línea. `"filter_func": {"caption_exclude_substrings": ["watermark", "stock photo"]}`
 - Con `shard_local` y `webshart.shuffle_seed` cada rango recorre los shards en su propio orden y usa filas disjuntas. Un grupo con menos filas que rangos no participa en ese shard. La precarga sigue el mismo orden en un subdirectorio por rango.
 - `webshart.window_shards` indica cuántos shards contiguos forman una ventana para agrupar muestras por relación de aspecto. Con `shard_local`, el valor predeterminado es 4. Una ventana mayor puede completar más grupos, aunque requiere leer más metadatos al principio. `rank_shard_local` y el uso explícito de `webshart.shuffle_seed` requieren un ancho de 1. Conserva el ancho efectivo al reanudar.
+- `webshart.transform_cache_gb` limita la caché de transformaciones de Parquet en GiB. Un valor positivo permite eliminar y recalcular transformaciones antiguas. Omítelo para conservarlas sin límite.
+- `webshart.materialize_index` crea el índice completo de pertenencia y geometría antes del entrenamiento si es verdadero. El valor predeterminado es falso y permite la preparación por ventanas cuando es posible.
+- La vista previa del disco del trabajador usa el catálogo, el tamaño del lote por proceso y el número de grupos para sugerir ajustes de bajo consumo o de índice completo para nuevas ejecuciones. El índice completo no requiere guardar todos los archivos de datos. Al reanudar, conserva la política de muestreo y la ventana originales.
 - Los datasets de imágenes TAR y Parquet sin índice preparado pueden formar buckets al abrir cada ventana de shards. Usa `shard_local` o `rank_shard_local`, mezcla `uniform` o `round-robin` y codificación de texto y latentes bajo demanda (o un modelo en espacio de píxeles). Los buckets incompletos pasan a la ventana siguiente. La ponderación automática, la preparación previa de cachés y la validación con el dataset requieren un índice.
 - Un dataset Parquet de edición puede leer una imagen `reference_strict` de la misma fila física que la imagen objetivo. Ambas entradas deben compartir origen, metadatos, subcarpeta, manifiesto y revisiones. Activa `delete_problematic_images` en el objetivo y codifica texto y latentes bajo demanda en ambas entradas. El escaneo de errores y otras funciones que requieren una vista completa usan un índice.
 - Los entrenamientos con épocas estrictas (incluido `max_train_steps=0` con `num_train_epochs`) también pueden preparar ventanas si el catálogo publica el número de filas físicas. Ese número establece el límite superior para el plan de tasa de aprendizaje y el indicador de progreso. Los filtros y los grupos de relación de aspecto incompletos pueden acortar una época. El muestreo por shards descarta los lotes incompletos y termina cuando se agotan los lotes disponibles.

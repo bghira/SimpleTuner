@@ -131,3 +131,31 @@ bit-estável.
 O treinamento forward adiciona `anyflow_forward_loss`, valores de timestep e intervalo, e frações globais de ramificação.
 O treinamento on-policy também adiciona `anyflow_dmd_loss`, `anyflow_dmd_gradient_norm`, `anyflow_dmd_sigma` e
 `anyflow_rollout_steps`.
+
+## AnyFlow 2 · Destilação de trajetórias
+
+O AnyFlow 2 treina uma LoRA PEFT padrão em modelos de fluxo compatíveis com os intervalos do AnyFlow v1. O Wan bidirecional de texto para vídeo e o Anima também aceitam conjuntos de dados apenas com legendas.
+
+Parta de uma configuração de imagem, vídeo ou áudio que funcione com seu modelo e variante. Selecione `distillation_method=anyflow2` e remova as opções `stage` e `deltatime_type` da v1. Mantenha o carregador de dados nativo com as imagens de referência, máscaras de edição, quadros-chave e condições de fala ou música. Omita `data_free_latent_shape` nesses modelos.
+
+O formato do latente e as condições vêm de cada lote. Os dois otimizadores compartilham as condições e amostram trajetórias independentes. O treinamento executa o modelo uma vez por intervalo consultado. Com orientação 1, a validação usa uma passagem por passo de Euler. Use uma única modalidade alvo por lote.
+
+### Wan T2V / Anima
+
+Cada lote contém legendas separadas para o gerador e o adaptador que estima a distribuição gerada. Defina o tamanho do lote por otimizador e associe um cache de embeddings ao conjunto de legendas. Para retomar um checkpoint, preserve dados, topologia, acumulação e intervalos.
+
+```json
+{
+  "distillation_method": "anyflow2",
+  "distillation_config": {
+    "anyflow2": {
+      "num_horizon_basis": 128, "shift": 10.0, "final_step_size_scale": 0.3,
+      "rollout_step_choices": [4], "data_free_latent_shape": [16, 21, 60, 104],
+      "regression_mirror_raw": true, "guidance_scale": 5.0, "teacher_guidance_skip_layers": [12],
+      "trajectory_loss_weight": 1.0, "distribution_loss_weight": 1.0, "dm_warmup_iters": 200
+    }
+  }
+}
+```
+
+O treinamento aceita um dispositivo, réplicas com paralelismo de dados e FSDP2 com a sequência completa de patches em cada processo. Para uma cópia local do modelo, use `model_card_base_model` para gravar o ID público do Hub nos metadados.

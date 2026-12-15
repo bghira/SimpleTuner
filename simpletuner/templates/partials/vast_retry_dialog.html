@@ -1,0 +1,36 @@
+<dialog id="vast-retry-dialog" class="training-launch-dialog" aria-labelledby="vast-retry-title"
+        x-data="vastRetryDialog()" x-ref="dialog" @queue-vast.window="open($event.target)"
+        @cancel="if (busy) $event.preventDefault()">
+    <h2 class="h5" id="vast-retry-title">Queue training</h2>
+    <p class="small">Retry the original launch on <strong x-text="button?.dataset.workerName"></strong>.
+        The server keeps checking even if you close this tab.</p>
+    <form @submit.prevent="queue()">
+        <fieldset :disabled="busy">
+            <label class="vast-retry-field">Retry every (minutes)
+                <input type="number" class="form-control" min="1" required autofocus x-model.number="interval">
+            </label>
+            <fieldset>
+                <legend>Limit retries by</legend>
+                <div class="vast-retry-limits">
+                    <label><input type="radio" name="vast-limit" value="minutes" x-model="limit"> Time</label>
+                    <label><input type="radio" name="vast-limit" value="attempts" x-model="limit"> Attempts</label>
+                </div>
+            </fieldset>
+            <label x-show="limit === 'minutes'" class="vast-retry-field">Total minutes
+                <input type="number" class="form-control" :min="interval || 1" required
+                       :disabled="limit !== 'minutes'" x-model.number="minutes">
+            </label>
+            <label x-show="limit === 'attempts'" class="vast-retry-field">Retry attempts
+                <input type="number" class="form-control" min="1" required
+                       :disabled="limit !== 'attempts'" x-model.number="attempts">
+            </label>
+        </fieldset>
+        <p class="small">A matching GPU can start automatically at approved rates. GPU, disk and transfer charges apply.
+            You can cancel in the Job Queue.</p>
+        <p class="small text-danger" x-show="error" x-text="error" role="alert"></p>
+        <div class="d-flex justify-content-end flex-wrap gap-2">
+            <button type="button" class="btn btn-outline-secondary" :disabled="busy" @click="$refs.dialog.close()">Cancel</button>
+            <button type="submit" class="btn btn-primary" :disabled="busy" x-text="busy ? 'Queuing…' : 'Queue'"></button>
+        </div>
+    </form>
+</dialog>

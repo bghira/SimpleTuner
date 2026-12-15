@@ -4,7 +4,7 @@
     {% include 'components/dataloader/caption_data_generator.html' %}
 
     <!-- Caption Strategy -->
-    <div class="section-group" x-show="matchesParamFilter('caption', 'strategy', 'metadata', 'backend', 'filename', 'text', 'csv', 'parquet', 'jsonl', 'instance')">
+    <div class="section-group">
         <h6 class="modal-section-title">Caption Strategy</h6>
         <div class="row g-2">
             <div class="col-md-6">
@@ -13,12 +13,16 @@
                         x-model="editingDataset.caption_strategy"
                         @change="markAsUnsaved()"
                         :class="{'border-danger': !editingDataset.caption_strategy}">
+                    <option value="webshart" x-show="editingDataset.type === 'webshart'">WebShart metadata</option>
+                    <option value="huggingface" x-show="editingDataset.type === 'huggingface'">Hugging Face dataset</option>
+                    <optgroup label="Caption sources" x-show="!fixedMetadata(editingDataset)" :disabled="fixedMetadata(editingDataset)">
                     <option value="">Select caption source...</option>
                     <option value="filename">Filename</option>
                     <option value="textfile">Text files (.txt)</option>
                     <option value="csv">CSV</option>
                     <option value="parquet">Parquet</option>
                     <option value="jsonl">JSON Lines</option>
+                    </optgroup>
                     <option value="instanceprompt">Instance prompt only</option>
                 </select>
                 <div class="form-text small" x-show="!editingDataset.caption_strategy" x-cloak>
@@ -28,29 +32,44 @@
             <div class="col-md-6">
                 <label class="form-label small">Metadata Backend</label>
                 <select class="form-select form-select-sm"
-                        x-model="editingDataset.metadata_backend"
+                        x-model="editingDataset.metadata_backend" :disabled="fixedMetadata(editingDataset)"
                         @change="markAsUnsaved()">
                     <option value="">Auto discover</option>
                     <option value="discovery">Discovery scan</option>
                     <option value="json">JSON manifest</option>
                     <option value="parquet">Parquet index</option>
                     <option value="csv">CSV index</option>
-                    <option value="huggingface">Hugging Face dataset</option>
+                    <option value="huggingface" x-show="editingDataset.type === 'huggingface'">Hugging Face dataset</option>
+                    <option value="webshart" x-show="editingDataset.type === 'webshart'">WebShart metadata</option>
                 </select>
             </div>
         </div>
     </div>
 
+    <template x-if="editingDataset.type === 'webshart'">
+        <div class="section-group">
+            <h6 class="modal-section-title">Captions &amp; mapping</h6>
+            <div x-show="editingDataset.caption_strategy === 'webshart'">
+                {% with caption_dataset='editingDataset' %}{% include 'components/dataloader/webshart_caption_key.html' %}{% endwith %}
+                {{ fields('captions') }}
+            </div>
+            <details x-show="editingDataset.webshart.format === 'parquet'">
+                <summary>Column mapping</summary>
+                <div class="editor-pair">{{ fields('mapping') }}</div>
+            </details>
+        </div>
+    </template>
+
     <!-- Text File Options -->
-    <div class="section-group" x-show="editingDataset.caption_strategy === 'textfile' && matchesParamFilter('textfile', 'multiline', 'split', 'newline')" x-cloak>
+    <div class="section-group" x-show="editingDataset.caption_strategy === 'textfile'" x-cloak>
         <h6 class="modal-section-title">Text File Options</h6>
         <div class="form-check">
             <input class="form-check-input"
                    type="checkbox"
-                   :id="'disable-multiline-' + editingDataset.id"
+                   :id="'disable-multiline-' + editingDataset._uiKey"
                    x-model="editingDataset.disable_multiline_split"
                    @change="markAsUnsaved()">
-            <label class="form-check-label small" :for="'disable-multiline-' + editingDataset.id">
+            <label class="form-check-label small" :for="'disable-multiline-' + editingDataset._uiKey">
                 Disable multiline split <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#disable_multiline_split') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a>
             </label>
         </div>
@@ -60,7 +79,7 @@
     </div>
 
     <!-- Trigger Words -->
-    <div class="section-group" x-show="editingDataset.dataset_type !== 'text_embeds' && editingDataset.dataset_type !== 'image_embeds' && matchesParamFilter('trigger', 'word', 'instance', 'prompt', 'prepend')">
+    <div class="section-group" x-show="editingDataset.dataset_type !== 'text_embeds' && editingDataset.dataset_type !== 'image_embeds'">
         <h6 class="modal-section-title">Trigger Words</h6>
         <div class="row g-2">
             <div class="col-md-8">
@@ -76,11 +95,11 @@
                 <div class="form-check mt-4">
                     <input class="form-check-input"
                            type="checkbox"
-                           :id="'prepend-prompt-' + editingDataset.id"
+                           :id="'prepend-prompt-' + editingDataset._uiKey"
                            x-model="editingDataset.prepend_instance_prompt"
                            @change="markAsUnsaved()"
                            :disabled="editingDataset.caption_strategy === 'instanceprompt'">
-                    <label class="form-check-label small" :for="'prepend-prompt-' + editingDataset.id">
+                    <label class="form-check-label small" :for="'prepend-prompt-' + editingDataset._uiKey">
                         Prepend to captions <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#prepend_instance_prompt') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a>
                     </label>
                 </div>
@@ -92,7 +111,7 @@
     </div>
 
     <!-- Parquet Details -->
-    <div class="section-group" x-show="(editingDataset.caption_strategy === 'parquet' || editingDataset.metadata_backend === 'parquet') && matchesParamFilter('parquet', 'column', 'filename', 'caption', 'width', 'height', 'fallback', 'identifier', 'extension')" x-cloak>
+    <div class="section-group" x-show="(editingDataset.caption_strategy === 'parquet' || editingDataset.metadata_backend === 'parquet')" x-cloak>
         <h6 class="modal-section-title">Parquet Configuration</h6>
         <div class="row g-2">
             <div class="col-md-6">
@@ -149,10 +168,10 @@
         <div class="form-check mt-2">
             <input class="form-check-input"
                    type="checkbox"
-                   :id="'parquet-ext-' + editingDataset.id"
+                   :id="'parquet-ext-' + editingDataset._uiKey"
                    x-model="editingDataset.parquet.identifier_includes_extension"
                    @change="markAsUnsaved()">
-            <label class="form-check-label small" :for="'parquet-ext-' + editingDataset.id">
+            <label class="form-check-label small" :for="'parquet-ext-' + editingDataset._uiKey">
                 Identifier includes extension <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#parquet-caption-strategy--json-lines-datasets') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a>
             </label>
         </div>

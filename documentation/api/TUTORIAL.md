@@ -132,7 +132,7 @@ WantedBy=multi-user.target
 version: '3.8'
 services:
   simpletuner:
-    image: ghcr.io/bghira/simpletuner:latest
+    image: ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
     command: simpletuner server --host 0.0.0.0 --port 8001
     deploy:
       resources:
@@ -892,6 +892,16 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
 ```
 
 Labels support glob patterns (`*` matches any characters).
+
+### Request a durable worker checkpoint
+
+To save a resumable checkpoint outside the worker, configure exactly one external S3-compatible destination in the job's `publishing_config`. The worker and its replacement need access to that destination. Use an up-to-date worker agent.
+
+```bash
+curl -s -X POST 'http://localhost:8001/api/training/checkpoint/run?job_id=JOB_ID&worker_id=WORKER_ID&durable=true'
+```
+
+The response includes `checkpoint_request_id`. Poll `GET /api/cloud/jobs/<job_id>` and wait for the matching `job.metadata.durable_checkpoint.receipt` to contain a `uri` and `step`. A receipt with `error` means the upload failed. Do not stop the worker based on the request response alone.
 
 ## Useful endpoints at a glance
 

@@ -7,13 +7,15 @@
 {% set col_class = field.col_class|default('col-md-6') %}
 {% set custom_component = field.custom_component|default('') %}
 {% set uses_custom_label = custom_component == 'merge_environment_toggle' %}
-{% set is_toggle_field = field_type in ['checkbox', 'toggle'] %}
 {% set is_deepspeed_field = field_name == 'deepspeed_config' or field_id == 'deepspeed_config' %}
 
 <div class="{{ col_class }} mb-3 {{ field.extra_classes|default('') }}"
      x-on:input="$store.trainer.markFormDirty()"
      x-on:change="$store.trainer.markFormDirty()"
      data-field-name="{{ field.name }}"
+     {% if field.easy_mode is defined and not field.easy_mode %}
+     data-full-only data-default='{{ field.default_value | tojson }}'
+     {% endif %}
      {% if field_name in ['num_machines', 'machine_rank', 'main_process_ip'] %}
      :class="{'d-none': $store.trainer.usesWorkerGroup}"
      {% endif %}
@@ -27,7 +29,7 @@
     <div class="d-flex align-items-center justify-content-between gap-2">
     {% endif %}
         <label id="{{ field_id }}__title"
-               {% if not is_toggle_field %}for="{{ field_id }}"{% endif %}
+               for="{{ field_id }}"
                class="form-label{% if is_deepspeed_field %} mb-0{% endif %}">
             {{ field.label }}
             {% if field.required %}
@@ -73,6 +75,7 @@
 
             <button class="btn btn-outline-secondary w-100 dropdown-toggle dataset-toggle"
                     type="button"
+                    aria-labelledby="{{ field_id }}__title"
                     data-bs-toggle="dropdown"
                     aria-expanded="false">
                 <span class="dataset-toggle-label d-flex justify-content-between align-items-center">
@@ -276,8 +279,10 @@
                            hx-target="#field-feedback-{{ field_id }}"
                            hx-swap="innerHTML"
                            hx-on::after-request="window.handleFieldValidation(event, this)"
+                           {% if field.description %}aria-describedby="{{ field_id }}__help"{% endif %}
                            data-feedback-id="field-feedback-{{ field_id }}">
                     <button class="btn btn-outline-secondary w-100 dropdown-toggle prompt-library-toggle"
+                            aria-labelledby="{{ field_id }}__title"
                             type="button"
                             data-bs-toggle="dropdown"
                             aria-expanded="false"
@@ -304,7 +309,7 @@
                     </span>
                 </button>
             </div>
-            <div class="d-flex justify-content-between align-items-center mt-2">
+            <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mt-2">
                 <button type="button"
                         class="btn btn-link btn-sm px-0 prompt-library-custom-toggle"
                         data-custom-toggle="{{ field_id }}"
@@ -318,6 +323,7 @@
                        class="form-control form-control-sm"
                        placeholder="{{ field.placeholder|default('/path/to/prompt_library.json') }}"
                        value="{{ field_value }}"
+                       aria-label="Prompt library path"
                        data-custom-input="{{ field_id }}"
                        {% if field.disabled %}disabled{% endif %}>
             </div>
@@ -829,9 +835,9 @@
                    hx-swap="innerHTML"
                    hx-on::after-request="window.handleFieldValidation(event, this)"
                    data-feedback-id="field-feedback-{{ field_id }}">
-            <span class="form-check-label" id="{{ field_id }}__switch_label">
+            <label class="form-check-label" for="{{ field_id }}" id="{{ field_id }}__switch_label">
                 {{ field.checkbox_label|default('Enable') }}
-            </span>
+            </label>
         </div>
 
     {% elif field_type == 'select' %}
@@ -840,6 +846,7 @@
                 name="{{ field_name }}"
                 data-initial-value="{{ field_value }}"
                 {% if field_id == 'resume_from_checkpoint' %}
+                @change="$store.trainer.rememberResumeChoice($el)"
                 x-effect="const environment = $store.trainer.activeEnvironment;
                           $nextTick(() => $store.trainer.updateResumeCheckpointField($el, environment))"
                 {% endif %}
@@ -850,6 +857,7 @@
                 hx-target="#field-feedback-{{ field_id }}"
                 hx-swap="innerHTML"
                 hx-on::after-request="window.handleFieldValidation(event, this)"
+                {% if field.description %}aria-describedby="{{ field_id }}__help"{% endif %}
                 data-feedback-id="field-feedback-{{ field_id }}">
             {% if not field.required %}
             <option value="">-- Select --</option>
@@ -884,6 +892,7 @@
                 hx-target="#field-feedback-{{ field_id }}"
                 hx-swap="innerHTML"
                 hx-on::after-request="window.handleFieldValidation(event, this)"
+                {% if field.description %}aria-describedby="{{ field_id }}__help"{% endif %}
                 data-feedback-id="field-feedback-{{ field_id }}">
             {% for option in field.options %}
                 {% if option is mapping %}
@@ -913,6 +922,7 @@
                   hx-target="#field-feedback-{{ field_id }}"
                   hx-swap="innerHTML"
                   hx-on::after-request="window.handleFieldValidation(event, this)"
+                  {% if field.description %}aria-describedby="{{ field_id }}__help"{% endif %}
                   data-feedback-id="field-feedback-{{ field_id }}">{{ field_value }}</textarea>
 
     {% elif field_type == 'text_json' %}
@@ -929,6 +939,7 @@
                   hx-target="#field-feedback-{{ field_id }}"
                   hx-swap="innerHTML"
                   hx-on::after-request="window.handleFieldValidation(event, this)"
+                  {% if field.description %}aria-describedby="{{ field_id }}__help"{% endif %}
                   data-feedback-id="field-feedback-{{ field_id }}">{{ field_value | tojson(indent=2) if field_value is not none else '' }}</textarea>
 
     {% elif field_name == 'num_processes' %}
@@ -951,6 +962,7 @@
                hx-target="#field-feedback-{{ field_id }}"
                hx-swap="innerHTML"
                hx-on::after-request="window.handleFieldValidation(event, this)"
+               {% if field.description %}aria-describedby="{{ field_id }}__help"{% endif %}
                data-feedback-id="field-feedback-{{ field_id }}">
 
     {% elif field_type == 'file' %}
@@ -966,6 +978,7 @@
                hx-target="#field-feedback-{{ field_id }}"
                hx-swap="innerHTML"
                hx-on::after-request="window.handleFieldValidation(event, this)"
+               {% if field.description %}aria-describedby="{{ field_id }}__help"{% endif %}
                data-feedback-id="field-feedback-{{ field_id }}"
                hx-encoding="multipart/form-data">
 
@@ -985,6 +998,7 @@
                    hx-target="#field-feedback-{{ field_id }}"
                    hx-swap="innerHTML"
                    hx-on::after-request="window.handleFieldValidation(event, this)"
+                   {% if field.description %}aria-describedby="{{ field_id }}__help"{% endif %}
                    data-feedback-id="field-feedback-{{ field_id }}">
             <button class="btn btn-outline-secondary"
                     type="button"
@@ -1012,12 +1026,17 @@
                hx-target="#field-feedback-{{ field_id }}"
                hx-swap="innerHTML"
                hx-on::after-request="window.handleFieldValidation(event, this)"
+               {% if field.description %}aria-describedby="{{ field_id }}__help"{% endif %}
                data-feedback-id="field-feedback-{{ field_id }}">
+    {% endif %}
+
+    {% if field_id == 'pretrained_model_name_or_path' %}
+    <button type="button" id="restore-model-path" hidden class="btn btn-sm btn-link px-0 text-break"></button>
     {% endif %}
 
     <!-- Help Text -->
     {% if field.description and field_type != 'checkbox' %}
-    <div class="form-text">{{ field.description }}</div>
+    <div class="form-text" id="{{ field_id }}__help">{{ field.description }}</div>
     {% endif %}
 
     <!-- HTMX Feedback Area -->

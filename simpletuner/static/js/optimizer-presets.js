@@ -150,6 +150,10 @@
         getLearningRateForModelType,
         getPresetValues,
         getDisplayPresets,
+        applyPreset,
+        readConfigValue,
+        getModelType,
+        getCurrentPresetKey,
         resolveOptimizerSelection,
         findMatchingPresetKey,
         formatLearningRate
@@ -167,7 +171,8 @@
         if (!config) {
             return undefined;
         }
-        return config[`--${fieldName}`] ?? config[fieldName];
+        const key = `--${fieldName}`;
+        return trainerStore.formValueStore?.[key]?.value ?? config[key] ?? config[fieldName];
     }
 
     function readDomValue(fieldName) {
@@ -227,6 +232,22 @@
         }
     }
 
+    function applyPreset(presetKey, modelType, optimizerChoices = getOptimizerChoicesFromDom()) {
+        const values = getPresetValues(presetKey, modelType);
+        if (!values) {
+            window.showToast?.('Unknown optimizer preset selected.', 'error');
+            return null;
+        }
+
+        values.optimizer = resolveOptimizerSelection(values.optimizer, optimizerChoices);
+        for (const [name, value] of Object.entries(values)) {
+            writeFieldValue(name, value);
+        }
+        getTrainerStore()?.markFormDirty();
+        window.showToast?.(`${getPresetDefinition(presetKey).label} optimizer preset applied`, 'success');
+        return values;
+    }
+
     function getOptimizerChoicesFromDom() {
         if (typeof document === 'undefined') {
             return [];
@@ -243,6 +264,19 @@
                 value: option.value,
                 label: option.textContent.trim() || option.value
             }));
+    }
+
+    function getModelType() {
+        return readFieldValue('model_type') === 'full' ? 'full' : 'lora';
+    }
+
+    function getCurrentPresetKey(modelType) {
+        return findMatchingPresetKey({
+            learning_rate: readFieldValue('learning_rate'),
+            optimizer: readFieldValue('optimizer'),
+            train_batch_size: readFieldValue('train_batch_size'),
+            gradient_accumulation_steps: readFieldValue('gradient_accumulation_steps')
+        }, modelType);
     }
 
     function optimizerPresetsComponent() {
@@ -279,18 +313,10 @@
                 this.isOpen = false;
             },
 
-            getModelType() {
-                const modelType = readFieldValue('model_type');
-                return modelType === 'full' ? 'full' : 'lora';
-            },
+            getModelType,
 
             getCurrentPresetKey() {
-                return findMatchingPresetKey({
-                    learning_rate: readFieldValue('learning_rate'),
-                    optimizer: readFieldValue('optimizer'),
-                    train_batch_size: readFieldValue('train_batch_size'),
-                    gradient_accumulation_steps: readFieldValue('gradient_accumulation_steps')
-                }, this.modelType);
+                return getCurrentPresetKey(this.modelType);
             },
 
             getOptimizerPresetCards() {
@@ -311,31 +337,9 @@
                     return;
                 }
 
-                const values = getPresetValues(this.selectedPreset, this.modelType);
-                if (!values) {
-                    window.showToast?.('Unknown optimizer preset selected.', 'error');
-                    return;
+                if (applyPreset(this.selectedPreset, this.modelType, this.optimizerChoices)) {
+                    this.close();
                 }
-
-                const optimizer = resolveOptimizerSelection(values.optimizer, this.optimizerChoices);
-                writeFieldValue('learning_rate', values.learning_rate);
-                writeFieldValue('optimizer', optimizer);
-                writeFieldValue('train_batch_size', values.train_batch_size);
-                writeFieldValue('gradient_accumulation_steps', values.gradient_accumulation_steps);
-
-                const trainerStore = getTrainerStore();
-                if (trainerStore) {
-                    if (typeof trainerStore.applyStoredValues === 'function') {
-                        trainerStore.applyStoredValues();
-                    }
-                    if (typeof trainerStore.markFormDirty === 'function') {
-                        trainerStore.markFormDirty();
-                    }
-                }
-
-                const preset = getPresetDefinition(this.selectedPreset);
-                this.close();
-                window.showToast?.(`${preset.label} optimizer preset applied`, 'success');
             }
         };
     }

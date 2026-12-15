@@ -1,3 +1,4 @@
+{% from 'macros/workspace_header.html' import workspace_header %}
 <!-- templates/workers_tab.html - GPU Workers Management Page -->
 <!-- CSS auto cache-busted by autoCacheBustCSS() on HTMX load -->
 <link rel="stylesheet" href="/static/css/form-sections.css" id="css-form-sections-workers">
@@ -6,17 +7,20 @@
 <div class="tab-fragment"
      id="workers-tab-content"
      data-tab-name="workers"
-     x-data="workersPageComponent()">
+     x-data="workersPageComponent()"
+     @worker-registered.window="loadWorkers()">
 
-    <!-- Page Header -->
-    <div class="admin-header">
-        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
-            <div>
-                <h4 class="mb-1"><i class="fas fa-server me-2"></i>GPU Workers</h4>
-                <p class="text-muted small mb-0">Manage distributed GPU workers for training jobs</p>
-            </div>
-            <div class="d-flex gap-2 align-items-center flex-wrap">
-                {% include 'partials/admin/worker_network_tests.html' %}
+    <div class="worker-overview">
+        {% call workspace_header('GPU Workers', 'server', 'worker-toolbar') %}
+            <div class="worker-tools" x-data="{ more: false }" @keydown.escape="if (more) { more = false; $refs.more.focus() }">
+                <button type="button" class="btn btn-sm btn-outline-secondary" x-ref="more"
+                        x-show="!workers.length" :aria-expanded="more" aria-controls="worker-diagnostics"
+                        @click="more = !more" aria-label="More worker tools" title="Network tests">
+                    <i class="fas fa-ellipsis-h" aria-hidden="true"></i>
+                </button>
+                <div id="worker-diagnostics" x-show="workers.length || more" x-cloak>
+                    {% include 'partials/admin/worker_network_tests.html' %}
+                </div>
                 <div x-data="remoteAccessSettings()" x-show="visible" x-cloak>
                     <button type="button" class="btn btn-sm btn-outline-secondary" aria-haspopup="dialog"
                             aria-controls="worker-remote-access" @click="$refs.panel.showModal()">
@@ -33,90 +37,58 @@
                         {% include "components/remote_access.html" %}
                     </dialog>
                 </div>
-                <button class="btn btn-sm btn-primary" @click="showAddWorkerModal()">
-                    <i class="fas fa-plus me-1"></i>Add Worker
-                </button>
-                <button class="btn btn-sm btn-outline-secondary"
-                        @click="loadWorkers()"
-                        :disabled="workersLoading"
-                        title="Refresh workers">
-                    <i class="fas" :class="workersLoading ? 'fa-spinner fa-spin' : 'fa-sync'"></i>
-                </button>
+                <template x-if="workers.length">
+                    <button type="button" class="btn btn-sm btn-primary" @click="showAddWorkerModal()">
+                        <i class="fas fa-plus me-1" aria-hidden="true"></i>Add Worker
+                    </button>
+                </template>
             </div>
-        </div>
-    </div>
+            <button type="button" class="btn btn-sm btn-outline-secondary" @click="loadWorkers()"
+                    :disabled="workersLoading" title="Refresh workers" aria-label="Refresh workers">
+                <i class="fas" :class="workersLoading ? 'fa-spinner fa-spin' : 'fa-sync'" aria-hidden="true"></i>
+            </button>
+        {% endcall %}
 
-    <!-- Stats Summary -->
-    <div class="row g-3 mb-4">
-        <div class="col-md-3">
-            <div class="card bg-dark border-secondary">
-                <div class="card-body p-3">
-                    <div class="d-flex justify-content-between align-items-center">
-                        <div>
-                            <div class="text-muted small">Total Workers</div>
-                            <div class="h4 mb-0" x-text="workerStats.total">0</div>
-                        </div>
-                        <i class="fas fa-server fa-2x text-muted"></i>
+        <div class="worker-counts" x-show="workers.length" x-cloak>
+            {% for key, label, icon, color in [
+                ('total', 'Total Workers', 'server', 'text-muted'),
+                ('idle', 'Idle', 'check-circle', 'text-success'),
+                ('busy', 'Busy', 'cog', 'text-info'),
+                ('offline', 'Offline', 'times-circle', 'text-secondary')
+            ] %}
+                <div>
+                    <div>
+                        <div class="small text-muted">{{ label }}</div>
+                        <strong class="h4 mb-0{% if key != 'total' %} {{ color }}{% endif %}" x-text="workerStats.{{ key }}">0</strong>
+                        {% if key == 'total' %}
+                            <small class="badge bg-warning text-dark" x-show="workerStats.starting" x-text="workerStats.starting + ' starting'"></small>
+                        {% endif %}
                     </div>
+                    {% if key == 'busy' %}
+                        <i class="fas fa-{{ icon }}" :class="workerStats.busy ? 'fa-spin {{ color }}' : 'text-muted'" aria-hidden="true"></i>
+                    {% else %}
+                        <i class="fas fa-{{ icon }} {{ color }}" aria-hidden="true"></i>
+                    {% endif %}
                 </div>
-            </div>
-        </div>
-        <div class="col-md-3">
-            <div class="card bg-dark border-secondary">
-                <div class="card-body p-3">
-                    <div class="d-flex justify-content-between align-items-center">
-                        <div>
-                            <div class="text-muted small">Idle</div>
-                            <div class="h4 mb-0 text-success" x-text="workerStats.idle">0</div>
-                        </div>
-                        <i class="fas fa-check-circle fa-2x text-success"></i>
-                    </div>
-                </div>
-            </div>
-        </div>
-        <div class="col-md-3">
-            <div class="card bg-dark border-secondary">
-                <div class="card-body p-3">
-                    <div class="d-flex justify-content-between align-items-center">
-                        <div>
-                            <div class="text-muted small">Busy</div>
-                            <div class="h4 mb-0 text-info" x-text="workerStats.busy">0</div>
-                        </div>
-                        <i class="fas fa-cog fa-spin fa-2x text-info" x-show="workerStats.busy > 0"></i>
-                        <i class="fas fa-cog fa-2x text-muted" x-show="workerStats.busy === 0"></i>
-                    </div>
-                </div>
-            </div>
-        </div>
-        <div class="col-md-3">
-            <div class="card bg-dark border-secondary">
-                <div class="card-body p-3">
-                    <div class="d-flex justify-content-between align-items-center">
-                        <div>
-                            <div class="text-muted small">Offline</div>
-                            <div class="h4 mb-0 text-secondary" x-text="workerStats.offline">0</div>
-                        </div>
-                        <i class="fas fa-times-circle fa-2x text-secondary"></i>
-                    </div>
-                </div>
-            </div>
+            {% endfor %}
         </div>
     </div>
 
     <!-- Workers Table -->
-    <div class="admin-table-container">
-        <table class="table table-dark table-hover mb-0">
-            <thead>
+    <div class="admin-table-container worker-inventory">
+        <table class="table table-hover mb-0">
+            <thead x-show="workers.length" x-cloak>
                 <tr>
                     <th>Name</th>
                     <th>Status</th>
                     <th>GPU</th>
-                    <th class="d-none d-md-table-cell">Type</th>
-                    <th class="d-none d-lg-table-cell">Current Job</th>
+                    <th x-show="showWorkerCosts" x-cloak title="Current USD per hour excluding transfers">Cost/hr</th>
+                    <th class="worker-extra">Type</th>
+                    <th class="worker-extra">Current Job</th>
                     <th title="Time since the current command connection opened">Connection uptime</th>
                     <th title="Time since the worker agent started">Worker uptime</th>
-                    <th class="d-none d-lg-table-cell">Last Seen</th>
-                    <th style="width: 150px;">Actions</th>
+                    <th class="worker-extra">Last Seen</th>
+                    <th class="worker-actions-heading">Actions</th>
                 </tr>
             </thead>
             <tbody>
@@ -129,31 +101,51 @@
                 </template>
                 <template x-if="workerUptimeLoadedAt !== null && workers.length === 0">
                     <tr>
-                        <td colspan="9" class="text-center py-4 text-muted">
-                            <i class="fas fa-server me-2"></i>No workers registered. Add a worker to get started.
+                        <td colspan="10" class="worker-empty text-center">
+                            <i class="fas fa-network-wired" aria-hidden="true"></i>
+                            <h3>No workers registered</h3>
+                            <p>Connect a GPU machine here, then select it when you launch a training run.</p>
+                            <button type="button" class="btn btn-primary" @click="showAddWorkerModal()">
+                                <i class="fas fa-plus me-1" aria-hidden="true"></i>Add Worker
+                            </button>
                         </td>
                     </tr>
                 </template>
-                <template x-for="worker in workers" :key="worker.worker_id">
-                    <tr>
-                        <td>
-                            <div class="fw-medium" x-text="worker.name"></div>
-                            <div class="text-muted small font-monospace" x-text="worker.worker_id.slice(0, 8)"></div>
-                            {% include 'partials/admin/worker_code_status.html' %}
+            </tbody>
+            <template x-for="worker in workers" :key="worker.worker_id">
+                <tbody>
+                    <tr class="worker-summary" :class="{'expanded': expandedWorker === worker.worker_id}"
+                        @click="if (!$event.target.closest('button, a, input, select, label')) toggleWorker(worker)">
+                        <td class="worker-name">
+                            <button type="button" class="worker-disclosure"
+                                    :aria-expanded="expandedWorker === worker.worker_id" :aria-label="'Details for ' + worker.name"
+                                    :aria-controls="'details-' + worker.worker_id" @click="toggleWorker(worker)">
+                                <i class="fas fa-chevron-right" aria-hidden="true"></i>
+                            </button>
+                            <div class="fw-semibold" x-text="worker.name"></div>
+                            <div class="worker-meta">
+                                <span class="text-muted small font-monospace" x-text="worker.worker_id.slice(0, 8)"></span>
+                                {% include 'partials/admin/worker_code_status.html' %}
+                            </div>
                         </td>
-                        <td>
+                        <td class="worker-status">
                             <span class="badge" :class="getWorkerStatusBadgeClass(worker.status)" x-text="worker.status"></span>
                         </td>
-                        <td>
+                        <td class="worker-gpu">
                             <div x-text="worker.gpu_info?.name || 'Unknown'"></div>
                             <div class="text-muted small" x-show="worker.gpu_info?.vram_gb">
                                 <span x-text="worker.gpu_info?.vram_gb"></span> GB VRAM
                             </div>
                         </td>
-                        <td class="d-none d-md-table-cell">
+                        <td x-show="showWorkerCosts" x-cloak class="worker-rate">
+                            <span class="worker-label">Cost/hr</span>
+                            <span x-text="workerRate(costs[worker.worker_id])"></span>
+                            <div class="text-muted small" x-text="costs[worker.worker_id]?.estimated ? 'Estimate' : costs[worker.worker_id]?.state"></div>
+                        </td>
+                        <td class="worker-extra">
                             <span class="badge bg-secondary" x-text="worker.worker_type"></span>
                         </td>
-                        <td class="d-none d-lg-table-cell">
+                        <td class="worker-extra">
                             <template x-if="worker.current_job_id">
                                 <a :href="'/jobs/' + worker.current_job_id" class="text-info text-decoration-none font-monospace small">
                                     <span x-text="worker.current_job_id.slice(0, 8)"></span>
@@ -164,31 +156,38 @@
                                 <span class="text-muted">-</span>
                             </template>
                         </td>
-                        <td class="text-muted small">
+                        <td class="worker-clock text-muted small">
+                            <span class="worker-label">Connection uptime</span>
                             <span x-text="formatWorkerUptime(worker, worker.connection_uptime_seconds)"></span>
                         </td>
-                        <td class="text-muted small">
+                        <td class="worker-clock text-muted small">
+                            <span class="worker-label">Worker uptime</span>
                             <span x-text="formatWorkerUptime(worker, worker.worker_uptime_seconds)"></span>
                         </td>
-                        <td class="d-none d-lg-table-cell text-muted small">
+                        <td class="worker-extra text-muted small">
                             <span x-text="formatWorkerTimeAgo(worker.last_heartbeat)"></span>
                         </td>
-                        <td>
-                            <div class="btn-group btn-group-sm">
+                        <td class="worker-controls">
+                            <div class="worker-actions" role="group" :aria-label="'Actions for ' + worker.name">
+                                <button type="button" class="btn btn-outline-secondary" aria-haspopup="dialog"
+                                        aria-controls="worker-logs-dialog" @click="showWorkerLogs(worker)"
+                                        title="View logs" :aria-label="'View logs for ' + worker.name">
+                                    <i class="fas fa-file-alt" aria-hidden="true"></i>
+                                </button>
                                 <button type="button" class="btn btn-outline-secondary"
                                         x-show="canConfigureWorker(worker)" @click="showConfigureWorkerModal(worker)"
                                         title="Configure Worker" :aria-label="'Configure ' + worker.name">
                                     <i class="fas fa-cog" aria-hidden="true"></i>
                                 </button>
-                                <button class="btn btn-outline-warning"
-                                        x-show="canConfigureWorker(worker)" @click="drainWorker(worker)"
+                                <button type="button" class="btn btn-outline-warning"
+                                        x-show="canConfigureWorker(worker) && worker.status !== 'stopping'" @click="drainWorker(worker)"
                                         :title="worker.status === 'draining' ? 'Resume scheduling' : 'Drain worker'"
                                         :aria-label="(worker.status === 'draining' ? 'Resume scheduling on ' : 'Drain ') + worker.name">
                                     <i class="fas" :class="worker.status === 'draining' ? 'fa-play' : 'fa-pause'" aria-hidden="true"></i>
                                 </button>
-                                <button class="btn btn-outline-info"
+                                <button type="button" class="btn btn-outline-info"
                                         @click="rotateWorkerToken(worker)"
-                                        title="Rotate token">
+                                        title="Rotate token" :aria-label="'Rotate token for ' + worker.name">
                                     <i class="fas fa-key"></i>
                                 </button>
                                 <button type="button" class="btn btn-outline-danger" aria-haspopup="dialog"
@@ -199,10 +198,57 @@
                             </div>
                         </td>
                     </tr>
-                </template>
-            </tbody>
+                    <template x-if="expandedWorker === worker.worker_id">
+                        <tr class="worker-detail" :id="'details-' + worker.worker_id">
+                            <td :colspan="showWorkerCosts ? 10 : 9" class="p-0">
+                                <div class="worker-detail-panel">
+                                    <h6 x-text="worker.name"></h6>
+                                    <dl class="worker-facts">
+                                        <template x-for="fact in workerFacts(worker)" :key="fact[0]">
+                                            <div><dt x-text="fact[0]"></dt><dd x-text="fact[1]"></dd></div>
+                                        </template>
+                                        <template x-if="worker.current_job_id">
+                                            <div>
+                                                <dt>Current job</dt>
+                                                <dd><a class="text-info" :href="'/jobs/' + worker.current_job_id" x-text="worker.current_job_id"></a></dd>
+                                            </div>
+                                        </template>
+                                    </dl>
+                                    <template x-if="costs[worker.worker_id]">
+                                        <section class="worker-billing">
+                                            <h6>Instance charges</h6>
+                                            <dl class="worker-facts">
+                                                <template x-for="fact in billingFacts(costs[worker.worker_id])" :key="fact[0]">
+                                                    <div><dt x-text="fact[0]"></dt><dd x-text="fact[1]"></dd></div>
+                                                </template>
+                                            </dl>
+                                            <p class="small mb-0" x-show="costs[worker.worker_id]?.estimated">Estimated from the configured hardware rate and live prediction status.</p>
+                                            <div class="d-flex flex-wrap gap-2 align-items-center" x-show.important="canDeleteInstance(worker)">
+                                                <button type="button" class="btn btn-sm btn-outline-danger" :disabled="deletingInstance !== null"
+                                                        @click="deleteStoppedInstance(worker)">Delete stopped instance</button>
+                                                <small>Erases the instance disk. The worker stays registered. Separate volumes keep billing.</small>
+                                            </div>
+                                        </section>
+                                    </template>
+                                    <p role="status" class="mt-2 mb-0 small" x-show="rentalMessage" x-text="rentalMessage"></p>
+                                </div>
+                            </td>
+                        </tr>
+                    </template>
+                </tbody>
+            </template>
         </table>
     </div>
+
+    <dialog id="worker-logs-dialog" x-ref="workerLogsDialog" class="worker-logs-dialog rounded p-3"
+            aria-labelledby="worker-logs-title" @close="workerLogs = null">
+        <header class="d-flex align-items-center justify-content-between gap-3">
+            <h5 id="worker-logs-title" class="mb-0" x-text="'Logs for ' + (workerLogs?.name || '')"></h5>
+            <form method="dialog"><button class="btn btn-sm btn-secondary" autofocus>Close</button></form>
+        </header>
+        <p class="my-2 text-muted" role="status" x-text="workerLogs?.status"></p>
+        <pre class="mb-0" x-show="workerLogs?.text" x-text="workerLogs?.text"></pre>
+    </dialog>
 
     <!-- Add Worker Modal -->
     {% include 'partials/admin/modal_worker.html' %}

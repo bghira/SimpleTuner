@@ -125,6 +125,11 @@ class Flux2(ImageModelFoundation):
         adapter_metadata=None,
         component_adapter_metadata=None,
     ) -> dict:
+        if getattr(self.config, "distillation_method", None) == "anyflow2":
+            # The native QKV export shares a down projection and cannot restore three independent trainable adapters.
+            return super()._convert_lora_state_dict_to_comfyui(
+                weights, adapter_metadata=adapter_metadata, component_adapter_metadata=component_adapter_metadata
+            )
         from simpletuner.helpers.models.flux2.pipeline import _convert_diffusers_flux2_lora_to_comfyui
 
         return _convert_diffusers_flux2_lora_to_comfyui(weights, adapter_metadata=adapter_metadata)

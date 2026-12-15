@@ -1,15 +1,20 @@
+import os
 import threading
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 import numpy as np
 from PIL import Image
 
+from simpletuner.cog_config import COG_NSFW_CLASSIFIER_MODELS, bake_cog_nsfw_models, cog_nsfw_model_dir
 from simpletuner.helpers.caching.vae import VAECache
 from simpletuner.helpers.image_manipulation.nsfw_classifier import (
     DEFAULT_NSFW_CHECK_MODELS_CSV,
     NsfwClassifierModelStore,
     NsfwModelSpec,
+    _load_image_processor,
     extract_classifier_frames,
     parse_nsfw_model_specs,
     score_sum,
@@ -200,6 +205,78 @@ class NsfwClassifierHelperTest(unittest.TestCase):
         self.assertEqual([frame.getpixel((0, 0))[0] for frame in uniform], [0, 2, 4])
         self.assertEqual([frame.getpixel((0, 0))[0] for frame in first], [0, 1, 2])
         self.assertEqual([frame.getpixel((0, 0))[0] for frame in middle], [1, 2, 3])
+
+    def test_baked_hoangtrung_classifier_without_preprocessor_config(self):
+        from transformers import ViTConfig, ViTForImageClassification
+
+        with TemporaryDirectory() as root, patch.dict(os.environ, {"NSFW_CLASSIFIER_MODEL_DIR": root}):
+            model_dir = Path(root) / "hf_hoangtrung"
+            config = ViTConfig(
+                image_size=224,
+                patch_size=16,
+                hidden_size=8,
+                num_hidden_layers=1,
+                num_attention_heads=2,
+                intermediate_size=16,
+                id2label={0: "neutral", 1: "nsfw"},
+            )
+            ViTForImageClassification(config).save_pretrained(model_dir)
+            store = NsfwClassifierModelStore(model_specs=[NsfwModelSpec(str(model_dir))], min_votes=1, device="cpu")
+
+            result = store.classify_image(Image.new("RGB", (32, 48)))
+
+            self.assertEqual(result["summary"]["known_verdicts"], 1)
+            self.assertFalse((model_dir / "preprocessor_config.json").exists())
+
+    def test_cog_build_includes_offline_image_processors(self):
+        from transformers import AutoImageProcessor, ViTConfig, ViTImageProcessor
+
+        sizes = {"hf_falconsai": 224, "hf_adamcodd": 384, "hf_hoangtrung": 224}
+
+        def download(*, repo_id, local_dir, allow_patterns):
+            size = sizes[local_dir.name]
+            ViTConfig(image_size=size).save_pretrained(local_dir)
+            if repo_id != COG_NSFW_CLASSIFIER_MODELS["hf_hoangtrung"]:
+                ViTImageProcessor(size=size, do_normalize=False).save_pretrained(local_dir)
+
+        with TemporaryDirectory() as root, patch.dict(os.environ, {"NSFW_CLASSIFIER_MODEL_DIR": root}):
+            with patch("huggingface_hub.snapshot_download", side_effect=download):
+                bake_cog_nsfw_models()
+
+            for key, size in sizes.items():
+                with self.subTest(key=key):
+                    processor = AutoImageProcessor.from_pretrained(cog_nsfw_model_dir(key), local_files_only=True)
+                    self.assertEqual(processor.size, {"height": size, "width": size})
+                    self.assertEqual(processor.do_normalize, key == "hf_hoangtrung")
+
+    def test_cog_build_rejects_other_classifiers_without_processors(self):
+        from transformers import ViTConfig
+
+        def download(*, repo_id, local_dir, allow_patterns):
+            ViTConfig().save_pretrained(local_dir)
+
+        with TemporaryDirectory() as root, patch.dict(os.environ, {"NSFW_CLASSIFIER_MODEL_DIR": root}):
+            with patch("huggingface_hub.snapshot_download", side_effect=download), self.assertRaises(OSError):
+                bake_cog_nsfw_models()
+
+    def test_hoangtrung_hub_processor_matches_baked_input_size(self):
+        processor = _load_image_processor("hoangtrung1801/nsfw-vit-model")
+        self.assertEqual(processor.size, {"height": 224, "width": 224})
+
+    def test_baked_hoangtrung_respects_supplied_processor(self):
+        from transformers import ViTImageProcessor
+
+        with TemporaryDirectory() as root, patch.dict(os.environ, {"NSFW_CLASSIFIER_MODEL_DIR": root}):
+            model_dir = Path(root) / "hf_hoangtrung"
+            ViTImageProcessor(do_normalize=False).save_pretrained(model_dir)
+            self.assertFalse(_load_image_processor(str(model_dir)).do_normalize)
+
+    def test_unrelated_classifier_still_requires_processor(self):
+        with TemporaryDirectory() as root, patch.dict(os.environ, {"NSFW_CLASSIFIER_MODEL_DIR": root}):
+            model_dir = Path(root) / "other" / "hf_hoangtrung"
+            model_dir.mkdir(parents=True)
+            with self.assertRaises(OSError):
+                _load_image_processor(str(model_dir))
 
     def test_classifier_store_uses_min_votes_for_rejection(self):
         image = Image.new("RGB", (4, 4), color="white")

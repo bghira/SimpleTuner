@@ -16,6 +16,69 @@ O sistema de treinamento na nuvem oferece:
 - **Rastreamento de custos** - monitore gastos e custos por provedor com limites de gasto
 - **Snapshots de config** - opcionalmente versiona configs de treino com git
 
+## Limites de gastos compartilhados {#spending-limits}
+
+Em **Cloud**, abra **Replicate → Manage limit** ou **Vast.ai → Configuration**. Um administrador pode definir um limite em USD por provedor para as últimas 24 horas, 7 dias ou 30 dias. Todos os usuários compartilham esse limite. As cotas individuais também somam gastos entre provedores. Limpar o histórico de tarefas preserva os gastos.
+
+**Warn only** permite novas tarefas. **Block new spending** verifica os gastos acumulados e as reservas antes de aceitar novas tarefas. O SimpleTuner reserva o valor da duração estimada das previsões do Replicate ou de um minuto sem histórico. Para aluguéis, reserva um minuto pela tarifa cotada. As cobranças da Vast substituem as estimativas dos intervalos correspondentes dos recursos monitorados.
+
+Por padrão, o trabalho em andamento continua. Com o bloqueio ativo, você pode optar por cancelar previsões ou parar instâncias gerenciadas quando o gasto acumulado atingir o limite. O progresso pode ser perdido. O armazenamento ainda pode gerar custos. O monitoramento exige um servidor ativo e acesso ao provedor. Cobranças atrasadas e tarefas longas podem ultrapassar o limite.
+
+## Implantar um worker a partir de um grupo
+
+Abra **Cloud → Worker Pools → Members** em qualquer provedor. Dê um nome ao primeiro grupo ou escolha **New pool** para criar outro. Selecione um host confiável da Vast.ai ou um perfil de hardware da Replicate e uma versão do Advanced Trainer compatível com workers. Ao adicionar o primeiro membro, você salva o grupo na sua conta. É possível combinar provedores. Conecte o Remote Access e configure as credenciais de cada provedor antes de iniciar um worker. A Replicate inicia uma predição de até seis horas.
+
+Escolha **Pricing priority** para cada grupo. As alterações são salvas automaticamente.
+
+- **Lowest estimated total** (padrão) soma a tarifa base por hora e o custo previsto das transferências.
+- **Most GPU memory per dollar** divide a memória total de todas as GPUs pelo custo total estimado por hora. Por exemplo, 80 GiB a 2 USD/h equivalem a 40 GiB·h/USD e superam 24 GiB a 1 USD/h. A velocidade de treinamento depende da carga de trabalho.
+- **Lowest base rate** compara os preços por hora antes das transferências.
+- **Lowest estimated transfer cost** compara o custo previsto de uploads e downloads. A tarifa integral da Replicate conta como custo base. Sem tráfego, todas as estimativas de transferência são zero.
+
+Em caso de empate, vence o menor total. O limite por hora começa no menor total estimado e sempre inclui as transferências. Aumente o limite para autorizar uma oferta mais cara. Cada implantação mantém a prioridade aprovada nas novas tentativas.
+
+1. Em **Compare & start**, escolha o grupo, a quantidade de GPUs, a VRAM mínima por GPU e a duração mínima. Informe o tráfego previsto para incluir os custos de rede do Vast.ai. A Replicate usa a tarifa de hardware configurada e aceita até seis horas.
+2. Selecione **Compare offers** e defina o preço máximo estimado por hora e o tempo limite de conexão. **Start paid worker** autoriza as ofertas elegíveis exibidas. O orquestrador verifica preços e disponibilidade antes de cada tentativa. Os custos de transferência podem variar.
+3. Acompanhe a inicialização em **Launch history**. Se uma oferta for recusada, o SimpleTuner tenta a próxima oferta aprovada em ordem de prioridade. Se o worker não se conectar, o SimpleTuner confirma o fim do aluguel e ignora esse membro durante a implantação. Se o resultado for incerto, a substituição é suspensa. Consulte o provedor antes de tentar novamente.
+
+**Cancel startup** interrompe as tentativas e libera o aluguel pendente. Fechar a janela mantém a inicialização em andamento. Após a conexão, escolha **Run** e selecione o worker em **GPU Workers**. Encerre o aluguel no provedor. A substituição cobre apenas a inicialização. Para volumes locais ou aluguel apenas de armazenamento, escolha uma oferta específica do Vast.ai.
+
+## Buscar GPUs no Vast.ai
+
+Abra **Cloud → Vast.ai → Find GPUs** e escolha o número de GPUs, a VRAM mínima por GPU e o tempo mínimo de locação. A busca mostra hosts sob demanda verificados que são compatíveis com a imagem oficial do worker com CUDA 13.2. O valor estimado por hora vale para a instância inteira com 60 GB de disco. A janela de locação mostra por quanto tempo o host está disponível no momento.
+
+Defina **Min download** e **Min upload** separadamente em Mbps. Deixe o campo vazio ou digite zero para não exigir um mínimo nessa direção. Os workers ainda devem atender aos limites na implantação. A busca no grupo exclui provedores que não informam as velocidades solicitadas.
+
+Informe o volume previsto de download e upload em TiB por hora do ponto de vista da instância. A tabela soma os dois custos ao preço base por hora. Deixe os dois valores em zero para comparar os preços base.
+
+O Vast retorna até 20 ofertas com os menores preços base. A tabela começa ordenada pelo custo estimado por hora. Selecione o cabeçalho de uma coluna para ordenar por ela e selecione novamente para inverter a ordem. Combine o filtro de país com a caixa de pesquisa para filtrar os resultados de todas as páginas.
+
+Expanda uma oferta para ver os IDs do host e da máquina, o período de aluguel e as tarifas de disco e rede. **Add to pool** salva o host. Escolha um **Worker pool** para pesquisar apenas nos hosts da Vast.ai daquele grupo. Gerencie os membros em **Worker Pools → Members**.
+
+Marque ofertas em uma ou mais páginas, digite o nome de um novo grupo ou escolha um existente e clique em **Add selected to pool**. A caixa de seleção do cabeçalho seleciona apenas a página atual. As ofertas que não puderem ser adicionadas continuam marcadas para você tentar novamente.
+
+Se você tiver permissão para gerenciar workers, as duas ações também registram cada máquina selecionada em **GPU Workers** para configuração manual. Copie cada novo token antes de fechar a janela. Adicionar a mesma máquina a outro grupo reutiliza seu worker e mantém o token. Nenhuma das ações aluga instâncias.
+
+**Instances** lista os aluguéis atuais da conta Vast.ai conectada, incluindo instâncias paradas. **Launch history** mostra apenas os workers iniciados a partir de grupos. Escolha **Ban host** em uma oferta ou instância ou selecione um host conhecido em **Host bans**. Informe um motivo para excluí-lo de todos os seus grupos e de pesquisas futuras até o desbloqueio. Os aluguéis existentes continuam ativos.
+
+Pesquise sem chave. **Configuration → Test access** verifica a chave ativa. Selecione **Register GPU worker** na oferta. **Register only** cria um token para a [configuração manual](../../DOCKER.pt-BR.md). Com o Remote Access conectado e uma chave do Vast, inicie uma instância paga ou marque **Deploy storage only** para solicitar uma instância parada com a imagem de treinamento. A imagem de treinamento ainda pode ser baixada na primeira inicialização. Há cobrança por armazenamento e transferências. Inicie a instância no Vast.ai quando houver GPUs disponíveis. Mantenha a janela aberta para acompanhar a conexão do worker. Quando o worker estiver pronto, escolha **Run** e selecione-o em **GPU Workers**. Destrua a instância no Vast.ai para encerrar a cobrança. Remover o worker ou bloquear o host mantém os aluguéis ativos.
+
+Para um worker independente da Vast.ai, abra **GPU Workers → Configure Worker** e selecione **Change image**. O SimpleTuner pausa o agendamento durante a troca e mantém as pausas manuais. Se o worker perdeu as configurações de conexão, pare a instância, conecte o Remote Access e selecione **Repair worker** no aviso de falha na inicialização. Confirme a substituição do token e envie o trabalho novamente quando quiser. Antes de qualquer uma das ações, faça backup dos arquivos fora dos volumes anexados. A Vast.ai pode recriar o contêiner.
+
+Escolha **Start paid GPU and run** para iniciar um worker parado. Se a Vast recusar a inicialização, o SimpleTuner verifica se há uma solicitação de GPU pendente e tenta interrompê-la até a Vast confirmar. Quando a fila esvazia, a GPU para e a cobrança pelo disco continua.
+
+Para um worker independente, o SimpleTuner aguarda até 15 minutos para que a Vast aloque os recursos e carregue o contêiner. Quando a Vast informa que o contêiner está em execução, o worker tem cinco minutos para se conectar. Se o prazo de qualquer uma das etapas expirar, o SimpleTuner marca as tarefas em espera como falhas e solicita a parada da instância. Em **GPU Workers**, o estado do contêiner aparece abaixo do valor por hora. O worker exibe **stopping** até a Vast confirmar a parada.
+
+Se você excluiu a instância, uma inicialização paga pode alugar a mesma máquina novamente dentro das tarifas salvas de GPU e disco. Workers antigos e tarifas maiores exigem uma nova cotação. Confira a quantidade de GPUs, a imagem, o volume e os custos no aviso. Escolha **Recreate and run** para aprovar esses limites e iniciar o trabalho enviado. O SimpleTuner verifica o preço novamente antes de alugar. O disco novo está vazio. O volume salvo precisa estar disponível para ser reconectado.
+
+Em **GPU Workers**, expanda uma linha para ver a conexão e os custos por hora. As tarifas da Replicate são estimativas. Em uma instância independente da Vast parada, **Delete stopped instance** apaga o disco permanentemente e mantém o worker registrado. Volumes alugados separadamente continuam sendo cobrados.
+
+A opção **Delete stopped instances** vem marcada em novos registros da Vast na interface web. Quando a fila esvazia, o SimpleTuner solicita a parada da instância e agenda a exclusão para 15 minutos depois. O orquestrador verifica o prazo ao conferir o estado dos workers. Iniciar outro trabalho cancela o temporizador. Desmarque a opção para manter o disco entre trabalhos. Os registros existentes permanecem inalterados.
+
+Abra **Volumes** na aba Vast.ai para listar, alugar ou excluir volumes. O SimpleTuner usa `VAST_API_KEY` quando a variável está definida no servidor. Caso contrário, usa a chave pessoal salva na aba Vast.ai. **Find GPUs on this host** restringe a busca à máquina física do volume. Ao alugar a GPU no Vast.ai, vincule o volume e monte-o em `/workspace`. Excluir a instância não encerra a cobrança do volume.
+
+Para continuar em outro host, publique um checkpoint completo, com manifesto e estado de treinamento, no Cloudflare R2. Use `provider: s3`, `region: auto`, o bucket privado e o endpoint S3 do R2. Forneça as credenciais S3 ao novo worker e a URI do checkpoint em `resume_from_checkpoint`. Mantenha o modelo, a configuração do dataset e a topologia de treinamento.
+
 ## Conceitos chave
 
 Antes de usar treinamento na nuvem, entenda estas tres coisas:
@@ -43,7 +106,7 @@ O treinamento produz um modelo que precisa ir para algum lugar. Configure um dos
 | Destino | Setup | Melhor para |
 |-------------|-------|----------|
 | **HuggingFace Hub** | Defina env `HF_TOKEN`, habilite na aba Publishing | Compartilhar modelos, acesso facil |
-| **Download local** | **Cloud → Configuration → Webhook → Cloudflare Tunnel** | Privacidade, fluxos locais |
+| **Download local** | **Cloud → Replicate → Job updates → Cloudflare Tunnel** | Privacidade, fluxos locais |
 | **Armazenamento S3** | Configure endpoint na aba Publishing | Acesso em equipe, arquivamento |
 
 Veja [Recebendo modelos treinados](TUTORIAL.md#receiving-trained-models) para setup passo a passo.
@@ -69,9 +132,9 @@ Veja [Custos](REPLICATE.md#costs) para precos e limites.
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                        Web UI (Cloud Tab)                       │
+│                   Web UI (Cloud and Job Queue)                  │
 ├─────────────────────────────────────────────────────────────────┤
-│  Job List  │  Metrics/Charts  │  Actions/Config  │  Job Details │
+│ Cloud · Providers and spending │  Job Queue · Jobs and runtime  │
 └─────────────────────────────────────────────────────────────────┘
                                │
                     ┌──────────┴──────────┐
@@ -170,7 +233,7 @@ Isso permite o modo "download only", onde voce:
 2. O SimpleTuner auto-configura as configuracoes de publicacao S3
 3. Modelos treinados sao enviados de volta para sua maquina
 
-Em **Cloud → Configuration → Webhook**, abra **Cloudflare Tunnel** para conectar ou reutilizar o túnel do orquestrador. Clique em **Use tunnel for Replicate** para salvar a URL pública. Também é possível inserir uma origem HTTPS existente em **Public URL**.
+Em **Cloud → Replicate → Job updates**, abra **Cloudflare Tunnel** para conectar ou reutilizar o túnel do orquestrador. Clique em **Use tunnel for Replicate** para salvar a URL pública. Também é possível inserir uma origem HTTPS existente em **Public URL**. Clique em **Save URL** para aplicar um endereço digitado manualmente.
 
 ## Adicionando novos provedores
 

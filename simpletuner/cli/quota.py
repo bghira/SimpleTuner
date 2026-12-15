@@ -60,14 +60,11 @@ def _quota_list(args) -> int:
 
 def _format_quota_scope(quota: dict) -> str:
     """Format the scope (user, team, org) of a quota."""
-    if quota.get("org_id"):
-        return f"org:{quota['org_id']}"
-    elif quota.get("team_id"):
-        return f"team:{quota['team_id']}"
-    elif quota.get("user_id"):
-        return f"user:{quota['user_id']}"
-    else:
-        return "global"
+    for scope in ("team", "org", "user", "level"):
+        target = quota.get(f"{scope}_id")
+        if target is not None:
+            return f"{scope}:{target}"
+    return "global"
 
 
 def _quota_create(args) -> int:
@@ -84,21 +81,28 @@ def _quota_create(args) -> int:
         return 1
 
     data = {
-        "quota_type": quota_type,
+        "quota_type": quota_type.lower(),
         "limit_value": float(limit_value),
         "action": action,
     }
 
-    if user_id:
-        data["user_id"] = int(user_id)
-    if team_id:
-        data["team_id"] = int(team_id)
-    if org_id:
-        data["org_id"] = int(org_id)
+    if user_id is not None and (team_id is not None or org_id is not None):
+        print("Choose a user or an organization/team ceiling.")
+        return 1
+    if team_id is not None and org_id is None:
+        print("--team-id requires --org-id.")
+        return 1
 
-    result = cloud_api_request("POST", "/api/quotas", data=data)
+    target = "/api"
+    if user_id is not None:
+        data["user_id"] = user_id
+    elif org_id is not None:
+        target += f"/orgs/{org_id}"
+        if team_id is not None:
+            target += f"/teams/{team_id}"
 
-    if result.get("quota"):
+    result = cloud_api_request("POST", f"{target}/quotas", data=data)
+    if result.get("id") is not None or result.get("success"):
         print(f"Quota created: {quota_type} = {limit_value} ({action})")
         return 0
     else:
@@ -135,7 +139,7 @@ def _quota_status(args) -> int:
     """Show current quota usage status."""
     output_format = getattr(args, "format", "table")
 
-    result = cloud_api_request("GET", "/api/quotas/status")
+    result = cloud_api_request("GET", "/api/quotas/me")
 
     if output_format == "json":
         print(json.dumps(result, indent=2))
@@ -144,15 +148,15 @@ def _quota_status(args) -> int:
     print("Quota Usage Status")
     print("=" * 60)
 
-    quotas = result.get("quotas", [])
+    quotas = result["statuses"]
     if not quotas:
         print("No quotas configured.")
         return 0
 
     for q in quotas:
         quota_type = q.get("quota_type", "unknown")
-        limit_value = q.get("limit_value", 0)
-        current = q.get("current_usage", 0)
+        limit_value = q["limit"]
+        current = q["current"]
         percentage = (current / limit_value * 100) if limit_value > 0 else 0
         action = q.get("action", "block")
 
@@ -178,7 +182,7 @@ def _quota_types(args) -> int:
     output_format = getattr(args, "format", "table")
 
     result = cloud_api_request("GET", "/api/quotas/types")
-    types = result.get("types", [])
+    types = result["quota_types"]
 
     if output_format == "json":
         print(json.dumps(types, indent=2))
@@ -188,11 +192,9 @@ def _quota_types(args) -> int:
     print("=" * 50)
 
     for qt in types:
-        name = qt.get("name", "unknown")
+        name = qt["value"]
         description = qt.get("description", "")
-        unit = qt.get("unit", "")
         print(f"\n  {name}")
         print(f"    Description: {description}")
-        print(f"    Unit: {unit}")
 
     return 0

@@ -14,7 +14,10 @@ Replicate is a cloud platform for running ML models. SimpleTuner uses Replicate'
    export REPLICATE_API_TOKEN="r8_your_token_here"
    simpletuner server
    ```
-3. Open the web UI → Cloud tab → click **Validate** to verify
+3. In **Cloud → Replicate**, click the plug icon to test the API connection. Finish setup and choose a default GPU model and count under **Training defaults**.
+4. Choose **Run → Replicate**. Confirm your default or select different hardware for this job. Review costs and uploads before submitting. SimpleTuner checks the selected training configuration before uploading data. Fix any errors and submit again. Warnings allow the job to proceed.
+
+To use a personal key instead, save it under **Cloud → Replicate → Account → My API Credentials** with the **Replicate** provider. A single active key is picked up automatically, whatever its name. If you have several Replicate keys, name the one you want to use `api_token`. Without a selected personal key, SimpleTuner can still use the shared server token.
 
 ## Data Flow
 
@@ -47,7 +50,9 @@ See [Replicate Security Docs](https://replicate.com/docs/reference/security) for
 | H100 | 80GB | See Replicate pricing | Large models, full fine-tuning |
 | L40S | 48GB | See Replicate pricing | Smaller LoRA training |
 
-The WebUI submit modal lets you choose a hardware profile per job. From the CLI:
+**Don’t ask again** skips the hardware prompt and uses your default on future runs. You still review each job before submission. To restore the prompt, enable **Confirm hardware on Run** under **Cloud → Replicate → Training defaults**.
+
+You can also select a profile from the CLI.
 
 ```bash
 simpletuner cloud jobs submit my-config --hardware-profile h100-x4
@@ -64,9 +69,7 @@ simpletuner cloud jobs submit my-config --hardware-profile h100-x4
 
 ### Cost Protection
 
-Set spending limits in Cloud tab → Settings:
-- Enable "Cost Limit" with amount/period (daily/weekly/monthly)
-- Choose action: **Warn** or **Block**
+The estimate uses the selected GPU count and rate. Completed predictions use reported prediction time when available. See [shared spending limits](README.md#spending-limits) for warning, blocking and optional cancellation.
 
 ## Results Delivery
 
@@ -75,10 +78,11 @@ Set spending limits in Cloud tab → Settings:
 1. Set `HF_TOKEN` environment variable
 2. Publishing tab → enable "Push to Hub"
 3. Set `hub_model_id` (e.g., `username/my-lora`)
+   A bare name uses the account for the publishing token. An explicit `namespace/name` is kept as specified.
 
 ### Option 2: Local Download via Webhook
 
-In **Cloud → Configuration → Webhook**, open **Cloudflare Tunnel** to connect or reuse the orchestrator’s tunnel. Click **Use tunnel for Replicate** to save its public URL. You can also enter an existing HTTPS origin in **Public URL**.
+In **Cloud → Replicate → Job updates**, open **Cloudflare Tunnel** to connect or reuse the orchestrator’s tunnel. Click **Use tunnel for Replicate** to save its public URL. You can also enter an existing HTTPS origin in **Public URL**. Choose **Save URL** to apply a manually entered address.
 
 Models download to `~/.simpletuner/cloud_outputs/`
 
@@ -115,7 +119,7 @@ The orchestrator verifies the signature on every prediction callback. If you als
 
 ## Production Deployment
 
-In **Cloud → Configuration → Webhook**, select **Cloudflare Tunnel** to connect the orchestrator or reuse its connected hostname. Select **Use tunnel for Replicate** to save the public origin. If Cloudflare Access protects the hostname, allow machine requests to `/api/webhooks/replicate/prediction` and `/api/webhooks/replicate/probe`. The orchestrator verifies Replicate’s signature on prediction updates. The probe only tests reachability.
+In **Cloud → Replicate → Job updates**, select **Cloudflare Tunnel** to connect the orchestrator or reuse its connected hostname. Select **Use tunnel for Replicate** to save the public origin. If Cloudflare Access protects the hostname, allow machine requests to `/api/webhooks/replicate/prediction` and `/api/webhooks/replicate/probe`. The orchestrator verifies Replicate’s signature on prediction updates. The probe only tests reachability.
 
 Webhook endpoint: **`POST /api/webhooks/replicate/prediction`**
 

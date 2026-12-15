@@ -86,7 +86,7 @@ class CommandContext:
         """Check if context has a specific permission."""
         return permission in self.user_permissions
 
-    def log_audit(
+    async def log_audit(
         self,
         action: str,
         job_id: Optional[str] = None,
@@ -95,7 +95,7 @@ class CommandContext:
     ) -> None:
         """Log an audit event if callback is configured."""
         if self.audit_callback:
-            self.audit_callback(
+            await self.audit_callback(
                 action=action,
                 job_id=job_id,
                 user_id=str(self.user_id) if self.user_id else None,

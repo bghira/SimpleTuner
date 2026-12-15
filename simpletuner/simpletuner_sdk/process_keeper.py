@@ -624,6 +624,10 @@ logger.info("Subprocess exiting")
         env = os.environ.copy()
         if credential_env:
             env.update(credential_env)
+            if credential_env.get("SIMPLETUNER_LOCAL_RUN_ID") == self.job_id:
+                from simpletuner.simpletuner_sdk.server.services.runtime_config_service import launch_environment
+
+                env.update(launch_environment(self.job_id))
 
         # Force colors to be enabled in subprocess (stdout is piped so TTY detection fails)
         # Remove SIMPLETUNER_WEB_MODE so subprocess can use colors even when launched from web UI

@@ -126,3 +126,31 @@ backward 达到 bit-stable。
 
 Forward 训练会添加 `anyflow_forward_loss`、timestep 和 interval 值，以及全局分支比例。On-policy 训练还会添加
 `anyflow_dmd_loss`、`anyflow_dmd_gradient_norm`、`anyflow_dmd_sigma` 和 `anyflow_rollout_steps`。
+
+## AnyFlow 2 · 轨迹蒸馏
+
+AnyFlow 2 可在支持 AnyFlow v1 时间区间的流匹配模型上训练标准 PEFT LoRA。双向 Wan 文生视频模型和 Anima 还支持仅含文本描述的数据集。
+
+从适用于当前模型和变体的图像、视频或音频训练配置开始。设置 `distillation_method=anyflow2`，移除 v1 的 `stage` 和 `deltatime_type`。保留原生数据加载器以及参考图像、编辑掩码、关键帧、语音或音乐条件。这些模型无需设置 `data_free_latent_shape`。
+
+原生训练从每个批次读取潜变量形状和条件。两个优化器共享条件，独立采样轨迹。训练时每次区间查询执行一次前向计算。引导系数为 1 时，验证的每个欧拉步执行一次前向计算。每批使用一种目标模态。
+
+### Wan T2V / Anima
+
+每个采样批次分别为生成器和估计生成分布的适配器提供提示词。按每个优化器设置批大小，并为文本描述数据集绑定文本嵌入缓存。恢复检查点时需保留数据集、并行拓扑、梯度累积和轨迹步数设置。
+
+```json
+{
+  "distillation_method": "anyflow2",
+  "distillation_config": {
+    "anyflow2": {
+      "num_horizon_basis": 128, "shift": 10.0, "final_step_size_scale": 0.3,
+      "rollout_step_choices": [4], "data_free_latent_shape": [16, 21, 60, 104],
+      "regression_mirror_raw": true, "guidance_scale": 5.0, "teacher_guidance_skip_layers": [12],
+      "trajectory_loss_weight": 1.0, "distribution_loss_weight": 1.0, "dm_warmup_iters": 200
+    }
+  }
+}
+```
+
+训练支持单设备、数据并行，以及每个进程处理完整图块序列的 FSDP2。使用本地镜像时，可将公开的 Hub 模型 ID 填入 `model_card_base_model`，以便导出时写入适配器元数据。

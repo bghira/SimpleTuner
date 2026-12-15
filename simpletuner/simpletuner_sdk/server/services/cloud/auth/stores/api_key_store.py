@@ -331,48 +331,28 @@ class APIKeyStore(BaseAuthStore):
         Returns:
             True if deleted, False if not found or not owned by user
         """
-        loop = asyncio.get_running_loop()
+        return bool(await self._delete_rows("DELETE FROM api_keys WHERE id = ? AND user_id = ?", (key_id, user_id)))
 
-        def _delete():
-            conn = self._get_connection()
-            try:
-                cursor = conn.cursor()
-                cursor.execute(
-                    "DELETE FROM api_keys WHERE id = ? AND user_id = ?",
-                    (key_id, user_id),
-                )
-                conn.commit()
-                return cursor.rowcount > 0
-            finally:
-                conn.close()
-
-        async with self._lock:
-            return await loop.run_in_executor(None, _delete)
+    async def clear_revoked(self, user_id: int) -> int:
+        return await self._delete_rows("DELETE FROM api_keys WHERE user_id = ? AND is_active = 0", (user_id,))
 
     async def cleanup_expired(self) -> int:
-        """Remove expired API keys.
-
-        Returns:
-            Number of keys cleaned up
-        """
+        """Remove expired API keys and return the number removed."""
         now = datetime.now(timezone.utc).isoformat()
-        loop = asyncio.get_running_loop()
+        return await self._delete_rows("DELETE FROM api_keys WHERE expires_at IS NOT NULL AND expires_at < ?", (now,))
 
-        def _cleanup():
+    async def _delete_rows(self, query: str, params: tuple) -> int:
+        def execute():
             conn = self._get_connection()
             try:
-                cursor = conn.cursor()
-                cursor.execute(
-                    "DELETE FROM api_keys WHERE expires_at IS NOT NULL AND expires_at < ?",
-                    (now,),
-                )
+                cursor = conn.execute(query, params)
                 conn.commit()
                 return cursor.rowcount
             finally:
                 conn.close()
 
         async with self._lock:
-            return await loop.run_in_executor(None, _cleanup)
+            return await asyncio.to_thread(execute)
 
 
 # Singleton accessor

@@ -1,0 +1,21 @@
+{% macro workspace_header(title, icon, classes='') %}
+<header class="workspace-header{% if classes %} {{ classes }}{% endif %}">
+    <h2><i class="fas fa-{{ icon }}" aria-hidden="true"></i>{{ title }}</h2>
+    {% if caller %}
+    <div class="workspace-actions">
+        {{ caller() }}
+    </div>
+    {% endif %}
+</header>
+{% endmacro %}
+
+{% macro form_mode_selector(title, easy) %}
+<div class="form-mode-selector" role="group" aria-label="{{ title }} view">
+    <button type="button" data-mode="easy" x-ref="easySwitch" :aria-pressed="{{ easy }}.toString()" @click="setMode(true)">
+        <i class="fas fa-check" aria-hidden="true"></i>Easy Mode
+    </button>
+    <button type="button" data-mode="full" x-ref="fullMode" :aria-pressed="(!{{ easy }}).toString()" @click="setMode(false)">
+        <i class="fas fa-check" aria-hidden="true"></i>Full Form
+    </button>
+</div>
+{% endmacro %}

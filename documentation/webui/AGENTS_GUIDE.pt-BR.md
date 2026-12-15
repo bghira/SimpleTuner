@@ -2,6 +2,8 @@
 
 O SimpleTuner Agents executa um assistente de programação no servidor do SimpleTuner. Use **Interact** para fazer perguntas, preparar configurações ou investigar um problema no chat. Use **Runs** para aplicar um modelo de prompt a um job de treinamento manualmente ou em resposta a um evento. O ID da conversa é diferente do ID de uma execução autônoma.
 
+Em **Interact** ou no chat do terminal, você pode pedir ao agente que envie uma branch e abra um pull request. Use uma cópia local do repositório Git e autentique-se no Git e na CLI do GitHub (`gh`) com a conta que executa o SimpleTuner. O chat usa essas credenciais salvas e não herda as variáveis `GH_TOKEN` e `GITHUB_TOKEN` do servidor.
+
 Em **Agents → Interact**, peça para provisionar e registrar um worker de GPU. Indique o script de provisionamento em um diretório de instruções configurado. O chat precisa de permissão para administrar workers. O agente transfere ao host um arquivo de registro válido por dez minutos. O worker o troca diretamente por sua credencial e o chat informa a conexão e as GPUs detectadas. [Registro pelo chat do agente](../experimental/server/WORKERS.pt-BR.md#chat-enrollment).
 
 ## Configurar a CLI { #setup }
@@ -114,5 +116,6 @@ Para configurar o agente e conversar, consulte [Agentes no tutorial da WebUI](TU
 
 - **Imagens de validação.** Use um modelo que aceite imagens. Depois das quatro primeiras, peça a próxima página. Para consultar um checkpoint remoto, mantenha o worker principal conectado.
 - **Espera por eventos.** Peça ao agente para aguardar um checkpoint ou uma validação de um job específico. Reabra o chat para ver o resultado. Cancelar a espera mantém o treinamento em andamento.
-- **Histórico.** Abra **Runs → View log** para ver a saída da ferramenta. Abrir os detalhes de uma execução com falha marca a atualização como vista para todos os administradores.
+- **Histórico.** Abra **Runs → View log** para ver a saída da ferramenta. Abrir os detalhes de uma execução com falha marca a atualização como vista para todos os administradores. O histórico e o arquivo mostram até 10 execuções por página, da mais recente à mais antiga. **Clear history** remove as execuções concluídas e com falha do histórico atual e exclui permanentemente os logs de sessão e a saída salva dessas execuções.
 - **Tempo de espera do chat.** Cada atualização da ferramenta reinicia o prazo de 90 segundos de inatividade.
+- **Falhas não lidas.** Em **Runs**, selecione **Mark all read** para marcar todas as falhas pendentes como lidas para todos os administradores.

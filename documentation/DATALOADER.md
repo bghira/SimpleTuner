@@ -405,6 +405,23 @@ The first tag "dog" stays fixed while the remaining tags are shuffled.
 
 ### `resolution`
 
+Use a single number or numeric string to keep the original dataset ID. To train the same source at several sizes, set `resolution` to a non-empty list. In the WebUI, enter comma-separated values such as `768, 1024`. All sizes use the same `resolution_type`, for example `[0.5, 1.0]` for `area`.
+
+```json
+{
+  "id": "photos",
+  "type": "local",
+  "instance_data_dir": "data/photos",
+  "resolution_type": "pixel_area",
+  "resolution": [768, 1024, 768],
+  "cache_dir_vae": "cache/vae/photos"
+}
+```
+
+This creates `photos-768` and `photos-1024` in order, with the same settings and separate VAE directories `cache/vae/photos/768` and `cache/vae/photos/1024`. Equal values count once. Even in a one-item list the ID gets a suffix. To choose where the size appears, use a path such as `cache/vae/{resolution}/photos`. Keep `text_embeds` and `image_embeds` shared. For paired conditioning data, give both entries the same list and reference the original conditioning ID.
+
+In this example, a custom `cache_file_suffix` of `buckets` becomes `buckets-768` and `buckets-1024`. Use `{resolution}` to control where the size appears in the suffix. For S3, set `cache_dir_vae` to a prefix relative to the bucket. If `aws_data_prefix` lists several source prefixes, the first holds the bucket indices and metadata. VAE keys keep each source prefix so files with the same name stay separate.
+
 - **resolution_type=area:** The final image size is determined by megapixel count - a value of 1.05 here will correspond to aspect buckets around 1024^2 (1024x1024) total pixel area, ~1_050_000 pixels.
 - **resolution_type=pixel_area:** Like `area`, the final image size is by its area, but measures in pixels rather than megapixels. A value of 1024 here will generate aspect buckets around 1024^2 (1024x1024) total pixel area, ~1_050_000 pixels.
 - **resolution_type=pixel:** The final image size will be determined by the smaller edge being this value.
@@ -832,7 +849,6 @@ In this example, the 512px dataset is used for steps 1-300, then the 1024px data
 - Also may be spelt `is_regularization_data`
 - Enables parent-teacher training so that the prediction target prefers the frozen base model's result for a given dataset.
   - Most diffusion families currently require LyCORIS adapters.
-  - MiniMax Music 3 `language_model` training supports standard PEFT LoRA regularisation batches, including XM route selection. Its target is the frozen base planner's next-token distribution.
 
 ### `delete_unwanted_images`
 
@@ -1474,6 +1490,8 @@ For a basic example of how to use a Hugging Face dataset, set `"type": "huggingf
 
 ### Webshart Datasets
 
+In the WebUI, open the dataset and use **Find a setting** with a label or JSON key. Use **Source & format** for the source, format and optional `webshart.subfolder`. **Cache & downloads** includes `webshart.parallel_downloads`, the shard cache budget and, for Tar, `webshart.buffer_size` and `webshart.max_file_size` (bytes). A zero shard budget enables range reads. Clearing the field restores the default. Tar caption optimisation is under **Captions & mapping**.
+
 Caption lookups use Webshart's shard metadata cache instead of a dataset-wide SimpleTuner caption map. Legacy SimpleTuner caption JSON files remain on disk and are ignored. Runs using native Webshart captions omit inferred trigger-word statistics from checkpoint metadata.
 
 With a native sampling policy, VAE preparation reads the accepted view in bounded, shape-compatible batches and partitions that work independently of the training order. The legacy VAE maintenance pass groups its pending work by shard.
@@ -1534,6 +1552,9 @@ Webshart datasets load WebDataset-style tar shards through the `webshart` packag
 - Webshart Parquet also accepts `caption_exclude_substrings` and `max_p_watermark` in `filter_func`. The former rejects a row if any caption contains a listed phrase (case-insensitive). Set the latter only on sources with a numeric `p_watermark` column. Missing or invalid scores are excluded. Cached text uses filtered membership during preparation. Online shard-local training applies the same rules as each shard window opens. `"filter_func": {"caption_exclude_substrings": ["watermark", "stock photo"]}`
 - With `shard_local`, set `webshart.shuffle_seed` to give each data rank an independent physical shard order each epoch. Ranks take disjoint strided rows within each shard and bucket. Shard buckets smaller than the rank count are ineligible in this mode. Repeats and padding use rank-owned rows. A remote cache uses a separate rank subdirectory and the same order for prefill.
 - `webshart.window_shards` sets how many adjacent shards form one aspect-bucketing window. With `shard_local`, the default is 4. Larger windows can fill more buckets at the cost of reading more metadata up front. `rank_shard_local` and an explicit `webshart.shuffle_seed` require a width of 1. Keep the effective width when resuming.
+- `webshart.transform_cache_gb` caps the Parquet transform cache in GiB. Use a positive value to evict and recompute old transforms. Omit it for unlimited retention.
+- `webshart.materialize_index` builds the complete membership and geometry index before training when true. The default is false, which allows windowed preparation when eligible.
+- The worker disk preview uses the catalogue, per-rank batch size and bucket count to suggest low-disk and complete-index settings for new runs. The full index does not require all media shards on disk. Keep the original sampling policy and window on resume.
 - Cold TAR and Parquet image datasets can prepare aspect buckets as each shard window opens. Use `shard_local` or `rank_shard_local`, `uniform` or `round-robin` dataset mixing, and on-demand text and latents (or a pixel-space model). Partial buckets carry into the next window. Automatic weighting, offline cache preparation, and dataset-based validation require indexed membership.
 - A Parquet edit dataset can stream one `reference_strict` conditioning image from the same physical row as its target. Both entries must use the same source, metadata, subfolder, manifest and revision pins. Enable `delete_problematic_images` on the target and use on-demand text and latents for both entries. Scanning for errors or another feature requiring a complete view selects indexed preparation.
 - Strict epoch runs (including `max_train_steps=0` with `num_train_epochs`) can also prepare windows when the shard catalogue publishes a physical row count. That count sets an upper bound for the learning-rate schedule and progress display. Filtering and incomplete aspect buckets can shorten an epoch. Shard-local streaming drops incomplete batches and ends when the available batches are exhausted.

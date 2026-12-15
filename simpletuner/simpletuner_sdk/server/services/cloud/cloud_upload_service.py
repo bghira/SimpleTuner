@@ -146,14 +146,15 @@ class ReplicateUploadBackend(CloudUploadBackend):
     REPLICATE_API_BASE = "https://api.replicate.com/v1"
     MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 
-    def __init__(self):
+    def __init__(self, *, api_token: str | None = None):
+        self._api_token = api_token
         self._secrets = get_secrets_manager()
         self._http_client: Optional[httpx.AsyncClient] = None
 
     @property
     def _token(self) -> Optional[str]:
         """Get the API token from secrets manager."""
-        return self._secrets.get_replicate_token()
+        return self._api_token or self._secrets.get_replicate_token()
 
     async def _get_http_client(self) -> httpx.AsyncClient:
         """Get or create an async HTTP client with extended timeout for uploads."""
@@ -173,8 +174,9 @@ class ReplicateUploadBackend(CloudUploadBackend):
         Uses Replicate's file upload API which provides a temporary URL
         that can be used as input to predictions.
         """
-        if not self._token:
-            raise ValueError("REPLICATE_API_TOKEN not set")
+        token = self._token
+        if not token:
+            raise ValueError("No Replicate credential configured")
 
         try:
             client = await self._get_http_client()
@@ -209,7 +211,7 @@ class ReplicateUploadBackend(CloudUploadBackend):
             files = {"file": (filename, file_content, content_type)}
             response = await client.post(
                 f"{self.REPLICATE_API_BASE}/files",
-                headers={"Authorization": f"Bearer {self._token}"},
+                headers={"Authorization": f"Bearer {token}"},
                 files=files,
             )
             response.raise_for_status()

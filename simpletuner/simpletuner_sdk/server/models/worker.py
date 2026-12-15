@@ -26,6 +26,8 @@ class WorkerType(str, Enum):
 class WorkerStatus(str, Enum):
     """Status of a GPU worker."""
 
+    STARTING = "starting"  # A paid instance is starting, before agent registration
+    STOPPING = "stopping"  # Waiting for the provider to confirm a stop
     CONNECTING = "connecting"  # Created but not yet registered
     IDLE = "idle"  # Ready to accept jobs
     BUSY = "busy"  # Currently running a job
@@ -75,10 +77,48 @@ class Worker:
     source_update: dict[str, Any] | None = None
     package_version: str | None = None
     code_revision: str | None = None
+    power_session: dict | None = None
+    vast_rental: dict | None = None
+    bound_job_id: str | None = None
+
+    @property
+    def stopping(self) -> bool:
+        return bool(self.power_session and self.power_session["stopping"])
+
+    def managed_vast_instance(self, user) -> str | None:
+        if (
+            self.provider == "vast"
+            and self.persistent
+            and user.id == self.user_id
+            and user.has_permission("admin.workers")
+            and "worker_pool" not in self.labels
+        ):
+            return self.labels.get("vast_instance")
+        return None
+
+    def on_demand_instance(self, user) -> str | None:
+        if self.drain_requested or self.stopping or self.current_job_id:
+            return None
+        return self.managed_vast_instance(user)
+
+    @property
+    def lifetime_deadline(self) -> datetime | None:
+        deadline = self.gpu_info.get("lifetime_deadline")
+        return datetime.fromisoformat(deadline) if deadline else None
+
+    def lifetime_elapsed(self, now: datetime) -> bool:
+        deadline = self.lifetime_deadline
+        return deadline is not None and now >= deadline
 
     @property
     def scheduling_status(self) -> WorkerStatus:
-        return WorkerStatus.DRAINING if self.drain_requested else self.status
+        if self.stopping:
+            return WorkerStatus.STOPPING
+        if self.drain_requested or (
+            self.status in {WorkerStatus.IDLE, WorkerStatus.BUSY} and self.lifetime_elapsed(datetime.now(timezone.utc))
+        ):
+            return WorkerStatus.DRAINING
+        return self.status
 
     def validate_gpu_ids(self, ids: list[int]) -> None:
         available = {device["index"] for device in self.gpu_info.get("devices", [])}
@@ -97,12 +137,8 @@ class Worker:
 
     @property
     def is_job_bound(self) -> bool:
-        """Check whether Kubeflow provisioned this Worker for exactly one job.
-
-        Returns:
-            True when the ephemeral Worker must retain its assigned job.
-        """
-        return self.worker_type == WorkerType.EPHEMERAL and self.provider == "kubeflow" and self.current_job_id is not None
+        """Whether this worker is reserved by the orchestrator for one job."""
+        return self.bound_job_id is not None
 
     @property
     def multinode_gpus(self) -> int:
@@ -139,6 +175,7 @@ class Worker:
             "provider": self.provider,
             "labels": self.labels,
             "current_job_id": self.current_job_id,
+            "bound_job_id": self.bound_job_id,
             "last_heartbeat": self.last_heartbeat.isoformat() if self.last_heartbeat else None,
             "connected_at": self.connected_at.isoformat() if self.connected_at else None,
             "created_at": self.created_at.isoformat(),
@@ -191,6 +228,7 @@ class Worker:
             distributed_address_override=data.get("distributed_address_override"),
             provider=data.get("provider"),
             labels=data.get("labels", {}),
+            bound_job_id=data.get("bound_job_id"),
             current_job_id=data.get("current_job_id"),
             last_heartbeat=last_heartbeat,
             connected_at=connected_at,

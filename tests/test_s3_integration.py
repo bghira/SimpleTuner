@@ -367,15 +367,14 @@ class TestCloudUploadServiceUtilities(unittest.TestCase):
 class TestReplicateUploadBackend(unittest.IsolatedAsyncioTestCase):
     """Tests for ReplicateUploadBackend."""
 
-    async def test_upload_requires_token(self):
-        """Upload should require REPLICATE_API_TOKEN."""
+    async def test_upload_requires_a_replicate_credential(self):
+        """Uploads must fail if neither a saved credential nor a shared token is available."""
         from simpletuner.simpletuner_sdk.server.services.cloud.cloud_upload_service import ReplicateUploadBackend
 
-        with patch.object(ReplicateUploadBackend, "_token", None):
-            backend = ReplicateUploadBackend()
-            with self.assertRaises(ValueError) as ctx:
-                await backend.upload_archive("/tmp/test.zip")
-            self.assertIn("REPLICATE_API_TOKEN", str(ctx.exception))
+        backend = ReplicateUploadBackend()
+        with patch.object(backend._secrets, "get_replicate_token", return_value=None):
+            with self.assertRaisesRegex(ValueError, "No Replicate credential configured"):
+                await backend.upload_archive("unused.zip")
 
     async def test_upload_handles_http_error(self):
         """Upload should handle HTTP errors gracefully."""

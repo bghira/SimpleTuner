@@ -17,6 +17,7 @@ def register_validation_fields(registry: "FieldRegistry") -> None:
         ConfigField(
             name="validation_step_interval",
             arg_name="--validation_step_interval",
+            parser_type=ParserType.INTEGER,
             aliases=["--validation_steps"],
             ui_label="Validation Step Interval",
             field_type=FieldType.NUMBER,
@@ -36,6 +37,7 @@ def register_validation_fields(registry: "FieldRegistry") -> None:
         ConfigField(
             name="validation_epoch_interval",
             arg_name="--validation_epoch_interval",
+            parser_type=ParserType.INTEGER,
             ui_label="Validation Epoch Interval",
             field_type=FieldType.NUMBER,
             tab="validation",

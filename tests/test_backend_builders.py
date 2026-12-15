@@ -370,6 +370,29 @@ class TestAwsBackendBuilder(unittest.TestCase):
         self.assertEqual(mock_s3_backend_class.call_args.kwargs["data_prefix"], ["train/", "reg/"])
 
     @patch("simpletuner.helpers.data_backend.builders.aws.S3DataBackend")
+    @patch("simpletuner.helpers.data_backend.builders.base.JsonMetadataBackend")
+    def test_metadata_uses_first_prefix_without_limiting_discovery(self, metadata, storage):
+        from simpletuner.helpers.data_backend.resolutions import expand_dataset_resolutions
+
+        dataset = {
+            "id": "photos",
+            "type": "aws",
+            "aws_bucket_name": "photos",
+            "aws_data_prefix": ["train/", "other/"],
+            "resolution": [128, 1280],
+            "cache_file_suffix": "custom",
+        }
+        for entry in expand_dataset_resolutions([dataset]):
+            config = ImageBackendConfig.from_dict(entry, self.args)
+            self.builder.build_with_metadata(config, self.args)
+            kwargs = metadata.call_args.kwargs
+            self.assertEqual(storage.call_args.kwargs["data_prefix"], ["train/", "other/"])
+            self.assertEqual(kwargs["instance_data_dir"], ["train/", "other/"])
+            self.assertEqual(kwargs["cache_file"], "train/aspect_ratio_bucket_indices")
+            self.assertEqual(kwargs["metadata_file"], "train/aspect_ratio_bucket_metadata")
+            self.assertEqual(kwargs["cache_file_suffix"], f"custom-{entry['resolution']}")
+
+    @patch("simpletuner.helpers.data_backend.builders.aws.S3DataBackend")
     def test_build_with_custom_max_connections(self, mock_s3_backend_class):
         """Test building with custom max pool connections"""
         mock_backend = Mock()

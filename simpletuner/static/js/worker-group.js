@@ -1,8 +1,8 @@
-window.workerGroupSelection = function () {
+window.workerGroupSelection = function (allowOnDemand = false) {
     return {
         workers: [],
+        localOutputDefault: '',
         selected: [],
-        requireMultinode: false,
         allowMixedGpuModels: false,
         loading: false,
         error: '',
@@ -10,14 +10,34 @@ window.workerGroupSelection = function () {
             return this.workers.find(worker => worker.id === id);
         },
         isAvailable(worker) {
-            return worker?.status === 'idle' || worker?.status === 'busy';
+            return worker?.status === 'idle' || worker?.status === 'busy' || (allowOnDemand && ['on_demand', 'starting'].includes(worker?.status));
+        },
+        workerStatus(worker) {
+            return {
+                busy: allowOnDemand ? 'Busy · queue here' : 'Busy · can queue',
+                idle: 'Available',
+                on_demand: 'On demand',
+                starting: allowOnDemand ? 'Starting · queue here' : 'Starting',
+                offline: 'Offline',
+                connecting: 'Connecting',
+                stopping: 'Stopping',
+                draining: 'Draining',
+            }[worker.status] || worker.status;
+        },
+        workerSummary(worker) {
+            const gpu = worker.multinode_gpus ? worker.multinode_gpus + ' × ' + worker.gpu : worker.gpu;
+            const provider = worker.provider === 'vast' ? 'Vast.ai' : worker.provider;
+            return [gpu, provider].filter(Boolean).join(' · ');
         },
         modelsMatch(first, second) {
             return this.allowMixedGpuModels || first.gpu === second.gpu;
         },
-        get hasCompatiblePair() {
-            const hosts = this.workers.filter(worker => this.isAvailable(worker) && worker.multinode_gpus);
-            return hosts.some((first, i) => hosts.slice(i + 1).some(second => this.modelsMatch(first, second)));
+        groupHosts() {
+            return this.workers.filter(worker => this.isAvailable(worker) && worker.multinode_gpus && !worker.lifetime_limited);
+        },
+        hasCompatiblePair() {
+            const hosts = this.groupHosts();
+            return hosts.length > 1 && (this.allowMixedGpuModels || new Set(hosts.map(w => w.gpu)).size < hosts.length);
         },
         setMixedGpuModels(enabled) {
             this.allowMixedGpuModels = enabled;
@@ -28,11 +48,23 @@ window.workerGroupSelection = function () {
             });
             this.setSelection(ids);
         },
-        compatible(worker) {
-            if (!this.isAvailable(worker) || (this.requireMultinode && !worker.multinode_gpus)) return false;
-            if (!this.selected.length) return true;
+        selectionIssue(worker) {
+            if (!this.isAvailable(worker)) {
+                if (worker.status === 'on_demand') return 'Launch individually from Run, or connect first to join a group.';
+                if (worker.status === 'starting' || worker.status === 'connecting') return 'Refresh when the worker connects.';
+                if (worker.status === 'offline') return 'Reconnect this worker to select it.';
+                return 'This worker is not accepting jobs.';
+            }
+            if (!this.selected.length || (this.selected.length === 1 && this.selected[0] === worker.id)) return '';
             const leader = this.lookup(this.selected[0]);
-            return Boolean(leader?.multinode_gpus && worker.multinode_gpus && this.modelsMatch(leader, worker));
+            if (!leader || !this.isAvailable(leader)) return 'Reconnect or remove rank 0 first.';
+            if (leader.lifetime_limited || worker.lifetime_limited) return 'Workers with a lifetime limit can only run alone.';
+            if (!leader.multinode_gpus || !worker.multinode_gpus) return 'Groups require connected CUDA workers with a distributed address.';
+            if (!this.modelsMatch(leader, worker)) return 'GPU differs from rank 0. Enable mixed GPU models to combine them.';
+            return '';
+        },
+        compatible(worker) {
+            return !this.selectionIssue(worker);
         },
         toggle(id, checked) {
             this.setSelection(checked ? [...this.selected, id] : this.selected.filter(item => item !== id));
@@ -57,6 +89,7 @@ window.workerGroupSelection = function () {
                 const group = await response.json();
                 if ((this.$store.trainer.activeEnvironment || 'default') !== environment) return;
                 this.workers = group.workers;
+                this.localOutputDefault = group.local_output_default || '';
                 return group;
             } catch (error) {
                 this.error = error.message;
@@ -71,6 +104,28 @@ window.workerGroupSelection = function () {
 window.hardwareWorkerGroup = function () {
     return {
         ...window.workerGroupSelection(),
+        workerQuery: '',
+        get filteredWorkers() {
+            const query = this.workerQuery.trim().toLowerCase();
+            if (!query) return this.workers;
+            const terms = query.split(/\s+/);
+            return this.workers.filter(worker => {
+                const text = [
+                    worker.name, worker.id, worker.address, worker.status, this.workerStatus(worker),
+                    this.workerSummary(worker), worker.output_default,
+                ].join(' ').toLowerCase();
+                return terms.every(term => text.includes(term));
+            });
+        },
+        get workerListSummary() {
+            if (this.loading) return 'Loading workers…';
+            const total = this.workers.length;
+            if (!total) return this.error ? '' : 'No workers found. Register one in GPU Workers.';
+            const count = this.filteredWorkers.length;
+            if (!count) return 'No matching workers.';
+            const label = total === 1 ? '1 worker' : total + ' workers';
+            return this.workerQuery.trim() ? count + ' of ' + label : label;
+        },
         datasetCheck: null,
         datasetCheckError: '',
         checkingDatasets: false,

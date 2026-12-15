@@ -13,6 +13,52 @@ global.showToast = jest.fn();
 window.showToast = global.showToast;
 
 require('../../simpletuner/static/js/modules/cloud/metrics.js');
+require('../../simpletuner/static/js/modules/cloud/state/metrics-state.js');
+
+describe('cloud footer metrics', () => {
+    let context;
+    beforeEach(() => {
+        fetch.mockReset();
+        context = {...window.cloudMetricsStateFactory(), ...window.cloudMetricsMethods, activeProvider: 'replicate'};
+    });
+
+    test('late provider and period responses cannot overwrite the selected totals', async () => {
+        const pending = [];
+        fetch.mockImplementation(() => new Promise(resolve => pending.push(resolve)));
+        const replicate = context.loadMetrics();
+        context.workerMarketplace = 'vast';
+        const month = context.loadMetrics();
+        context.metricsPeriod = 7;
+        const week = context.loadMetrics();
+        expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+            '/api/metrics?days=30&provider=replicate',
+            '/api/metrics?days=30&provider=vast',
+            '/api/metrics?days=7&provider=vast',
+        ]);
+        pending[0]({ok: true, json: async () => ({total_cost: 20})});
+        await replicate;
+        expect(context.metricsLoading).toBe(true);
+        pending[2]({ok: true, json: async () => ({total_cost: 5, period_days: 7})});
+        await week;
+        pending[1]({ok: false});
+        await month;
+        expect(context.metricsProvider).toBe('vast');
+        expect(context.metrics.total_cost).toBe(5);
+        expect(context.metricsLoading).toBe(false);
+    });
+
+    test('a failed switch clears the previous provider and does not report zero spend', async () => {
+        fetch.mockResolvedValueOnce({ok: true, json: async () => ({total_cost: 20, period_days: 30})});
+        await context.loadMetrics();
+        context.workerMarketplace = 'vast';
+        fetch.mockResolvedValueOnce({ok: false});
+        const request = context.loadMetrics();
+        expect(context.metricsProvider).toBeNull();
+        await request;
+        expect(context.metricsProvider).toBeNull();
+        expect(context.metricsLoading).toBe(false);
+    });
+});
 
 describe('cloudMetricsMethods webhook configuration', () => {
     let context;
@@ -24,6 +70,7 @@ describe('cloudMetricsMethods webhook configuration', () => {
             webhookUrl: '',
             savedWebhookUrl: '',
             configSaving: false,
+            loadPublishingStatus: jest.fn(),
             publishingStatus: {
                 local_upload_available: false,
                 local_upload_dir: null,
@@ -31,7 +78,7 @@ describe('cloudMetricsMethods webhook configuration', () => {
         };
     });
 
-    test('saves valid webhook and marks local upload configured after success', async () => {
+    test('saves a webhook and rechecks delivery without overriding a publisher', async () => {
         context.webhookUrl = ' https://webhook.example.com ';
         fetch.mockResolvedValueOnce({
             ok: true,
@@ -51,7 +98,8 @@ describe('cloudMetricsMethods webhook configuration', () => {
         });
         expect(context.savedWebhookUrl).toBe('https://webhook.example.com');
         expect(context.webhookUrl).toBe('https://webhook.example.com');
-        expect(context.publishingStatus.local_upload_available).toBe(true);
+        expect(context.loadPublishingStatus).toHaveBeenCalledTimes(1);
+        expect(context.publishingStatus.local_upload_available).toBe(false);
         expect(window.showToast).toHaveBeenCalledWith('Webhook configuration saved', 'success');
     });
 
@@ -75,8 +123,6 @@ describe('cloudMetricsMethods webhook configuration', () => {
     test('sends empty string when clearing webhook configuration', async () => {
         context.webhookUrl = '';
         context.savedWebhookUrl = 'https://old-webhook.example.com';
-        context.publishingStatus.local_upload_available = true;
-        context.publishingStatus.local_upload_dir = '/tmp/outputs';
         fetch.mockResolvedValueOnce({
             ok: true,
             json: () => Promise.resolve({
@@ -96,6 +142,6 @@ describe('cloudMetricsMethods webhook configuration', () => {
         expect(context.savedWebhookUrl).toBe('');
         expect(context.webhookUrl).toBe('');
         expect(context.publishingStatus.local_upload_available).toBe(false);
-        expect(context.publishingStatus.local_upload_dir).toBeNull();
+        expect(context.loadPublishingStatus).toHaveBeenCalledTimes(1);
     });
 });

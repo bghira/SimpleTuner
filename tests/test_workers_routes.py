@@ -299,7 +299,10 @@ class WorkerRegistrationTestCase(APITestCase, unittest.TestCase):
         repo = AsyncMock()
         repo.get_worker_by_token_hash.return_value = self.worker
         self.enterContext(
-            patch("simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository", return_value=repo)
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository",
+                return_value=repo,
+            )
         )
         self.enterContext(
             patch(
@@ -568,7 +571,8 @@ class MultinodePeerTestCase(APITestCase, unittest.TestCase):
         jobs = JobRepository(directory / "jobs.db")
         self.enterContext(
             patch(
-                "simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository", return_value=workers
+                "simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository",
+                return_value=workers,
             )
         )
         self.enterContext(
@@ -656,6 +660,16 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
     def tearDown(self) -> None:
         self.client.close()
         super().tearDown()
+
+    def test_stage_cannot_impersonate_a_terminal_job_update(self):
+        for key in ("training_complete", "training_abort"):
+            response = self.client.post(
+                "/api/workers/job/job-456/status",
+                headers={"X-Worker-Token": self.token},
+                json={"stage": {"key": key, "status": "completed", "timestamp": datetime.now(timezone.utc).isoformat()}},
+            )
+            self.assertEqual(response.status_code, 422)
+            self.assertEqual(response.json()["detail"][0]["loc"], ["body", "stage", "key"])
 
     def test_cuda_rank_reports_worker_visible_device_and_checkpoint_name(self):
         import os
@@ -813,7 +827,11 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
             created_at=now,
             started_at=now,
             user_id=1,
-            metadata={"worker_id": "lead", "worker_ids": ["lead", self.worker.worker_id], "worker_names": ["Lead", "Peer"]},
+            metadata={
+                "worker_id": "lead",
+                "worker_ids": ["lead", self.worker.worker_id],
+                "worker_names": ["Lead", "Peer"],
+            },
         )
         owner = Mock(id=1)
         other_user = Mock(id=2)
@@ -1057,7 +1075,10 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
                     self.assertEqual(event["checkpoint_name"], "checkpoint-9")
                     result = {
                         "request_id": event["request_id"],
-                        "page": {"assets": [{"name": "image-5.png", "mime": "image/png", "size": 5}], "next_offset": None},
+                        "page": {
+                            "assets": [{"name": "image-5.png", "mime": "image/png", "size": 5}],
+                            "next_offset": None,
+                        },
                     }
                     (await client.post(gallery_route, json=result, headers=headers)).raise_for_status()
                     [asset] = (await request).json()["assets"]
@@ -1443,7 +1464,10 @@ class AdminListWorkersTestCase(APITestCase, unittest.TestCase):
         with (
             patch.object(routes, "validate_worker_token", AsyncMock(return_value=worker)),
             patch.object(routes, "time") as clock,
-            patch("simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository", return_value=repo),
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository",
+                return_value=repo,
+            ),
             patch("simpletuner.simpletuner_sdk.server.services.worker_manager.get_worker_manager", return_value=None),
             patch.dict(worker_streams),
         ):
@@ -1480,7 +1504,10 @@ class AdminListWorkersTestCase(APITestCase, unittest.TestCase):
         ]
         repo = Mock(list_workers=AsyncMock(return_value=workers))
         with (
-            patch("simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository", return_value=repo),
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository",
+                return_value=repo,
+            ),
             patch(
                 "simpletuner.simpletuner_sdk.server.services.worker_code.get_code_version",
                 return_value=CodeVersion("5.0", source=True, revision="a" * 40, source_dirty=False),
@@ -1639,7 +1666,8 @@ class ConfigureWorkerTestCase(APITestCase, unittest.TestCase):
         self.repo = WorkerRepository(self.tmp_path / "workers.db")
         self.enterContext(
             patch(
-                "simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository", return_value=self.repo
+                "simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository",
+                return_value=self.repo,
             )
         )
         self.client = self.enterContext(create_router_client(router, admin_router))
@@ -1714,6 +1742,64 @@ class ConfigureWorkerTestCase(APITestCase, unittest.TestCase):
         self.assertIsNone(response.json()["gpu_ids"])
         self.assertEqual(response.json()["distributed_address_override"], "leader")
 
+    def test_vast_cleanup_for_existing_stopped_worker(self):
+        import time
+
+        from simpletuner.simpletuner_sdk.server.services.cloud.pool_providers import VastPoolProvider
+
+        def listed():
+            return self.client.get("/api/admin/workers").json()["workers"][0]["delete_stopped"]
+
+        def rental():
+            return run_async(self.repo.get_worker("node")).vast_rental
+
+        body = {"delete_stopped": True}
+        self.assertIsNone(listed())
+        self.assertEqual(self.client.patch(self.url, json=body).status_code, 403)
+        labels = {"vast_instance": "42"}
+        run_async(self.repo.update_worker("node", {"provider": "vast", "labels": labels, "status": "offline"}))
+        self.assertFalse(listed())
+        for invalid in (1, "true", None):
+            self.assertEqual(self.client.patch(self.url, json={"delete_stopped": invalid}).status_code, 422)
+        client = AsyncMock()
+        client.worker_instance.return_value = dict(
+            id=42,
+            label="node",
+            cur_state="stopped",
+            intended_status="stopped",
+            next_state="stopped",
+            actual_status="loading",
+        )
+        with patch.object(VastPoolProvider, "client", return_value=client):
+            before = time.time()
+            response = self.client.patch(self.url, json=body)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertTrue(response.json()["delete_stopped"])
+            self.assertTrue(listed())
+            deadline = rental()["delete_at"]
+            self.assertGreaterEqual(deadline, before + 900)
+            self.assertLessEqual(deadline, time.time() + 900)
+            self.assertEqual(self.client.patch(self.url, json={"gpu_slowdown_polls": 2}).status_code, 200)
+            self.assertEqual(rental()["delete_at"], deadline)
+            self.assertEqual(self.client.patch(self.url, json={"delete_stopped": False}).status_code, 200)
+            self.assertEqual(rental(), {"delete_stopped": False})
+            client.worker_instance.assert_awaited_once_with(42, "node")
+
+    def test_only_owner_of_standalone_vast_worker_can_change_cleanup(self):
+        labels = {"vast_instance": "42"}
+        for owner, provider, tags in (
+            (2, "vast", labels),
+            (1, "replicate", labels),
+            (1, "vast", {**labels, "worker_pool": "shared"}),
+            (1, "vast", {}),
+        ):
+            run_async(self.repo.update_worker("node", {"provider": provider, "user_id": owner, "labels": tags}))
+            response = self.client.patch(self.url, json={"delete_stopped": True, "gpu_slowdown_polls": 2})
+            self.assertEqual(response.status_code, 403)
+            item = self.client.get("/api/admin/workers").json()["workers"][0]
+            self.assertIsNone(item["delete_stopped"])
+            self.assertEqual(item["gpu_slowdown_polls"], 1)
+
     def test_gpu_breaker_settings_round_trip_and_partial_updates(self):
         for changes in (
             {"gpu_slowdown_polls": 0},
@@ -1742,11 +1828,9 @@ class ConfigureWorkerTestCase(APITestCase, unittest.TestCase):
         self.assertEqual(self.client.patch("/api/admin/workers/unknown", json=body).status_code, 404)
         run_async(self.repo.update_worker("node", {"worker_type": WorkerType.PEER}))
         self.assertEqual(self.client.patch(self.url, json=body).status_code, 409)
-        run_async(
-            self.repo.update_worker(
-                "node", {"worker_type": WorkerType.EPHEMERAL, "provider": "kubeflow", "current_job_id": "bound"}
-            )
-        )
+        run_async(self.repo.update_worker("node", {"worker_type": WorkerType.EPHEMERAL, "provider": "kubeflow"}))
+        self.assertEqual(self.client.patch(self.url, json=body).status_code, 200)
+        run_async(self.repo.update_worker("node", {"current_job_id": "bound", "bound_job_id": "bound"}))
         self.assertEqual(self.client.patch(self.url, json=body).status_code, 409)
         self.user.is_admin = False
         self.assertEqual(self.client.patch(self.url, json=body).status_code, 403)
@@ -1800,7 +1884,10 @@ class AdminDeleteWorkerTestCase(APITestCase, unittest.TestCase):
                     "simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository.get_job_repository",
                     return_value=jobs,
                 ),
-                patch("simpletuner.simpletuner_sdk.server.services.training_service.get_config_store", return_value=configs),
+                patch(
+                    "simpletuner.simpletuner_sdk.server.services.training_service.get_config_store",
+                    return_value=configs,
+                ),
                 patch("simpletuner.simpletuner_sdk.server.services.cloud.audit.audit_log", new_callable=AsyncMock),
             ):
                 preview = self.client.get(f"{url}/removal-impact")

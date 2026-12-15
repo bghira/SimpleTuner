@@ -1,11 +1,19 @@
-<template x-for="worker in workers" :key="worker.id">
-                <label class="list-group-item d-flex gap-2 align-items-center">
-                    <input type="checkbox" :value="worker.id" :checked="selected.includes(worker.id)"
-                           :disabled="!selected.includes(worker.id) && !compatible(worker)" @change="toggle(worker.id, $el.checked)">
-                    <span>
-                        <strong x-text="worker.name"></strong>
-                        <small class="d-block" x-text="[worker.multinode_gpus ? worker.multinode_gpus + ' × ' + worker.gpu : worker.gpu, worker.status === 'busy' ? 'Busy · queue here' : worker.status === 'idle' ? 'Available' : worker.status].filter(Boolean).join(' · ')"></small>
-                    </span>
-                    <small class="ms-auto" x-show="selected.includes(worker.id)" x-text="'Rank ' + selected.indexOf(worker.id)"></small>
-                </label>
-            </template>
+<template x-for="worker in {{ worker_list | default('workers') }}" :key="worker.id">
+    <label class="list-group-item worker-choice"{% if compact %} :title="selectionIssue(worker)"{% endif %}>
+        <input type="checkbox" :value="worker.id" :checked="selected.includes(worker.id)"
+               {% if compact %}:aria-description="selectionIssue(worker)"{% endif %}
+               :disabled="!selected.includes(worker.id) && !compatible(worker)" @change="toggle(worker.id, $el.checked)">
+        <span class="worker-choice-info">
+            <strong x-text="worker.name"></strong>
+            <small x-text="workerSummary(worker)"></small>
+            <small x-show="worker.output_default" x-text="'Output default · ' + worker.output_default"></small>
+            {% if not compact %}
+                <small class="worker-choice-reason" x-text="selectionIssue(worker)"></small>
+            {% endif %}
+        </span>
+        <span class="worker-choice-state">
+            <small class="worker-choice-status" :data-status="worker.status" x-text="workerStatus(worker)"></small>
+            <small class="worker-choice-rank" x-show="selected.includes(worker.id)" x-text="'Rank ' + selected.indexOf(worker.id)"></small>
+        </span>
+    </label>
+</template>

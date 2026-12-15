@@ -30,9 +30,39 @@ O monitor usa as mesmas configurações de servidor dos outros comandos da CLI, 
 
 Na fila de trabalhos da WebUI, selecione **Self-hosted** e use **Execution** para filtrar por Local, GPU worker ou Kubeflow. Os detalhes do trabalho selecionado mostram onde ele é executado.
 
+## Alterar ajustes durante o treinamento
+
+Use o ID de um trabalho em execução gerenciado pelo servidor. Só é possível alterar as opções de `list`. O treinador valida os valores e os aplica juntos em um passo sincronizado. Os intervalos usam números absolutos de passo ou época. O ambiente salvo permanece intacto. Os checkpoints preservam as alterações.
+
+```bash
+simpletuner jobs config list JOB_ID
+simpletuner jobs config get JOB_ID validation_step_interval
+simpletuner jobs config set JOB_ID checkpoint_step_interval=500 validation_step_interval=250
+simpletuner jobs config history JOB_ID
+```
+
+Com o Optimi AdamW e o corte por norma ou valor ativo, defina um limite positivo para `max_grad_norm`. Com uma taxa constante, `learning_rate` define a taxa do primeiro grupo de parâmetros e mantém as proporções entre os grupos. Agendamentos com aquecimento ou decaimento não permitem essa alteração.
+
+```bash
+simpletuner jobs config set JOB_ID max_grad_norm=0.5 learning_rate=5e-5
+```
+
+Use `--dry-run` para validar, `--no-wait` para enfileirar ou `--timeout 60` para limitar a espera em segundos. Se o resultado for desconhecido, consulte `history --request-id ID`. Use `--format json` em scripts.
+
+```http
+GET /api/training/jobs/{job_id}/runtime-config
+PATCH /api/training/jobs/{job_id}/runtime-config
+GET /api/training/jobs/{job_id}/runtime-config/changes
+GET /api/training/jobs/{job_id}/runtime-config/changes/{request_id}
+```
+
+```json
+{"execution_id":"<execution_id>","expected_revision":0,"changes":{"checkpoint_step_interval":500},"dry_run":true}
+```
+
 ## Status da fila
 
-Acesse o painel da fila clicando no **icone de fila** na barra de acoes da aba Cloud. O painel mostra:
+Em **Job Queue**, selecione **Queued** para ver os jobs pendentes ou **Approvals** para analisar as solicitações. Os administradores podem ajustar a simultaneidade em **Scheduler → Limits** e gerenciar consultas, execução e limpeza em **Scheduler → Operations**. O gráfico de tempo de execução em **Job Queue** reflete a origem, o status e o período selecionados.
 
 | Metrica | Descricao |
 |--------|-------------|
@@ -648,7 +678,7 @@ Nota: Jobs na nuvem sao tratados pelo scheduler de fila da nuvem separado, que t
 
 Limites de concorrencia da fila sao configurados via API e persistidos no banco da fila.
 
-**Via Web UI:** Cloud tab -> Queue Panel -> Settings
+**Via Web UI:** Job Queue → Scheduler → Limits
 
 <details>
 <summary>Exemplo de configuracao via API</summary>
@@ -698,7 +728,7 @@ Jobs sem `team_id` nao estao sujeitos aos limites de time.
 
 #### Habilitando fair-share
 
-**Via UI:** Cloud tab -> Queue Panel -> Toggle "Fair-Share Scheduling"
+**Via UI:** Job Queue → Scheduler → Limits → Ativar "Fair-Share Scheduling"
 
 <details>
 <summary>Exemplo de API</summary>
@@ -749,7 +779,7 @@ Jobs podem ser marcados como requerendo aprovacao (ex.: quando o custo estimado 
 
 1. Job enviado com `requires_approval: true`
 2. Job entra em status `blocked`
-3. Admin revisa no painel de fila ou via API
+3. O administrador analisa a solicitação em **Job Queue → Approvals** ou pela API.
 4. Admin aprova ou rejeita
 5. Se aprovado, o job vai para `pending` e e agendado normalmente
 

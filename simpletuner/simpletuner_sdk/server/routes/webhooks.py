@@ -24,7 +24,8 @@ from ..services.cloud import CloudJobStatus
 from ..services.cloud.auth.middleware import get_current_user
 from ..services.cloud.auth.models import User
 from ..services.cloud.cache import TTLCache
-from ..services.cloud.replicate_client import ReplicateCogClient
+from ..services.cloud.credential_resolver import get_replicate_job_auth
+from ..services.cloud.replicate_client import ReplicateCogClient, prediction_cost, prediction_metadata
 from ..services.cloud.secrets import get_secrets_manager
 from .cloud._shared import ReplicateWebhookPayload, check_ip_allowlist, emit_cloud_event, get_client_ip, get_job_store
 
@@ -37,16 +38,15 @@ router = APIRouter(prefix="/api/webhooks", tags=["webhooks"])
 _webhook_secret_cache: TTLCache[str] = TTLCache(default_ttl=300.0)
 
 
-async def _get_webhook_signing_secret() -> Optional[str]:
-    """Fetch and cache the webhook signing secret from Replicate."""
-    cached = _webhook_secret_cache.get("signing_secret")
-    if cached is not None:
-        return cached
-
-    secrets = get_secrets_manager()
-    api_token = secrets.get_replicate_token()
+async def _get_webhook_signing_secret(*, api_token: str | None = None) -> Optional[str]:
+    """Fetch the webhook signing secret for the account that submitted the prediction."""
+    api_token = api_token or get_secrets_manager().get_replicate_token()
     if not api_token:
         return None
+    cache_key = hashlib.sha256(api_token.encode()).hexdigest()
+    cached = _webhook_secret_cache.get(cache_key)
+    if cached is not None:
+        return cached
 
     try:
         from ..services.cloud.http_client import get_async_client
@@ -60,7 +60,7 @@ async def _get_webhook_signing_secret() -> Optional[str]:
                 data = response.json()
                 secret = data.get("key")
                 if secret:
-                    _webhook_secret_cache.set("signing_secret", secret)
+                    _webhook_secret_cache.set(cache_key, secret)
                 return secret
             else:
                 logger.warning("Failed to fetch webhook signing secret: %s", response.status_code)
@@ -136,30 +136,40 @@ async def replicate_prediction(request: Request):
     headers = [request.headers.get(key) for key in ("webhook-id", "webhook-timestamp", "webhook-signature")]
     if not all(headers):
         raise HTTPException(401, "A signed Replicate prediction is required")
-    secret = await _get_webhook_signing_secret()
-    if not secret:
-        raise HTTPException(503, "Replicate signing key unavailable")
     body = await request.body()
-    if not _verify_webhook_signature(body, *headers, secret):
-        raise HTTPException(401, "Invalid webhook signature")
-
     try:
         event = json.loads(body)
     except (UnicodeDecodeError, ValueError) as exc:
         raise HTTPException(400, "Invalid prediction") from exc
     if not isinstance(event, dict) or not isinstance(event.get("id"), str) or not event["id"]:
         raise HTTPException(400, "Expected a prediction ID")
-    if event.get("status") not in ("starting", "processing", "succeeded", "failed", "canceled"):
-        raise HTTPException(400, "Invalid prediction status")
     prediction_id = event["id"]
     job = await store.get_job(prediction_id)
     if not job or job.provider != "replicate":
         job = await store.find_job_by_external_id(prediction_id, provider="replicate")
+    # Use the unsigned prediction ID only to find the matching signing account.
+    try:
+        auth = await get_replicate_job_auth(job) if job else {}
+    except RuntimeError:
+        raise HTTPException(503, "Replicate signing key unavailable") from None
+    secret = await _get_webhook_signing_secret(**auth)
+    if not secret:
+        raise HTTPException(503, "Replicate signing key unavailable")
+    if not _verify_webhook_signature(body, *headers, secret):
+        raise HTTPException(401, "Invalid webhook signature")
     if not job:
         # Delivery can race with recording the prediction ID after submission.
         raise HTTPException(503, "Prediction has not been registered")
+    if event.get("status") not in ("starting", "processing", "succeeded", "failed", "canceled", "aborted"):
+        raise HTTPException(400, "Invalid prediction status")
 
     state = CloudJobStatus.from_external(event["status"]).value
+    metadata = prediction_metadata(event)
+    cost = prediction_cost(metadata.get("predict_time"), {**metadata, **job.metadata}, config.get("hardware_info", {}))
+    if job.status in CloudJobStatus.terminal_values() and cost is not None and state in CloudJobStatus.terminal_values():
+        if job.cost_usd is None:
+            await store.update_job(job.job_id, {"cost_usd": cost}, expected_status=job.status)
+        return {"status": "received"}
     if (
         job.status in CloudJobStatus.terminal_values()
         or job.status == state
@@ -167,12 +177,16 @@ async def replicate_prediction(request: Request):
     ):
         return {"status": "received"}
     updates = {"status": state}
+    if "started_at" in event or event["status"] == "aborted":
+        updates["started_at"] = event.get("started_at")
     if state in CloudJobStatus.terminal_values():
         updates["completed_at"] = event.get("completed_at") or datetime.now(timezone.utc).isoformat()
+        if cost is not None:
+            updates["cost_usd"] = cost
         if output_url := ReplicateCogClient.prediction_output_url(event):
             updates["output_url"] = output_url
-    if state == "failed" and event.get("error"):
-        updates["error_message"] = str(event["error"])
+    if error := ReplicateCogClient.prediction_error(event):
+        updates["error_message"] = str(error)
     if not await store.update_job(job.job_id, updates, expected_status=job.status):
         raise HTTPException(503, "Prediction status changed during delivery")
 
@@ -343,8 +357,7 @@ async def test_webhook(request: Request, _user: User = Depends(get_current_user)
     """Test webhook connectivity before submitting expensive jobs.
 
     Performs a pre-flight check to verify the webhook URL is reachable.
-    Uses the Replicate webhook-check cog when available (cheaper than GPU),
-    otherwise falls back to a direct HTTP test.
+    External Replicate checks are metered and require an explicit request.
 
     Parameters:
         webhook_url: The URL to test.
@@ -353,16 +366,16 @@ async def test_webhook(request: Request, _user: User = Depends(get_current_user)
         method: Force a specific test method:
             - "direct": Test from this server (internal).
             - "replicate_cog": Test from Replicate's cloud (external).
-            - omit/null: Auto-select (tries cog first for Replicate).
+            - omit/null: Direct test.
     """
     from typing import Literal
 
-    from pydantic import BaseModel
+    from pydantic import BaseModel, Field
 
     class TestRequest(BaseModel):
         webhook_url: str
         provider: str = "replicate"
-        timeout: float = 30.0
+        timeout: float = Field(default=30.0, gt=0, le=120)
         method: Optional[Literal["direct", "replicate_cog"]] = None
 
     body = await request.json()
@@ -382,6 +395,7 @@ async def test_webhook(request: Request, _user: User = Depends(get_current_user)
         provider=req.provider,
         timeout=req.timeout,
         force_method=req.method,
+        user=_user,
     )
 
     return {

@@ -1,83 +1,4 @@
 /* Notifications tab styling */
-.notifications-header {
-    margin-bottom: 1.5rem;
-}
-
-/* Hero CTA */
-.notifications-hero-cta {
-    position: relative;
-    padding: 2.5rem;
-    margin-bottom: 1.5rem;
-    background: linear-gradient(135deg, rgba(99, 102, 241, 0.15) 0%, rgba(129, 140, 248, 0.1) 100%);
-    border: 1px solid rgba(129, 140, 248, 0.3);
-    border-radius: 1rem;
-}
-
-.notifications-hero-cta .hero-dismiss-btn {
-    position: absolute;
-    top: 1rem;
-    right: 1rem;
-    background: none;
-    border: none;
-    color: rgba(255, 255, 255, 0.5);
-    cursor: pointer;
-    padding: 0.5rem;
-    transition: color 0.15s;
-}
-
-.notifications-hero-cta .hero-dismiss-btn:hover {
-    color: #fff;
-}
-
-.notifications-hero-cta .hero-content {
-    text-align: center;
-    max-width: 600px;
-    margin: 0 auto;
-}
-
-.notifications-hero-cta .hero-icon {
-    width: 80px;
-    height: 80px;
-    margin: 0 auto 1.5rem;
-    border-radius: 1rem;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 2rem;
-    color: #fff;
-}
-
-.notifications-hero-cta .hero-title {
-    font-size: 1.75rem;
-    font-weight: 600;
-    margin-bottom: 0.75rem;
-}
-
-.notifications-hero-cta .hero-description {
-    color: rgba(255, 255, 255, 0.8);
-    margin-bottom: 1.5rem;
-}
-
-.notifications-hero-cta .hero-features {
-    display: flex;
-    justify-content: center;
-    gap: 2rem;
-    margin-bottom: 2rem;
-}
-
-.notifications-hero-cta .hero-feature {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    font-size: 0.9rem;
-}
-
-.notifications-hero-cta .hero-actions {
-    display: flex;
-    gap: 1rem;
-    justify-content: center;
-}
-
 /* Stats Bar */
 .notifications-stats-bar {
     display: flex;
@@ -323,7 +244,7 @@
     background: rgba(255, 255, 255, 0.05);
     border: 2px solid transparent;
     border-radius: 0.5rem;
-    color: #e2e8f0;
+    color: var(--text-primary);
     cursor: pointer;
     display: flex;
     flex-direction: column;
@@ -347,39 +268,17 @@
 
 /* Responsive */
 @media (max-width: 767.98px) {
-    .notifications-hero-cta .hero-features {
-        flex-direction: column;
-        gap: 0.75rem;
-    }
-
-    .notifications-hero-cta .hero-actions {
-        flex-direction: column;
-    }
-
     .notifications-stats-bar {
         flex-wrap: wrap;
         gap: 1rem;
     }
 
     .channel-type-options {
-        flex-direction: column;
+        gap: 0.375rem;
     }
-}
 
-#agents-tab-content fieldset,
-#agents-tab-content .notifications-card,
-#agents-tab-content .list-group-item > div {
-    min-width: 0;
-}
-
-#agents-tab-content pre {
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    max-height: 24rem;
-    overflow: auto;
-}
-
-#agents-tab-content .agents-easy-form {
-    max-width: 34rem;
-    min-width: 0;
+    .channel-type-btn {
+        padding: 0.625rem 0.25rem;
+        font-size: 0.8125rem;
+    }
 }

@@ -1,11 +1,10 @@
 /**
  * Trainer Validation Module
- * Handles form validation and validation API calls
+ * Handles form validation and payload preparation
  */
 
 export class TrainerValidation {
-    constructor(apiBaseUrl, callbackUrl) {
-        this.apiBaseUrl = apiBaseUrl;
+    constructor(callbackUrl) {
         this.callbackUrl = callbackUrl;
     }
 
@@ -58,29 +57,6 @@ export class TrainerValidation {
         }
 
         return payload;
-    }
-
-    /**
-     * Validate configuration
-     */
-    async validateConfig(form) {
-        const payload = this.getPayload(form);
-
-        const response = await fetch(`${this.apiBaseUrl}/training/validate`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Accept': 'text/html'
-            },
-            credentials: 'include',
-            body: JSON.stringify(payload)
-        });
-
-        if (!response.ok) {
-            throw new Error(`Validation failed: ${response.status}`);
-        }
-
-        return await response.text();
     }
 
     /**

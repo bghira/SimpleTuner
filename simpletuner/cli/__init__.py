@@ -485,6 +485,10 @@ def _add_jobs_parser(subparsers):
         help="Skip confirmation prompt for bulk cancel",
     )
 
+    from . import runtime_config
+
+    runtime_config.add_parser(jobs_subparsers)
+
     for command, action in (("checkpoint", "a checkpoint"), ("validate", "validation")):
         action_parser = jobs_subparsers.add_parser(command, help=f"Queue {action} for an active training job")
         action_parser.add_argument("job_id", help="Job ID to control")
@@ -641,7 +645,7 @@ def _add_jobs_parser(subparsers):
         description="Reject a job that is waiting for approval.",
     )
     approval_reject.add_argument("approval_id", type=int, help="Approval request ID")
-    approval_reject.add_argument("--reason", "-r", help="Reason for rejection")
+    approval_reject.add_argument("--reason", "-r", required=True, help="Reason for rejection")
 
     # approval rules
     approval_rules = approval_subparsers.add_parser(
@@ -686,12 +690,12 @@ def _add_quota_parser(subparsers):
     create_parser.add_argument(
         "--action",
         "-a",
-        choices=["block", "warn", "require_approval"],
+        choices=["block", "warn", "notify", "require_approval"],
         default="block",
         help="Action when quota exceeded (default: block)",
     )
     create_parser.add_argument("--user-id", type=int, help="Apply to specific user")
-    create_parser.add_argument("--team-id", type=int, help="Apply to specific team")
+    create_parser.add_argument("--team-id", type=int, help="Apply to a team within --org-id")
     create_parser.add_argument("--org-id", type=int, help="Apply to specific organization")
 
     # delete
@@ -759,7 +763,7 @@ def _add_notifications_parser(subparsers):
     channel_update = notif_subparsers.add_parser("channel-update", help="Update a channel")
     channel_update.add_argument("channel_id", type=int, help="Channel ID")
     channel_update.add_argument("--name", "-n", help="New name")
-    channel_update.add_argument("--enabled", type=bool, help="Enable/disable")
+    channel_update.add_argument("--enabled", action=argparse.BooleanOptionalAction, help="Enable/disable")
 
     # channel-delete
     channel_delete = notif_subparsers.add_parser("channel-delete", help="Delete a channel")
@@ -1051,6 +1055,8 @@ def _add_webhooks_parser(subparsers):
 
 def _add_worker_parser(subparsers):
     """Add the worker command parser."""
+    from simpletuner.worker_protocol import parse_worker_lifetime
+
     from . import worker
 
     worker_parser = subparsers.add_parser(
@@ -1090,6 +1096,12 @@ Environment variables:
         help="Run as persistent worker (don't shutdown after job)",
     )
     worker_parser.add_argument(
+        "--max-lifetime",
+        type=parse_worker_lifetime,
+        metavar="DURATION",
+        help="Checkpoint and drain a supervised persistent worker after this process uptime (e.g. 5.9h).",
+    )
+    worker_parser.add_argument(
         "-v",
         "--verbose",
         action="store_true",
@@ -1112,6 +1124,10 @@ def main() -> int:
         from .agents import dispatch
 
         return dispatch(args)
+
+    # Colorama writes reset sequences to stdout even on process exit.
+    if args.command == "jobs" and args.jobs_action == "config" and args.format == "json":
+        return args.func(args)
 
     import simpletuner.helpers.log_format  # noqa: F401
 

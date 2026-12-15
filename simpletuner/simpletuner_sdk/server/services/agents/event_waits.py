@@ -11,12 +11,21 @@ from pydantic import BaseModel, ConfigDict, Field
 from simpletuner.helpers.webhooks.events import TrainerEvent
 
 WaitEvent = Literal[
-    "job.started", "job.completed", "job.failed", "job.cancelled", "checkpoint_saved", "validation_completed"
+    "job.started",
+    "job.completed",
+    "job.failed",
+    "host.unavailable",
+    "job.cancelled",
+    "checkpoint_saved",
+    "validation_completed",
 ]
 SQL_NOW = "((julianday('now') - 2440587.5) * 86400.0)"
-_STATUS_EVENT = """CASE NEW.status
+STATUS_EVENT_SQL = """CASE NEW.status
+    WHEN 'pending' THEN 'job.queued' WHEN 'queued' THEN 'job.queued'
     WHEN 'running' THEN 'job.started' WHEN 'training' THEN 'job.started'
-    WHEN 'completed' THEN 'job.completed' WHEN 'failed' THEN 'job.failed'
+    WHEN 'completed' THEN 'job.completed'
+    WHEN 'failed' THEN
+        CASE WHEN json_extract(NEW.metadata, '$.vast_retryable') = 1 THEN 'host.unavailable' ELSE 'job.failed' END
     WHEN 'cancelled' THEN 'job.cancelled' END"""
 
 
@@ -54,15 +63,16 @@ def initialize_waits(db: Connection) -> None:
     )
     for operation, suffix, changed in (
         ("INSERT", "insert", ""),
-        ("UPDATE OF status", "transition", f"AND ({_STATUS_EVENT.replace('NEW.', 'OLD.')}) IS NOT ({_STATUS_EVENT})"),
+        ("UPDATE OF status", "transition", f"AND ({STATUS_EVENT_SQL.replace('NEW.', 'OLD.')}) IS NOT ({STATUS_EVENT_SQL})"),
     ):
+        db.execute(f"DROP TRIGGER IF EXISTS agent_event_wait_job_{suffix}")
         db.execute(
             f"""
-            CREATE TRIGGER IF NOT EXISTS agent_event_wait_job_{suffix} AFTER {operation} ON jobs
-            WHEN ({_STATUS_EVENT}) IS NOT NULL {changed}
+            CREATE TRIGGER agent_event_wait_job_{suffix} AFTER {operation} ON jobs
+            WHEN ({STATUS_EVENT_SQL}) IS NOT NULL {changed}
             BEGIN
                 UPDATE agent_event_waits SET matched=1
-                WHERE matched=0 AND job_id=NEW.job_id AND event=({_STATUS_EVENT}) AND deadline>{SQL_NOW};
+                WHERE matched=0 AND job_id=NEW.job_id AND event=({STATUS_EVENT_SQL}) AND deadline>{SQL_NOW};
             END
         """
         )

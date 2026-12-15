@@ -10,7 +10,7 @@
 
     NVIDIA CUDA 13.2、AMD ROCm 10.0、Apple Silicon 向けに SimpleTuner をインストールし、最初のモデルをトレーニング
 
-    [:octicons-arrow-right-24: インストール](INSTALL.ja.md)
+    [:octicons-arrow-right-24: インストール](INSTALL.ja.md) · [:octicons-arrow-right-24: Docker イメージ](DOCKER.ja.md)
 
 -   :material-cog:{ .lg .middle } __Web UI__
 
@@ -60,9 +60,9 @@
 
     ---
 
-    Replicate または分散ワーカーでトレーニングを実行
+    GPU オファーを比較し、ワーカープールの料金の優先順位を設定して、Replicate や分散ワーカーでトレーニングを実行
 
-    [:octicons-arrow-right-24: クラウドトレーニング](experimental/cloud/README.md) · [:octicons-arrow-right-24: Webshart のキャッシュと起動](DISTRIBUTED.ja.md#webshart-cache-and-startup)
+    [:octicons-arrow-right-24: クラウドトレーニングと GPU オファー](experimental/cloud/README.md) · [:octicons-arrow-right-24: Webshart のキャッシュと起動](DISTRIBUTED.ja.md#webshart-cache-and-startup)
 
 -   :material-account-group:{ .lg .middle } __マルチユーザー__
 
@@ -86,7 +86,7 @@
 
     AnyFlow、MixFlow、Explorative Modeling、NextLat、DiffusionBlocks、ConvRot 形式の SDNQ Hadamard 量子化、segmented checkpointing、Unsloth 形式 checkpointing、Prompt2Effect、Self-Flow、Self-Transcendence、Flow-DPO、iREPA、LayerSync、Diff2Flow、Metal Flash Attention、Video CREPA、音声クローニングなどの研究向け機能
 
-    [:octicons-arrow-right-24: AnyFlow](experimental/ANYFLOW.md) · [:octicons-arrow-right-24: MixFlow](experimental/MIXFLOW.md) · [:octicons-arrow-right-24: XM](experimental/EXPLORATION_MODELING.ja.md) · [:octicons-arrow-right-24: NextLat](experimental/NEXTLAT.ja.md) · [:octicons-arrow-right-24: 音声クローニング](experimental/VOICE_CLONING.ja.md) · [:octicons-arrow-right-24: DiffusionBlocks](experimental/DIFFUSION_BLOCKS.md) · [:octicons-arrow-right-24: Self-Transcendence](experimental/SELF_TRANSCENDENCE.md) · [:octicons-arrow-right-24: iREPA](experimental/IREPA.ja.md) · [:octicons-arrow-right-24: ConvRot / Hadamard SDNQ](experimental/CONVROT.md) · [:octicons-arrow-right-24: Segmented Checkpointing](experimental/SEGMENTED_CHECKPOINTING.md) · [:octicons-arrow-right-24: Unsloth Checkpointing](experimental/UNSLOTH_CHECKPOINTING.md) · [:octicons-arrow-right-24: Metal Flash Attention](experimental/METAL_FLASH_ATTENTION.md)
+    [:octicons-arrow-right-24: AnyFlow / AnyFlow 2](experimental/ANYFLOW.md) · [:octicons-arrow-right-24: MixFlow](experimental/MIXFLOW.md) · [:octicons-arrow-right-24: XM](experimental/EXPLORATION_MODELING.ja.md) · [:octicons-arrow-right-24: NextLat](experimental/NEXTLAT.ja.md) · [:octicons-arrow-right-24: 音声クローニング](experimental/VOICE_CLONING.ja.md) · [:octicons-arrow-right-24: DiffusionBlocks](experimental/DIFFUSION_BLOCKS.md) · [:octicons-arrow-right-24: Self-Transcendence](experimental/SELF_TRANSCENDENCE.md) · [:octicons-arrow-right-24: iREPA](experimental/IREPA.ja.md) · [:octicons-arrow-right-24: ConvRot / Hadamard SDNQ](experimental/CONVROT.md) · [:octicons-arrow-right-24: Segmented Checkpointing](experimental/SEGMENTED_CHECKPOINTING.md) · [:octicons-arrow-right-24: Unsloth Checkpointing](experimental/UNSLOTH_CHECKPOINTING.md) · [:octicons-arrow-right-24: Metal Flash Attention](experimental/METAL_FLASH_ATTENTION.md)
 
 -   :material-database:{ .lg .middle } __データセットプリセット__
 

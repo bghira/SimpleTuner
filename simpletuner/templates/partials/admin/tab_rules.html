@@ -1,7 +1,7 @@
 <!-- Admin - Rules Tab -->
 <div x-show="activeTab === 'rules'" x-transition>
     <!-- Rules Hint -->
-    <div class="admin-hint admin-hint-inline" x-show="hints.rules" x-transition>
+    <div class="admin-hint admin-hint-inline" x-show="showAdminHelp && hints.rules" x-transition>
         <div class="d-flex justify-content-between align-items-start">
             <div class="small">
                 <i class="fas fa-lightbulb text-warning me-2"></i>
@@ -11,13 +11,13 @@
                 Rules are <strong>allow</strong> or <strong>deny</strong>. Assign rules to levels to apply them to users.
                 Example: <code>team-x-*</code> matches all configs starting with "team-x-".
             </div>
-            <button class="btn btn-sm btn-link text-muted p-0 ms-2" @click="dismissHint('rules')"><i class="fas fa-times"></i></button>
+            <button type="button" aria-label="Dismiss hint" class="btn btn-sm btn-link text-muted p-0 ms-2" @click="dismissHint('rules')"><i class="fas fa-times"></i></button>
         </div>
     </div>
 
     <div class="admin-toolbar">
         <div class="d-flex gap-2">
-            <select class="form-select form-select-sm bg-dark text-light border-secondary" style="width: auto;"
+            <select aria-label="Filter resource types" class="form-select form-select-sm bg-dark text-light border-secondary" style="width: auto;"
                     x-model="ruleTypeFilter" @change="filterRules()">
                 <option value="">All Types</option>
                 <option value="config">Config</option>
@@ -25,7 +25,7 @@
                 <option value="provider">Provider</option>
                 <option value="output_path">Output Path</option>
             </select>
-            <button class="btn btn-sm btn-primary" @click="showCreateRuleForm()">
+            <button type="button" class="btn btn-sm btn-primary" @click="showCreateRuleForm()">
                 <i class="fas fa-plus me-1"></i>Add Rule
             </button>
         </div>
@@ -51,7 +51,7 @@
                         <td colspan="5" class="text-center py-4 text-muted">
                             <i class="fas fa-shield-alt me-2"></i>No resource rules defined
                             <div class="mt-2">
-                                <button class="btn btn-sm btn-outline-primary" @click="showCreateRuleForm()">
+                                <button type="button" class="btn btn-sm btn-outline-primary" @click="showCreateRuleForm()">
                                     <i class="fas fa-plus me-1"></i>Create First Rule
                                 </button>
                             </div>
@@ -69,8 +69,8 @@
                         <td class="d-none d-md-table-cell"><code class="small" x-text="rule.pattern"></code></td>
                         <td>
                             <div class="btn-group btn-group-sm">
-                                <button class="btn btn-outline-primary" @click="showEditRuleForm(rule)" title="Edit"><i class="fas fa-edit"></i></button>
-                                <button class="btn btn-outline-danger" @click="deleteRule(rule)" title="Delete"><i class="fas fa-trash"></i></button>
+                                <button type="button" class="btn btn-outline-primary" @click="showEditRuleForm(rule)" title="Edit"><i class="fas fa-edit"></i></button>
+                                <button type="button" class="btn btn-outline-danger" @click="deleteRule(rule)" title="Delete"><i class="fas fa-trash"></i></button>
                             </div>
                         </td>
                     </tr>

@@ -132,7 +132,7 @@ WantedBy=multi-user.target
 version: '3.8'
 services:
   simpletuner:
-    image: ghcr.io/bghira/simpletuner:latest
+    image: ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
     command: simpletuner server --host 0.0.0.0 --port 8001
     deploy:
       resources:
@@ -888,6 +888,16 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
 ```
 
 Labels glob patterns सपोर्ट करते हैं (`*` किसी भी characters से match करता है)।
+
+### Worker से टिकाऊ checkpoint का अनुरोध करें
+
+Worker के बाहर ऐसा checkpoint सहेजने के लिए जिससे प्रशिक्षण दोबारा शुरू किया जा सके, job के `publishing_config` में ठीक एक बाहरी S3-संगत destination कॉन्फ़िगर करें। Worker और उसके replacement, दोनों को उस destination तक पहुँच चाहिए। अपडेट किया हुआ worker agent इस्तेमाल करें।
+
+```bash
+curl -s -X POST 'http://localhost:8001/api/training/checkpoint/run?job_id=JOB_ID&worker_id=WORKER_ID&durable=true'
+```
+
+Response में `checkpoint_request_id` मिलता है। `GET /api/cloud/jobs/<job_id>` को पोल करें और तब तक प्रतीक्षा करें जब तक मेल खाने वाले `job.metadata.durable_checkpoint.receipt` में `uri` और `step` न दिखें। `error` का मतलब है कि अपलोड विफल रहा। केवल अनुरोध का जवाब मिलने पर worker को न रोकें।
 
 ## काम के endpoints एक नज़र में
 

@@ -106,7 +106,7 @@ class TestWebUIArgsFiltering(unittest.TestCase):
     def test_validation_prompt_library_named_value_survives_form_normalization(self):
         config_dict = ConfigsService.normalize_form_to_config(
             {
-                "--model_family": "minimaxmusic",
+                "--model_family": "ace_step",
                 "--validation_prompt_library": "audio",
             }
         )
@@ -116,7 +116,7 @@ class TestWebUIArgsFiltering(unittest.TestCase):
     def test_validation_prompt_library_named_value_survives_saved_config_coercion(self):
         config_dict = ConfigsService.coerce_config_values_by_field(
             {
-                "--model_family": "minimaxmusic",
+                "--model_family": "ace_step",
                 "--validation_prompt_library": "audio",
             }
         )

@@ -24,9 +24,14 @@ class MockJobStore:
     async def get_provider_config(self, provider: str) -> Dict[str, Any]:
         return self.provider_config
 
-    async def get_metrics_summary(self, days: int = 30) -> Dict[str, Any]:
-        """Mock metrics summary - the actual method used by _check_cost_limit."""
-        return {"total_cost_usd": self.current_spend}
+    @property
+    def spending(self):
+        return self
+
+    async def usage(self, days, *, provider):
+        from simpletuner.simpletuner_sdk.server.services.cloud.spending import Usage
+
+        return Usage(estimated=self.current_spend)
 
 
 @dataclass

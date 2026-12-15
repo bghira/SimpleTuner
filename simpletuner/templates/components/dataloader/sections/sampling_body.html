@@ -1,0 +1,91 @@
+<div class="modal-section-body">
+    <template x-if="editingDataset.type === 'webshart'">
+        <div class="section-group">
+            <h6 class="modal-section-title">Shard sampling</h6>
+            <div class="editor-pair">{{ fields('sampling') }}</div>
+            <p class="form-text" x-show="shardSampling(editingDataset) && (editingDataset.webshart.shuffle_seed != null || editingDataset.webshart.sampling_policy === 'rank_shard_local')">
+                Seeded or rank-owned sampling uses one shard per window.
+            </p>
+        </div>
+    </template>
+    <!-- Sampling -->
+    <div class="section-group" x-show="!['text_embeds','image_embeds'].includes(editingDataset.dataset_type)">
+        <h6 class="modal-section-title">Sampling</h6>
+        <div class="form-check mb-2">
+            <input class="form-check-input"
+                   type="checkbox"
+                   :id="'regularisation-' + editingDataset._uiKey"
+                   x-model="editingDataset.is_regularisation_data"
+                   @change="markAsUnsaved()">
+            <label class="form-check-label small" :for="'regularisation-' + editingDataset._uiKey">
+                Regularisation data <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#is_regularisation_data') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a>
+            </label>
+        </div>
+        <div class="form-text small text-muted ps-4 mb-2">
+            Use for prior preservation to prevent model drift
+        </div>
+        <div class="row g-2">
+            <div class="col-md-4">
+                <label class="form-label small">Repeats <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#repeats') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a></label>
+                <input type="number"
+                       class="form-control form-control-sm"
+                       min="0"
+                       step="1"
+                       x-model.number.lazy="editingDataset.repeats"
+                       @input="markAsUnsaved()"
+                       placeholder="0">
+                <div class="form-text small">0 = single pass, 1+ = extra sweeps</div>
+            </div>
+            <div class="col-md-4" x-show="supportsTrainBatchSize(editingDataset)">
+                <label class="form-label small">Batch Size <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#train_batch_size') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a></label>
+                <input type="number"
+                       class="form-control form-control-sm"
+                       min="1"
+                       step="1"
+                       x-model.number.lazy="editingDataset.train_batch_size"
+                       @input="markAsUnsaved()"
+                       placeholder="Use global">
+                <div class="form-text small">Overrides global batch size for this dataset</div>
+            </div>
+            <div class="col-md-4">
+                <label class="form-label small">Max Samples <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#max_num_samples') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a></label>
+                <input type="number"
+                       class="form-control form-control-sm"
+                       min="0"
+                       step="1"
+                       x-model.number.lazy="editingDataset.max_num_samples"
+                       @input="markAsUnsaved()"
+                       placeholder="No limit">
+                <div class="form-text small">Limit dataset size</div>
+            </div>
+            <div class="col-md-4" :class="{'opacity-50': !dangerModeEnabled()}">
+                <label class="form-label small">Probability</label>
+                <input type="number"
+                       class="form-control form-control-sm"
+                       min="0"
+                       max="1"
+                       step="0.05"
+                       x-model.number.lazy="editingDataset.probability"
+                       :disabled="!dangerModeEnabled()"
+                       @input="markAsUnsaved()"
+                       placeholder="1.0">
+                <div class="form-text small" x-show="dangerModeEnabled()">Mixing weight</div>
+                <div class="form-text small text-warning" x-show="!dangerModeEnabled()">Danger mode</div>
+            </div>
+            <div class="col-md-4" x-show="!['audio'].includes(editingDataset.dataset_type)">
+                <label class="form-label small">Slider Strength <a x-show="showDocLinks" href="{{ docs_url('SLIDER_LORA.md') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a></label>
+                <input type="number"
+                       class="form-control form-control-sm"
+                       step="0.1"
+                       x-model.number.lazy="editingDataset.slider_strength"
+                       @input="markAsUnsaved()"
+                       placeholder="None">
+                <div class="form-text small">
+                    <span x-show="editingDataset.slider_strength > 0" class="text-success">+concept</span>
+                    <span x-show="editingDataset.slider_strength < 0" class="text-danger">−concept</span>
+                    <span x-show="!editingDataset.slider_strength">Neutral</span>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

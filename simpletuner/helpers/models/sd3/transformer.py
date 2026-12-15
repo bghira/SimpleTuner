@@ -262,6 +262,8 @@ class SD3Transformer2DModel(PatchableModule, ModelMixin, ConfigMixin, PeftAdapte
 
     """
 
+    ANYFLOW2_OUTPUT_PROJECTIONS = ("proj_out",)
+
     _no_split_modules = [
         "JointTransformerBlock",
         "PatchEmbed",

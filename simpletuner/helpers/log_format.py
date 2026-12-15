@@ -66,12 +66,25 @@ if not DISABLE_COLORS and COLORAMA_AVAILABLE:
     # We always init colorama when colors are enabled, regardless of FORCE_COLORS
     init(autoreset=True, strip=False, convert=(sys.platform == "win32"))
 
+
+def _show_console_record(record: logging.LogRecord) -> bool:
+    if record.levelno != logging.DEBUG:
+        return True
+    if record.name == "aiosqlite":
+        return record.msg not in ("executing %s", "operation %s completed")
+    if record.name.startswith(("httpcore.", "httpcore2.")) and isinstance(record.msg, str):
+        event = record.msg.partition(" ")[0]
+        return not event.endswith((".started", ".complete"))
+    return True
+
+
 # Create a logger
 logger = logging.getLogger()
 logger.setLevel(logging.DEBUG)  # Set lowest level to capture everything
 
 # Create handlers
 console_handler = logging.StreamHandler(sys.stdout)
+console_handler.addFilter(_show_console_record)
 default_console_level = os.environ.get("SIMPLETUNER_LOG_LEVEL", "ERROR").upper()
 console_numeric_level = getattr(logging, default_console_level, logging.INFO)
 console_handler.setLevel(console_numeric_level)

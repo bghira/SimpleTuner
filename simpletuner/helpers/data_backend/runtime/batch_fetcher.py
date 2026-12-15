@@ -116,9 +116,9 @@ class BatchFetcher:
         except StopIteration:
             pass
         except Exception as exc:
-            if self.shard_readers is not None:
-                self.shard_readers.store.set("failed", "1")
             self._error = exc
+            if self.shard_readers is not None:
+                self.shard_readers.report_failure(exc)
         finally:
             self._finished.set()
             if DEFAULT_KEEP_RUNNING_PROPERTY is not None:

@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from simpletuner.helpers.data_backend.cache_paths import cache_only_directory, default_vae_cache_dir
 from simpletuner.helpers.data_backend.dataset_types import DatasetType, ensure_dataset_type
+from simpletuner.helpers.data_backend.resolutions import expand_dataset_resolutions
 
 PREFLIGHT_WORKER_TIMEOUT = 30
 MAX_DATASETS = 128
@@ -390,6 +391,12 @@ def probe_datasets(config: dict, datasets: list[dict] | None, topology: ProbeTop
             return DatasetProbeResult(source=source, error=ProbeError.INVALID_CONFIG)
         if not rank_datasets:
             return DatasetProbeResult(source=source, error=ProbeError.NO_DATASETS)
+        if len(rank_datasets) > MAX_DATASETS:
+            return DatasetProbeResult(source=source, error=ProbeError.TOO_MANY_DATASETS)
+        try:
+            rank_datasets = expand_dataset_resolutions(rank_datasets)
+        except ValueError:
+            return DatasetProbeResult(source=source, error=ProbeError.INVALID_CONFIG)
         if len(rank_datasets) > MAX_DATASETS:
             return DatasetProbeResult(source=source, error=ProbeError.TOO_MANY_DATASETS)
 

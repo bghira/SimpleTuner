@@ -272,6 +272,34 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
         finally:
             shutil.rmtree(job_dir, ignore_errors=True)
 
+    def test_snapshot_keeps_worker_paths_and_rejects_invalid_managed_json(self):
+        from simpletuner.simpletuner_sdk.server.services.worker_config import resolve_worker_config_snapshot
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        managed = root / "configs"
+        managed.mkdir()
+        external = root / "external.json"
+        external.write_text('{"private":true}')
+        (managed / "link.json").symlink_to(external)
+        config = {"lora_type": "lycoris", "lycoris_config": "link.json", "user_prompt_library": "/worker/prompts.json"}
+        self.assertEqual(resolve_worker_config_snapshot(config, managed), (config, None))
+        config["lycoris_config"] = str(managed / "adapter.json")
+        for value in ("[]", "invalid"):
+            (managed / "adapter.json").write_text(value)
+            with self.assertRaisesRegex(ValueError, "lycoris_config"):
+                resolve_worker_config_snapshot(config, managed)
+
+    def test_worker_snapshot_reads_lycoris_config_only_when_selected(self):
+        from simpletuner.simpletuner_sdk.server.services.worker_config import resolve_worker_config_snapshot
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        missing = str(root / "lycoris_config.json")
+        for selection in ({}, {"--lora_type": "standard"}):
+            snapshot, _ = resolve_worker_config_snapshot({**selection, "--lycoris_config": missing}, root)
+            self.assertNotIn("lycoris_config", snapshot)
+        with self.assertRaisesRegex(ValueError, "Missing managed lycoris_config file"):
+            resolve_worker_config_snapshot({"lora_type": "lycoris", "lycoris_config": missing}, root)
+
     async def test_start_job_materializes_dataloader_json(self) -> None:
         """Verify dispatched dataset content becomes the active config path."""
         for provider in ("kubeflow", "worker"):
@@ -288,6 +316,22 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
             "dataloader": [{"id": "dataset", "type": "local"}],
             "upload_endpoint": "/api/cloud/storage",
         }
+        from simpletuner.simpletuner_sdk.server.services.worker_config import resolve_worker_config_snapshot
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        adapter = root / "adapter.json"
+        adapter.write_text('{"algo":"lokr"}')
+        (root / "ds.json").write_text('{"zero_optimization":{"stage":2}}')
+        source = {
+            "--lora_type": "lycoris",
+            "--lycoris_config": str(adapter),
+            "user_prompt_library": {"a": "Hello"},
+            "deepspeed_config": "ds.json",
+        }
+        snapshot, _ = resolve_worker_config_snapshot(source, root)
+        event["config"].update(snapshot)
+        adapter.write_text('{"algo":"changed"}')
+        self.assertEqual(source["--lycoris_config"], str(adapter))
         agent = WorkerAgent(
             WorkerConfig(
                 orchestrator_url="https://orchestrator.example.com",
@@ -327,9 +371,86 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
             written_config = json.loads((job_dir / "config.json").read_text(encoding="utf-8"))
             self.assertEqual(json.loads(dataloader_path.read_text(encoding="utf-8")), event["dataloader"])
             self.assertEqual(written_config["data_backend_config"], str(dataloader_path))
+            self.assertEqual(snapshot["lycoris_config"], {"algo": "lokr"})
+            self.assertEqual(written_config["lora_type"], "lycoris")
+            for key in ("lycoris_config", "user_prompt_library", "deepspeed_config"):
+                path = Path(written_config[key])
+                self.assertEqual(path.parent, job_dir)
+                self.assertEqual(json.loads(path.read_text()), snapshot[key])
             self.assertEqual(agent._read_dataset_config(agent._job_config_path), event["dataloader"])
         finally:
             shutil.rmtree(job_dir, ignore_errors=True)
+
+    async def test_replay_filters_worker_controls_after_input_verification(self):
+        from simpletuner.helpers.configuration.json_file import normalize_args
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        config = {
+            "model_family": "sdxl",
+            "output_dir": str(root / "output"),
+            "vast_image_tag": "example",
+            "--delete_stopped": True,
+        }
+        original = {"dataloader": [{"id": "images"}]}
+        WorkerAgent._prepare_replay_inputs(original, config.copy(), root)
+        event = {
+            "job_id": "retry",
+            "provider": "worker",
+            "config": config,
+            "dataloader": original["dataloader"],
+            "replay_input": original["launch_input"],
+            "replay_output_nonce": "1" * 32,
+            "upload_endpoint": "/upload",
+        }
+        agent = WorkerAgent(WorkerConfig("https://orchestrator.example.com", "token", "worker"))
+        with (
+            patch.object(agent, "_job_directory", return_value=root),
+            patch.object(agent, "_report_job_status", new=AsyncMock()),
+            patch("simpletuner.worker_agent.subprocess.Popen"),
+            patch("simpletuner.worker_agent.asyncio.create_task", side_effect=lambda coro: coro.close()),
+        ):
+            await agent._start_job(event)
+
+        args = normalize_args(json.loads(agent._job_config_path.read_text()))
+        self.assertIn("--model_family=sdxl", args)
+        self.assertNotIn("--vast_image_tag=example", args)
+        self.assertNotIn("--delete_stopped", args)
+        self.assertEqual(config["vast_image_tag"], "example")
+
+    async def test_download_token_only_reaches_the_training_environment(self):
+        agent = WorkerAgent(WorkerConfig("https://orchestrator.example.com", "token", "worker"))
+        job_id = f"test-{uuid.uuid4().hex}"
+        job_dir = Path(f"/tmp/simpletuner_job_{job_id}")
+        self.addCleanup(shutil.rmtree, job_dir, ignore_errors=True)
+        event = {
+            "job_id": job_id,
+            "provider": "worker",
+            "hf_token": "fixture-download",
+            "output_credentials": {
+                "SIMPLETUNER_OUTPUT_ACCESS_KEY": "fixture-key",
+                "SIMPLETUNER_OUTPUT_SECRET_KEY": "fixture-secret",
+            },
+            "config": {"model_family": "cosmos2"},
+            "upload_endpoint": "/upload",
+        }
+        with (
+            patch.dict(os.environ, {"HF_TOKEN": "worker-default"}),
+            patch.object(agent, "_report_job_status", new=AsyncMock()),
+            patch("simpletuner.worker_agent.subprocess.Popen") as popen,
+            patch("simpletuner.worker_agent.asyncio.create_task", side_effect=lambda coro: coro.close()),
+            patch("simpletuner.worker_agent.logger") as logs,
+        ):
+            await agent._handle_sse_line("data: " + json.dumps({"type": "job_submit", **event}))
+            self.assertEqual(os.environ["HF_TOKEN"], "worker-default")
+        self.assertEqual(popen.call_args.kwargs["env"]["HF_TOKEN"], "fixture-download")
+        self.assertEqual(popen.call_args.kwargs["env"]["SIMPLETUNER_OUTPUT_ACCESS_KEY"], "fixture-key")
+        self.assertEqual(popen.call_args.kwargs["env"]["SIMPLETUNER_OUTPUT_SECRET_KEY"], "fixture-secret")
+        for destination in (popen.call_args.args, agent.current_job, (job_dir / "config.json").read_text(), logs.mock_calls):
+            self.assertNotIn("fixture-secret", repr(destination))
+        self.assertNotIn("fixture-download", repr(popen.call_args.args))
+        self.assertNotIn("fixture-download", repr(agent.current_job))
+        self.assertNotIn("fixture-download", (job_dir / "config.json").read_text())
+        self.assertNotIn("fixture-download", repr(logs.mock_calls))
 
     async def test_worker_gpu_ids_limit_visibility_and_single_node_processes(self):
         for ids in ([1], [2, 0]):

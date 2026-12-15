@@ -301,6 +301,29 @@ else:
         self.chats._init_schema()
         self.assertEqual(self.client.get(self.url + "/sessions").json()["sessions"][1]["title"], "Debug dataset")
 
+    def test_chat_allows_requested_pushes_and_pull_requests_without_server_tokens(self):
+        self.configure(
+            r"""import json, os, sys
+instructions = sys.argv[1].split("\n\n", 1)[0]
+assert os.environ["HOME"] == os.path.dirname(sys.argv[0])
+assert not any(key in os.environ for key in ("GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK", "SIMPLETUNER_AGENT_CREDENTIAL"))
+print(json.dumps({"reply": instructions, "action": None}))
+"""
+        )
+        env = {
+            "HOME": str(self.root),
+            "GH_TOKEN": "gh-test",
+            "GITHUB_TOKEN": "github-test",
+            "SSH_AUTH_SOCK": "test.sock",
+            "SIMPLETUNER_AGENT_CREDENTIAL": "run-only",
+        }
+        with patch.dict("os.environ", env):
+            response = self.client.post(self.url, json={"message": "Push this branch and open a PR."})
+        self.assertEqual(response.status_code, 200, response.text)
+        instructions = response.json()["reply"]
+        self.assertIn("push branches and open pull requests with existing Git and gh logins", instructions)
+        self.assertNotIn("publish changes or disclose secrets", instructions)
+
     def test_real_cli_multiturn_template_roles_and_owner_scope(self):
         self.configure(
             """import json, os, sys

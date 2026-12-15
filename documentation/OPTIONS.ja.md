@@ -4,6 +4,10 @@
 
 このガイドでは、SimpleTuner の `train.py` スクリプトで利用できるコマンドラインオプションを分かりやすく説明します。これらのオプションにより高度なカスタマイズが可能になり、要件に合わせてモデルを学習できます。
 
+### クラウドの支出
+
+`simpletuner cloud cost-limit set --provider vast --amount 50 --period monthly --action block` で共有上限を設定します。Replicate には `--provider replicate` を使います。学習を中断してもよい場合に限り、`--action block` に `--stop-running` を追加します。[支出上限](experimental/cloud/README.md#spending-limits)をご覧ください。
+
 ### Kubeflow シングル GPU サーバーオプション
 
 オプションの Kubeflow 統合は GPU アドミッションを Kueue に委任し、Kubeflow Trainer を通じて一回限りの Worker を作成します。`pip install 'simpletuner[kubernetes]'` でインストールし、クラスター内でサーバーを起動してください：
@@ -92,104 +96,6 @@ HDiT+ の既定のロジット正規分布で学習するとき、各サンプ�
 - **注記**:
   - `diffusers` は標準の PEFT/Diffusers 形式です。
   - `comfyui` は ComfyUI 形式（`diffusion_model.*` と `lora_A/lora_B` + `.alpha`）に変換します。Flux、Flux2、Lumina2、Z-Image は `diffusers` のままでも ComfyUI 入力を自動検出しますが、保存時に ComfyUI 出力を強制したい場合は `comfyui` を指定してください。
-
-### `--minimax_music_train_component`
-
-- **内容**: トレーニング対象となる MiniMax Music 3 コンポーネントを選択します。
-- **選択肢**: `transformer`（デフォルト）、`language_model`
-- **メモ**:
-  - `transformer` はキャッシュされた Flow-VAE latent 上でフローマッチング音楽 DiT をトレーニングします（標準パス）。
-  - `language_model` は RVQ セマンティックコードの次トークン交差エントロピーで Qwen3 自己回帰ステージをトレーニングします。`dataset_type=audio` では、SimpleTuner が VAE キャッシュ時に MiniMax Music DAV とデフォルトの v4 RVQ エンコーダーで raw waveform をコード化します。データセットは引き続き、`prompt`（または `tags`）と `lyrics` に加えて、事前計算された生のコードブック別オーディオトークン（`audio_tokens` または `audio_tokens_path`、形状 `[frames, codebooks]`）を提供できます。標準 PEFT LoRA のみ対応、`--lora_format comfyui` は拒否され、トレーナー内の検証オーディオは無効になります——保存されたチェックポイントからレンダリングしてください。
-
-### `--minimax_music_lm_max_frames`
-
-- **内容**: `--minimax_music_train_component=language_model` で、`prefix` と独立した `random` 窓を 25Hz オーディオフレーム単位で制限します。
-- **デフォルト**: `0`（フルトラックでトレーニング）
-- **メモ**:
-  - 1 フレームは 40ms、7500 フレームは 5 分です。
-  - `continuation` は下記の専用ターゲットフレームおよび時間設定を使います。
-  - 切り詰められたサンプルにはオーディオ終端ターゲットが与えられないため、モデルが早期停止を学習することはありません。
-
-### `--minimax_music_lm_window_mode`
-
-- **内容**: 言語モデルのトレーニングシーケンスの構築方法を選びます。
-- **選択肢**: `prefix`（デフォルト）、`random`、`continuation`
-- **メモ**:
-  - `prefix` はトラックの先頭を使います。フルトラック歌詞との対応は最も自然ですが、短い上限では主にイントロを学習します。
-  - `random` は collate 時に連続した RVQ 窓をサンプリングし、開始/終了/長さのテキストをプロンプトに追加します。切り詰めた窓では、サンプルが `lyrics_window` を持つ場合を除いてフルトラック歌詞を省きます。
-  - `continuation` は上限付き可視区間をサンプリングし、最後のターゲットフレームだけに損失を適用します。
-  - 独立した `random` には正の `--minimax_music_lm_max_frames` が必要ですが、`continuation` はこの設定を使いません。
-
-### `--minimax_music_lm_target_frames`
-
-- **内容**: `continuation` で、可視区間末尾の何個の 25Hz フレームに次トークン損失を適用するかを設定します。
-- **デフォルト**: `128`（ネイティブ RVQ セグメント 1 個、5.12 秒）
-- **メモ**: それ以前の可視フレームは因果コンテキストとして残り、交差エントロピーからマスクされます。
-
-### `--minimax_music_lm_continuation_crop_mode`
-
-- **内容**: `continuation` の可視区間の開始位置を選びます。
-- **選択肢**: `full`（デフォルト）、`random`
-- **メモ**:
-  - `full` は常に曲のフレーム 0 から始まり、時間範囲内の終点をサンプリングします。
-  - `random` は曲頭を省略できますが、ターゲット前に最低 1 個のネイティブ 128 フレームコンテキストを保持し、位置をプロンプトへ追加します。
-  - 位置付き区間では `lyrics_window` がない限りフルトラック歌詞を省きます。短すぎる曲はフル prefix にフォールバックします。
-
-### `--minimax_music_lm_min_duration_seconds`
-
-- **内容**: `continuation` でモデルから見える区間の最小時間です。
-- **デフォルト**: `5.12`
-- **メモ**: ネイティブ 128 フレーム（5.12 秒）間隔へ切り上げます。`random` はコンテキスト確保のため、これより長くなる場合があります。
-
-### `--minimax_music_lm_max_duration_seconds`
-
-- **内容**: キャッシュ済み RVQ トラックを変更せず、`continuation` の可視時間に上限を付けます。
-- **デフォルト**: `0`（利用可能なトラック長）
-- **メモ**:
-  - 正の上限はネイティブ 128 フレーム間隔へ切り下げます。
-  - `random` ではターゲットと最低 1 個のコンテキストセグメントが上限内に収まる必要があります。
-  - オーディオ終端ターゲットは、サンプリング区間が実際の曲末へ達した場合だけ追加されます。
-  - 終端区間と非終端区間の両方が可能な場合、continuation サンプルの 25% は実際の曲末を明示的に選択します。残りの 75% は有効な非終端の終点またはオフセットから一様に選ばれるため、長い曲でも EOS 教師信号が薄くなりません。
-
-### `--minimax_music_rvq_encoder_model_name_or_path`
-
-- **内容**: MiniMax Music の `language_model` トレーニング専用です。キャッシュ済み DAV オーディオ latent をコードブック別オーディオコードへ変換する RVQ エンコーダーを含む Hub リポジトリまたはローカルディレクトリです。
-- **デフォルト**: `SimpleTuner/open-rvq-encoder-minimax-music3-169m-v4`
-- **関連**: `--minimax_music_rvq_encoder_subfolder` はデフォルトで `final`、`--minimax_music_rvq_encoder_revision` は Hub revision の固定に使えます。
-- **メモ**: デフォルトパッケージには `rvq_encoder_config.json`、`rvq_encoder.safetensors`、muP base-shape メタデータが含まれます。MiniMax Music 3 の codebook 用にトレーニングされた互換 RVQ エンコーダーを使う場合だけ変更してください。
-
-### `--minimax_music_rvq_encoder_subfolder`
-
-- **内容**: RVQ エンコーダーのリポジトリまたはローカルディレクトリ内のサブフォルダです。
-- **デフォルト**: `final`
-- **メモ**: 選択したフォルダには `rvq_encoder_config.json`、`rvq_encoder.safetensors`、必要な muP base-shape メタデータが含まれている必要があります。
-
-### `--minimax_music_rvq_encoder_revision`
-
-- **内容**: `--minimax_music_rvq_encoder_model_name_or_path` 用の任意の Hub revision です。
-- **デフォルト**: 未設定。主な `--revision` が指定されている場合はそれを使用します。
-- **メモ**: RVQ エンコーダーを MiniMax Music 3 ベースチェックポイントとは別に固定したい場合に使用します。
-
-### `--minimax_music_rvq_vae_model_name_or_path`
-
-- **内容**: MiniMax Music の `language_model` トレーニング専用です。VAE キャッシュ中、RVQ エンコーダーの前に使う DAV/audio VAE のリポジトリ、ローカルディレクトリ、または `dav.pth` ファイルです。
-- **デフォルト**: 未設定。まず `--pretrained_vae_model_name_or_path` を使用し、その後 `SimpleTuner/MiniMax-Music-3-Encoder` を使用します。
-- **メモ**: これは waveform を DAV latent にするエンコード段階です。その後、RVQ エンコーダーが DAV latent をグローバル LM の予測対象コードテンソルへ変換します。
-
-### `--minimax_music_lm_adapter`
-
-- **内容**: DiT 条件付けの事前キャッシュ時に Qwen3 プランナーへ適用する言語モデル LoRA のパス（`language_model.` プレフィックス付きキーの `pytorch_lora_weights.safetensors`、`--minimax_music_train_component=language_model` で生成）。
-- **関連**: `--minimax_music_lm_adapter_strength`（デフォルト `1.0`）はアダプタのデルタをスケールします。
-- **メモ**: アダプタや強度を変更する際は新しいテキスト埋め込みキャッシュディレクトリを使用してください。キャッシュは自動では無効化されません。
-
-### `--minimax_music_lm_precache_mode`
-
-- **内容**: Qwen3 プランナーが DiT トレーニング用のキャッシュ条件を生成する方法。
-- **選択肢**: `text-only`（デフォルト）、`audio-only`、`audio+text`
-- **メモ**:
-  - `text-only` はキャプションと歌詞から自己回帰ロールアウトをサンプリングします（従来の動作）。隠れ状態はプランナーが想像したトラックを表し、トレーニング音声ではありません。
-  - `audio-only` はサンプルの正解 RVQ コード（`audio_tokens_path` メタデータ、生のコードブック別インデックス）をテキストなしでプランナーに教師強制し、`audio+text` はキャプションと歌詞を前置します。どちらもフレームごとの隠れ状態を DAV latent と 1 対 1 に整列させ、VAE キャッシュがカバーする音声ウィンドウにコードを切り詰めます。
-  - モード変更時は新しいテキスト埋め込みキャッシュディレクトリを使用してください。
 
 ### `--minimax_h3_target_mode`
 
@@ -728,6 +634,12 @@ TorchInductor の host wrapper を選択します。`cpp` が既定で dispatch 
   python train.py
   ```
 複数の学習ランからの Webhook を受ける監視ツールで、どの設定がイベントを送信したか識別するのに有用です。SIMPLETUNER_JOB_ID が未設定の場合、Webhook ペイロードの job_id は null になります。
+
+### `--return_worker_outputs`
+
+GPU ワーカーに送るジョブで、Publishing の **Return Remote Worker Outputs** を有効にします。学習が正常に終了すると、ワーカーは既存の認証済み URL を通じて出力ファイルを分割してオーケストレーターに送ります。完成したアーカイブはジョブの詳細からダウンロードできます。オブジェクトストレージは不要で、学習中のチェックポイントは送信されません。ローカル学習には影響しません。
+
+WebUI は GPU ワーカーの起動前に結果の保存先を確認します。Vast.ai では、オーケストレーターへの返送、書き込みトークン付きの Hub リポジトリ、またはアクセスキー付きの S3/R2 バケットを選択します。自分で管理するワーカーでは、ファイルをワーカーに残すことも明示的に選べます。オーケストレーターは返送されたファイルを `output_dir/<job-id>` に展開するため、切断後も Checkpoints から参照できます。アーカイブと展開後のファイルの両方に必要な容量を確保してください。
 
 ### `--publishing_config`
 
@@ -1499,6 +1411,10 @@ MOSS-Image の負の CFG 分岐でスキップする Transformer レイヤーの
 - **理由**: スケジュールドサンプリング（ロールアウト）を有効化し、学習中に数ステップだけモデル自身の入力を生成させます。自己修正を学ばせ、露出バイアスを軽減します。
 - **既定**: 0（無効）。有効化するには正の整数（例: 5 または 10）を指定します。
 
+### `--scheduled_sampling_step_stride`
+
+正の整数で既定値は `1` です。検証設定とは独立に、ロールアウト 1 回あたりの学習時刻の刻み数を決めます。フローの刻みが 1000、幅が 32、最大回数が 1 の場合、1 回の順伝播でノイズ比率が 0.512 から 0.480 になります。離散拡散ではスケジューラのインデックスを使います。開始点がノイズ上限を超える場合は最初の幅を縮めます。
+
 ### `--scheduled_sampling_strategy`
 
 - **内容**: ロールアウトのオフセットを選ぶ戦略。
@@ -1540,7 +1456,7 @@ MOSS-Image の負の CFG 分岐でスキップする Transformer レイヤーの
 
 ### `--scheduled_sampling_sampler`
 
-- **内容**: ロールアウト生成ステップに使用するソルバ。
+DDPM は選択したソルバーを使います。フローと EDM はノイズ比率に対してオイラー法を使います。
 - **選択肢**: `unipc`, `euler`, `dpm`。
 - **既定**: `unipc`。
 
@@ -1551,8 +1467,9 @@ MOSS-Image の負の CFG 分岐でスキップする Transformer レイヤーの
 
 ### `--scheduled_sampling_reflexflow`
 
-- **内容**: flow-matching モデルのスケジュールドサンプリング中に ReflexFlow 風の強化（アンチドリフト + 周波数補償重み付け）を有効化します。
-- **理由**: 方向正則化とバイアス考慮の損失重み付けを加え、flow-matching モデルのロールアウトで露出バイアスを軽減します。
+ReflexFlow はロールアウトしたサンプルだけに適用されます。フローでは既定で有効です。epsilon、v、クリーンサンプルの予測では `scheduled_sampling_reflexflow=true` で有効にできます。
+
+SimpleTuner は予測をノイズ方向の速度に変換して方向を揃えます。ロールアウト後の標準損失に、速度差の絶対値を正規化して alpha を掛け、1 を足した値の二乗を掛けます。参照予測は勾配計算から外します。この [ReflexFlow](https://arxiv.org/abs/2512.04904) の応用では勾配を伴う順伝播は 1 回です。
 - **既定**: `--scheduled_sampling_max_step_offset` > 0 の場合、flow-matching モデルで自動有効化。`--scheduled_sampling_reflexflow=false` で上書きできます。
 
 ### `--scheduled_sampling_reflexflow_alpha`
@@ -2066,9 +1983,13 @@ LayerSync は同一 Transformer 内の「学生」レイヤーを、より強い
 
 - **内容**: 学習再開の有無と再開元を指定します。`latest`、ローカルのチェックポイント名/パス、または S3/R2 の URI を受け付けます。
 - **理由**: 保存済みの状態から再開できます。手動指定、または最新のチェックポイントを利用します。
-- **リモート再開**: 完全な URI (`s3://bucket/jobs/.../checkpoint-100`) またはバケット相対キー (`jobs/.../checkpoint-100`) を指定します。`latest` はローカルの `output_dir` のみで動作します。
-- **要件**: リモート再開にはチェックポイントを読み取れる S3 の publishing_config（bucket + credentials）が必要です。
+- **リモート再開**: 完全な URI (`s3://bucket/jobs/.../checkpoint-100`) またはバケット相対キー (`jobs/.../checkpoint-100`) を指定します。
+- **要件**: S3/R2 URI からの再開にはチェックポイントを読み取れる S3 の publishing_config（bucket + credentials）が必要です。
 - **注記**: リモートチェックポイントには `checkpoint_manifest.json` が含まれている必要があります（最近の SimpleTuner 実行で生成）。チェックポイントは `unet` と任意の `unet_ema` サブフォルダで構成されます。`unet` は Diffusers レイアウトの SDXL モデルにそのまま配置でき、通常のモデルとして利用可能です。
+
+管理対象のストレージでは、`latest` は同じ環境と保存先で自分が最後に実行したジョブの最大ステップを選びます。初回は新規に開始します。指定したチェックポイントがない場合や、該当ジョブの状態を復元できない場合は起動を中止します。最初から始めるには None を選びます。オーケストレーターは返送された状態を割り当て先にストリーミングします。ワーカーのディレクトリを使う場合は同じ先頭ワーカーが必要です。Hub または S3/R2 ではチェックポイントの公開を有効にし、読み書きできる信頼済みの保存先を使います。Hub には完全な学習状態が `simpletuner-checkpoints/<job-id>/` に保存されます。非公開リポジトリを使い、ワーカーを更新し、学習トポロジーとデータセット設定は変更しないでください。
+
+WebUI ではワーカーを選んだ後、再開元の実行、チェックポイントのステップ、出力先を確認します。チェックポイントがない場合は、過去の実行を選ぶか最初から開始できます。出力先を変更しても再開元は変わりません。記憶する設定を選ばない限り、出力先は今回の実行だけに適用されます。オーケストレーターへの出力返送は正常終了時に行われます。中断時の再開には、学習中に S3/R2 にチェックポイントを公開するか、非公開の Hub 保存先で学習状態全体の保存を明示的に有効にしてください。モデルのチェックポイントを公開する設定だけでは、学習状態全体はアップロードされません。
 
 > ℹ️ PixArt、SD3、Hunyuan などの Transformer モデルは `transformer` と `transformer_ema` のサブフォルダ名を使用します。
 
@@ -2155,7 +2076,7 @@ JPEG XL を使うには `simpletuner[jxl]` の追加インストールと、`ima
 上記オプションは主に `config.json` に適用されますが、一部の項目は `config.env` 内で設定する必要があります。
 
 - `TRAINING_NUM_PROCESSES` はシステム内の GPU 数に設定します。ほとんどの用途で DistributedDataParallel（DDP）を有効化するには十分です。`config.env` を使いたくない場合は、`config.json` の `num_processes` を使用してください。
-- WebUI の **Hardware → Training GPUs (process count)** で、単一ホストが使用する GPU 数を設定します。**Use global defaults** を有効にすると UI Settings のローカル GPU 選択を継承します。無効にすると環境ごとに台数やローカル GPU ID を指定できます。ワーカーグループの構成は参加ノードから決まります。明示した Accelerate 設定ファイルが優先されます。 異なる CUDA GPU モデルを同じグループで使うには、次の設定を有効にします [Allow mixed GPU models](experimental/server/WORKERS.ja.md)。
+- WebUI の **Hardware → Training GPUs (process count)** で、単一ホストが使用する GPU 数を設定します。**Use global defaults** を有効にすると **Settings → GPU Workers** のローカル GPU 選択を継承します。無効にすると環境ごとに台数やローカル GPU ID を指定できます。ワーカーグループの構成は参加ノードから決まります。明示した Accelerate 設定ファイルが優先されます。 異なる CUDA GPU モデルを同じグループで使うには、次の設定を有効にします [Allow mixed GPU models](experimental/server/WORKERS.ja.md)。
 - `TRAINING_DYNAMO_BACKEND` は既定で `no` ですが、対応する torch.compile バックエンド（例: `inductor`, `aot_eager`, `cudagraphs`）に設定でき、`--dynamo_mode`、`--dynamo_fullgraph`、`--dynamo_use_regional_compilation` と組み合わせて微調整できます。
 - 各ホストに `SIMPLETUNER_RANK_LOCAL_INDUCTOR_CACHE_ROOT` を設定すると、ローカルランクごとに `rank-<LOCAL_RANK>` 以下に TorchInductor キャッシュを作成します。
 - `SIMPLETUNER_LOG_LEVEL` は既定で `INFO` ですが、`DEBUG` にすると `debug.log` に問題報告向けの詳細情報を追加できます。
@@ -2184,6 +2105,10 @@ python -m simpletuner.train --help
 
 </details>
 
+### `--distillation_method=anyflow2`
+
+AnyFlow 2 は AnyFlow v1 の時間区間に対応するフローマッチングモデルで標準の PEFT LoRA を学習します。双方向 Wan の動画生成モデルと Anima はキャプションのみのデータセットにも対応します。 [AnyFlow 2](experimental/ANYFLOW.ja.md).
+
 ### `--distillation_method=assistant_lora`
 
 `--distillation_method=assistant_lora` は、キャプションからアダプター無効状態で毎回生成したベースモデル出力で正方向の補助アダプターを学習します。初期対応は Qwen Image 2.1 です。`distillation_config.assistant_lora` は `num_inference_steps`（40）、`resolutions`（`[[1024, 1024]]`、幅・高さの順で 32 の倍数）、`seed`（42）を指定できます。テキスト埋め込みの事前キャッシュが必要で、最終潜在変数はキャッシュしません。[Qwen ガイド](quickstart/QWEN_IMAGE_2-1.ja.md)を参照してください。
@@ -2201,6 +2126,12 @@ Assistant LoRA と AnyFlow は、教師・学習・検証のバリアント用�
 監視下の GPU ワーカーを更新するには、`--branch` で origin のブランチを選び、`--expected-revision` に完全な Git SHA を指定します。ジョブの再実行では `--require-revision` で同じ SHA を要求できます。同じ `--idempotency-key` を使うと再実行のジョブ ID を再取得できます。スクリプトでは `--format json` を指定します。
 
 [`simpletuner workers update`](experimental/server/WORKERS.md#update-a-workers-source) · [`simpletuner jobs retry`](JOB_QUEUE.md)
+
+### `simpletuner worker --max-lifetime`
+
+ワーカープロセスの起動時点から数えたチェックポイントの期限を指定します。外部のスーパーバイザーが 6 時間ごとに再起動するなら `--max-lifetime 5.9h` を指定します。このオプションは `--persistent` を含み、自動再開には共有の S3 互換ストレージが必要です。
+
+[ワーカーの定期再起動](experimental/server/WORKERS.ja.md#scheduled-worker-restarts)
 
 ### `simpletuner worker --worker-token-file`
 

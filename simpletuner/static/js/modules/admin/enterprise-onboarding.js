@@ -21,9 +21,8 @@ window.adminEnterpriseOnboardingMethods = {
     },
 
     shouldShowEnterpriseOnboarding() {
-        if (this.enterpriseOnboarding.all_skipped) return false;
-        // Show if any step is incomplete and not skipped
-        return !this.enterpriseOnboarding.auth_configured && !this.enterpriseOnboarding.auth_skipped;
+        const steps = this.enterpriseOnboarding;
+        return !steps.all_skipped && !steps.credentials_configured && !steps.credentials_skipped;
     },
 
     startAuthProviderSetup(type) {
@@ -72,8 +71,8 @@ window.adminEnterpriseOnboardingMethods = {
             if (response.ok) {
                 const data = await response.json();
                 this.enterpriseOnboarding.org_created = true;
-                this.enterpriseOnboarding.created_org_id = data.id;
-                this.enterpriseOnboarding.created_org_name = data.name;
+                this.enterpriseOnboarding.created_org_id = data.organization.id;
+                this.enterpriseOnboarding.created_org_name = data.organization.name;
                 this.saveEnterpriseOnboardingState();
                 await this.loadOrganizations();
                 if (window.showToast) window.showToast('Organization created', 'success');
@@ -132,42 +131,28 @@ window.adminEnterpriseOnboardingMethods = {
     },
 
     async saveQuickQuotas() {
-        this.quickQuotaForm.saving = true;
+        const form = this.quickQuotaForm;
+        const org = this.enterpriseOnboarding.created_org_id;
+        form.error = null;
+        const limits = [['cost_monthly', form.monthly_cost_limit], ['concurrent_jobs', form.concurrent_jobs]]
+            .filter(([, value]) => value > 0);
+        if (!org || !limits.length || (form.concurrent_jobs && !Number.isInteger(form.concurrent_jobs))) {
+            form.error = 'Choose an organization and enter a positive limit. Job counts must be whole numbers.';
+            return;
+        }
+        form.saving = true;
         try {
-            const quotas = [];
-            if (this.quickQuotaForm.monthly_cost_limit > 0) {
-                quotas.push({
-                    quota_type: 'COST_MONTHLY',
-                    target_type: 'global',
-                    limit_value: this.quickQuotaForm.monthly_cost_limit,
-                    action: 'REQUIRE_APPROVAL',
-                });
-            }
-            if (this.quickQuotaForm.concurrent_jobs > 0) {
-                quotas.push({
-                    quota_type: 'CONCURRENT_JOBS',
-                    target_type: 'global',
-                    limit_value: this.quickQuotaForm.concurrent_jobs,
-                    action: 'BLOCK',
-                });
-            }
-
-            let allSucceeded = true;
-            for (const quota of quotas) {
-                const response = await fetch('/api/quotas', {
+            for (const [quota_type, limit_value] of limits) {
+                const response = await fetch("/api/orgs/" + org + "/quotas", {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(quota),
+                    body: JSON.stringify({quota_type, limit_value, action: 'block'}),
                 });
                 if (!response.ok) {
-                    allSucceeded = false;
-                    const data = await response.json().catch(() => ({}));
-                    console.error('Failed to create quota:', quota.quota_type, data.detail || response.status);
+                    form.error = "Could not save " + this.getQuotaTypeName(quota_type) + ". Check limits and retry.";
+                    await this.loadQuotas();
+                    return;
                 }
-            }
-
-            if (!allSucceeded) {
-                if (window.showToast) window.showToast('Some quotas failed to save', 'warning');
             }
 
             this.enterpriseOnboarding.quotas_configured = true;
@@ -175,7 +160,7 @@ window.adminEnterpriseOnboardingMethods = {
             await this.loadQuotas();
             if (window.showToast) window.showToast('Quotas configured', 'success');
         } catch (error) {
-            console.error('Failed to save quick quotas:', error);
+            form.error = 'Could not save all limits. Check limits and retry.';
             if (window.showToast) window.showToast('Failed to save quotas', 'error');
         } finally {
             this.quickQuotaForm.saving = false;

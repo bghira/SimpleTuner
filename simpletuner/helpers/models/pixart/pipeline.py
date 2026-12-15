@@ -47,10 +47,12 @@ from diffusers.utils.torch_utils import randn_tensor
 from huggingface_hub.utils import validate_hf_hub_args
 from transformers import T5EncoderModel, T5Tokenizer
 
+from simpletuner.helpers.distillation.anyflow2.scheduler import NativeAnyFlow2EulerScheduler
 from simpletuner.helpers.models.pixart.controlnet import (
     PixArtSigmaControlNetAdapterModel,
     PixArtSigmaControlNetTransformerModel,
 )
+from simpletuner.helpers.training.attention_backend import use_native_sdpa
 from simpletuner.helpers.training.lycoris import apply_tlora_inference_mask, clear_tlora_mask
 
 if is_torch_xla_available():
@@ -1308,19 +1310,12 @@ class PixArtSigmaPipeline(DiffusionPipeline, PixArtSigmaControlNetLoraLoaderMixi
                         callback(step_idx, t, latents)
 
         if not output_type == "latent":
-            if hasattr(torch.nn.functional, "scaled_dot_product_attention_sdpa"):
-                # we have SageAttention loaded. fallback to SDPA for decode.
-                torch.nn.functional.scaled_dot_product_attention = torch.nn.functional.scaled_dot_product_attention_sdpa
-
-            image = self.vae.decode(
-                latents.to(dtype=self.vae.dtype) / self.vae.config.scaling_factor,
-                return_dict=False,
-                generator=generator,
-            )[0]
-
-            if hasattr(torch.nn.functional, "scaled_dot_product_attention_sdpa"):
-                # reenable SageAttention for training.
-                torch.nn.functional.scaled_dot_product_attention = torch.nn.functional.scaled_dot_product_attention_sage
+            with use_native_sdpa():
+                image = self.vae.decode(
+                    latents.to(dtype=self.vae.dtype) / self.vae.config.scaling_factor,
+                    return_dict=False,
+                    generator=generator,
+                )[0]
 
             if use_resolution_binning:
                 image = self.image_processor.resize_and_crop_tensor(image, orig_width, orig_height)
@@ -2754,7 +2749,7 @@ class PixArtSigmaControlNetPipeline(DiffusionPipeline, PixArtSigmaControlNetLora
                     noise_pred = noise_pred.chunk(2, dim=1)[0]
 
                 # compute previous image: x_t -> x_t-1
-                if num_inference_steps == 1:
+                if num_inference_steps == 1 and not isinstance(self.scheduler, NativeAnyFlow2EulerScheduler):
                     # For DMD one step sampling
                     latents = self.scheduler.step(noise_pred, t, latents, **extra_step_kwargs).pred_original_sample
                 else:

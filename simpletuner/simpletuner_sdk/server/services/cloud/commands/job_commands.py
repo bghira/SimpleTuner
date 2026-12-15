@@ -5,11 +5,14 @@ Each command encapsulates all data and logic for a specific job operation.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
+from ..credential_resolver import get_replicate_job_auth
 from .base import Command, CommandContext, CommandResult
 
 if TYPE_CHECKING:
@@ -57,9 +60,12 @@ class SubmitJobCommand(Command[SubmitJobData]):
         idempotency_key: Optional[str] = None,
         hardware_profile: Optional[str] = None,
         user: Optional["User"] = None,
+        validate_config: bool = False,
     ):
         super().__init__()
         self.config = config
+        self.validate_config = validate_config
+        self.config_warnings: List[str] = []
         self.dataloader_config = dataloader_config
         self.provider = provider
         self.config_name = config_name
@@ -69,6 +75,8 @@ class SubmitJobCommand(Command[SubmitJobData]):
         self.snapshot_message = snapshot_message
         self.upload_id = upload_id
         self.idempotency_key = idempotency_key
+        self.approval = None
+        self._quota_review = None
         self.hardware_profile = hardware_profile
         self.user = user
 
@@ -96,6 +104,7 @@ class SubmitJobCommand(Command[SubmitJobData]):
         idempotency_key: Optional[str] = None,
         hardware_profile: Optional[str] = None,
         config_name: Optional[str] = None,
+        validate_config: bool = False,
     ) -> "SubmitJobCommand":
         """Factory method to create command from request, loading config if needed."""
         final_config = config
@@ -131,6 +140,7 @@ class SubmitJobCommand(Command[SubmitJobData]):
 
         return cls(
             config=final_config or {},
+            validate_config=validate_config,
             dataloader_config=final_dataloader or [],
             provider=provider,
             config_name=final_config_name,
@@ -170,8 +180,17 @@ class SubmitJobCommand(Command[SubmitJobData]):
             if not allowed:
                 return f"Access denied for config '{self.config_name}': {reason}"
 
-        # Cost limit check
-        if ctx.job_store:
+        if self.validate_config:
+            from ... import training_service
+
+            config = training_service.get_all_field_defaults() | training_service.normalize_saved_config(self.config)
+            validation = training_service.validate_training_config(training_service.get_config_store(), config)
+            if validation.errors:
+                return " ".join(validation.errors)
+            self.config_warnings = validation.warnings + validation.suggestions
+
+        # Completed replays do not buy anything. Check new keyed jobs after claiming the key.
+        if ctx.job_store and not self.idempotency_key:
             cost_error = await self._check_cost_limit(ctx)
             if cost_error:
                 return cost_error
@@ -180,72 +199,54 @@ class SubmitJobCommand(Command[SubmitJobData]):
 
     async def _check_cost_limit(self, ctx: CommandContext) -> Optional[str]:
         """Check cost limits. Returns error message if blocked, None otherwise."""
+        from ..spending import provider_status
+
         try:
-            config = await ctx.job_store.get_provider_config(self.provider)
-
-            if not config.get("cost_limit_enabled", False):
-                return None
-
-            limit_amount = config.get("cost_limit_amount")
-            if not limit_amount or limit_amount <= 0:
-                return None
-
-            period = config.get("cost_limit_period", "monthly")
-            action = config.get("cost_limit_action", "warn")
-
-            # Get period in days
-            period_days = {"daily": 1, "weekly": 7, "monthly": 30, "yearly": 365}.get(period, 30)
-
-            summary = await ctx.job_store.get_metrics_summary(days=period_days)
-            current_spend = summary.get("total_cost_usd", 0.0)
-
-            is_exceeded = current_spend >= limit_amount
-            percent_used = (current_spend / limit_amount) * 100 if limit_amount > 0 else 0
-            is_warning = percent_used >= 80 and not is_exceeded
-
-            if is_exceeded and action == "block":
-                return f"Cost limit exceeded: ${current_spend:.2f} spent " f"of ${limit_amount:.2f} {period} limit."
-            elif is_warning or (is_exceeded and action == "warn"):
-                self._cost_limit_warning = (
-                    f"Approaching limit: ${current_spend:.2f} / ${limit_amount:.2f} ({period})"
-                    if is_warning
-                    else f"Spending limit exceeded: ${current_spend:.2f} / ${limit_amount:.2f} ({period})"
-                )
-        except Exception as exc:
-            logger.debug("Cost limit check failed (continuing): %s", exc)
-
+            result = await provider_status(ctx.job_store, self.provider)
+        except Exception:
+            logger.exception("Could not verify spending limit")
+            return "Unable to verify spending limits. Try again later."
+        if result["is_exceeded"] and result["action"] == "block":
+            return result["message"]
+        self._cost_limit_warning = result["message"]
         return None
 
-    async def _check_idempotency(self, ctx: CommandContext) -> Optional[SubmitJobData]:
-        """Check idempotency key. Returns existing job data if hit, None otherwise."""
-        if not self.idempotency_key:
+    def payload(self):
+        return dict(
+            config=self.config,
+            dataloader_config=self.dataloader_config or [],
+            config_name=self.config_name,
+            provider=self.provider,
+            webhook_url=self.webhook_url,
+            tracker_run_name=self.tracker_run_name,
+            snapshot_name=self.snapshot_name,
+            snapshot_message=self.snapshot_message,
+            upload_id=self.upload_id,
+            hardware_profile=self.hardware_profile,
+        )
+
+    async def _claim(self, ctx):
+        fingerprint = hashlib.sha256(json.dumps(self.payload(), sort_keys=True).encode()).hexdigest()
+        job_id = await ctx.job_store.submission_keys.claim(self.idempotency_key, ctx.user_id, fingerprint, self.command_id)
+        if not job_id:
             return None
+        if job_id.startswith("approval-"):
+            from ..approval.approval_store import ApprovalStore
 
-        try:
-            from ..async_job_store import AsyncJobStore
+            review = await ApprovalStore().get_request_by_job_id(job_id)
+            if not review or review.user_id != ctx.user_id:
+                raise ValueError("Approval record unavailable")
+            if review.status.value == "pending" and not review.is_expired:
+                return SubmitJobData(job_id, "pending_approval", self.provider, self.config_name, idempotent_hit=True)
+            if review.status.value != "approved" or review.job_id == job_id:
+                raise ValueError("This submission has not launched. Check its approval status.")
+            job_id = review.job_id
+        job = await ctx.job_store.get_job(job_id)
+        if not job or job.user_id != ctx.user_id or job.provider != self.provider:
+            raise ValueError("Original job is no longer available")
+        return SubmitJobData(job_id, job.status, self.provider, job.config_name, idempotent_hit=True)
 
-            async_store = await AsyncJobStore.get_instance()
-            existing_job_id = await async_store.check_idempotency_key(
-                self.idempotency_key,
-                user_id=ctx.user_id,
-            )
-            if existing_job_id:
-                job = await ctx.job_store.get_job(existing_job_id)
-                if job:
-                    logger.info("Idempotency key hit - returning existing job %s", existing_job_id)
-                    return SubmitJobData(
-                        job_id=existing_job_id,
-                        status=job.status,
-                        provider=self.provider,
-                        config_name=job.config_name,
-                        idempotent_hit=True,
-                    )
-        except Exception as exc:
-            logger.warning("Idempotency check failed (continuing): %s", exc)
-
-        return None
-
-    async def _reserve_quota(self, ctx: CommandContext) -> Optional[str]:
+    async def _reserve_quota(self, ctx: CommandContext, estimate=0) -> Optional[str]:
         """Reserve quota slot. Returns error message if quota exceeded, None otherwise."""
         if not self.user or not ctx.user_store:
             return None
@@ -253,28 +254,31 @@ class SubmitJobCommand(Command[SubmitJobData]):
         try:
             from ..async_job_store import AsyncJobStore
             from ..auth import QuotaChecker
+            from ..auth.quotas import QuotaAction
 
-            async_store = await AsyncJobStore.get_instance()
+            checker = QuotaChecker(ctx.job_store, ctx.user_store)
+            allowed, statuses = await checker.can_submit_job(self.user.id, estimate)
+            for status in statuses:
+                if status.is_exceeded and status.action == QuotaAction.REQUIRE_APPROVAL:
+                    self._quota_review = status.message
+                    continue
+                if not allowed and status.is_exceeded and status.action == QuotaAction.BLOCK:
+                    return f"Quota exceeded: {status.message}"
+                if status.message:
+                    self._quota_warnings.append(status.message)
+
             quotas = await ctx.user_store.get_quotas(self.user.id)
-            max_concurrent = quotas.get("max_concurrent_jobs", 5)
-
+            max_concurrent = quotas["max_concurrent_jobs"]
+            if max_concurrent is None:
+                return None
+            async_store = await AsyncJobStore.get_instance()
             self._reservation_id = await async_store.reserve_job_slot(
                 user_id=self.user.id,
-                max_concurrent=max_concurrent,
+                max_concurrent=int(max_concurrent),
                 ttl_seconds=300,
             )
-
             if self._reservation_id is None:
-                return f"Quota exceeded: Maximum {max_concurrent} concurrent jobs allowed"
-
-            quota_checker = QuotaChecker(ctx.job_store, ctx.user_store)
-            _, quota_statuses = await quota_checker.can_submit_job(self.user.id)
-            for qs in quota_statuses:
-                if qs.message and "concurrent" not in qs.message.lower():
-                    if qs.is_exceeded and qs.action.value == "block":
-                        await self._release_reservation()
-                        return f"Quota exceeded: {qs.message}"
-                    self._quota_warnings.append(qs.message)
+                return f"Quota exceeded: Maximum {max_concurrent:g} concurrent jobs allowed"
 
         except Exception as exc:
             logger.error("Quota reservation failed: %s", exc)
@@ -307,22 +311,6 @@ class SubmitJobCommand(Command[SubmitJobData]):
             except Exception as exc:
                 logger.warning("Failed to consume reservation: %s", exc)
 
-    async def _store_idempotency_key(self, job_id: str, ctx: CommandContext) -> None:
-        """Store idempotency key for future lookups."""
-        if self.idempotency_key and job_id:
-            try:
-                from ..async_job_store import AsyncJobStore
-
-                async_store = await AsyncJobStore.get_instance()
-                await async_store.store_idempotency_key(
-                    key=self.idempotency_key,
-                    job_id=job_id,
-                    user_id=ctx.user_id,
-                    ttl_hours=24,
-                )
-            except Exception as exc:
-                logger.warning("Failed to store idempotency key: %s", exc)
-
     async def execute(self, ctx: CommandContext) -> CommandResult[SubmitJobData]:
         """Execute job submission."""
         from ..job_submission import JobSubmissionService, SubmissionContext
@@ -334,42 +322,40 @@ class SubmitJobCommand(Command[SubmitJobData]):
                 error_code="MISSING_DEPENDENCY",
             )
 
-        # Check idempotency first
-        existing = await self._check_idempotency(ctx)
-        if existing:
-            return CommandResult(success=True, data=existing)
+        if self.idempotency_key:
+            try:
+                existing = await self._claim(ctx)
+            except ValueError as exc:
+                return CommandResult(success=False, error=str(exc), error_code="IDEMPOTENCY_CONFLICT")
+            if existing:
+                return CommandResult(success=True, data=existing)
 
-        # Reserve quota
-        quota_error = await self._reserve_quota(ctx)
-        if quota_error:
-            return CommandResult(
-                success=False,
-                error=quota_error,
-                error_code="QUOTA_EXCEEDED",
-            )
-
+        submission_ctx = SubmissionContext(
+            **self.payload(), user_id=ctx.user_id, client_ip=ctx.client_ip, quota_warnings=self._quota_warnings
+        )
+        completed = None
         try:
-            # Build submission context
-            submission_ctx = SubmissionContext(
-                config=self.config,
-                dataloader_config=self.dataloader_config or [],
-                config_name=self.config_name,
-                provider=self.provider,
-                user_id=ctx.user_id,
-                client_ip=ctx.client_ip,
-                webhook_url=self.webhook_url,
-                tracker_run_name=self.tracker_run_name,
-                snapshot_name=self.snapshot_name,
-                snapshot_message=self.snapshot_message,
-                upload_id=self.upload_id,
-                quota_warnings=self._quota_warnings,
-                hardware_profile=self.hardware_profile,
-            )
-
-            # Execute via service
+            if self.idempotency_key:
+                error = await self._check_cost_limit(ctx)
+                if error:
+                    return CommandResult(success=False, error=error, error_code="COST_LIMIT")
             service = JobSubmissionService(ctx.job_store)
-            result = await service.submit(submission_ctx)
+            await service.quote(submission_ctx)
+            quota_error = await self._reserve_quota(ctx, submission_ctx.estimate)
+            if quota_error:
+                return CommandResult(success=False, error=quota_error, error_code="QUOTA_EXCEEDED")
+            if self.user:
+                from ..approval.submission import review_submission
 
+                try:
+                    pending = await review_submission(self, ctx, submission_ctx, self._quota_review)
+                except ValueError as exc:
+                    return CommandResult(success=False, error=str(exc), error_code="APPROVAL_CHANGED")
+                if pending:
+                    completed = pending.job_id
+                    return CommandResult(success=True, data=pending)
+
+            result = await service.submit(submission_ctx)
             if not result.success:
                 return CommandResult(
                     success=False,
@@ -380,11 +366,11 @@ class SubmitJobCommand(Command[SubmitJobData]):
             self._created_job_id = result.job_id
 
             # Post-submit bookkeeping
-            await self._store_idempotency_key(result.job_id, ctx)
+            completed = result.job_id
             await self._consume_reservation()
 
             # Audit
-            ctx.log_audit(
+            await ctx.log_audit(
                 action="job.submitted",
                 job_id=result.job_id,
                 provider=self.provider,
@@ -404,13 +390,15 @@ class SubmitJobCommand(Command[SubmitJobData]):
                     provider=self.provider,
                     config_name=self.config_name,
                     data_uploaded=result.data_uploaded,
-                    cost_limit_warning=self._cost_limit_warning,
+                    cost_limit_warning=result.cost_limit_warning or self._cost_limit_warning,
                 ),
                 warnings=self._quota_warnings,
             )
         finally:
-            # Always release reservation if not consumed
             await self._release_reservation()
+            # A timeout after the POST may still have launched a prediction.
+            if self.idempotency_key and (completed or not submission_ctx.provider_attempted):
+                await ctx.job_store.submission_keys.finish(self.command_id, completed)
 
     @property
     def is_reversible(self) -> bool:
@@ -433,7 +421,7 @@ class SubmitJobCommand(Command[SubmitJobData]):
                 external_id = get_external_job_id(job)
                 if external_id:
                     client = ProviderFactory.get_provider(job.provider)
-                    await client.cancel_job(external_id)
+                    await client.cancel_job(external_id, **(await get_replicate_job_auth(job)))
 
             await ctx.job_store.update_job(
                 self._created_job_id,
@@ -545,7 +533,7 @@ class CancelJobCommand(Command[CancelJobData]):
                     )
 
                 client = ProviderFactory.get_provider(job.provider)
-                success = await client.cancel_job(external_id)
+                success = await client.cancel_job(external_id, **(await get_replicate_job_auth(job)))
                 if not success:
                     return CommandResult(
                         success=False,
@@ -585,7 +573,7 @@ class CancelJobCommand(Command[CancelJobData]):
             },
         )
 
-        ctx.log_audit(
+        await ctx.log_audit(
             action="job.cancelled",
             job_id=self.job_id,
             provider=job.provider,
@@ -669,7 +657,7 @@ class DeleteJobCommand(Command[DeleteJobData]):
                 error_code="DELETE_FAILED",
             )
 
-        ctx.log_audit(
+        await ctx.log_audit(
             action="job.deleted",
             job_id=self.job_id,
             provider=job.provider if job else None,

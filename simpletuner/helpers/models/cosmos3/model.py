@@ -35,6 +35,7 @@ from simpletuner.helpers.models.cosmos3.reasoner import (
 from simpletuner.helpers.models.cosmos3.transformer import Cosmos3OmniTransformer, Cosmos3ReasonerMemoryState
 from simpletuner.helpers.models.cosmos.model import Cosmos2Image
 from simpletuner.helpers.models.registry import ModelRegistry
+from simpletuner.helpers.scheduled_sampling.reflexflow import apply_reflexflow
 
 logger = logging.getLogger(__name__)
 
@@ -709,6 +710,9 @@ class Cosmos3Image(Cosmos2Image):
         batch = self.prepare_batch_conditions(batch=batch, state=state)
         return batch
 
+    # The native batch stores the clean fraction in both sigmas and model time.
+    SCHEDULED_SAMPLING_DATA_FRACTION = True
+
     def flow_matching_timesteps_from_sigmas(
         self,
         sigmas: torch.Tensor,
@@ -1041,18 +1045,15 @@ class Cosmos3Image(Cosmos2Image):
         video_prediction = model_output["model_prediction"].float()
         video_target = video_target.float()
         vision_loss_mask = prepared_batch.get("vision_loss_mask")
+        video_loss = F.mse_loss(video_prediction, video_target, reduction="none")
+        video_loss = apply_reflexflow(self, prepared_batch, video_prediction, video_loss, mask=vision_loss_mask)
         if vision_loss_mask is not None:
             vision_loss_mask = vision_loss_mask.to(device=video_prediction.device, dtype=video_prediction.dtype)
-            video_loss = F.mse_loss(video_prediction, video_target, reduction="none")
             video_loss = (video_loss * vision_loss_mask).sum() / (
                 vision_loss_mask.sum().clamp_min(1.0) * video_prediction.shape[1]
             )
         else:
-            video_loss = F.mse_loss(
-                video_prediction,
-                video_target,
-                reduction="mean",
-            )
+            video_loss = video_loss.mean()
 
         if os.environ.get("SIMPLETUNER_COSMOS3_LOSS_DEBUG") or getattr(self.config, "cosmos3_loss_debug", False):
             count = getattr(self, "_cosmos3_loss_debug_count", 0)
@@ -1110,6 +1111,7 @@ class Cosmos3Image(Cosmos2Image):
             audio_target.float(),
             reduction="none",
         )
+        audio_loss = apply_reflexflow(self, prepared_batch, model_output["audio_model_prediction"], audio_loss, audio=True)
         audio_mask = prepared_batch.get("audio_latent_mask")
         if audio_mask is not None:
             audio_loss = audio_loss * audio_mask.to(device=audio_loss.device, dtype=audio_loss.dtype).view(-1, 1, 1)

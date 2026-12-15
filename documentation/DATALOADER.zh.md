@@ -402,6 +402,23 @@ LTX-2 使用原生纯音频分支；MiniMax-H3 在打包序列中为每个 laten
 
 ### `resolution`
 
+使用单个数字或数字字符串时，数据集 ID 保持不变。要以多种分辨率训练同一份数据，请将 `resolution` 设为非空列表。在 WebUI 中，用英文逗号分隔各个值，例如 `768, 1024`。所有值共用同一个 `resolution_type`，例如选择 `area` 时可填 `[0.5, 1.0]`。
+
+```json
+{
+  "id": "photos",
+  "type": "local",
+  "instance_data_dir": "data/photos",
+  "resolution_type": "pixel_area",
+  "resolution": [768, 1024, 768],
+  "cache_dir_vae": "cache/vae/photos"
+}
+```
+
+此配置按顺序创建 `photos-768` 和 `photos-1024`，继承其余设置，VAE 缓存分别存放在 `cache/vae/photos/768` 和 `cache/vae/photos/1024`。重复值只生效一次。即使列表只有一个值，ID 也会带上后缀。可用 `cache/vae/{resolution}/photos` 指定分辨率在路径中的位置。`text_embeds` 和 `image_embeds` 保持共享。使用配对条件数据时，请为两个条目设置相同的列表，并引用原始条件数据集 ID。
+
+在此示例中，将 `cache_file_suffix` 设为 `buckets` 会生成 `buckets-768` 和 `buckets-1024`。可用 `{resolution}` 指定分辨率在后缀中的位置。使用 S3 时，请将 `cache_dir_vae` 设为相对于存储桶的前缀。如果 `aws_data_prefix` 列出了多个源前缀，分桶索引和元数据会保存在第一个前缀下。VAE 缓存键会保留各自的源前缀，以区分同名文件。
+
 - **resolution_type=area:** 最终图像尺寸按百万像素数确定，这里 1.05 对应 1024^2（1024x1024）左右的总像素面积，约 1_050_000 像素。
 - **resolution_type=pixel_area:** 与 `area` 类似，但以像素而非百万像素计。这里设为 1024 时，对应 1024^2（1024x1024）左右的总像素面积，约 1_050_000 像素。
 - **resolution_type=pixel:** 最终图像尺寸由较短边为该值来决定。
@@ -829,7 +846,6 @@ effective_batch_size = 数据集 train_batch_size × num_gpus × gradient_accumu
 - 也可写作 `is_regularization_data`
 - 启用父教师训练，使该数据集的预测目标更倾向于冻结基础模型的结果。
   - 大多数 diffusion family 目前需要 LyCORIS 适配器。
-  - MiniMax Music 3 的 `language_model` 训练支持标准 PEFT LoRA regularisation batch，包括 XM route selection。其目标是冻结基础 planner 的下一 token 分布。
 
 ### `delete_unwanted_images`
 
@@ -1419,6 +1435,8 @@ SimpleTuner 现在支持直接从 Hugging Face Hub 加载数据集，无需完�
 
 ### Webshart 数据集 { #webshart-datasets }
 
+在 WebUI 中打开数据集，在 **Find a setting** 中输入标签或 JSON 键名。在 **Source & format** 中设置数据源、格式和可选子目录 `webshart.subfolder`。**Cache & downloads** 包含 `webshart.parallel_downloads`、分片缓存上限，以及 Tar 专用的 `webshart.buffer_size` 和 `webshart.max_file_size`（字节）。将缓存上限设为零可启用范围读取，清空字段可恢复默认值。Tar 的描述文本优化位于 **Captions & mapping**。
+
 字幕查询使用 Webshart 的分片元数据缓存，而不是 SimpleTuner 中覆盖整个数据集的字幕映射。旧版 SimpleTuner 字幕 JSON 文件保留在磁盘上，但不再读取。使用 Webshart 原生字幕的训练运行不会在检查点元数据中包含推断的触发词统计信息。
 
 使用原生采样策略时，VAE 预处理按形状兼容的有限批次读取已接受视图，并独立于训练顺序划分工作。旧版 VAE 缓存维护流程会按分片对待处理任务分组。
@@ -1476,6 +1494,9 @@ Webshart 数据集通过 `webshart` 包加载 WebDataset 风格的 tar shards。
 - Webshart Parquet 的 `filter_func` 也支持 `caption_exclude_substrings` 和 `max_p_watermark`。前者会排除任一描述包含指定短语的行，不区分大小写。后者仅适用于提供数值列 `p_watermark` 的数据源，缺失或无效的分数会被排除。缓存文本时在准备阶段过滤；按分片在线训练时在打开各分片窗口时过滤。 `"filter_func": {"caption_exclude_substrings": ["watermark", "stock photo"]}`
 - 在 `shard_local` 模式下设置 `webshart.shuffle_seed` 后，各数据并行进程按独立顺序访问分片，并从每个分桶中读取互不重叠的行。分片内行数少于进程数的桶会被跳过。预取在各进程的缓存子目录中遵循同一顺序。
 - `webshart.window_shards` 指定按宽高比分桶时每个窗口包含多少个相邻分片。`shard_local` 的默认值为 4。增大窗口可以填满更多桶，但需要预先读取更多元数据。使用 `rank_shard_local` 或显式设置 `webshart.shuffle_seed` 时，窗口宽度必须为 1。恢复训练时请保持实际宽度一致。
+- `webshart.transform_cache_gb` 以 GiB 为单位限制 Parquet 变换缓存。设置正值可淘汰旧记录并在需要时重新计算，省略时不限制。
+- `webshart.materialize_index` 设为 true 时会在训练前建立完整的样本归属和几何索引。默认值为 false，条件允许时按窗口准备。
+- 工作节点磁盘预览根据目录、每个进程的批大小和分桶数为新训练提供节省磁盘和完整索引两种建议。完整索引无需保存全部媒体分片。恢复训练时请保留原采样策略和窗口大小。
 - 尚无预建索引的 TAR 和 Parquet 图像数据集可在打开每个分片窗口时建立宽高比分桶。使用 `shard_local` 或 `rank_shard_local`，以 `uniform` 或 `round-robin` 混合数据集，并按需编码文本和潜变量（像素空间模型无需潜变量）。未满的桶会保留到下一窗口。自动加权、离线缓存准备和基于数据集的验证需要索引。
 - Parquet 编辑数据集可以从目标图像所在的物理行读取一张 `reference_strict` 条件图像。两项配置须使用相同的数据源、元数据、子目录、清单和固定版本。在目标条目上启用 `delete_problematic_images`，两项均按需编码文本和潜变量。错误扫描等需要完整视图的功能使用索引。
 - 如果分片目录提供物理行数，严格按轮次训练（包括同时设置 `max_train_steps=0` 和 `num_train_epochs`）也可以逐窗口准备数据。物理行数决定学习率调度和进度显示所用的上限。筛选和未满的宽高比分桶可能缩短每一轮。按分片采样会丢弃不完整的批次，所有可用批次耗尽后该轮结束。

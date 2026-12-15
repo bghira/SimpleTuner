@@ -7,21 +7,13 @@
 window.cloudQueueStateFactory = function() {
     return {
         showQueuePanel: false,
-        queueStats: {
-            queue_depth: 0,
-            running: 0,
-            max_concurrent: 5,
-            user_max_concurrent: 2,
-            avg_wait_seconds: null,
-            by_status: {},
-            by_user: {},
-        },
-        queueSettings: {
-            max_concurrent: 5,
-            user_max_concurrent: 2,
-            team_max_concurrent: 10,
-            enable_fair_share: false,
-        },
+        schedulerTab: 'limits',
+        queueStats: null,
+        queueSettings: {},
+        savedSettings: {},
+        statsRequest: 0,
+        queueRequests: { pending: 0, blocked: 0 },
+        queueErrors: { pending: false, blocked: false, stats: false },
         queuePendingJobs: [],
         queueBlockedJobs: [],
         loadingQueueStats: false,
@@ -30,10 +22,8 @@ window.cloudQueueStateFactory = function() {
         cleaningQueue: false,
         cleanupDays: 30,
         lastCleanupResult: null,
-        pendingApprovals: {
-            count: 0,
-            loading: false,
-            lastLoaded: null,
-        },
+        pollingStatus: { active: false, preference: null, loading: false },
+        approvalModal: { action: null, job: null, reason: '', processing: false },
+        syncing: false,
     };
 };

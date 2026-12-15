@@ -1,75 +1,38 @@
-FROM nvidia/cuda:13.2.1-cudnn-devel-ubuntu24.04
+# syntax=docker/dockerfile:1
+FROM ghcr.io/astral-sh/uv:0.13.9@sha256:d3b601f0c7b118bc1753febf7c41cc80981df678445e0254284eecf84db79a7d AS uv
+FROM nvidia/cuda:13.2.1-devel-ubuntu24.04@sha256:44a9504c6dfb50b1241464241b02a93871928f373de6f5a644cf5fe9f080aa63
 
-# Hardware Architecture
-ENV TORCH_CUDA_ARCH_LIST=9.0
-ENV CUDA_HOME=/usr/local/cuda-13.2
-ENV LD_LIBRARY_PATH=$CUDA_HOME/lib64:$CUDA_HOME/targets/x86_64-linux/lib/stubs:$LD_LIBRARY_PATH
+LABEL org.opencontainers.image.source="https://github.com/bghira/SimpleTuner" \
+      org.opencontainers.image.description="SimpleTuner training server and GPU worker" \
+      org.opencontainers.image.licenses="AGPL-3.0-or-later"
 
-# Settings
-ARG PYTHON_VERSION=3.12
-ENV DEBIAN_FRONTEND=noninteractive
-ENV HF_HOME=/workspace/huggingface
-ENV SIMPLETUNER_WORKSPACE=/workspace/simpletuner
-ENV PATH="/opt/venv/bin:$PATH"
+ENV VIRTUAL_ENV=/opt/venv \
+    PATH="/opt/venv/bin:$PATH" \
+    CUDA_HOME=/usr/local/cuda \
+    HF_HOME=/workspace/huggingface \
+    SIMPLETUNER_WORKSPACE=/workspace/simpletuner \
+    PYTHONUNBUFFERED=1
 
-WORKDIR /app
-
-# 1. System Dependencies
-RUN apt-get update -y && apt-get install -y --no-install-recommends \
-    build-essential \
-    git \
-    git-lfs \
-    wget \
-    curl \
-    vim \
-    tmux \
-    htop \
-    rsync \
-    net-tools \
-    openssh-server \
-    python${PYTHON_VERSION} \
-    python${PYTHON_VERSION}-dev \
-    python${PYTHON_VERSION}-venv \
-    ffmpeg \
-    libsm6 \
-    libxext6 \
+# Keep nvcc and the host compiler available for extensions built on the rented GPU.
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        build-essential ca-certificates curl ffmpeg git git-lfs libsm6 libsndfile1 libxext6 \
+        openssh-server python3.12 python3.12-dev python3.12-venv rsync tini \
     && rm -rf /var/lib/apt/lists/* \
-    && git lfs install
+    && rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub \
+    && git lfs install --system
 
-# 2. Python Environment & Core Deps
-# Install the CUDA 13.2 stack before building optional CUDA extensions.
-RUN python${PYTHON_VERSION} -m venv /opt/venv \
-    && pip install --upgrade pip setuptools wheel \
-    && pip install --no-cache-dir \
-       --extra-index-url https://download.pytorch.org/whl/cu132 \
-       "torch==2.15.0+cu132" \
-       "torchvision==0.29.2+cu132" \
-       "torchaudio==2.11.1+cu132" \
-       "nvidia-cutlass-dsl[cu13]>=4.8.1,<4.9" \
-       "apache-tvm-ffi>=0.1.14,<0.2" \
-       huggingface_hub \
-       wandb \
-       mpi4py \
-       ninja \
-       "bitsandbytes>=0.50.2" \
-       "deepspeed>=0.20.0" \
-       "torchao>=0.18.0,<0.19.0" \
-       "nvidia-ml-py>=12.555" \
-       "lm-eval>=0.4.4"
+WORKDIR /build/simpletuner
+# PyTorch wheels supply matching cuDNN/NCCL. Do not put the CUDA driver stubs on the runtime library path.
+RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
+    --mount=type=bind,target=/build/simpletuner,rw \
+    --mount=type=cache,target=/root/.cache/uv,sharing=locked \
+    uv venv --seed --python /usr/bin/python3.12 "$VIRTUAL_ENV" \
+    && uv pip install --link-mode=copy --torch-backend=cu132 \
+        '.[cuda,jxl]' 'torchcodec==0.17.0+cu132' 'sageattention==1.0.6' \
+    && uv pip check
 
-# 3. Install SimpleTuner
-# Use main for current model integrations such as Boogu-Image.
-ARG SIMPLETUNER_BRANCH=main
-RUN git clone https://github.com/bghira/SimpleTuner --branch $SIMPLETUNER_BRANCH \
-    && cd SimpleTuner \
-    && pip install --no-cache-dir -e ".[jxl]" \
-    && pip install --no-build-isolation --no-cache-dir sageattention==1.0.6
-
-# 4. Setup Runtime
-COPY --chmod=755 docker-start.sh /start.sh
-VOLUME /workspace
-
-# SSH & WebUI Ports
+COPY --chmod=755 docker-start.sh /usr/local/bin/simpletuner-container
+WORKDIR /workspace/simpletuner
 EXPOSE 22 8001
-
-ENTRYPOINT [ "/start.sh" ]
+ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/opt/nvidia/nvidia_entrypoint.sh", "/usr/local/bin/simpletuner-container"]
+CMD ["simpletuner", "server", "--host", "0.0.0.0", "--port", "8001"]

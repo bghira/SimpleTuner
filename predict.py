@@ -3,13 +3,16 @@
 import json
 import os
 import pathlib
+import signal
+import subprocess
 import sys
+import tempfile
+from contextlib import contextmanager, suppress
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import unquote, urlparse
 
-_PINNED_SIMPLETUNER_ROOT = pathlib.Path(__file__).resolve().parent / "SimpleTuner"
-if _PINNED_SIMPLETUNER_ROOT.is_dir():
-    sys.path.insert(0, str(_PINNED_SIMPLETUNER_ROOT))
+_SOURCE_ROOT = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(_SOURCE_ROOT))
 
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 os.environ.setdefault("FAISS_OPT_LEVEL", "generic")
@@ -19,6 +22,25 @@ from cog import BasePredictor, Input, Path, Secret
 os.environ.setdefault("SIMPLETUNER_DISABLE_COLORS", "1")
 os.environ["HF_ENDPOINT"] = "https://huggingface.co"
 os.environ["HUGGINGFACE_HUB_ENDPOINT"] = "https://huggingface.co"
+
+
+@contextmanager
+def output_credentials(access, secret):
+    keys = ("SIMPLETUNER_OUTPUT_ACCESS_KEY", "SIMPLETUNER_OUTPUT_SECRET_KEY")
+    if not (access and secret):
+        yield
+        return
+    previous = {key: os.getenv(key) for key in keys}
+    try:
+        os.environ[keys[0]] = access.get_secret_value()
+        os.environ[keys[1]] = secret.get_secret_value()
+        yield
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
 
 
 class Predictor(BasePredictor):
@@ -50,22 +72,6 @@ class Predictor(BasePredictor):
             raise FileNotFoundError(f"{param_name} file not found: {value}")
         return path, None
 
-    def _normalize_hub_model_id(self, hub_model_id: str) -> str:
-        cleaned = hub_model_id.strip()
-        if not cleaned:
-            return cleaned
-
-        parsed = urlparse(cleaned)
-        if parsed.scheme and parsed.netloc:
-            cleaned = parsed.path
-
-        cleaned = cleaned.split("?", 1)[0].split("#", 1)[0].lstrip("/")
-        if "huggingface.co/" in cleaned:
-            cleaned = cleaned.split("huggingface.co/", 1)[1]
-        if cleaned.startswith("huggingface.co"):
-            cleaned = cleaned[len("huggingface.co") :].lstrip("/")
-        return cleaned
-
     def _materialize_remote_init_lora(self, config: Dict[str, Any], token: Optional[str]) -> None:
         key = next((candidate for candidate in ("--init_lora", "init_lora") if config.get(candidate)), None)
         if key is None:
@@ -92,6 +98,59 @@ class Predictor(BasePredictor):
             filename="/".join(parts[4:]),
             token=token,
         )
+
+    @staticmethod
+    def _run_worker(orchestrator_url: str, token: str, name: str | None, address: str | None) -> str:
+        from simpletuner.worker_protocol import normalize_worker_address
+
+        parsed = urlparse(orchestrator_url)
+        if (
+            parsed.scheme not in {"https", "http"}
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ValueError("worker_orchestrator_url must be an HTTP(S) endpoint without credentials or query parameters.")
+        address = normalize_worker_address(address)
+        env = os.environ.copy()
+        for key in (
+            "SIMPLETUNER_WORKER_TOKEN_FILE",
+            "SIMPLETUNER_WORKER_UPDATE_CHECKOUT",
+            "SIMPLETUNER_WORKER_PERSISTENT",
+            "SIMPLETUNER_WORKER_NAME",
+            "SIMPLETUNER_WORKER_ADDRESS",
+        ):
+            env.pop(key, None)
+        env["SIMPLETUNER_ORCHESTRATOR_URL"] = orchestrator_url.rstrip("/")
+        env["SIMPLETUNER_WORKER_TOKEN"] = token
+        if name:
+            env["SIMPLETUNER_WORKER_NAME"] = name
+        if address:
+            env["SIMPLETUNER_WORKER_ADDRESS"] = address
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(_SOURCE_ROOT), env.get("PYTHONPATH"))))
+        with tempfile.TemporaryDirectory(prefix="simpletuner-cog-worker-") as directory:
+            process = subprocess.Popen(
+                [sys.executable, "-m", "simpletuner.worker_agent"],
+                env=env,
+                cwd=directory,
+                start_new_session=True,
+            )
+            try:
+                exit_code = process.wait()
+            except BaseException:
+                with suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGTERM)
+                try:
+                    process.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    with suppress(ProcessLookupError):
+                        os.killpg(process.pid, signal.SIGKILL)
+                    process.wait()
+                raise
+        if exit_code != 0:
+            raise RuntimeError(f"SimpleTuner worker process exited with code {exit_code}.")
+        return "SimpleTuner worker stopped."
 
     def predict(
         self,
@@ -156,12 +215,53 @@ class Predictor(BasePredictor):
             description="LyCORIS config: either a JSON string or path to lycoris_config.json. Required when lora_type is 'lycoris'.",
             default=None,
         ),
+        worker_orchestrator_url: Optional[str] = Input(
+            description="Start this prediction as an ephemeral worker connected to this orchestrator URL.",
+            default=None,
+        ),
+        worker_token: Optional[Secret] = Input(
+            description="Private SimpleTuner enrollment credential for this worker prediction.",
+            default=None,
+        ),
+        worker_name: Optional[str] = Input(
+            description="Optional worker name shown in the orchestrator.",
+            default=None,
+        ),
+        worker_address: Optional[str] = Input(
+            description="Optional hostname or private IP peers can reach for distributed training.",
+            default=None,
+        ),
         return_logs: bool = Input(
             description="Print the tail of debug.log to Cog output.",
             default=True,
         ),
     ) -> str:
         """Launch a SimpleTuner training job and return the output location."""
+
+        if any(value is not None for value in (worker_orchestrator_url, worker_token, worker_name, worker_address)):
+            if not worker_orchestrator_url or worker_token is None or not worker_token.get_secret_value():
+                raise ValueError("Worker predictions require both worker_orchestrator_url and worker_token.")
+            if any(
+                value is not None
+                for value in (
+                    images,
+                    config_json,
+                    dataloader_json,
+                    max_train_steps,
+                    s3_bucket,
+                    s3_region,
+                    s3_endpoint_url,
+                    s3_base_path,
+                    s3_public_base_url,
+                    s3_access_key,
+                    s3_secret_key,
+                    hub_model_id,
+                    hf_token,
+                    lycoris_config,
+                )
+            ):
+                raise ValueError("Worker predictions get their training configuration from the orchestrator.")
+            return self._run_worker(worker_orchestrator_url, worker_token.get_secret_value(), worker_name, worker_address)
 
         token_value = hf_token.get_secret_value() if hf_token else None
         dataset_archive = pathlib.Path(images) if images else None
@@ -217,21 +317,23 @@ class Predictor(BasePredictor):
             config_overrides["publishing_config"] = publishing_config
 
         # HuggingFace Hub publishing config
+        hub_destination = None
         if hub_model_id:
             if not token_value:
                 raise ValueError("hf_token is required when using hub_model_id for HuggingFace Hub publishing.")
-            # Strip any URL prefix from hub_model_id (Replicate's proxy can add prefixes)
-            clean_hub_model_id = self._normalize_hub_model_id(hub_model_id)
+            from simpletuner.helpers.publishing.hub_destination import HubModelDestination
+
             # Override HF_ENDPOINT to bypass Replicate's proxy for Hub uploads
             os.environ["HF_ENDPOINT"] = "https://huggingface.co"
+            hub_destination = HubModelDestination.resolve(hub_model_id, token=token_value)
             config_overrides["--push_to_hub"] = True
-            config_overrides["--hub_model_id"] = clean_hub_model_id
-            config_overrides["--push_checkpoints_to_hub"] = True
+            config_overrides["--hub_model_id"] = hub_destination.repo_id
+            config_overrides["--push_checkpoints_to_hub"] = (config_dict or {}).get("--push_checkpoints_to_hub", True)
 
         # Start the webhook receiver to capture training events in Cog logs
         from simpletuner.cog import CogWebhookReceiver
 
-        with CogWebhookReceiver() as webhook_receiver:
+        with CogWebhookReceiver() as webhook_receiver, output_credentials(s3_access_key, s3_secret_key):
             webhook_config = [CogWebhookReceiver.build_webhook_config(webhook_receiver.url)]
 
             run_result = self.runner.run(
@@ -262,8 +364,8 @@ class Predictor(BasePredictor):
             else:
                 output_url = f"s3://{s3_bucket}/{path_prefix}"
             print(f"\nCheckpoints published to: {output_url}")
-        elif hub_model_id:
-            output_url = f"https://huggingface.co/{self._normalize_hub_model_id(hub_model_id)}"
+        elif hub_destination:
+            output_url = hub_destination.url
             print(f"\nModel published to: {output_url}")
         else:
             # Publishing configured via config_json

@@ -629,6 +629,8 @@ class ChromaTransformer2DModel(
     The Transformer model introduced in Flux, modified for Chroma.
     """
 
+    ANYFLOW2_OUTPUT_PROJECTIONS = ("proj_out",)
+
     _supports_gradient_checkpointing = True
     _supports_ffn_gradient_checkpointing = True
     _supports_attention_activation_offload = True

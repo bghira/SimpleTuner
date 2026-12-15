@@ -14,7 +14,10 @@ Replicate 是用于运行机器学习模型的云平台。SimpleTuner 使用 Rep
    export REPLICATE_API_TOKEN="r8_your_token_here"
    simpletuner server
    ```
-3. 打开 Web UI → Cloud 选项卡 → 点击 **Validate** 验证
+3. 在 **Cloud → Replicate** 中，点击插头图标测试 API 连接。完成设置后，在 **Training defaults** 中选择默认 GPU 型号和数量。
+4. 选择 **Run → Replicate**，确认默认配置或仅为本次任务选择其他硬件。提交前请核对费用和要上传的数据。SimpleTuner 会在上传数据前检查所选的训练配置。如有错误，请修正后重新提交。仅有警告时，任务会继续。
+
+要使用个人密钥，请在 **Cloud → Replicate → Account → My API Credentials** 中选择 **Replicate** 提供商并保存密钥。如果只有一个有效密钥，SimpleTuner 会自动使用它，无论其名称是什么。如果有多个 Replicate 密钥，请将要使用的密钥命名为 `api_token`。没有选定个人密钥时，SimpleTuner 仍可使用服务器的共享令牌。
 
 ## 数据流向
 
@@ -47,7 +50,9 @@ Replicate 是用于运行机器学习模型的云平台。SimpleTuner 使用 Rep
 | H100 | 80GB | 参见 Replicate 价格 | 大模型、全量微调 |
 | L40S | 48GB | 参见 Replicate 价格 | 较小的 LoRA 训练 |
 
-WebUI 提交弹窗可为每个任务选择硬件配置。CLI 示例：
+勾选 **Don’t ask again** 后，后续运行将跳过硬件确认并使用默认配置。提交前仍需检查每个任务。要恢复提示，请在 **Cloud → Replicate → Training defaults** 中启用 **Confirm hardware on Run**。
+
+也可以通过 CLI 选择硬件配置。
 
 ```bash
 simpletuner cloud jobs submit my-config --hardware-profile h100-x4
@@ -64,9 +69,7 @@ simpletuner cloud jobs submit my-config --hardware-profile h100-x4
 
 ### 成本保护
 
-在 Cloud 选项卡 → Settings 中设置支出上限：
-- 启用“Cost Limit”并设置金额/周期（每日/每周/每月）
-- 选择动作：**Warn** 或 **Block**
+估算依据所选 GPU 数量和费率。预测完成后，若有提供商报告的预测时长，则按该时长计算。有关警告、阻止和可选取消设置，请参阅[共享支出限额](README.md#spending-limits)。
 
 ## 结果交付
 
@@ -75,10 +78,11 @@ simpletuner cloud jobs submit my-config --hardware-profile h100-x4
 1. 设置 `HF_TOKEN` 环境变量
 2. Publishing 选项卡 → 启用 “Push to Hub”
 3. 设置 `hub_model_id`（例如 `username/my-lora`）
+   只填写仓库名称时使用发布令牌所属的账号。显式指定的 `namespace/name` 不会被修改。
 
 ### 选项 2：通过 Webhook 本地下载
 
-在 **Cloud → Configuration → Webhook** 中打开 **Cloudflare Tunnel**，连接或复用编排器的隧道。点击 **Use tunnel for Replicate** 保存公网 URL。已有 HTTPS 服务时，也可直接在 **Public URL** 中输入其源地址。
+在 **Cloud → Replicate → Job updates** 中打开 **Cloudflare Tunnel**，连接或复用编排器的隧道。点击 **Use tunnel for Replicate** 保存公网 URL。已有 HTTPS 服务时，也可直接在 **Public URL** 中输入其源地址。手动输入地址后，点击 **Save URL** 使其生效。
 
 模型下载到 `~/.simpletuner/cloud_outputs/`
 
@@ -115,7 +119,7 @@ SimpleTuner 会连接这些 Replicate 端点：
 
 ## 生产部署
 
-在 **Cloud → Configuration → Webhook** 中打开 **Cloudflare Tunnel**，连接编排器或复用已连接的隧道。选择 **Use tunnel for Replicate** 保存公网地址。如果该域名受 Cloudflare Access 保护，请允许机器访问 `/api/webhooks/replicate/prediction` 和 `/api/webhooks/replicate/probe`。编排器会验证预测状态更新的 Replicate 签名。探测端点仅用于检查连通性。
+在 **Cloud → Replicate → Job updates** 中打开 **Cloudflare Tunnel**，连接编排器或复用已连接的隧道。选择 **Use tunnel for Replicate** 保存公网地址。如果该域名受 Cloudflare Access 保护，请允许机器访问 `/api/webhooks/replicate/prediction` 和 `/api/webhooks/replicate/probe`。编排器会验证预测状态更新的 Replicate 签名。探测端点仅用于检查连通性。
 
 Webhook 端点：**`POST /api/webhooks/replicate/prediction`**
 

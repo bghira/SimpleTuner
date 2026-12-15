@@ -36,7 +36,6 @@ describe('cloudOnboardingMethods', () => {
         // Create a fresh context with default state
         context = {
             hints: {
-                dataloader_dismissed: false,
                 git_dismissed: false,
             },
             onboarding: {
@@ -69,15 +68,14 @@ describe('cloudOnboardingMethods', () => {
     describe('hint management', () => {
         test('loadHints loads from localStorage', () => {
             const storedHints = {
-                dataloader_dismissed: true,
-                git_dismissed: false,
+                git_dismissed: true,
             };
             localStorageMock.getItem.mockReturnValueOnce(JSON.stringify(storedHints));
 
             context.loadHints();
 
             expect(localStorageMock.getItem).toHaveBeenCalledWith('cloud_hints');
-            expect(context.hints.dataloader_dismissed).toBe(true);
+            expect(context.hints.git_dismissed).toBe(true);
         });
 
         test('loadHints handles invalid JSON gracefully', () => {
@@ -86,43 +84,33 @@ describe('cloudOnboardingMethods', () => {
             // Should not throw
             expect(() => context.loadHints()).not.toThrow();
             // Hints should remain at defaults
-            expect(context.hints.dataloader_dismissed).toBe(false);
+            expect(context.hints.git_dismissed).toBe(false);
         });
 
         test('loadHints handles null localStorage', () => {
             localStorageMock.getItem.mockReturnValueOnce(null);
 
             expect(() => context.loadHints()).not.toThrow();
-            expect(context.hints.dataloader_dismissed).toBe(false);
+            expect(context.hints.git_dismissed).toBe(false);
         });
 
         test('dismissHint marks hint as dismissed and saves', () => {
-            context.dismissHint('dataloader');
+            context.dismissHint('git');
 
-            expect(context.hints.dataloader_dismissed).toBe(true);
+            expect(context.hints.git_dismissed).toBe(true);
             expect(localStorageMock.setItem).toHaveBeenCalledWith(
                 'cloud_hints',
-                expect.stringContaining('dataloader_dismissed')
+                expect.stringContaining('git_dismissed')
             );
         });
 
         test('restoreHints resets all hints', () => {
-            context.hints.dataloader_dismissed = true;
             context.hints.git_dismissed = true;
 
             context.restoreHints();
 
-            expect(context.hints.dataloader_dismissed).toBe(false);
             expect(context.hints.git_dismissed).toBe(false);
             expect(localStorageMock.setItem).toHaveBeenCalled();
-        });
-
-        test('showHint un-dismisses a specific hint', () => {
-            context.hints.dataloader_dismissed = true;
-
-            context.showHint('dataloader');
-
-            expect(context.hints.dataloader_dismissed).toBe(false);
         });
     });
 

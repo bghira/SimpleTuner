@@ -8,6 +8,7 @@ import torch
 from PIL import Image
 
 from simpletuner.helpers.training.multi_process import rank_info, should_log
+from simpletuner.helpers.utils.pathing import data_path_root
 
 try:
     from simpletuner.helpers.webhooks.mixin import WebhookMixin
@@ -116,11 +117,14 @@ class ImageEmbedCache(WebhookMixin):
         base_filename = f"{base_filename}.pt"
 
         subfolders = ""
-        if self.instance_data_dir:
+        root = data_path_root(self.instance_data_dir)
+        if root:
             normalized_filepath = os.path.abspath(os.path.dirname(filepath))
-            normalized_instance = os.path.abspath(self.instance_data_dir)
+            normalized_instance = os.path.abspath(root)
             if normalized_filepath.startswith(normalized_instance):
                 subfolders = normalized_filepath.replace(normalized_instance, "", 1).lstrip(os.sep)
+        elif self.instance_data_dir:
+            subfolders = os.path.dirname(filepath).lstrip(os.sep)
 
         if subfolders:
             full_filename = os.path.join(self.cache_dir, subfolders, base_filename)

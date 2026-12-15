@@ -93,7 +93,7 @@ class WebshartTransforms:
     _MAX_BATCH_BYTES = 1 << 20
     _PROJECTED_FIELDS = ("width", "height", "offset", "size", "json_path", "json_metadata")
 
-    def __init__(self, source, settings, shard_revision):
+    def __init__(self, source, settings, shard_revision, *, limit_gib=None):
         self.source = source
         self.recipe = PreparationGeometry.from_cache_settings(settings)
         self.shard_revision = shard_revision
@@ -104,7 +104,10 @@ class WebshartTransforms:
             [settings, source.columns, source.metadata, source.aws_endpoint_url], sort_keys=True, separators=(",", ":")
         )
         directory = Path(source.cache_dir) / ".webshart-transforms"
-        self.cache = cache_type(directory, sha256(scope.encode()).hexdigest(), max_batch_bytes=self._MAX_BATCH_BYTES)
+        options = {"max_batch_bytes": self._MAX_BATCH_BYTES}
+        if limit_gib is not None:
+            options["max_disk_bytes"] = int(limit_gib * 1024**3)
+        self.cache = cache_type(directory, sha256(scope.encode()).hexdigest(), **options)
 
     def _shard_key(self, index):
         revision = self.shard_revision(index)

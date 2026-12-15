@@ -1,0 +1,217 @@
+{% from 'macros/cloud_dial.html' import cloud_dial %}
+{% from 'partials/hero_cta.html' import hero_cta %}
+{% from 'macros/page_tabs.html' import page_tabs %}
+
+<section id="cloud-vast-marketplace" x-show="workerMarketplace === 'vast'"
+         x-effect="if (workerMarketplace === 'vast') loadVastSettings()"
+         @open-vast-panel.window="selectProviderTab('vast'); openVastPanel($event.detail)"
+         x-cloak aria-label="Vast.ai marketplace">
+    <p role="alert" class="alert alert-warning" x-show="settingsError || hostError" x-text="settingsError || hostError"></p>
+    {% call page_tabs('Vast.ai resources') %}
+        {% for panel, label, icon in [('offers', 'GPU offers', 'microchip'), ('instances', 'Instances', 'server'), ('volumes', 'Volumes', 'database'), ('hosts', 'Host bans', 'ban')] %}
+            <button type="button" role="tab" class="nav-link" id="vast-tab-{{ panel }}" aria-controls="cloud-vast-{{ panel }}"
+                    {% if panel == 'instances' %}x-show="settings?.can_register" :disabled="!settings?.can_register"{% endif %}
+                    :aria-selected="vastPanel === '{{ panel }}'" :class="{active: vastPanel === '{{ panel }}'}"
+                    :tabindex="(vastPanel || 'offers') === '{{ panel }}' ? 0 : -1"
+                    @click="openVastPanel('{{ panel }}', false)">
+                <i class="fas fa-{{ icon }}" aria-hidden="true"></i>{{ label }}
+            </button>
+        {% endfor %}
+    {% endcall %}
+
+    {{ hero_cta(
+        theme='indigo',
+        icon_class='fa-server',
+        title='Train on Vast.ai',
+        description='Compare GPU offers, select a host and register it as a SimpleTuner worker.',
+        show_condition="settings && !preferences.hero_dismissed && !vastPanel",
+        dismiss_method="updateHosts('dismiss-hero', 'POST')",
+        cta_primary={'label': 'Find GPUs', 'icon': 'fa-search', 'action': "openVastPanel('offers')"},
+        cta_secondary={'label': 'API Key Settings', 'action': "settingsSection = 'provider'"}
+    ) }}
+
+    <section class="cloud-card" id="cloud-vast-offers" x-show="vastPanel === 'offers'"
+             role="tabpanel" aria-labelledby="vast-tab-offers">
+        <div class="cloud-card-body p-3">
+            <header class="vast-search-header">
+                <i class="fas fa-microchip" aria-hidden="true"></i>
+                <h3 class="h5 mb-0" id="cloud-vast-offers-heading" tabindex="-1">Find training GPUs</h3>
+                <p class="small text-muted mb-0">Verified on-demand GPUs for CUDA 13.2. Search for free without an API key.</p>
+                <a class="small" href="https://console.vast.ai/create/" target="_blank" rel="noopener noreferrer">
+                    Vast.ai<span> marketplace</span> <i class="fas fa-external-link-alt ms-1" aria-hidden="true"></i>
+                </a>
+            </header>
+            <p class="small text-muted" x-show="preferences.excluded_countries?.length">
+                Excluding <span x-text="preferences.excluded_countries?.map(code => countryName(code)).join(', ')"></span>.
+                <button type="button" class="pool-inline-link" @click="openVastPanel('hosts')">Manage exclusions</button>
+            </p>
+            <p class="small text-info mb-2" x-show="volumeId">
+                Searching the host for volume #<span x-text="volumeId"></span>.
+                <button class="btn btn-link btn-sm p-0" type="button" :disabled="loading"
+                        @click="clearVolumeFilter()">Clear volume filter</button>
+            </p>
+            <form id="cloud-vast-offers-form" @submit.prevent="search(true)">
+                {% for key, field, label, unit, icon, steps, discrete in [
+                    ('gpus', 'numGpus', 'GPU count', 'GPUs', 'microchip', [1, 2, 4, 8], true),
+                    ('vram', 'minVram', 'VRAM per GPU', 'GB min', 'memory', [12, 24, 48, 80], true),
+                    ('hours', 'minHours', 'Min availability', 'hours', 'clock', [3, 6, 12, 24], false),
+                    ('disk', 'diskGB', 'Instance disk', 'GB', 'hard-drive', [50, 100, 250, 500], false)
+                ] %}
+                    <div class="vast-dial vast-dial--{{ key }}" x-data="{stops: {{ steps }}}">
+                        <label for="cloud-vast-{{ key }}">{{ label }}</label>
+                        {% call cloud_dial('vast-' ~ key, field, icon, discrete) %}
+                            {% if discrete %}
+                                <select id="cloud-vast-{{ key }}" aria-describedby="vast-{{ key }}-unit" x-model.number="{{ field }}" :disabled="loading" @input.stop @change.stop>
+                                    {% for step in steps %}<option value="{{ step }}">{{ step }}</option>{% endfor %}
+                                </select>
+                            {% else %}
+                                <input id="cloud-vast-{{ key }}" aria-describedby="vast-{{ key }}-unit" type="number" min="1" step="1" required
+                                       x-model.number="{{ field }}" :disabled="loading" @input.stop @change.stop
+                                       :class="{'vast-long-value': {{ field }} >= 1000}">
+                            {% endif %}
+                            <span id="vast-{{ key }}-unit">{{ unit }}</span>
+                        {% endcall %}
+                        <div class="cloud-presets" role="group" aria-label="{{ label }} presets ({{ unit }})">
+                            {% for step in steps %}
+                                <button type="button" :disabled="loading" :aria-pressed="{{ field }} === {{ step }}"
+                                        @click="{{ field }} = {{ step }}">{{ step }}</button>
+                            {% endfor %}
+                        </div>
+                    </div>
+                {% endfor %}
+                <div class="vast-search-actions">
+                    <div class="vast-memory">
+                        <svg viewBox="0 0 108 84" aria-hidden="true" fill="none" stroke-linejoin="round">
+                            <defs>
+                                <linearGradient id="vast-chip" x2=".85" y2="1">
+                                    <stop stop-color="#97baff"/><stop offset="1" stop-color="#6655e0"/>
+                                </linearGradient>
+                                <g id="vast-board">
+                                    <path d="M6 27 54 3 102 27V33L54 57 6 33Z" fill="#343766" stroke="#8a96e6"/>
+                                    <path d="M54 57V51L102 27V33Z" fill="#5553ac"/>
+                                    <path d="M6 27 54 3 102 27 54 51Z" fill="#252a51" stroke="#94aaff"/>
+                                    <path d="M14 34 45 49M63 49 94 34" stroke="#b4d5ff" stroke-dasharray="1.5 3" stroke-width="3"/>
+                                </g>
+                            </defs>
+                            <use href="#vast-board" y="22"/><use href="#vast-board" y="12"/>
+                            <path d="M27 37 54 23 81 37V43L54 57 27 43Z" fill="#4c4aa8" stroke="#b0acff"/>
+                            <path d="M27 37 54 23 81 37 54 51Z" fill="url(#vast-chip)" stroke="#dbdaff"/>
+                            <path d="M27 37V23M54 23V9M81 37V23M54 51V37" stroke="#b8dfff" stroke-dasharray="2 2" opacity=".7"/>
+                            <path d="M27 23 54 9 81 23 54 37Z" fill="url(#vast-chip)" stroke="#e0eaff"/>
+                            <path d="M39 23 54 15 69 23 54 31Z" stroke="#f7faff" stroke-width="1.5"/>
+                        </svg>
+                        <div>
+                            <span>Total VRAM (min)</span>
+                            <strong><span x-text="numGpus * minVram"></span> GB</strong>
+                            <span x-text="numGpus + ' × ' + minVram + ' GB'"></span>
+                        </div>
+                    </div>
+                    <label for="vast-host-pool" class="form-label">Worker pool</label>
+                    <select class="form-select" id="vast-host-pool" x-model="hostPool" :disabled="loading" @input.stop @change.stop>
+                        <option value="">All allowed hosts</option>
+                        <template x-for="pool in Object.keys(preferences.pools)" :key="pool">
+                            <option :value="pool" x-text="pool"></option>
+                        </template>
+                    </select>
+                    <button type="submit" class="btn btn-primary justify-content-center" :disabled="loading">
+                        <i class="fas fa-search" aria-hidden="true"></i>Search offers
+                    </button>
+                </div>
+            </form>
+            <small role="status" x-show="estimatingDisk">Estimating disk for this environment…</small>
+            <small x-show="disk?.error" x-text="disk?.error" class="text-warning"></small>
+            <small x-show="disk?.partial || disk?.cache_partial" class="text-warning">Partial estimate. Review the disk breakdown.</small>
+
+            <details class="vast-option" id="vast-network-options">
+                <summary>
+                    <i class="fas fa-right-left" aria-hidden="true"></i>
+                    Network &amp; transfer costs
+                    <span class="vast-option-value" x-show="minDownloadMbps || minUploadMbps"
+                          x-text="(minDownloadMbps || 0) + ' ↓ / ' + (minUploadMbps || 0) + ' ↑ Mbps'"></span>
+                    <span class="vast-option-value" x-show="downloadTiB || uploadTiB"
+                          x-text="(downloadTiB || 0) + ' ↓ / ' + (uploadTiB || 0) + ' ↑ TiB/h'"></span>
+                </summary>
+                <div class="vast-network-fields">
+                    <fieldset>
+                        <legend>Minimum speed</legend>
+                        <p>Filters hosts on your next search.</p>
+                        {% for direction, label in [('download', 'Download'), ('upload', 'Upload')] %}
+                            <div>
+                                <label class="form-label" for="cloud-vast-min-{{ direction }}">{{ label }} (Mbps)</label>
+                                <input class="form-control" id="cloud-vast-min-{{ direction }}" type="number" min="0" step="any"
+                                       form="cloud-vast-offers-form" @invalid="$el.closest('details').open = true"
+                                       placeholder="Any" x-model.number="min{{ label }}Mbps" :disabled="loading" @input.stop @change.stop>
+                            </div>
+                        {% endfor %}
+                    </fieldset>
+                    <fieldset>
+                        <legend>Expected data transfer</legend>
+                        <p>Updates hourly estimates as you type.</p>
+                        {% for direction, label in [('download', 'Download'), ('upload', 'Upload')] %}
+                            <div>
+                                <label class="form-label" for="cloud-vast-{{ direction }}">{{ label }} (TiB/h)</label>
+                                <input class="form-control" id="cloud-vast-{{ direction }}" type="number" min="0" step="any"
+                                       placeholder="0" x-model.number="{{ direction }}TiB" @input.stop="offerPage = 1" @change.stop>
+                            </div>
+                        {% endfor %}
+                    </fieldset>
+                </div>
+            </details>
+            <p class="small text-danger my-1" role="alert" x-show="downloadTiB < 0 || uploadTiB < 0">
+                Enter zero or a positive transfer amount.
+            </p>
+            <details class="vast-option" id="vast-disk-estimator"
+                     x-init="$watch('offersEnvironment', () => refreshOfferDisk($refs.diskInputs))">
+                <summary>
+                    <i class="fas fa-calculator" aria-hidden="true"></i>
+                    Disk space estimator
+                    <span class="vast-option-value vast-disk-environment" x-text="diskEnvironment" :title="diskEnvironment"></span>
+                </summary>
+                <p>Leave model fields blank to use saved settings. Each worker’s estimate includes the Vast image.</p>
+                <form x-ref="diskInputs" @submit.prevent="estimateDisk($event.target)" @input.stop="disk = null" @change.stop>
+                    {% with prefix = "vast" %}{% include "partials/disk_estimate_fields.html" %}{% endwith %}
+                </form>
+                {% with marketplace = true %}{% include 'partials/worker_disk_preview.html' %}{% endwith %}
+            </details>
+
+            <p x-show="loading" role="status" class="small text-muted">Searching for offers…</p>
+            <p x-show="error && !loading" x-text="error" role="alert" class="alert alert-warning"></p>
+            <p x-show="searched && !loading && !error && !offers.length" role="status" class="small text-muted">
+                No offers match these filters. Try lowering the GPU, rental time or network requirements.
+            </p>
+            <div class="vast-comparison" x-show="searched && !loading"
+                 x-data="{cost: null}" x-effect="cost = lowestOfferCost">
+                <template x-if="cost">
+                    <div class="vast-price" role="status">
+                        <div>Lowest estimate · <span x-text="cost.gpu"></span><strong x-text="cost.hourly"></strong></div>
+                        <div>
+                            <div class="vast-price-bar" aria-hidden="true" x-show="cost.baseShare !== null">
+                                <span :style="{width: cost.baseShare + '%'}"></span>
+                            </div>
+                            <div class="vast-price-key">
+                                <span>Base <b x-text="cost.base"></b></span>
+                                <span>Transfer <b x-text="cost.transfer"></b></span>
+                            </div>
+                        </div>
+                    </div>
+                </template>
+                <button type="button" class="btn btn-sm btn-primary" id="vast-deploy-pool"
+                        x-show="settings?.can_register && searchFilters?.pool && !volumeId"
+                        @click="$dispatch('open-worker-pools', {pool: searchFilters.pool,
+                            filters: {...searchFilters, download_tib: downloadTiB ?? 0, upload_tib: uploadTiB ?? 0}})">Compare pool offers</button>
+                <span class="small text-muted me-auto" x-show="offers.length">
+                    Click a row for details. Check offers to save their hosts to a pool.
+                    <span x-show="settings?.can_register">This also registers GPU workers for manual setup at no charge.</span>
+                </span>
+                <button type="button" class="btn btn-sm btn-outline-secondary" @click="$store.trainer.activateTab('workers')">GPU Workers</button>
+            </div>
+            {% include 'partials/cloud_vast_offer_table.html' %}
+            {% include 'partials/cloud_vast_worker.html' %}
+        </div>
+    </section>
+
+    {% include 'partials/cloud_vast_instances.html' %}
+    {% include 'partials/cloud_vast_hosts.html' %}
+    {% include 'partials/cloud_vast_volumes.html' %}
+
+</section>

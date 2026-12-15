@@ -1,0 +1,121 @@
+{% from 'macros/cloud_dial.html' import cloud_dial %}
+<section class="replicate-overview" x-show="activeProvider === 'replicate' && isActiveProviderConfigured() && (onboardingComplete || replicateDetail === 'updates')" x-cloak
+         aria-label="Replicate training" @keydown.escape="if (replicateDetail && !$el.querySelector('dialog[open]')) closeReplicateDetail()">
+    {% include 'partials/cloud_replicate_gpu.html' %}
+    <div class="cloud-dashboard" x-show="onboardingComplete">
+        <header class="replicate-heading">
+            <i class="fas fa-microchip" aria-hidden="true"></i>
+            <div>
+                <h2>Training defaults</h2>
+                <p>Saved in this browser for Replicate runs.</p>
+            </div>
+            <label class="replicate-prompt">
+                <input type="checkbox" role="switch" id="replicate-confirm"
+                       :checked="!skipHardwarePrompt" @input.stop @change.stop="setSkipHardwarePrompt(!$el.checked)">
+                Confirm hardware on Run
+            </label>
+        </header>
+        <template x-if="replicateProfile?.num_gpus">
+            <div class="replicate-hardware">
+                <div class="replicate-models" role="group" aria-label="GPU model">
+                    <template x-for="profile in getReplicateBaseHardwareOptions()" :key="profile.id">
+                        <button type="button" class="replicate-chip" :data-gpu="profile.id"
+                                :aria-pressed="getSelectedReplicateBaseHardware() === profile.id"
+                                @click="setReplicateBaseHardwareProfile(profile.id)">
+                            <i class="fas fa-check" aria-hidden="true"></i>
+                            <svg aria-hidden="true"><use href="#replicate-gpu"/></svg>
+                            <span class="d-flex align-items-center justify-content-between">
+                                <strong x-text="profile.label"></strong>
+                                <span x-text="profile.memory_gb + ' GB'"></span>
+                            </span>
+                            <span x-text="profile.cost_per_hour == null ? 'Rate unavailable' : formatCost(profile.cost_per_hour) + ' / GPU hour'"></span>
+                        </button>
+                    </template>
+                </div>
+                <div class="replicate-quantity" role="group" aria-label="GPUs per run">
+                    <b>GPUs per run</b>
+                    {% call cloud_dial('replicate-gpus', 'replicateCount', 'layer-group', true, 'replicateCounts', 'providersLoading') %}
+                        <strong x-text="replicateCount"></strong>
+                        <span x-text="replicateCount + ' × ' + replicateProfile.memory_gb + ' GB'"></span>
+                    {% endcall %}
+                    <div class="cloud-presets">
+                        <template x-for="count in replicateCounts" :key="count">
+                            <button type="button" :aria-pressed="replicateCount === count" :aria-label="count + (count === 1 ? ' GPU' : ' GPUs')"
+                                    @click="replicateCount = count" x-text="count"></button>
+                        </template>
+                    </div>
+                </div>
+                <div class="replicate-rate" aria-live="polite">
+                    <b><i class="fas fa-bolt me-2" aria-hidden="true"></i><span x-text="replicateCount + ' × ' + getSelectedReplicateBaseHardware().toUpperCase()"></span></b>
+                    <p><strong x-text="replicateProfile.cost_per_hour == null ? 'Unavailable' : formatCost(replicateProfile.cost_per_hour)"></strong> / hour</p>
+                    <span x-text="replicateProfile.cost_per_second == null ? '' : '$' + replicateProfile.cost_per_second.toFixed(6) + ' per second'"></span>
+                    <div class="replicate-endpoint">
+                        Training endpoint
+                        <button type="button" @click="copyReplicateEndpoint()" aria-label="Copy training endpoint" :title="replicateProfile.model">
+                            <code x-text="replicateProfile.model.split('/').pop()"></code>
+                            <i class="fas fa-copy" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </template>
+        <p class="p-3" role="status" x-show="!providersLoading && !replicateProfile?.num_gpus">Hardware profiles unavailable.</p>
+        <nav class="replicate-summary" aria-label="Training settings">
+            <button type="button" @click="$store.trainer.activateTab('basic')">
+                <i class="fas fa-sliders" aria-hidden="true"></i>
+                <span>Configuration<strong x-text="replicateRunSummary.configuration"></strong>
+                    <small x-show="$store.trainer.formDirty">Unsaved changes</small>
+                </span>
+            </button>
+            <button type="button" @click="$store.trainer.activateTab('datasets')">
+                <i class="fas fa-database" aria-hidden="true"></i>
+                <span>Dataset<strong :class="{'text-warning': replicateRunSummary.needsData}" x-text="replicateRunSummary.datasets"></strong></span>
+            </button>
+            <button type="button" id="replicate-delivery" aria-controls="replicate-detail"
+                    :aria-expanded="replicateDetail === 'delivery'" @click="openReplicateDetail('delivery', $el)">
+                <i class="fas fa-box-open" aria-hidden="true"></i>
+                <span>Model delivery<strong :class="{'text-warning': replicateRunSummary.needsDelivery}" x-text="replicateRunSummary.delivery"></strong></span>
+            </button>
+            <button type="button" id="replicate-updates" x-ref="updates" aria-controls="replicate-detail"
+                    :aria-expanded="replicateDetail === 'updates'" @click="openReplicateDetail('updates', $el)">
+                <i class="fas fa-tower-broadcast" aria-hidden="true"></i>
+                <span>Job updates<strong x-text="savedWebhookUrl ? 'Webhook' : 'Polling'"></strong>
+                    <small x-show="webhookUrl !== savedWebhookUrl">Unsaved URL</small>
+                </span>
+            </button>
+        </nav>
+    </div>
+    <section id="replicate-detail" x-ref="replicateDetail" x-show="replicateDetail" tabindex="-1"
+             :aria-label="replicateDetail === 'delivery' ? 'Model delivery' : 'Job updates'">
+        <button type="button" class="btn btn-sm btn-outline-secondary replicate-close" @click="closeReplicateDetail()">Close</button>
+        <div x-show="replicateDetail === 'delivery'" class="replicate-delivery">
+            <h3 class="h6">Model delivery</h3>
+            <p class="text-break" x-text="replicateRunSummary.delivery"></p>
+            <button class="btn btn-outline-secondary btn-sm" type="button" x-show="!publishingStatus.loading && !publishingStatus.output_destination"
+                    @click="loadPublishingStatus()">Check again</button>
+            <template x-if="publishingStatus.local_upload_available && savedWebhookUrl">
+                <div class="mb-3">
+                    Local endpoint <code x-text="new URL(savedWebhookUrl).origin + '/api/cloud/storage'"></code>
+                    <div x-show="publishingStatus.local_upload_dir">Output directory <code x-text="publishingStatus.local_upload_dir"></code></div>
+                </div>
+            </template>
+            <div class="replicate-destinations">
+                <button type="button" @click="$store.trainer.activateTab('publishing')">
+                    <b>Publishing</b>Set a Hub repository or publisher for this configuration.
+                </button>
+                <button type="button" x-show="hasAdminAccess" @click="$store.trainer.activateTab('storage')">
+                    <b>Storage</b>Manage the default destination when Publishing is unset.
+                </button>
+                <div class="p-3" x-show="!hasAdminAccess">
+                    <b>Storage</b>Ask an administrator to change the default destination.
+                </div>
+                <button type="button" @click="openReplicateDetail('updates', $refs.updates)">
+                    <b>Return to this machine</b>Set a public URL for local delivery when no publisher is selected.
+                </button>
+            </div>
+        </div>
+        <div x-show="replicateDetail === 'updates'">
+            {% include 'partials/cloud_webhook_config.html' %}
+        </div>
+    </section>
+</section>

@@ -23,7 +23,92 @@ global.navigator.clipboard = {
 };
 
 // Load the workers module
+require('../../simpletuner/static/js/modules/admin/storage.js');
 require('../../simpletuner/static/js/modules/admin/workers.js');
+
+describe('worker volumes', () => {
+    const worker = {worker_id: 'vast:7', can_manage_vast_image: true, labels: {vast_machine: '99'}};
+    const original = global.fetch;
+    afterEach(() => { global.fetch = original; });
+
+    test('selection keeps dataset copies opt-in and can be cleared', async () => {
+        const disk = window.vastWorkerVolumes({worker});
+        disk.inventory = {next_volume: null};
+        global.fetch = jest.fn(async (_, request) => {
+            const choice = JSON.parse(request.body);
+            return {ok: true, json: async () => ({next_volume: choice.volume_id ? choice : null})};
+        });
+        await disk.schedule(12);
+        expect(fetch.mock.calls[0][0]).toBe('/api/cloud/providers/vast/workers/vast%3A7/volumes');
+        expect(disk.inventory.next_volume).toEqual({volume_id: 12, volume_data: false});
+        disk.persist = true;
+        await disk.schedule(13);
+        expect(disk.inventory.next_volume).toEqual({volume_id: 13, volume_data: true});
+        expect(disk.persist).toBe(false);
+        await disk.schedule(null);
+        expect(disk.inventory.next_volume).toBeNull();
+    });
+
+    test('reports a paid volume even if saving the selection and refreshing failed', async () => {
+        const form = {worker};
+        const disk = window.vastWorkerVolumes(form);
+        const offer = {id: 33, usd_per_hour: 0.01};
+        disk.name = 'dataset';
+        disk.offers = [offer];
+        global.fetch = jest.fn()
+            .mockResolvedValueOnce({ok: true, json: async () => ({volume_id: 14, scheduled: false})})
+            .mockRejectedValueOnce(new Error('offline'));
+        await disk.rent(offer);
+        expect(disk.message).toContain('Rented volume #14');
+        expect(disk.message).toContain('Select the volume again');
+        expect(disk.error).toBe('offline');
+        expect(form.saving).toBe(false);
+        await disk.rent(offer);
+        expect(fetch).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe('workerDiskPreview', () => {
+    test('charts the selected copy, resume and buffer costs without double counting checkpoints', () => {
+        const preview = window.workerDiskPreview();
+        preview.disk = {
+            model_bytes: 200, container_bytes: 100, output_peak_bytes: 50, checkpoint_bytes: 20,
+            optimizer_bytes: 10, buffer_bytes: 53, standard: 0, rolling: 0,
+            copy: {transfer_bytes: 30, resume_buffer_bytes: 60},
+        };
+        expect(preview.segments.map(part => part.label)).toEqual([
+            'Container image', 'Model files', 'Final export', 'Buffer (15%)',
+        ]);
+        preview.copyDatasets = true;
+        preview.source = 'earlier-run';
+        expect(preview.segments.map(part => part.bytes)).toEqual([100, 200, 50, 30, 20, 60]);
+        expect(preview.chart).toContain('var(--disk-buffer)');
+        expect(preview.chart).toContain('100%)');
+        preview.disk = {partial: true, model_bytes: null, output_peak_bytes: null};
+        expect(preview.segments.map(part => part.label)).toEqual(['Staged checkpoint']);
+        expect(preview.size(preview.segments[0].bytes)).toBe('Unknown');
+        expect(preview.chart).toBe('none');
+    });
+
+    test('selects per-worker capacity for the current transfer and resume choices', () => {
+        const preview = window.workerDiskPreview();
+        preview.disk = {
+            disk_gb: 20, resume_disk_gb: 25,
+            copy: { disk_gb: 28, resume_disk_gb: 33, workers: 4 },
+        };
+        expect(preview.requiredGB).toBe(20);
+        preview.copyDatasets = true;
+        expect(preview.requiredGB).toBe(28);
+        preview.source = '@choose';
+        expect(preview.requiredGB).toBe(28);
+        preview.source = 'earlier-run';
+        expect(preview.requiredGB).toBe(33);
+        preview.copyDatasets = false;
+        expect(preview.requiredGB).toBe(25);
+        preview.source = '';
+        expect(preview.requiredGB).toBe(20);
+    });
+});
 
 describe('adminWorkerMethods', () => {
     let context;
@@ -195,11 +280,13 @@ describe('adminWorkerMethods', () => {
                 { status: 'busy' },
                 { status: 'offline' },
                 { status: 'draining' },
+                { status: 'starting' },
             ];
 
             context.updateWorkerStats();
 
-            expect(context.workerStats.total).toBe(5);
+            expect(context.workerStats.total).toBe(6);
+            expect(context.workerStats.starting).toBe(1);
             expect(context.workerStats.idle).toBe(2);
             expect(context.workerStats.busy).toBe(1);
             expect(context.workerStats.offline).toBe(1);
@@ -880,6 +967,7 @@ describe('adminWorkerMethods', () => {
 
             expect(context.workerFormOpen).toBe(true);
             expect(context.workerForm).toEqual({
+                output: '',
                 name: '',
                 worker_type: 'persistent',
                 labels_str: '',
@@ -896,6 +984,7 @@ describe('adminWorkerMethods', () => {
             context.showAddWorkerModal();
 
             expect(context.workerForm).toEqual({
+                output: '',
                 name: '',
                 worker_type: 'persistent',
                 labels_str: '',
@@ -942,6 +1031,35 @@ describe('adminWorkerMethods', () => {
             }
         );
 
+        test('keeps the worker override separate and reports a storage conflict after saving other settings', async () => {
+            const settings = {
+                revision: 8, cloud: '@return', vast: 'R2', workers: {other: '@return'},
+                destinations: [{kind: 'directory', name: 'Mount', path: 'results'}, {kind: 's3', name: 'R2', bucket: 'models'}],
+            };
+            context.showConfigureWorkerModal({...worker, provider: 'vast'});
+            const form = context.workerConfig;
+            fetch.mockResolvedValueOnce({ok: true, json: async () => ({
+                settings, workers: [{id: worker.worker_id, provider: 'vast'}],
+            })});
+            await context.selectWorkerTab('Storage');
+            expect(form.storage.choices[0].title).toBe('Inherit · R2');
+            expect(form.storage.choices.some(o => o.value === 'Mount')).toBe(false);
+            form.storage.output = '@return';
+            form.address = 'updated.internal';
+            fetch.mockResolvedValueOnce({ok: true}).mockResolvedValueOnce({
+                ok: false, json: async () => ({detail: 'Storage changed in another window.'}),
+            });
+            await context.saveWorkerConfiguration();
+            expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual({
+                ...settings, workers: {other: '@return', 'gpu-1': '@return'},
+            });
+            expect(form.error).toContain('Worker settings saved.');
+            expect(form.error).toContain('Storage changed');
+            expect(form.storage.changed).toBe(true);
+            expect(context.workerConfigChanges()).toEqual({});
+            expect(context.$refs.workerConfigDialog.close).not.toHaveBeenCalled();
+        });
+
         test('retains input on a rejected address and allows retry', async () => {
             context.workerConfig.address = 'invalid';
             fetch.mockResolvedValueOnce({ ok: false, json: async () => ({ detail: 'Invalid address' }) });
@@ -983,7 +1101,7 @@ describe('workersPageComponent', () => {
         const component = window.workersPageComponent();
 
         expect(component.workerFormOpen).toBe(false);
-        expect(component.workerForm).toEqual({ name: '', worker_type: 'persistent', labels_str: '' });
+        expect(component.workerForm).toEqual({ output: '', name: '', worker_type: 'persistent', labels_str: '' });
         expect(component.workerTokenModalOpen).toBe(false);
         expect(component.workerToken).toBe('');
         expect(component.workerConnectionCommand).toBe('');

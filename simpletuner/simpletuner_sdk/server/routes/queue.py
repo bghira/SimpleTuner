@@ -623,6 +623,12 @@ class LocalJobSubmitResponse(BaseModel):
     status: Optional[str] = None  # "running", "queued", "rejected", "blocked", "dispatched"
     allocated_gpus: Optional[List[int]] = None
     allocated_worker_id: Optional[str] = None
+    disk_warnings: list[str] = Field(default_factory=list)
+    storage_required: bool = False
+    vast_repair_required: bool = False
+    vast_retryable: bool = Field(default=False, exclude=True)
+    vast_quote_id: str | None = None
+    vast_quote_details: dict[str, str] | None = Field(default=None, exclude=True)
     queue_position: Optional[int] = None
     requires_approval: bool = False
     error: Optional[str] = None
@@ -630,20 +636,32 @@ class LocalJobSubmitResponse(BaseModel):
 
 
 async def submit_selected_worker_job(
-    name, config, store, user, ids, *, allow_mixed_gpu_models=False, saved_config_revision=None
+    name,
+    config,
+    store,
+    user,
+    ids,
+    *,
+    allow_mixed_gpu_models=False,
+    saved_config_revision=None,
+    on_demand_instance=None,
+    launch=None,
 ):
     """Send the same environment and managed dataset snapshot through either submission API."""
-    from ..services.dataset_connection_service import resolve_worker_dataset_snapshot
+    from ..services.worker_config import resolve_worker_config_snapshot
 
-    config, dataloader = resolve_worker_dataset_snapshot(config, store.config_dir)
+    config, dataloader = resolve_worker_config_snapshot(config, store.config_dir)
     return await submit_worker_job(
         name,
         config,
         user,
         saved_config_revision=saved_config_revision,
+        launch=launch,
         target_worker_id=ids[0],
+        on_demand_instance=on_demand_instance,
         target_worker_ids=ids if len(ids) > 1 else None,
         dataloader=dataloader,
+        disk_store=store if launch is None else None,
         allow_mixed_gpu_models=allow_mixed_gpu_models,
     )
 
@@ -654,11 +672,14 @@ async def submit_worker_job(
     user: Optional[User],
     *,
     target_worker_id: Optional[str] = None,
+    on_demand_instance: str | None = None,
     target_worker_ids: Optional[list[str]] = None,
     group_check: bool = False,
     saved_config_revision: str | None = None,
     allow_mixed_gpu_models: bool = False,
     dataloader: Optional[list] = None,
+    disk_store=None,
+    launch=None,
 ) -> LocalJobSubmitResponse:
     """Queue a configuration snapshot and let the worker scheduler assign it."""
     import uuid
@@ -673,7 +694,61 @@ async def submit_worker_job(
 
     job_id = f"wjob-{uuid.uuid4().hex[:12]}"
     now = datetime.now(timezone.utc).isoformat()
-    metadata = {"config": config, "target": "worker"}
+    metadata = {"config": dict(config), "target": "worker"}
+    if not group_check and not user:
+        return LocalJobSubmitResponse(success=False, error="Sign in to configure worker output storage.")
+    disk_warnings = []
+    if target_worker_id and not group_check:
+        from ..services.output_storage import StorageConflict, prepare_worker_output
+
+        workers = [await manager.worker_repository.get_worker(wid) for wid in (target_worker_ids or [target_worker_id])]
+        if not all(workers):
+            return LocalJobSubmitResponse(success=False, error="The selected worker is unavailable.")
+        metadata["worker_providers"] = [worker.provider or "worker" for worker in workers]
+        if launch and launch.dataset_copy:
+            import asyncio
+
+            from ..services.worker_dataset_copy import approved_inventory, check_copy_workers
+
+            try:
+                check_copy_workers(workers, user.id, starting=bool(on_demand_instance))
+                inventory = await asyncio.to_thread(approved_inventory, dataloader, launch.dataset_copy.fingerprint)
+            except StorageConflict as exc:
+                return LocalJobSubmitResponse(success=False, error=str(exc))
+            metadata["dataset_copy"] = {**inventory.plan(), "hours": launch.dataset_copy.hours}
+        try:
+            metadata["output_destination"] = prepare_worker_output(
+                metadata["config"], user.id, workers, job_id, launch=launch
+            )
+        except StorageConflict as exc:
+            return LocalJobSubmitResponse(success=False, storage_required=True, error=str(exc))
+        from ..services.worker_resume import prepare_worker_resume
+
+        try:
+            source_id = None
+            if launch:
+                source_id = launch.source_id
+                if source_id or launch.mode == "fresh":
+                    metadata["config"].pop("--resume_from_checkpoint", None)
+                    metadata["config"]["resume_from_checkpoint"] = launch.checkpoint if source_id else ""
+            await prepare_worker_resume(
+                manager.job_store, metadata, user.id, config_name, target_worker_id, source_id=source_id, workers=workers
+            )
+            if (metadata.get("checkpoint_source") or metadata["output_destination"].get("full_training_state")) and any(
+                not w.gpu_info.get("checkpoint_storage") for w in workers
+            ):
+                raise StorageConflict("Update all selected workers to read and write full managed checkpoints.")
+        except StorageConflict as exc:
+            return LocalJobSubmitResponse(success=False, error=str(exc))
+        if disk_store and any(worker.provider == "vast" for worker in workers):
+            from ..services.worker_disk import estimate_launch_disk
+
+            inputs = config if dataloader is None else {**config, "data_backend_config": dataloader}
+            disk = await estimate_launch_disk(inputs, disk_store, workers, user, environment=config_name)
+            resume = bool(metadata.get("checkpoint_source")) or str(config.get("resume_from_checkpoint")).startswith(
+                ("s3://", "r2://", "https://")
+            )
+            disk_warnings = disk.get("resume_warnings" if resume else "warnings", [])
     if saved_config_revision is not None:
         metadata["saved_config_revision"] = saved_config_revision
     if group_check:
@@ -682,6 +757,8 @@ async def submit_worker_job(
         metadata["target_worker_ids"] = target_worker_ids
         if allow_mixed_gpu_models:
             metadata["allow_mixed_gpu_models"] = True
+    if on_demand_instance:
+        metadata["on_demand_instance"] = on_demand_instance
     if target_worker_id:
         metadata["target_worker_id"] = target_worker_id
     if dataloader is not None:
@@ -707,6 +784,11 @@ async def submit_worker_job(
         job_id=job_id,
         status="queued" if job.status == "pending" else job.status,
         allocated_worker_id=job.metadata.get("worker_id"),
+        disk_warnings=disk_warnings,
+        vast_quote_id=job.metadata.get("vast_quote_id"),
+        vast_quote_details=job.metadata.get("vast_quote_details"),
+        vast_retryable=job.metadata.get("vast_retryable", False),
+        vast_repair_required=job.metadata.get("vast_repair_required", False),
     )
 
 
@@ -773,6 +855,7 @@ async def submit_local_job(
                 job = await service.submit(
                     config_name=request.config_name,
                     config=config,
+                    config_dir=config_store.config_dir,
                     user_id=user.id if user else None,
                 )
             except Exception as exc:
@@ -787,18 +870,36 @@ async def submit_local_job(
 
         ids = request.worker_ids or metadata.default_worker_ids
         if request.target in ("worker", "auto") and ids:
-            from ..services.worker_groups import launch_inventory, resolve_worker_group
+            from ..services.worker_groups import launch_inventory, launch_status, resolve_worker_group
 
             mixed = (
                 metadata.allow_mixed_gpu_models if request.allow_mixed_gpu_models is None else request.allow_mixed_gpu_models
             )
-            hosts = resolve_worker_group(ids, await launch_inventory(user), allow_mixed_gpu_models=mixed)
+            hosts = resolve_worker_group(
+                ids,
+                await launch_inventory(user, allow_on_demand=len(request.worker_ids) == 1 and not request.no_wait),
+                allow_mixed_gpu_models=mixed,
+            )
+            worker_status = launch_status(hosts[0], user) if len(hosts) == 1 else None
+            on_demand = worker_status in ("on_demand", "starting")
             if request.preview_workers:
+                disk_warnings = []
+                if any(worker.provider == "vast" for worker in hosts):
+                    from ..services.worker_disk import estimate_launch_disk
+
+                    disk = await estimate_launch_disk(config, config_store, hosts, user, environment=request.config_name)
+                    resume = config.get("--resume_from_checkpoint", config.get("resume_from_checkpoint"))
+                    disk_warnings = disk.get("resume_warnings" if resume and resume != "None" else "warnings", [])
                 available = all(host.status.value == "idle" and not host.current_job_id for host in hosts)
                 return LocalJobSubmitResponse(
                     success=True,
-                    status="idle" if available else "busy",
-                    reason=", ".join(f"rank {rank}: {host.name} ({host.status.value})" for rank, host in enumerate(hosts)),
+                    disk_warnings=disk_warnings,
+                    status=worker_status if on_demand else "idle" if available else "busy",
+                    reason=(
+                        f"{hosts[0].name} (on demand, starts a paid GPU)"
+                        if worker_status == "on_demand"
+                        else ", ".join(f"rank {rank}: {host.name} ({host.status.value})" for rank, host in enumerate(hosts))
+                    ),
                 )
             if (
                 request.worker_ids
@@ -814,6 +915,7 @@ async def submit_local_job(
                 ids,
                 allow_mixed_gpu_models=mixed,
                 saved_config_revision=saved_revision,
+                on_demand_instance=hosts[0].on_demand_instance(user) if on_demand else None,
             )
 
         # Always initialize worker repository to ensure consistent state
@@ -858,9 +960,9 @@ async def submit_local_job(
 
         # Dispatch to worker if requested/available
         if use_worker:
-            from ..services.dataset_connection_service import resolve_worker_dataset_snapshot
+            from ..services.worker_config import resolve_worker_config_snapshot
 
-            config, dataloader = resolve_worker_dataset_snapshot(config, config_store.config_dir)
+            config, dataloader = resolve_worker_config_snapshot(config, config_store.config_dir)
             return await submit_worker_job(
                 request.config_name, config, user, dataloader=dataloader, saved_config_revision=saved_revision
             )

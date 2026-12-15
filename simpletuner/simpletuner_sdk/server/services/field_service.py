@@ -1267,10 +1267,20 @@ class FieldService:
             "label": field.ui_label,
             "type": field.field_type.value.lower(),
             "value": initial_value,
+            "default_value": field.default_value,
             "description": field.help_text,
             "order": getattr(field, "order", 0),
             "documentation": getattr(field, "documentation", None),
         }
+        if field.tab in ("hardware", "publishing"):
+            field_dict["easy_mode"] = field.name in {
+                "num_processes",
+                "push_to_hub",
+                "return_worker_outputs",
+                "push_checkpoints_to_hub",
+                "hub_model_id",
+                "model_card_private",
+            }
         # Preserve CLI arg name for downstream consumers that still need it
         field_dict["arg_name"] = getattr(field, "arg_name", field.name)
         # Include location metadata for downstream grouping
@@ -1573,6 +1583,12 @@ class FieldService:
                     else:
                         normalized_options.append({"value": choice, "label": str(choice)})
 
+                if (
+                    field.name == "report_to"
+                    and field_value
+                    and not any(option["value"] == field_value for option in normalized_options)
+                ):
+                    normalized_options.append({"value": field_value, "label": f"Current: {field_value}"})
                 field_dict["options"] = normalized_options
 
         # Add placeholder

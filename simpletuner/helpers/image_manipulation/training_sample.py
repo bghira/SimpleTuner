@@ -23,6 +23,7 @@ from simpletuner.helpers.multiaspect.image import ImageGeometry, MultiaspectImag
 from simpletuner.helpers.multiaspect.video import resize_video_frames
 from simpletuner.helpers.training.multi_process import should_log
 from simpletuner.helpers.training.state_tracker import StateTracker
+from simpletuner.helpers.utils.pathing import data_path_root
 
 logger = logging.getLogger(__name__)
 if should_log():
@@ -189,7 +190,7 @@ class TrainingSample:
             return self.paired_source[1]
         if training_dataset is None:
             training_dataset = StateTracker.get_dataset(training_dataset_id)
-        training_data_dir = training_dataset.config["instance_data_dir"]
+        training_data_dir = data_path_root(training_dataset.config["instance_data_dir"])
         if isinstance(self.image_metadata, dict) and self.image_metadata.get("training_sample_path"):
             training_sample_path = self.image_metadata["training_sample_path"]
             if training_data_dir and not os.path.isabs(training_sample_path) and "://" not in training_sample_path:
@@ -200,7 +201,7 @@ class TrainingSample:
 
         if conditioning_dataset is None:
             conditioning_dataset = StateTracker.get_dataset(self.data_backend_id)
-        cond_data_dir = conditioning_dataset.config["instance_data_dir"]
+        cond_data_dir = data_path_root(conditioning_dataset.config["instance_data_dir"])
         if os.path.isabs(self._image_path):
             conditioning_root = os.path.abspath(cond_data_dir) if cond_data_dir else None
             if conditioning_root and self._path_is_within(self._image_path, conditioning_root):

@@ -420,6 +420,23 @@ class TestBatchFetcher(unittest.TestCase):
                     with self.assertRaisesRegex(type(failure), str(failure)):
                         fetcher.next_response(2)
 
+    def test_prefetch_preserves_first_shard_failure_for_waiting_readers(self):
+        from simpletuner.helpers.data_backend.runtime.shard_availability import DistributedShardReaders
+
+        readers = DistributedShardReaders(torch.distributed.HashStore(), threading.Event())
+        with patch.object(torch.distributed, "get_rank", return_value=1):
+            for error in (OSError("shard read failed"), RuntimeError("peer stopped")):
+                fetcher = BatchFetcher(step=0, shard_readers=readers)
+                with patch.object(batch_fetcher_module, "random_dataloader_iterator", side_effect=error):
+                    fetcher.fetch_responses()
+                with self.assertRaises(type(error)) as raised:
+                    fetcher.next_response(1)
+                self.assertIs(raised.exception, error)
+                self.assertTrue(readers.store.check(["failed"]))
+                origin = readers.store.get("failed").decode()
+                self.assertIn("Original traceback from rank 1", origin)
+                self.assertIn("OSError: shard read failed", origin)
+
     def test_queue_properties(self):
         """Test that queue has correct properties"""
         fetcher = BatchFetcher(step=100, max_size=7, datasets=self.datasets)

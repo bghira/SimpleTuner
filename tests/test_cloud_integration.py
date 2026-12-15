@@ -49,6 +49,367 @@ class TestJobSubmissionIntegration(unittest.IsolatedAsyncioTestCase):
         BaseSQLiteStore._instances.clear()
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
+    async def test_profile_pricing_survives_poll_and_import(self):
+        from simpletuner.simpletuner_sdk.server.services.cloud import job_sync
+        from simpletuner.simpletuner_sdk.server.services.cloud.replicate_client import ReplicateCogClient
+
+        client = ReplicateCogClient()
+        client._secrets = MagicMock()
+        http = AsyncMock()
+        client._get_http_client = AsyncMock(return_value=http)
+        response = http.get.return_value = MagicMock()
+        self.enterContext(patch.object(job_sync.ProviderFactory, "get_provider", return_value=client))
+        await self.store.save_provider_config("replicate", {"hardware_info": {"gpu-h100": {"cost_per_second": 0.002}}})
+        result = dict(
+            id="priced",
+            status="processing",
+            created_at=datetime.now(timezone.utc).isoformat(),
+            model="simpletuner/advanced-trainer-h100-x4",
+            metrics={"predict_time": 100},
+        )
+        response.json.return_value = {
+            "results": [result, {**result, "model": "unknown", "id": "other", "status": "succeeded"}]
+        }
+        self.assertEqual(await job_sync.sync_replicate_jobs(self.store), (2, 0))
+        self.assertIsNone((await self.store.get_job("other")).cost_usd)
+        job = await self.store.get_job("priced")
+        self.assertEqual(job.hardware_type, "4x H100")
+        self.assertAlmostEqual(job.cost_usd, 0.8)
+        await self.store.update_job("priced", {"metadata": {"usd_per_second": 0.01}})
+        response.json.return_value = {"id": "priced", "status": "succeeded", "metrics": {"predict_time": 200}}
+        self.assertEqual(await job_sync.sync_active_job_statuses(self.store), 1)
+        self.assertEqual((await self.store.get_job("priced")).cost_usd, 2)
+        response.json.return_value = {"results": [{**result, "status": "succeeded", "metrics": {}}]}
+        self.assertEqual(await job_sync.sync_replicate_jobs(self.store), (0, 1))
+        self.assertEqual((await self.store.get_job("priced")).cost_usd, 2)
+
+    async def test_imported_prediction_is_history_through_poll_and_resync(self):
+        from simpletuner.simpletuner_sdk.server.services.agents.store import AgentStore
+        from simpletuner.simpletuner_sdk.server.services.agents.templates import AgentConfig, AgentTemplate
+        from simpletuner.simpletuner_sdk.server.services.cloud import job_sync
+        from simpletuner.simpletuner_sdk.server.services.cloud.replicate_client import ABORTED_REASON, ReplicateCogClient
+
+        agents = AgentStore(self.store._db_path)
+        agents.save_config(AgentConfig(enabled=True))
+        agents.save_template(
+            AgentTemplate(
+                name="inspect", prompt="inspect", enabled=True, events=["job.queued", "job.failed", "job.cancelled"]
+            )
+        )
+        prediction = {"id": "prediction", "status": "starting", "created_at": "2026-01-01T00:00:00Z", "model": "trainer"}
+        client = ReplicateCogClient()
+        client._secrets = MagicMock()
+        http = AsyncMock()
+        client._get_http_client = AsyncMock(return_value=http)
+        http.get.return_value = MagicMock()
+        self.enterContext(patch.object(job_sync.ProviderFactory, "get_provider", return_value=client))
+
+        http.get.return_value.json.return_value = {"results": [prediction]}
+        self.assertEqual(await job_sync.sync_replicate_jobs(self.store), (1, 0))
+        self.assertEqual(await self.store._jobs.list_pending_by_priority(), [])
+        self.assertIsNone(agents.next_run())
+
+        prediction.update(status="aborted", started_at=None, completed_at="2026-01-01T00:14:59Z")
+        http.get.return_value.json.return_value = prediction
+        on_change = AsyncMock()
+        self.assertEqual(await job_sync.sync_active_job_statuses(self.store, on_change), 1)
+        on_change.assert_awaited_once_with("prediction", "cancelled")
+        self.assertEqual(await client.get_job_logs("prediction"), ABORTED_REASON)
+
+        # Older schedulers could record a start even after provider completion.
+        await self.store.update_job("prediction", {"status": "running", "started_at": "2026-01-02T00:00:00Z"})
+        http.get.return_value.json.return_value = {
+            "results": [prediction, {**prediction, "id": "other", "status": "failed"}]
+        }
+        self.assertEqual(await job_sync.sync_replicate_jobs(self.store), (1, 1))
+        job = await self.store.get_job("prediction")
+        self.assertEqual(job.completed_at, prediction["completed_at"])
+        self.assertEqual((job.status, job.error_message, job.attempt), ("cancelled", ABORTED_REASON, 1))
+        self.assertIsNone(job.started_at)
+        self.assertIsNone(job.duration_seconds)
+        self.assertIsNone(agents.next_run())
+        http.post.assert_not_awaited()
+
+    async def test_downloading_replicate_predictions_does_not_fill_the_approval_queue(self) -> None:
+        import httpx
+
+        from simpletuner.simpletuner_sdk.server.routes import queue
+        from simpletuner.simpletuner_sdk.server.routes.cloud import jobs
+        from simpletuner.simpletuner_sdk.server.services.cloud import job_sync
+        from simpletuner.simpletuner_sdk.server.services.cloud.queue import JobRepoQueueAdapter
+        from simpletuner.simpletuner_sdk.server.services.cloud.replicate_client import ReplicateCogClient
+
+        statuses = ("succeeded", "failed", "canceled", "processing", "starting")
+        predictions = [
+            {
+                "id": f"replicate-{index:03d}",
+                "status": statuses[index % len(statuses)],
+                "created_at": "2026-01-02T00:00:00Z",
+                "model": "fixture/trainer",
+            }
+            for index in range(100)
+        ]
+
+        def download(request: httpx.Request) -> httpx.Response:
+            self.assertEqual((request.method, request.url.path), ("GET", "/v1/predictions"))
+            return httpx.Response(200, json={"results": predictions})
+
+        client = ReplicateCogClient()
+        client._secrets = MagicMock()
+        adapter = JobRepoQueueAdapter(self.store._jobs)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(download)) as http:
+            with (
+                patch.object(client, "_get_http_client", return_value=http),
+                patch.object(job_sync.ProviderFactory, "get_provider", return_value=client),
+                patch.object(jobs, "get_job_store", return_value=self.store),
+                patch.object(queue, "QueueStore", return_value=adapter),
+            ):
+                await jobs.sync_jobs()
+
+                history = await self.store.list_jobs(limit=100)
+                self.assertEqual({job.job_id for job in history}, {prediction["id"] for prediction in predictions})
+                self.assertTrue(all(job.metadata["imported"] and not job.requires_approval for job in history))
+                approval_rows = await queue.list_queue(status_filter="blocked", limit=100, offset=0, user=None)
+                self.assertEqual(approval_rows.entries, [])
+
+                await self.store.add_job(
+                    UnifiedJob(
+                        job_id="local-awaiting-approval",
+                        job_type=JobType.LOCAL,
+                        provider="local",
+                        config_name="fixture",
+                        status="pending",
+                        created_at="2026-01-01T00:00:00Z",
+                        requires_approval=True,
+                    )
+                )
+                await jobs.sync_jobs()
+                approval_rows = await queue.list_queue(status_filter="blocked", limit=1, offset=0, user=None)
+                self.assertEqual(
+                    [(entry.job_id, entry.status) for entry in approval_rows.entries],
+                    [("local-awaiting-approval", "blocked")],
+                )
+
+    async def test_replicate_history_repairs_output_only_from_an_authoritative_provider_url(self):
+        from simpletuner.simpletuner_sdk.server.services.cloud import job_sync
+        from simpletuner.simpletuner_sdk.server.services.cloud.replicate_client import ReplicateCogClient
+
+        client = ReplicateCogClient()
+        client._secrets = MagicMock()
+        http = AsyncMock()
+        result = MagicMock()
+        http.get.return_value = result
+        client._get_http_client = AsyncMock(return_value=http)
+        self.enterContext(patch.object(job_sync.ProviderFactory, "get_provider", return_value=client))
+
+        await self.store.add_job(
+            UnifiedJob(
+                job_id="training-run",
+                job_type=JobType.CLOUD,
+                provider="replicate",
+                status="running",
+                config_name="fixture",
+                created_at="2026-01-01T00:00:00Z",
+                output_url="https://huggingface.co/checkpoint",
+                metadata={"prediction_id": "prediction"},
+            )
+        )
+        result.json.return_value = {
+            "id": "prediction",
+            "status": "succeeded",
+            "output": "https://huggingface.co/studio/checkpoint",
+        }
+        self.assertEqual(await job_sync.sync_active_job_statuses(self.store), 1)
+        updated = await self.store.get_job("training-run")
+        self.assertEqual(updated.output_url, "https://huggingface.co/studio/checkpoint")
+
+        result.json.return_value = {
+            "results": [{"id": "prediction", "status": "succeeded", "output": "https://huggingface.co/checkpoint"}]
+        }
+        self.assertEqual(await job_sync.sync_replicate_jobs(self.store), (0, 1))
+        self.assertEqual((await self.store.get_job("training-run")).output_url, updated.output_url)
+
+    async def test_managed_replicate_submission_posts_once_and_waits_for_provider(self):
+        from simpletuner.helpers.publishing import hub_destination
+        from simpletuner.simpletuner_sdk.server.services.cloud import background_tasks, circuit_breaker, job_submission
+        from simpletuner.simpletuner_sdk.server.services.cloud.queue import JobRepoQueueAdapter, QueueScheduler
+        from simpletuner.simpletuner_sdk.server.services.cloud.replicate_client import REPLICATE_API_BASE, ReplicateCogClient
+
+        client = ReplicateCogClient()
+        client.get_token_for_user = AsyncMock(return_value="fixture")
+        client.get_effective_version = AsyncMock(return_value="trainer:revision")
+        http = AsyncMock()
+        response = MagicMock()
+        response.json.return_value = {"id": "new-prediction", "status": "starting"}
+        http.post.return_value = response
+        client._get_http_client = AsyncMock(return_value=http)
+        service = job_submission.JobSubmissionService(self.store)
+        service._build_snapshot_metadata = AsyncMock(return_value={})
+        scheduler = QueueScheduler(JobRepoQueueAdapter(self.store._jobs))
+        dispatch = AsyncMock()
+        scheduler.set_dispatch_callback(dispatch)
+        with (
+            patch.object(job_submission.ProviderFactory, "get_provider", return_value=client),
+            patch.object(hub_destination, "HfApi") as api,
+            patch.object(service, "_get_hf_token", return_value="fixture-hf-token"),
+            patch.object(background_tasks, "get_queue_scheduler", return_value=scheduler),
+            patch.object(circuit_breaker, "get_circuit_breaker", AsyncMock(return_value=AsyncMock())),
+        ):
+            config = {"--push_to_hub": True, "--hub_model_id": "studio/checkpoint"}
+            result = await service.submit(job_submission.SubmissionContext(config=config, dataloader_config=[]))
+            api.assert_not_called()
+        self.assertTrue(result.success, result.error)
+        self.assertEqual(result.job_id, "new-prediction")
+        self.assertEqual(await scheduler.process_queue(), (0, []))
+        dispatch.assert_not_awaited()
+        http.post.assert_awaited_once()
+        self.assertEqual(http.post.await_args.args, (f"{REPLICATE_API_BASE}/predictions",))
+        job = await self.store.get_job(result.job_id)
+        self.assertEqual((job.status, job.attempt, job.started_at), ("queued", 1, None))
+        self.assertEqual(job.metadata["prediction_id"], result.job_id)
+        self.assertEqual(http.post.await_args.kwargs["json"]["input"]["hub_model_id"], "studio/checkpoint")
+        self.assertEqual(job.output_url, "https://huggingface.co/studio/checkpoint")
+        self.assertNotIn("imported", job.metadata)
+
+    async def test_replicate_model_downloads_without_hub_publishing(self):
+        from simpletuner.simpletuner_sdk.server.services import output_storage
+        from simpletuner.simpletuner_sdk.server.services.cloud import circuit_breaker, job_submission
+        from simpletuner.simpletuner_sdk.server.services.cloud.credential_resolver import ReplicateCredential
+        from simpletuner.simpletuner_sdk.server.services.cloud.replicate_client import ReplicateCogClient
+
+        resolver = AsyncMock()
+        resolver.resolve_replicate_credential.return_value = ReplicateCredential("fixture-provider")
+        client = ReplicateCogClient()
+        client.get_effective_version = AsyncMock(return_value="version")
+        client.get_token_for_user = AsyncMock(return_value="fixture-provider")
+        http = AsyncMock()
+        http.post.return_value = MagicMock()
+        client._get_http_client = AsyncMock(return_value=http)
+        service = job_submission.JobSubmissionService(self.store)
+        service._build_snapshot_metadata = AsyncMock(return_value={})
+        service._enqueue_job = AsyncMock()
+        with (
+            patch.object(job_submission.ProviderFactory, "get_provider", return_value=client),
+            patch.object(job_submission, "get_credential_resolver", return_value=resolver),
+            patch.object(circuit_breaker, "get_circuit_breaker", AsyncMock(return_value=AsyncMock())),
+            patch.object(output_storage, "apply_output_default", return_value=None),
+            patch.object(service, "_get_hf_token") as publishing_token,
+        ):
+            for owner, token in ((17, "fixture-download"), (18, None), (None, None)):
+                with self.subTest(owner=owner):
+                    resolver.get_worker_hf_token.reset_mock()
+                    resolver.get_worker_hf_token.return_value = token
+                    http.post.return_value.json.return_value = {"id": f"prediction-{owner}", "status": "starting"}
+                    config = {"--model_family": "cosmos2image", "--model_flavour": "2b", "--push_to_hub": "false"}
+                    result = await service.submit(job_submission.SubmissionContext(config, [], user_id=owner))
+                    self.assertTrue(result.success, result.error)
+                    inputs = http.post.await_args.kwargs["json"]["input"]
+                    self.assertEqual(inputs.pop("hf_token", None), token)
+                    self.assertNotIn("hub_model_id", inputs)
+                    self.assertIs(json.loads(inputs["config_json"])["--push_to_hub"], False)
+                    self.assertNotIn("fixture-download", repr(inputs))
+                    self.assertNotIn("fixture-download", repr((await self.store.get_job(result.job_id)).metadata))
+                    if owner is None:
+                        resolver.get_worker_hf_token.assert_not_awaited()
+                    else:
+                        resolver.get_worker_hf_token.assert_awaited_once_with(owner)
+            publishing_token.assert_not_called()
+
+    async def test_named_credential_is_used_for_upload_submission_and_followups(self) -> None:
+        import httpx
+
+        from simpletuner.helpers.publishing import hub_destination
+        from simpletuner.simpletuner_sdk.server.services.cloud import (
+            circuit_breaker,
+            cloud_upload_service,
+            credential_resolver,
+            job_logs,
+            job_submission,
+            job_sync,
+        )
+        from simpletuner.simpletuner_sdk.server.services.cloud.replicate_client import ReplicateCogClient
+
+        archive = self.config_dir / "dataset.zip"
+        archive.write_bytes(b"fixture archive")
+        owner = 17
+        token = "fixture-owner-token"
+        hf_token = "fixture-publishing-token"
+        resolver = AsyncMock()
+        resolver.resolve_replicate_credential.return_value = credential_resolver.ReplicateCredential(token, "training")
+        resolver.get_credential.return_value = token
+        provider = ReplicateCogClient()
+        calls = []
+
+        def rep(request):
+            self.assertEqual(request.headers["authorization"], f"Bearer {token}")
+            method, path = request.method, request.url.path
+            calls.append((method, path))
+            if path == "/v1/files":
+                return httpx.Response(201, json={"urls": {"get": "https://example.com/dataset"}})
+            if path.endswith("/versions"):
+                return httpx.Response(200, json={"results": [{"id": "version", "created_at": "2026-01-01T00:00:00Z"}]})
+            if path == "/v1/predictions":
+                inputs = json.loads(request.content)["input"]
+                self.assertEqual(inputs["images"], "https://example.com/dataset")
+                self.assertEqual(inputs["hf_token"], hf_token)
+                self.assertEqual(inputs["hub_model_id"], "publisher/checkpoint")
+                self.assertEqual(json.loads(inputs["config_json"])["--hub_model_id"], "publisher/checkpoint")
+                return httpx.Response(201, json={"id": "owner-prediction", "status": "starting"})
+            if path == "/v1/predictions/owner-prediction":
+                return httpx.Response(200, json={"id": "owner-prediction", "status": "processing", "logs": "Running"})
+            self.fail(f"Unexpected Replicate request {method} {path}")
+
+        async def upload_only(service, *_args, **_kwargs):
+            return await service._backend.upload_archive(str(archive))
+
+        service = job_submission.JobSubmissionService(self.store)
+        service._build_snapshot_metadata = AsyncMock(return_value={})
+        service._enqueue_job = AsyncMock()
+        config = {"push_to_hub": True, "hub_model_id": "checkpoint"}
+        ctx = job_submission.SubmissionContext(config=config, dataloader_config=[], user_id=owner)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(rep)) as http:
+            with (
+                patch.object(job_submission.ProviderFactory, "get_provider", return_value=provider),
+                patch.object(service, "_get_hf_token", return_value=hf_token),
+                patch.object(hub_destination, "HfApi") as api,
+                patch.object(provider, "_get_http_client", return_value=http),
+                patch.object(credential_resolver, "get_credential_resolver", return_value=resolver),
+                patch.object(job_submission, "get_credential_resolver", return_value=resolver),
+                patch.object(cloud_upload_service.ReplicateUploadBackend, "_get_http_client", return_value=http),
+                patch.object(cloud_upload_service.CloudUploadService, "has_local_data", return_value=True),
+                patch.object(cloud_upload_service.CloudUploadService, "package_and_upload", new=upload_only),
+                patch.object(circuit_breaker, "get_circuit_breaker", AsyncMock(return_value=AsyncMock())),
+            ):
+                api.return_value.whoami.return_value = {"name": "publisher"}
+                result = await service.submit(ctx)
+                resolver.get_worker_hf_token.assert_not_awaited()
+                api.return_value.whoami.assert_called_once_with(token=hf_token)
+                self.assertTrue(result.success, result.error)
+                job = await self.store.get_job(result.job_id)
+                self.assertEqual(job.user_id, owner)
+                self.assertEqual(job.output_url, "https://huggingface.co/publisher/checkpoint")
+                self.assertEqual(config["hub_model_id"], "checkpoint")
+                self.assertNotIn(hf_token, str(job.metadata))
+                self.assertEqual(job.metadata["replicate_credential_name"], "training")
+                self.assertAlmostEqual(job.metadata["usd_per_second"], 0.001525)
+                self.assertNotIn(token, str(job.metadata))
+                self.assertEqual(await job_logs._fetch_cloud_logs(job), "Running")
+                self.assertEqual(await job_sync.sync_active_job_statuses(self.store), 1)
+                resolver.get_credential.assert_awaited_with("replicate", "training", owner)
+                resolver.get_credential.return_value = None
+                with self.assertRaisesRegex(RuntimeError, "no longer available"):
+                    await credential_resolver.get_replicate_job_auth(job)
+        self.assertEqual(
+            calls,
+            [
+                ("POST", "/v1/files"),
+                ("GET", "/v1/models/simpletuner/advanced-trainer-h100/versions"),
+                ("POST", "/v1/predictions"),
+                ("GET", "/v1/predictions/owner-prediction"),
+                ("GET", "/v1/predictions/owner-prediction"),
+            ],
+        )
+
     async def test_full_job_lifecycle_success(self) -> None:
         """Test complete job lifecycle: pending -> uploading -> running -> completed."""
         # 1. Create job in pending state

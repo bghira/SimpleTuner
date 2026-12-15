@@ -1,7 +1,7 @@
 # キューシステム
 
 > **ステータス:** Experimental
-> **利用可能:** Web UI（Cloud タブ）
+> **利用可能:** Web UI（Job Queue タブ）
 
 キューシステムは、クラウド学習ジョブのスケジューリング、同時実行制限、公平な割り当てを管理します。単一ユーザーモードでも常に有効で、夜間のジョブ予約やリソース管理が可能です。
 
@@ -15,7 +15,7 @@
 
 ## キュー状態
 
-Cloud タブのアクションバーで **キューアイコン** をクリックすると、キューパネルが表示されます:
+**Job Queue** の **Queued** で待機中のジョブを確認し、**Approvals** でリクエストを審査します。管理者は **Scheduler → Limits** で同時実行数を設定し、**Scheduler → Operations** でポーリング、ジョブの実行、クリーンアップを管理できます。 **Job Queue** の実行時間グラフには、選択した実行元、ステータス、期間が反映されます。
 
 | 指標 | 説明 |
 |--------|-------------|
@@ -158,7 +158,7 @@ POST /api/queue/{job_id}/cancel
 POST /api/queue/{job_id}/approve
 ```
 
-管理者専用。承認が必要なジョブを承認します（例: コスト上限超過）。
+このエンドポイントはスケジューラの `blocked` 項目を解放します。Replicate の送信結果が `pending_approval` の場合は `GET /api/approvals/requests?pending_only=true` で**リクエスト ID** を取得し、`POST /api/approvals/requests/{id}/approve` で承認します。キューのジョブ ID で購入を許可することはできません。
 
 ### ブロックジョブの却下
 

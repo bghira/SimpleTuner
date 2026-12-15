@@ -1,7 +1,17 @@
 <!-- Caching Options Body (for modal) -->
 <div class="modal-section-body">
+    <template x-if="editingDataset.type === 'webshart'">
+        <div class="section-group">
+            <h6 class="modal-section-title">Cache &amp; downloads</h6>
+            <div class="editor-pair">{{ fields('downloads') }}{{ fields('tar') }}</div>
+            <details>
+                <summary>Cache paths</summary>
+                <div class="editor-pair">{{ fields('paths') }}</div>
+            </details>
+        </div>
+    </template>
     <!-- Embed Dataset Links -->
-    <div class="section-group" x-show="(editingDataset.dataset_type === 'image' || editingDataset.dataset_type === 'video') && matchesParamFilter('embed', 'link', 'text', 'image', 'dataset', 'conditioning')">
+    <div class="section-group" x-show="(editingDataset.dataset_type === 'image' || editingDataset.dataset_type === 'video')">
         <h6 class="modal-section-title">Embed Dataset Links</h6>
         <div class="row g-2">
             <div class="col-md-6">
@@ -50,61 +60,24 @@
         </div>
     </div>
 
-    <!-- Cache & Processing Options -->
-    <div class="section-group" x-show="matchesParamFilter('cache', 'processing', 'hash', 'filename', 'preserve', 'backend')">
-        <h6 class="modal-section-title">Cache & Processing</h6>
-        <div class="row g-2">
-            <div class="col-md-6" x-show="editingDataset.dataset_type !== 'image_embeds'">
-                <div class="form-check">
-                    <input class="form-check-input"
-                           type="checkbox"
-                           :id="'preserve-cache-' + editingDataset.id"
-                           x-model="editingDataset.preserve_data_backend_cache"
-                           @change="markAsUnsaved()">
-                    <label class="form-check-label small" :for="'preserve-cache-' + editingDataset.id">
-                        Preserve backend cache <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#preserve_data_backend_cache') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a>
-                    </label>
-                </div>
-                <div class="form-text small text-muted ps-4">
-                    Keep data backend cache between runs
-                </div>
+    <div class="section-group">
+        <h6 class="modal-section-title">Cache &amp; processing</h6>
+        <div class="editor-pair">
+            <div data-setting="compress_cache">
+                <label class="form-label small" :for="'compress-cache-' + editingDataset._uiKey">
+                    Compress Disk Cache
+                </label>
+                <select class="form-select form-select-sm"
+                        :id="'compress-cache-' + editingDataset._uiKey"
+                        x-effect="$el.value = editingDataset.compress_cache == null ? '' : String(editingDataset.compress_cache)"
+                        @change="if ($event.target.value === '') delete editingDataset.compress_cache; else editingDataset.compress_cache = $event.target.value === 'true'; markAsUnsaved()">
+                    <option value="">Use training setting</option>
+                    <option value="true">Enabled</option>
+                    <option value="false">Disabled</option>
+                </select>
             </div>
-        </div>
-    </div>
-
-    <div class="section-group" x-show="!['text_embeds','image_embeds'].includes(editingDataset.dataset_type) && matchesParamFilter('compress', 'disk', 'cache')">
-        <label class="form-label small" :for="'compress-cache-' + editingDataset.id">
-            Compress Disk Cache
-        </label>
-        <select class="form-select form-select-sm"
-                :id="'compress-cache-' + editingDataset.id"
-                x-effect="$el.value = editingDataset.compress_cache == null ? '' : String(editingDataset.compress_cache)"
-                @change="if ($event.target.value === '') delete editingDataset.compress_cache; else editingDataset.compress_cache = $event.target.value === 'true'; markAsUnsaved()">
-            <option value="">Use training setting</option>
-            <option value="true">Enabled</option>
-            <option value="false">Disabled</option>
-        </select>
-    </div>
-
-    <div class="section-group" x-show="['image','video','audio','eval'].includes(editingDataset.dataset_type) && matchesParamFilter('validation', 'exclude', 'samples', 'disable')">
-        <div class="form-check">
-            <input class="form-check-input"
-                   type="checkbox"
-                   :id="'disable-validation-' + editingDataset.id"
-                   x-model="editingDataset.disable_validation"
-                   @change="markAsUnsaved()">
-            <label class="form-check-label small" :for="'disable-validation-' + editingDataset.id">
-                Exclude from validation samples
-            </label>
-        </div>
-    </div>
-
-    <!-- Metadata Refresh -->
-    <div class="section-group" x-show="!['text_embeds','image_embeds'].includes(editingDataset.dataset_type) && matchesParamFilter('metadata', 'update', 'interval', 'refresh')">
-        <h6 class="modal-section-title">Metadata Refresh</h6>
-        <div class="row g-2">
-            <div class="col-md-6">
-                <label class="form-label small">Update Interval (seconds) <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#metadata_update_interval') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a></label>
+            <div>
+                <label class="form-label small">Metadata refresh interval (seconds) <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#metadata_update_interval') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a></label>
                 <input type="number"
                        class="form-control form-control-sm"
                        min="0"
@@ -114,19 +87,46 @@
                        placeholder="Use global setting">
                 <div class="form-text small">How often to refresh dataset metadata during training</div>
             </div>
+            <div>
+                <div class="form-check">
+                    <input class="form-check-input"
+                           type="checkbox"
+                           :id="'preserve-cache-' + editingDataset._uiKey"
+                           x-model="editingDataset.preserve_data_backend_cache"
+                           @change="markAsUnsaved()">
+                    <label class="form-check-label small" :for="'preserve-cache-' + editingDataset._uiKey">
+                        Preserve backend cache <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#preserve_data_backend_cache') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a>
+                    </label>
+                </div>
+                <div class="form-text small text-muted ps-4">
+                    Keep data backend cache between runs
+                </div>
+            </div>
+            <div x-show="['image','video','audio','eval'].includes(editingDataset.dataset_type)">
+                <div class="form-check">
+                    <input class="form-check-input"
+                           type="checkbox"
+                           :id="'disable-validation-' + editingDataset._uiKey"
+                           x-model="editingDataset.disable_validation"
+                           @change="markAsUnsaved()">
+                    <label class="form-check-label small" :for="'disable-validation-' + editingDataset._uiKey">
+                        Exclude from validation samples
+                    </label>
+                </div>
+            </div>
         </div>
     </div>
 
     <!-- VAE Cache Behavior -->
-    <div class="section-group" x-show="!['text_embeds','image_embeds'].includes(editingDataset.dataset_type) && matchesParamFilter('vae', 'cache', 'epoch', 'clear', 'random', 'crop', 'disable', 'ondemand', 'disk')">
+    <div class="section-group" x-show="!['text_embeds','image_embeds'].includes(editingDataset.dataset_type)">
         <h6 class="modal-section-title">VAE Cache Behavior</h6>
         <div class="form-check mb-2">
             <input class="form-check-input"
                    type="checkbox"
-                   :id="'vae-cache-ondemand-' + editingDataset.id"
+                   :id="'vae-cache-ondemand-' + editingDataset._uiKey"
                    x-model="editingDataset.vae_cache_ondemand"
                    @change="markAsUnsaved()">
-            <label class="form-check-label small" :for="'vae-cache-ondemand-' + editingDataset.id">
+            <label class="form-check-label small" :for="'vae-cache-ondemand-' + editingDataset._uiKey">
                 Encode VAE latents on demand <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#vae_cache_ondemand') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a>
             </label>
         </div>
@@ -136,10 +136,10 @@
         <div class="form-check mb-2">
             <input class="form-check-input"
                    type="checkbox"
-                   :id="'vae-cache-disable-' + editingDataset.id"
+                   :id="'vae-cache-disable-' + editingDataset._uiKey"
                    x-model="editingDataset.vae_cache_disable"
                    @change="markAsUnsaved()">
-            <label class="form-check-label small" :for="'vae-cache-disable-' + editingDataset.id">
+            <label class="form-check-label small" :for="'vae-cache-disable-' + editingDataset._uiKey">
                 Disable VAE cache writes <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#vae_cache_disable') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a>
             </label>
         </div>
@@ -149,10 +149,10 @@
         <div class="form-check" x-show="editingDataset.dataset_type !== 'audio'">
             <input class="form-check-input"
                    type="checkbox"
-                   :id="'vae-cache-clear-' + editingDataset.id"
+                   :id="'vae-cache-clear-' + editingDataset._uiKey"
                    x-model="editingDataset.vae_cache_clear_each_epoch"
                    @change="markAsUnsaved()">
-            <label class="form-check-label small" :for="'vae-cache-clear-' + editingDataset.id">
+            <label class="form-check-label small" :for="'vae-cache-clear-' + editingDataset._uiKey">
                 Clear VAE cache each epoch <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#vae_cache_clear_each_epoch') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a>
             </label>
         </div>
@@ -162,7 +162,7 @@
     </div>
 
     <!-- Skip File Discovery -->
-    <div class="section-group" x-show="!['text_embeds','image_embeds'].includes(editingDataset.dataset_type) && matchesParamFilter('skip', 'discovery', 'scan', 'vae', 'text', 'metadata', 'aspect')">
+    <div class="section-group" x-show="!['text_embeds','image_embeds'].includes(editingDataset.dataset_type)">
         <h6 class="modal-section-title">Skip File Discovery <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#skip_file_discovery') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a></h6>
         <div class="row g-2">
             <template x-for="option in skipDiscoveryOptions()" :key="option.value">
@@ -170,10 +170,10 @@
                     <div class="form-check">
                         <input class="form-check-input"
                                type="checkbox"
-                               :id="'skip-' + option.value + '-' + editingDataset.id"
+                               :id="'skip-' + option.value + '-' + editingDataset._uiKey"
                                :checked="hasSkipDiscovery(editingDataset, option.value)"
                                @change="setSkipDiscovery(editingDataset, option.value, $event.target.checked)">
-                        <label class="form-check-label small" :for="'skip-' + option.value + '-' + editingDataset.id"
+                        <label class="form-check-label small" :for="'skip-' + option.value + '-' + editingDataset._uiKey"
                                x-text="option.label"></label>
                     </div>
                     <div class="form-text small text-muted ps-4" x-text="option.hint"></div>
@@ -183,15 +183,15 @@
     </div>
 
     <!-- Destructive Options -->
-    <div class="section-group" x-show="!['text_embeds','image_embeds','audio'].includes(editingDataset.dataset_type) && matchesParamFilter('delete', 'unwanted', 'problematic', 'remove', 'cleanup')">
+    <div class="section-group" x-show="!['text_embeds','image_embeds','audio'].includes(editingDataset.dataset_type)">
         <h6 class="modal-section-title text-danger"><i class="fas fa-exclamation-triangle me-1"></i>Destructive Options</h6>
         <div class="form-check mb-2">
             <input class="form-check-input"
                    type="checkbox"
-                   :id="'delete-unwanted-' + editingDataset.id"
+                   :id="'delete-unwanted-' + editingDataset._uiKey"
                    x-model="editingDataset.delete_unwanted_images"
                    @change="markAsUnsaved()">
-            <label class="form-check-label small" :for="'delete-unwanted-' + editingDataset.id">
+            <label class="form-check-label small" :for="'delete-unwanted-' + editingDataset._uiKey">
                 Delete unwanted images <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#delete_unwanted_images') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a>
             </label>
         </div>
@@ -201,10 +201,10 @@
         <div class="form-check">
             <input class="form-check-input"
                    type="checkbox"
-                   :id="'delete-problematic-' + editingDataset.id"
+                   :id="'delete-problematic-' + editingDataset._uiKey"
                    x-model="editingDataset.delete_problematic_images"
                    @change="markAsUnsaved()">
-            <label class="form-check-label small" :for="'delete-problematic-' + editingDataset.id">
+            <label class="form-check-label small" :for="'delete-problematic-' + editingDataset._uiKey">
                 Delete problematic images <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#delete_problematic_images') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a>
             </label>
         </div>

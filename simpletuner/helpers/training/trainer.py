@@ -25,9 +25,9 @@ import time
 import uuid
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from enum import Enum
-from functools import partial
+from functools import cached_property, partial
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 from unittest import mock as unittest_mock
@@ -63,7 +63,7 @@ from simpletuner.helpers.distillation.requirements import EMPTY_PROFILE, Distill
 from simpletuner.helpers.models.registry import ModelRegistry
 from simpletuner.helpers.musubi_block_swap import move_musubi_trainable_parameters, prepare_musubi_model_for_ddp
 from simpletuner.helpers.publishing import PublishingManager
-from simpletuner.helpers.publishing.huggingface import HubManager
+from simpletuner.helpers.publishing.huggingface import VALIDATION_AUDIO_SUFFIXES, HubManager, checkpoint_validation_files
 from simpletuner.helpers.publishing.providers.s3 import S3PublishingProvider
 from simpletuner.helpers.ramtorch import profiling as ramtorch_profile
 from simpletuner.helpers.scheduled_sampling.rollout import apply_scheduled_sampling_rollout
@@ -89,6 +89,7 @@ from simpletuner.helpers.training.gpu_circuit_breaker import get_current_gpu_ind
 from simpletuner.helpers.training.iteration_tracker import IterationTracker
 from simpletuner.helpers.training.local_metrics import LocalMetricsTracker, record_timestep_distribution
 from simpletuner.helpers.training.min_snr_gamma import compute_snr
+from simpletuner.helpers.training.model_download import track_hub_downloads
 from simpletuner.helpers.training.multi_process import _get_rank as get_rank
 from simpletuner.helpers.training.multi_process import agree_process_failure, broadcast_object_from_main, should_log
 from simpletuner.helpers.training.optimizer_param import (
@@ -113,6 +114,7 @@ from simpletuner.helpers.training.quantisation import (
     mark_transformerengine_ddp_ignore_params,
 )
 from simpletuner.helpers.training.reporting import normalize_report_to, report_to_contains, report_to_tokens
+from simpletuner.helpers.training.runtime_config import RuntimeConfigController
 from simpletuner.helpers.training.script_runner import run_hook_script
 from simpletuner.helpers.training.sdnq_compile import configure_sdnq_compile_mode
 from simpletuner.helpers.training.state_tracker import StateTracker
@@ -242,6 +244,7 @@ from diffusers.utils.import_utils import is_xformers_available
 from peft.utils import get_peft_model_state_dict
 from tqdm.auto import tqdm
 
+from simpletuner.helpers.models.anyflow2 import uses_wan_reference_precision
 from simpletuner.helpers.models.common import ImageModelFoundation, ModelFoundation, VideoModelFoundation
 from simpletuner.helpers.training.ema import EMAModel
 
@@ -291,6 +294,10 @@ class Trainer:
     _cleanup_invoked = False
     _trackers_initialized = False
 
+    @cached_property
+    def runtime_config(self):
+        return RuntimeConfigController(self)
+
     def __init__(
         self,
         config: dict = None,
@@ -317,6 +324,7 @@ class Trainer:
         self._external_abort_checker = None
         self._manual_validation_consumer: Optional[Callable[[], bool]] = None
         self._manual_checkpoint_consumer: Optional[Callable[[], bool]] = None
+        self._worker_checkpoint_hook: Callable[[str], None] | None = None
         self.ema_model = None
         self.lr = 0.0
         self.job_id = job_id
@@ -428,6 +436,9 @@ class Trainer:
     def register_manual_checkpoint_trigger(self, consumer: Callable[[], bool]) -> None:
         """Register a callable that returns True once per manual checkpoint request."""
         self._manual_checkpoint_consumer = consumer
+
+    def register_worker_checkpoint_hook(self, hook: Callable[[str], None]) -> None:
+        self._worker_checkpoint_hook = hook
 
     def _consume_manual_checkpoint_request(self) -> bool:
         if self._manual_checkpoint_consumer is None:
@@ -731,8 +742,16 @@ class Trainer:
             self.publishing_manager = PublishingManager(publishing_config)
             logger.info("Publishing manager initialised with %s provider(s).", len(self.publishing_manager.providers))
         except Exception as exc:
+            if self._requires_final_publishing():
+                raise
             logger.error("Failed to initialise publishing providers: %s", exc)
             self.publishing_manager = None
+
+    def _requires_final_publishing(self) -> bool:
+        targets = getattr(self.config, "publishing_config", None) or []
+        if isinstance(targets, dict):
+            targets = [targets]
+        return any(isinstance(target, dict) and target.get("required") for target in targets)
 
     def _publish_final_artifacts(self) -> List[Any]:
         """Publish the completed output directory through configured providers.
@@ -1279,6 +1298,13 @@ class Trainer:
             return bool(find_unused_cfg)
 
         model_family = getattr(self.config, "model_family", None)
+        if getattr(self.config, "distillation_method", None) == "anyflow2" and model_family in {
+            "minimaxh3",
+            "z_image",
+            "ltxvideo2",
+        }:
+            # PDD, patch-size and modality heads can be inactive for an entire rollout step.
+            return True
         model_family_cls = ModelRegistry.get(model_family) if model_family else None
         if model_family_cls is None:
             return None
@@ -1662,7 +1688,9 @@ class Trainer:
             setattr(self.config, "fsdp_cpu_ram_efficient_loading", False)
 
     @staticmethod
-    def _prepare_fsdp_plugin_for_accelerator(fsdp_plugin: FullyShardedDataParallelPlugin) -> FullyShardedDataParallelPlugin:
+    def _prepare_fsdp_plugin_for_accelerator(
+        fsdp_plugin: FullyShardedDataParallelPlugin,
+    ) -> FullyShardedDataParallelPlugin:
         if hasattr(fsdp_plugin, "_state_dict_type_enum"):
             fsdp_plugin.state_dict_type = getattr(fsdp_plugin, "_state_dict_type_enum")
         elif isinstance(getattr(fsdp_plugin, "state_dict_type", None), str):
@@ -2636,17 +2664,33 @@ class Trainer:
         if hasattr(log_format, "configure_third_party_loggers"):
             log_format.configure_third_party_loggers()
 
-        # image embeddings
         self.init_vae(move_to_accelerator=move_to_accelerator)
-        # text embeds
-        self.init_text_encoder(move_to_accelerator=move_to_accelerator)
+        with self._loading_stage("init_text_encoder", "Loading text encoder"):
+            self.init_text_encoder(move_to_accelerator=move_to_accelerator)
+
+    @contextmanager
+    def _loading_stage(self, key: str, label: str, *, message: str | None = None, completed_message: str | None = None):
+        def report(status, **kwargs):
+            return self._emit_event(lifecycle_stage_event(key=key, status=status, job_id=self.job_id, **kwargs))
+
+        def download(detail, percent):
+            report("running", label=detail, percent=percent)
+
+        reporting = report("running", label=label, message=message)
+        try:
+            with track_hub_downloads(label, download) if reporting else nullcontext():
+                yield
+        except Exception:
+            report("failed", label=label)
+            raise
+        report("completed", label=label, message=completed_message, current=1, total=1, percent=100)
 
     def init_vae(self, move_to_accelerator: bool = True):
         if getattr(self.model, "AUTOENCODER_CLASS", None) is None:
             logger.debug(f"Model {self.model.NAME} does not have a VAE.")
             return
-        logger.info(f"Load VAE: {self.config.pretrained_vae_model_name_or_path}")
-        self.model.load_vae(move_to_device=move_to_accelerator)
+        with self._loading_stage("init_vae", "Loading VAE"):
+            self.model.load_vae(move_to_device=move_to_accelerator)
         StateTracker.set_vae_dtype(self.model.vae.dtype)
         StateTracker.set_vae(self.model.vae)
 
@@ -2688,30 +2732,12 @@ class Trainer:
         webhook_msg = f"Loading model: `{self.config.pretrained_model_name_or_path}`..."
         # Send to Discord but don't emit event (lifecycle event below will handle that)
         self._send_webhook_msg(message=webhook_msg, emit_event=False)
-        self._emit_event(
-            lifecycle_stage_event(
-                key="init_load_base_model",
-                label="Loading base model",
-                status="running",
-                message=webhook_msg,
-                job_id=self.job_id,
-            )
-        )
-        self.model.load_model(move_to_device=False)
-        self.accelerator.wait_for_everyone()
-        self._report_cuda_usage_if_requested("after_base_model_load")
-        self._emit_event(
-            lifecycle_stage_event(
-                key="init_load_base_model",
-                label="Loading base model",
-                status="completed",
-                message="Base model has loaded.",
-                current=1,
-                total=1,
-                percent=100,
-                job_id=self.job_id,
-            ),
-        )
+        with self._loading_stage(
+            "init_load_base_model", "Loading base model", message=webhook_msg, completed_message="Base model has loaded."
+        ):
+            self.model.load_model(move_to_device=False)
+            self.accelerator.wait_for_everyone()
+            self._report_cuda_usage_if_requested("after_base_model_load")
 
     def init_data_backend(self):
         try:
@@ -3392,16 +3418,6 @@ class Trainer:
         logger.info("GLIGEN layers injected into model")
         self.accelerator.wait_for_everyone()
 
-    def init_distillation_adapter_modules(self):
-        """Create distillation-owned model modules before PEFT chooses its targets."""
-        method = getattr(self.config, "distillation_method", None)
-        if method is None:
-            return
-
-        from simpletuner.helpers.distillation.factory import DistillerFactory
-
-        DistillerFactory.prepare_model_for_adapter(method, self.model, vars(self.config))
-
     def init_trainable_peft_adapter(self):
         if "lora" not in self.config.model_type:
             return
@@ -3658,7 +3674,7 @@ class Trainer:
             config=vars(self.config),
         )
 
-    def init_distillation(self):
+    def init_distillation(self, *, inference_only=False):
         """Initialize distillation using the factory pattern."""
         from simpletuner.helpers.distillation.factory import DistillerFactory
 
@@ -3687,8 +3703,13 @@ class Trainer:
             )
 
             if self.distiller:
+                if not inference_only:
+                    self.distiller.initialize_training()
                 logger.info(f"Successfully initialized {self.config.distillation_method.upper()} distiller")
-                self.distillation_artifacts = run_distillation_cache_generation(self.distiller, self._distillation_caches)
+                if not inference_only:
+                    self.distillation_artifacts = run_distillation_cache_generation(
+                        self.distiller, self._distillation_caches
+                    )
         except Exception as e:
             logger.error(f"Failed to initialize distillation: {e}")
             raise
@@ -4674,7 +4695,9 @@ class Trainer:
                     attached = attach_shared_ramtorch_parameters(encoder)
                     if attached:
                         logger.info(
-                            "Attached %s shared RamTorch tensor storages across ranks on text_encoder_%s.", attached, idx
+                            "Attached %s shared RamTorch tensor storages across ranks on text_encoder_%s.",
+                            attached,
+                            idx,
                         )
             self.text_encoder_1, self.text_encoder_2 = self.accelerator.prepare(self.text_encoder_1, self.text_encoder_2)
         self._recalculate_training_steps()
@@ -5093,12 +5116,12 @@ class Trainer:
         delete_invalid_checkpoints = bool(delete_invalid_value)
         resume_latest = resume_value == "latest"
         deleted_checkpoint_names: set[str] = set()
-        optimizer_param_groups = []
-        if getattr(self, "optimizer", None) is not None:
-            raw_param_groups = getattr(self.optimizer, "param_groups", None)
-            if isinstance(raw_param_groups, list):
-                optimizer_param_groups = raw_param_groups
-        configured_param_group_lrs = [group.get("initial_lr", group.get("lr")) for group in optimizer_param_groups]
+
+        def optimizer_groups():
+            groups = getattr(getattr(self, "optimizer", None), "param_groups", None)
+            return groups if isinstance(groups, list) else []
+
+        configured_param_group_lrs = [group.get("initial_lr", group.get("lr")) for group in optimizer_groups()]
 
         while True:
             checkpoint_dir = None
@@ -5107,7 +5130,11 @@ class Trainer:
                     raise ValueError("The recorded replay checkpoint is unavailable.")
                 checkpoint_dir = replay_checkpoint
                 path = resume_value
-            elif resume_value != "latest" and self._resume_path_is_remote(resume_value):
+                manager = self.checkpoint_manager or CheckpointManager(self.config.output_dir)
+                self._validate_resume_manifest(manager.load_manifest(checkpoint_dir))
+            elif os.environ.get("SIMPLETUNER_WORKER_RESUME_CHECKPOINT") == "1" or (
+                resume_value != "latest" and self._resume_path_is_remote(resume_value)
+            ):
                 checkpoint_dir = self._download_remote_checkpoint(resume_value)
                 path = os.path.basename(checkpoint_dir.rstrip("/"))
             elif resume_value != "latest":
@@ -5215,9 +5242,10 @@ class Trainer:
         self.state["global_resume_step"] = self.state["global_step"] = StateTracker.get_global_step()
         StateTracker.set_global_resume_step(self.state["global_resume_step"])
         try:
+            # Loading optimizer state replaces the parameter groups.
             self._restore_constant_scheduler_lr(
                 lr_scheduler,
-                optimizer_param_groups,
+                optimizer_groups(),
                 configured_param_group_lrs,
                 self.state["global_resume_step"],
             )
@@ -5231,6 +5259,7 @@ class Trainer:
             logger.error(
                 f"Could not update lr_scheduler {self.config.lr_scheduler} learning rate to {self.config.learning_rate} upon resume: {e}"
             )
+        self.runtime_config.restore(checkpoint_dir)
         if hasattr(self.model, "load_flow_custom_timestep_state"):
             self.model.load_flow_custom_timestep_state(
                 checkpoint_dir,
@@ -5470,6 +5499,8 @@ class Trainer:
         lr_scheduler = self.init_lr_scheduler()
         self.init_hooks(datasets=self._registered_training_datasets())
         self.init_prepare_models(lr_scheduler=lr_scheduler)
+        if getattr(self, "distiller", None) is not None:
+            self.distiller.prepare_optimizers_after_wrap()
         self.init_ema_model()
         if self.model_hooks is not None:
             self.model_hooks.ema_model = self.ema_model
@@ -5616,7 +5647,10 @@ class Trainer:
             target_device = destination
 
         move_dtype = (
-            None if getattr(self.config, "adapter_model_precision", "no_change") == "fp32" else self.config.weight_dtype
+            None
+            if getattr(self.config, "adapter_model_precision", "no_change") == "fp32"
+            or uses_wan_reference_precision(self.config)
+            else self.config.weight_dtype
         )
         musubi_block_swap_active = getattr(self.config, "musubi_blocks_to_swap", 0) or 0 > 0
         ramtorch_enabled = getattr(self.config, "ramtorch", False)
@@ -5633,8 +5667,12 @@ class Trainer:
                 and not pipeline_base_quantization
             )
             if should_move_trained_component:
+                precision = self.config.base_model_precision if self.config.is_quantized else (move_dtype or "loaded")
                 logger.info(
-                    f"Moving the {str(self.model.get_trained_component().__class__)} to {target_device} in {self.config.weight_dtype if not self.config.is_quantized else self.config.base_model_precision} precision."
+                    "Moving %s to %s in %s precision.",
+                    type(self.model.get_trained_component()).__name__,
+                    target_device,
+                    precision,
                 )
                 if self.config.is_quantized:
                     self.model.get_trained_component(unwrap_model=False).to(target_device)
@@ -5749,7 +5787,7 @@ class Trainer:
         staged.write_text(json.dumps(training_state))
         staged.replace(training_state_path)
 
-    def _schedule_checkpoint_hub_upload(self, checkpoint_path: str) -> None:
+    def _schedule_checkpoint_hub_upload(self, checkpoint_path: str, checkpoint_assets: dict[str, str] | None = None) -> None:
         if not checkpoint_path or self.hub_manager is None or not self.accelerator.is_main_process:
             return
 
@@ -5766,6 +5804,7 @@ class Trainer:
                 global_step=captured_step,
                 epoch=captured_epoch,
                 checkpoint_path=checkpoint_path,
+                checkpoint_assets=checkpoint_assets,
             )
 
         description = f"checkpoint step {captured_step}"
@@ -6114,6 +6153,9 @@ class Trainer:
         if self._cleanup_invoked:
             return
         self._cleanup_invoked = True
+        if self.runtime_config.channel is not None:
+            self.runtime_config.channel.close()
+            self.runtime_config.channel = None
 
         if getattr(self, "webhook_handler", None) is not None:
             self.webhook_handler.close_worker_telemetry()
@@ -6152,13 +6194,6 @@ class Trainer:
     ):
         if custom_timesteps is not None:
             prepared_batch = self._prepare_custom_timestep_batch(prepared_batch, custom_timesteps)
-        if self.model.uses_noise_schedule():
-            prepared_batch = apply_scheduled_sampling_rollout(
-                self.model,
-                prepared_batch,
-                self.noise_scheduler,
-                self.config,
-            )
 
         if self._tlora_active:
             from simpletuner.helpers.training.lycoris import apply_tlora_timestep_mask, clear_tlora_mask
@@ -6192,18 +6227,15 @@ class Trainer:
             if self._tlora_active:
                 clear_tlora_mask()
 
-        # x-prediction requires that we now subtract the noise residual from the prediction to get the target sample.
-        if (
-            self.model.uses_noise_schedule()
-            and hasattr(self.noise_scheduler, "config")
-            and hasattr(self.noise_scheduler.config, "prediction_type")
-            and self.noise_scheduler.config.prediction_type == "sample"
-        ):
-            model_pred = model_pred - prepared_batch["noise"]
-
         return model_pred
 
-    def _compute_model_prediction_loss(self, prepared_batch: dict) -> tuple[torch.Tensor, dict, torch.Tensor, dict, dict]:
+    def _compute_model_prediction_loss(
+        self, prepared_batch: dict
+    ) -> tuple[torch.Tensor, dict, torch.Tensor | None, dict | None, dict]:
+        distiller = getattr(self, "distiller", None)
+        if distiller is not None and getattr(type(distiller), "compute_training_objective", None) is not None:
+            loss, logs = distiller.compute_training_objective(prepared_batch)
+            return loss, {}, None, None, logs
         model_pred = self.model_predict(
             prepared_batch=prepared_batch,
         )
@@ -6691,6 +6723,8 @@ class Trainer:
             )
         self.mark_optimizer_train()
         with agree_process_failure("Saving dataset checkpoint state", self.accelerator.process_index):
+            if self.accelerator.is_main_process:
+                self.runtime_config.save(save_path_tmp)
             for dataset in self._registered_training_datasets().values():
                 dataset.save_checkpoint(os.path.join(save_path_tmp, self.model_hooks.training_state_path))
 
@@ -6758,6 +6792,12 @@ class Trainer:
         with agree_process_failure("Finalizing checkpoint directory", self.accelerator.process_index):
             if save_path != save_path_tmp and is_main_process:
                 os.rename(save_path_tmp, save_path)
+            if is_main_process and self.publishing_manager is not None:
+                self.publishing_manager.publish(save_path, metadata={"artifact_stage": "checkpoint", "job_id": self.job_id})
+            if is_main_process and (repo := os.environ.get("SIMPLETUNER_CHECKPOINT_HUB")):
+                from simpletuner.checkpoint_storage import HubCheckpointStore
+
+                HubCheckpointStore(repo, self.job_id, os.environ["HF_TOKEN"]).write(Path(save_path))
         if distributed_type != DistributedType.NO:
             self.accelerator.wait_for_everyone()
         event = lifecycle_stage_event(
@@ -6777,52 +6817,40 @@ class Trainer:
         self._run_post_checkpoint_script(local_path=save_path)
         return save_path
 
-    def _populate_checkpoint_assets(self, checkpoint_path: str) -> None:
-        """Copy validation media from this step to the checkpoint's assets folder."""
-        if not checkpoint_path or not os.path.exists(checkpoint_path):
-            return
+    def _finalize_checkpoint_assets(self, checkpoint_path: str | None, upload_to_hub: bool) -> None:
+        publish = checkpoint_path and self.accelerator.is_main_process
+        assets = self._populate_checkpoint_assets(checkpoint_path) if publish else None
+        self.accelerator.wait_for_everyone()
+        if publish and upload_to_hub:
+            self._schedule_checkpoint_hub_upload(checkpoint_path, assets)
 
-        checkpoint_name = os.path.basename(checkpoint_path)
-        match = re.search(r"checkpoint-(\d+)", checkpoint_name)
+    def _populate_checkpoint_assets(self, checkpoint_path: str) -> dict[str, str]:
+        """Map validation filenames to the copies published with this checkpoint."""
+        if not checkpoint_path or not os.path.isdir(checkpoint_path):
+            return {}
+        match = re.search(r"checkpoint-(\d+)", os.path.basename(checkpoint_path))
         if not match:
-            return
-        checkpoint_step = int(match.group(1))
+            return {}
 
-        validation_dir = os.path.join(self.config.output_dir, "validation_images")
-        if not os.path.exists(validation_dir):
-            return
+        files = checkpoint_validation_files(self.config.output_dir, int(match.group(1)))
+        if not files:
+            return {}
 
-        step_pattern = f"step_{checkpoint_step}_"
-        audio_extensions = {".wav", ".flac", ".mp3", ".ogg", ".m4a"}
-        video_extensions = {".mp4", ".avi", ".mov", ".webm"}
-        image_extensions = {".png", ".jpg", ".jpeg", ".webp", ".jxl", ".gif"}
-        supported_extensions = image_extensions | video_extensions | audio_extensions
-
-        matching_files = []
-        for filename in os.listdir(validation_dir):
-            if step_pattern in filename:
-                ext = os.path.splitext(filename)[1].lower()
-                if ext in supported_extensions:
-                    matching_files.append(filename)
-
-        if not matching_files:
-            return
-
-        assets_dir = os.path.join(checkpoint_path, "assets")
+        assets_dir = Path(checkpoint_path) / "assets"
+        assets = {}
         try:
-            os.makedirs(assets_dir, exist_ok=True)
-            asset_counts = {"image": 0, "audio": 0}
-            for filename in sorted(matching_files):
-                src = os.path.join(validation_dir, filename)
-                ext = os.path.splitext(filename)[1]
-                prefix = "audio" if ext.lower() in audio_extensions else "image"
-                idx = asset_counts[prefix]
-                asset_counts[prefix] += 1
-                dst = os.path.join(assets_dir, f"{prefix}_{idx}{ext}")
+            assets_dir.mkdir(exist_ok=True)
+            counts = {"image": 0, "audio": 0}
+            for src in files:
+                prefix = "audio" if src.suffix.lower() in VALIDATION_AUDIO_SUFFIXES else "image"
+                dst = assets_dir / f"{prefix}_{counts[prefix]}{src.suffix}"
                 shutil.copy2(src, dst)
-            logger.debug(f"Copied {len(matching_files)} validation assets to {assets_dir}")
-        except Exception as e:
-            logger.warning(f"Failed to copy validation assets to checkpoint: {e}")
+                assets[src.name] = str(dst)
+                counts[prefix] += 1
+            logger.debug("Copied %d validation assets to %s", len(assets), assets_dir)
+        except OSError as exc:
+            logger.warning("Failed to copy validation assets to checkpoint: %s", exc)
+        return assets
 
     def checkpoint_state_latest(self, output_dir):
         if self.checkpoint_manager:
@@ -6980,6 +7008,9 @@ class Trainer:
         self.timesteps_buffer.extend((self.state["global_step"], timestep) for timestep in timesteps.tolist())
 
     def train(self):
+        from simpletuner.helpers.training.runtime_config.journal import connect_controller
+
+        connect_controller(self.runtime_config)
         self.init_trackers()
         self._train_initial_msg()
         self.mark_optimizer_train()
@@ -7207,6 +7238,14 @@ class Trainer:
                     training_logger.debug(f"Working on batch size: {bsz}")
                     if self.model.uses_noise_schedule():
                         self._collect_timestep_samples(prepared_batch)
+                        if getattr(self.config, "scheduled_sampling_max_step_offset", 0):
+                            apply_scheduled_sampling_rollout(
+                                self.model,
+                                prepared_batch,
+                                self.noise_scheduler,
+                                self.config,
+                                global_step=self.state["global_step"],
+                            )
                         if log_twinflow_trajectory:
                             sigmas = prepared_batch.get("sigmas")
                             tt = prepared_batch.get("twinflow_tt")
@@ -7431,7 +7470,9 @@ class Trainer:
                             getattr(self, "distiller", None) is not None
                             and self.accelerator.sync_gradients  # run once per global step
                         ):
-                            self.distiller.discriminator_step(prepared_batch=prepared_batch)
+                            fake_logs = self.distiller.discriminator_step(prepared_batch=prepared_batch)
+                            if isinstance(fake_logs, dict):
+                                distill_logs.update(fake_logs)
                             self.distiller.post_training_step(self.model, step)
                     if self.config.model_type == "lora" and strength != 1:
                         with torch.no_grad():
@@ -7608,6 +7649,7 @@ class Trainer:
                         )
                         self._emit_event(event)
 
+                    self.runtime_config.apply_pending(self.state["global_step"])
                     checkpoint_step_interval = self._checkpoint_step_interval()
                     upload_to_hub = (
                         self.hub_manager is not None
@@ -7633,6 +7675,8 @@ class Trainer:
                             upload_to_hub=upload_to_hub,
                             defer_hub_upload=upload_to_hub,
                         )
+                        if self.accelerator.is_main_process and self._worker_checkpoint_hook is not None:
+                            self._worker_checkpoint_hook(step_checkpoint_path)
                         checkpoint_saved_this_step = True
                     elif (
                         self.config.checkpointing_rolling_steps
@@ -7733,10 +7777,7 @@ class Trainer:
                         manual_validation_requested=manual_validation_requested,
                     )
                 if step_checkpoint_path:
-                    self._populate_checkpoint_assets(step_checkpoint_path)
-                    self.accelerator.wait_for_everyone()
-                if step_checkpoint_path and upload_to_hub:
-                    self._schedule_checkpoint_hub_upload(step_checkpoint_path)
+                    self._finalize_checkpoint_assets(step_checkpoint_path, upload_to_hub)
                 if torch_profiler is not None:
                     torch_profiler.step()
 
@@ -7770,11 +7811,7 @@ class Trainer:
                 )
             if epoch_validation_boundary_reached:
                 self._run_intermediary_validation(step, epoch_end=True)
-            if epoch_checkpoint_dir:
-                self._populate_checkpoint_assets(epoch_checkpoint_dir)
-            self.accelerator.wait_for_everyone()
-            if epoch_checkpoint_dir and epoch_upload_to_hub:
-                self._schedule_checkpoint_hub_upload(epoch_checkpoint_dir)
+            self._finalize_checkpoint_assets(epoch_checkpoint_dir, epoch_upload_to_hub)
 
             if self.state["global_step"] >= self.config.max_train_steps or (
                 epoch > self.config.num_train_epochs and self.config.strict_epoch_limit
@@ -7922,6 +7959,8 @@ class Trainer:
                     self.model.save_lora_weights(
                         **final_lora_save_kwargs,
                     )
+                    if getattr(self.config, "distillation_method", None) == "anyflow2":
+                        self.model_hooks._apply_modelspec_metadata_to_lora(self.config.output_dir)
                     del final_lora_save_kwargs
                     reclaim_memory()
                 elif "lora" in self.config.model_type and "lycoris" == self.config.lora_type.lower():
@@ -7993,9 +8032,10 @@ class Trainer:
                     self._finish_hub_uploads()
                 else:
                     self._run_post_upload_script(local_path=self.config.output_dir, remote_path=None)
-                if self.accelerator.is_main_process and os.environ.get(
-                    "SIMPLETUNER_PUBLISH_FINAL_ARTIFACTS", ""
-                ).lower() in {"1", "true", "yes", "on"}:
+                if self.accelerator.is_main_process and (
+                    self._requires_final_publishing()
+                    or os.environ.get("SIMPLETUNER_PUBLISH_FINAL_ARTIFACTS", "").lower() in {"1", "true", "yes", "on"}
+                ):
                     self._publish_final_artifacts()
                 # Mark model_save as completed
                 event = lifecycle_stage_event(

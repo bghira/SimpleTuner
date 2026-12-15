@@ -10,9 +10,9 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from ..services.cloud.auth import QuotaAction, QuotaChecker, QuotaStatus, QuotaType, get_current_user, require_permission
+from ..services.cloud.auth import QuotaAction, QuotaChecker, QuotaType, get_current_user, require_permission
 from ..services.cloud.auth.models import User
 from ..services.cloud.auth.user_store import UserStore
 from .cloud._shared import get_job_store
@@ -29,10 +29,21 @@ class QuotaRequest(BaseModel):
     """Request to create or update a quota."""
 
     quota_type: str
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     limit_value: float = Field(gt=0)
     action: str = "block"
     user_id: Optional[int] = None
     level_id: Optional[int] = None
+
+    @model_validator(mode="after")
+    def validate_scope(self):
+        if self.quota_type == "local_gpus":
+            raise ValueError("Set GPU limits on an organization")
+        if self.user_id is not None and self.level_id is not None:
+            raise ValueError("Choose either user_id or level_id")
+        if not self.quota_type.startswith("cost_") and not self.limit_value.is_integer():
+            raise ValueError("Count limits require a whole number")
+        return self
 
 
 class QuotaResponse(BaseModel):
@@ -45,6 +56,9 @@ class QuotaResponse(BaseModel):
     user_id: Optional[int] = None
     level_id: Optional[int] = None
     is_global: bool = False
+    team_id: Optional[int] = None
+    org_id: Optional[int] = None
+    scope: str
 
 
 class QuotaListResponse(BaseModel):
@@ -87,20 +101,7 @@ async def list_quotas(
     user_store = UserStore()
     quotas = await user_store.list_all_quotas()
 
-    return QuotaListResponse(
-        quotas=[
-            QuotaResponse(
-                id=q.id,
-                quota_type=q.quota_type.value,
-                limit_value=q.limit_value,
-                action=q.action.value,
-                user_id=q.user_id,
-                level_id=q.level_id,
-                is_global=q.is_global,
-            )
-            for q in quotas
-        ]
-    )
+    return QuotaListResponse(quotas=[QuotaResponse.model_validate(q, from_attributes=True) for q in quotas])
 
 
 @router.post("", response_model=QuotaResponse)
@@ -133,6 +134,10 @@ async def create_quota(
         )
 
     user_store = UserStore()
+    if request.user_id is not None and not await user_store.get_user(request.user_id):
+        raise HTTPException(404, "User not found")
+    if request.level_id is not None and not await user_store.get_level(request.level_id):
+        raise HTTPException(404, "Level not found")
     quota_id = await user_store.set_quota(
         quota_type=quota_type,
         limit_value=request.limit_value,
@@ -141,18 +146,10 @@ async def create_quota(
         level_id=request.level_id,
     )
 
-    return QuotaResponse(
-        id=quota_id,
-        quota_type=request.quota_type,
-        limit_value=request.limit_value,
-        action=request.action,
-        user_id=request.user_id,
-        level_id=request.level_id,
-        is_global=request.user_id is None and request.level_id is None,
-    )
+    return await get_quota(quota_id, user)
 
 
-@router.get("/{quota_id}", response_model=QuotaResponse)
+@router.get("/{quota_id:int}", response_model=QuotaResponse)
 async def get_quota(
     quota_id: int,
     user: User = Depends(require_permission("quota.view")),
@@ -167,18 +164,10 @@ async def get_quota(
             detail=f"Quota not found: {quota_id}",
         )
 
-    return QuotaResponse(
-        id=quota.id,
-        quota_type=quota.quota_type.value,
-        limit_value=quota.limit_value,
-        action=quota.action.value,
-        user_id=quota.user_id,
-        level_id=quota.level_id,
-        is_global=quota.is_global,
-    )
+    return QuotaResponse.model_validate(quota, from_attributes=True)
 
 
-@router.delete("/{quota_id}")
+@router.delete("/{quota_id:int}")
 async def delete_quota(
     quota_id: int,
     user: User = Depends(require_permission("quota.manage")),
@@ -227,7 +216,11 @@ async def get_user_quotas(
     statuses = await quota_checker.check_all_quotas(user_id)
     can_submit, blocking_statuses = await quota_checker.can_submit_job(user_id)
 
-    blocking_reasons = [s.message for s in blocking_statuses if s.message and s.is_exceeded]
+    blocking_reasons = [
+        s.message
+        for s in blocking_statuses
+        if s.message and s.is_exceeded and s.action in (QuotaAction.BLOCK, QuotaAction.REQUIRE_APPROVAL)
+    ]
 
     return UserQuotasResponse(
         user_id=user_id,
@@ -262,7 +255,11 @@ async def get_my_quotas(
     statuses = await quota_checker.check_all_quotas(user.id)
     can_submit, blocking_statuses = await quota_checker.can_submit_job(user.id)
 
-    blocking_reasons = [s.message for s in blocking_statuses if s.message and s.is_exceeded]
+    blocking_reasons = [
+        s.message
+        for s in blocking_statuses
+        if s.message and s.is_exceeded and s.action in (QuotaAction.BLOCK, QuotaAction.REQUIRE_APPROVAL)
+    ]
 
     return UserQuotasResponse(
         user_id=user.id,
@@ -299,30 +296,31 @@ async def estimate_cost_impact(
     job_store = get_job_store()
 
     quota_checker = QuotaChecker(job_store, user_store)
-    statuses = await quota_checker.check_all_quotas(user.id)
-
+    quotas = await quota_checker.get_effective_quotas(user.id)
     impacts = []
     would_exceed = False
-
-    for s in statuses:
-        if s.quota_type in (QuotaType.COST_DAILY, QuotaType.COST_MONTHLY):
-            new_value = s.current_value + estimated_cost
-            new_percent = (new_value / s.limit_value) * 100 if s.limit_value > 0 else 0
-            exceeds = new_value >= s.limit_value
-
-            if exceeds and s.action == QuotaAction.BLOCK:
+    for key, days in ((QuotaType.COST_DAILY, 1), (QuotaType.COST_MONTHLY, 30)):
+        quota = quotas.get(key)
+        if not quota:
+            continue
+        usage = await job_store.spending.usage(days, user_id=user.id)
+        projected = usage.spent + usage.reserved + estimated_cost
+        for quota in quota.thresholds:
+            limit = quota.limit_value
+            exceeds = usage.spent >= limit or projected > limit
+            if exceeds and quota.action in (QuotaAction.BLOCK, QuotaAction.REQUIRE_APPROVAL):
                 would_exceed = True
-
             impacts.append(
                 {
-                    "quota_type": s.quota_type.value,
-                    "current": s.current_value,
-                    "after": new_value,
-                    "limit": s.limit_value,
-                    "percent_before": s.percent_used,
-                    "percent_after": round(new_percent, 1),
+                    "quota_type": key.value,
+                    "current": usage.spent,
+                    "reserved": usage.reserved,
+                    "after": projected,
+                    "limit": limit,
+                    "percent_before": round(100 * usage.spent / limit, 1) if limit else 0,
+                    "percent_after": round(100 * projected / limit, 1) if limit else 0,
                     "would_exceed": exceeds,
-                    "action": s.action.value,
+                    "action": quota.action.value,
                 }
             )
 
@@ -341,6 +339,7 @@ def _quota_type_description(qt: QuotaType) -> str:
         QuotaType.CONCURRENT_JOBS: "Maximum running jobs at once",
         QuotaType.JOBS_PER_DAY: "Maximum job submissions per day",
         QuotaType.JOBS_PER_HOUR: "Maximum job submissions per hour",
+        QuotaType.LOCAL_GPUS: "Organization GPU ceiling",
     }
     return descriptions.get(qt, "")
 
@@ -350,6 +349,7 @@ def _quota_action_description(qa: QuotaAction) -> str:
     descriptions = {
         QuotaAction.BLOCK: "Block the action when quota is exceeded",
         QuotaAction.WARN: "Allow but show warning when quota is exceeded",
+        QuotaAction.NOTIFY: "Allow and notify configured recipients",
         QuotaAction.REQUIRE_APPROVAL: "Require admin approval when quota is exceeded",
     }
     return descriptions.get(qa, "")

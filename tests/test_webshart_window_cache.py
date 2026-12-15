@@ -3,10 +3,58 @@ import unittest
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from simpletuner.helpers.metadata.backends import webshart_window_cache as cache
 from simpletuner.helpers.metadata.backends.webshart import WebshartMetadataBackend
+
+
+class TestTrainingWindowShardRevision(unittest.TestCase):
+    def setUp(self):
+        self.backend = WebshartMetadataBackend.__new__(WebshartMetadataBackend)
+        self.entries = {"sample.jpg": {"offset": 512, "length": 42}}
+        self.load = Mock(return_value=self.entries)
+        self.backend.data_backend = Mock(format="tar", loader=Mock(get_metadata=self.load))
+        self.sleep = self.enterContext(patch("simpletuner.helpers.metadata.backends.webshart.time.sleep"))
+        self.transport_error = Exception(
+            "HTTP request error: error sending request for url (https://example.test/shard.json)"
+        )
+
+    def test_tar_revision_recovers_after_transport_errors(self):
+        expected = self.backend._window_shard_revision(7)
+        self.load.reset_mock(side_effect=True)
+        self.load.side_effect = [self.transport_error, self.transport_error, self.entries]
+
+        self.assertEqual(self.backend._window_shard_revision(7), expected)
+        self.assertEqual(self.load.call_args_list, [call(7)] * 3)
+        self.assertEqual(self.sleep.call_args_list, [call(0.5), call(1.0)])
+
+    def test_tar_revision_propagates_persistent_transport_error(self):
+        self.load.side_effect = self.transport_error
+
+        with self.assertRaises(Exception) as caught:
+            self.backend._window_shard_revision(7)
+
+        self.assertIs(caught.exception, self.transport_error)
+        self.assertEqual(self.load.call_args_list, [call(7)] * 3)
+        self.assertEqual(self.sleep.call_args_list, [call(0.5), call(1.0)])
+
+    def test_tar_revision_does_not_retry_non_transport_errors(self):
+        for message in (
+            "HTTP request error: HTTP status client error (403 Forbidden) for url (https://example.test/shard.json)",
+            "HTTP request error: HTTP status client error (404 Not Found) for url (https://example.test/shard.json)",
+            "JSON parsing error: invalid shard index",
+        ):
+            with self.subTest(message=message):
+                error = Exception(message)
+                self.load.reset_mock()
+                self.load.side_effect = error
+                with self.assertRaises(Exception) as caught:
+                    self.backend._window_shard_revision(7)
+
+                self.assertIs(caught.exception, error)
+                self.load.assert_called_once_with(7)
+                self.sleep.assert_not_called()
 
 
 class TestPreparedTarShards(unittest.TestCase):

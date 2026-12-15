@@ -4,17 +4,17 @@
     <template x-if="editingDataset.dataset_type === 'video'">
         <div>
             <!-- Auto-Split Toggle -->
-            <div class="section-group" x-show="matchesParamFilter('auto', 'split', 'extract', 'audio')">
+            <div class="section-group">
                 <h6 class="modal-section-title">Audio Extraction</h6>
                 <div class="row g-2">
                     <div class="col-12">
                         <div class="form-check form-switch">
                             <input type="checkbox"
                                    class="form-check-input"
-                                   id="audio-auto-split"
+                                   :id="'audio-auto-split-' + editingDataset._uiKey"
                                    x-model="editingDataset.audio.auto_split"
                                    @change="markAsUnsaved()">
-                            <label class="form-check-label" for="audio-auto-split">
+                            <label class="form-check-label" :for="'audio-auto-split-' + editingDataset._uiKey">
                                 Auto-extract audio from videos
                                 <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#s2vsound-to-video-audio-configuration') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a>
                             </label>
@@ -30,7 +30,7 @@
             <!-- Audio Format Settings (shown when auto_split is enabled or has value) -->
             <template x-if="editingDataset.audio.auto_split !== false">
                 <div>
-                    <div class="section-group" x-show="matchesParamFilter('sample', 'rate', 'channel', 'format')">
+                    <div class="section-group">
                         <h6 class="modal-section-title">Audio Format</h6>
                         <div class="row g-2">
                             <div class="col-md-4">
@@ -68,7 +68,7 @@
                         </div>
                     </div>
 
-                    <div class="section-group" x-show="matchesParamFilter('truncation', 'zero', 'silent', 'mode')">
+                    <div class="section-group">
                         <h6 class="modal-section-title">Handling Options</h6>
                         <div class="row g-2">
                             <div class="col-md-6">
@@ -87,10 +87,10 @@
                                 <div class="form-check mt-4">
                                     <input type="checkbox"
                                            class="form-check-input"
-                                           id="audio-allow-zero"
+                                           :id="'audio-allow-zero-' + editingDataset._uiKey"
                                            x-model="editingDataset.audio.allow_zero_audio"
                                            @change="markAsUnsaved()">
-                                    <label class="form-check-label" for="audio-allow-zero">
+                                    <label class="form-check-label" :for="'audio-allow-zero-' + editingDataset._uiKey">
                                         Allow zero audio
                                         <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#s2vsound-to-video-audio-configuration') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a>
                                     </label>
@@ -108,14 +108,14 @@
     <template x-if="editingDataset.dataset_type === 'audio'">
         <div>
             <div class="section-group"
-                 x-show="!editingDataset.audio.source_from_video && matchesParamFilter('sidecar', 'layout', 'audio')">
+                 x-show="!editingDataset.audio.source_from_video">
                 {% with audio_dataset='editingDataset' %}
                 {% include 'components/dataloader/audio_sidecar_layout.html' %}
                 {% endwith %}
             </div>
 
             <!-- Duration Settings -->
-            <div class="section-group" x-show="matchesParamFilter('duration', 'min', 'max', 'interval', 'seconds', 'truncate', 'bucket')">
+            <div class="section-group">
                 <h6 class="modal-section-title">Duration & Bucketing</h6>
                 <div class="row g-2">
                     <div class="col-md-3">
@@ -163,7 +163,7 @@
             </div>
 
             <!-- Audio Format -->
-            <div class="section-group" x-show="matchesParamFilter('format', 'channel', 'mono', 'stereo', 'truncation', 'mode')">
+            <div class="section-group">
                 <h6 class="modal-section-title">Format</h6>
                 <div class="row g-2">
                     <div class="col-md-6">
@@ -190,17 +190,17 @@
                 </div>
             </div>
 
-            <div class="section-group" x-show="matchesParamFilter('identity', 'transfer', 'voice', 'clone', 'rvc', 'hub', 'demucs')" x-cloak>
+            <div class="section-group" x-cloak>
                 <h6 class="modal-section-title">Voice Identity Transfer</h6>
                 <div class="row g-2">
                     <div class="col-12">
                         <div class="form-check form-switch">
                             <input type="checkbox"
                                    class="form-check-input"
-                                   :id="'audio-identity-transfer-' + editingDataset.id"
+                                   :id="'audio-identity-transfer-' + editingDataset._uiKey"
                                    :checked="identityTransferEnabled(editingDataset)"
                                    @change="setIdentityTransferEnabled(editingDataset, $event.target.checked)">
-                            <label class="form-check-label" :for="'audio-identity-transfer-' + editingDataset.id">
+                            <label class="form-check-label" :for="'audio-identity-transfer-' + editingDataset._uiKey">
                                 RVC identity transfer
                                 <a x-show="showDocLinks" href="{{ docs_url('experimental/VOICE_CLONING.md') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a>
                             </label>
@@ -357,60 +357,60 @@
                             <div class="form-check form-switch mt-4">
                                 <input type="checkbox"
                                        class="form-check-input"
-                                       :id="'identity-train-missing-' + editingDataset.id"
+                                       :id="'identity-train-missing-' + editingDataset._uiKey"
                                        x-model="identityTransferTransform(editingDataset).model.train_if_missing"
                                        @change="markAsUnsaved()">
-                                <label class="form-check-label small" :for="'identity-train-missing-' + editingDataset.id">Train if missing</label>
+                                <label class="form-check-label small" :for="'identity-train-missing-' + editingDataset._uiKey">Train if missing</label>
                             </div>
                         </div>
                         <div class="col-md-4">
                             <div class="form-check form-switch mt-4">
                                 <input type="checkbox"
                                        class="form-check-input"
-                                       :id="'identity-build-index-' + editingDataset.id"
+                                       :id="'identity-build-index-' + editingDataset._uiKey"
                                        x-model="identityTransferTransform(editingDataset).model.build_index"
                                        @change="markAsUnsaved()">
-                                <label class="form-check-label small" :for="'identity-build-index-' + editingDataset.id">Build retrieval index</label>
+                                <label class="form-check-label small" :for="'identity-build-index-' + editingDataset._uiKey">Build retrieval index</label>
                             </div>
                         </div>
                         <div class="col-md-4">
                             <div class="form-check form-switch mt-4">
                                 <input type="checkbox"
                                        class="form-check-input"
-                                       :id="'identity-force-retrain-' + editingDataset.id"
+                                       :id="'identity-force-retrain-' + editingDataset._uiKey"
                                        x-model="identityTransferTransform(editingDataset).model.force_retrain"
                                        @change="markAsUnsaved()">
-                                <label class="form-check-label small" :for="'identity-force-retrain-' + editingDataset.id">Force retrain</label>
+                                <label class="form-check-label small" :for="'identity-force-retrain-' + editingDataset._uiKey">Force retrain</label>
                             </div>
                         </div>
                         <div class="col-md-4">
                             <div class="form-check form-switch mt-2">
                                 <input type="checkbox"
                                        class="form-check-input"
-                                       :id="'identity-reuse-hub-' + editingDataset.id"
+                                       :id="'identity-reuse-hub-' + editingDataset._uiKey"
                                        x-model="identityTransferTransform(editingDataset).model.reuse_from_hub"
                                        @change="markAsUnsaved()">
-                                <label class="form-check-label small" :for="'identity-reuse-hub-' + editingDataset.id">Reuse from Hub</label>
+                                <label class="form-check-label small" :for="'identity-reuse-hub-' + editingDataset._uiKey">Reuse from Hub</label>
                             </div>
                         </div>
                         <div class="col-md-4">
                             <div class="form-check form-switch mt-2">
                                 <input type="checkbox"
                                        class="form-check-input"
-                                       :id="'identity-push-hub-' + editingDataset.id"
+                                       :id="'identity-push-hub-' + editingDataset._uiKey"
                                        x-model="identityTransferTransform(editingDataset).model.push_to_hub"
                                        @change="markAsUnsaved()">
-                                <label class="form-check-label small" :for="'identity-push-hub-' + editingDataset.id">Push to Hub</label>
+                                <label class="form-check-label small" :for="'identity-push-hub-' + editingDataset._uiKey">Push to Hub</label>
                             </div>
                         </div>
                         <div class="col-md-4">
                             <div class="form-check form-switch mt-2">
                                 <input type="checkbox"
                                        class="form-check-input"
-                                       :id="'identity-public-hub-' + editingDataset.id"
+                                       :id="'identity-public-hub-' + editingDataset._uiKey"
                                        x-model="identityTransferTransform(editingDataset).model.public"
                                        @change="markAsUnsaved()">
-                                <label class="form-check-label small" :for="'identity-public-hub-' + editingDataset.id">Public Hub repo</label>
+                                <label class="form-check-label small" :for="'identity-public-hub-' + editingDataset._uiKey">Public Hub repo</label>
                             </div>
                         </div>
                     </div>

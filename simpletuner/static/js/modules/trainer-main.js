@@ -42,7 +42,7 @@ class TrainerMain {
         this.callbackUrl = window.ApiClient ? window.ApiClient.callbackBaseUrl : window.ServerConfig.callbackUrl;
 
         // Initialize modules
-        this.validation = new TrainerValidation(this.apiBaseUrl, this.callbackUrl);
+        this.validation = new TrainerValidation(this.callbackUrl);
         this.actions = new TrainerActions(this.apiBaseUrl, this.callbackUrl);
         this.form = new TrainerForm();
         this.ui = new TrainerUI();
@@ -75,42 +75,18 @@ class TrainerMain {
      * Setup button event handlers
      */
     setupButtonHandlers() {
-        // For HTMX-enabled buttons, we don't need click handlers
-        // But we can add HTMX event listeners for feedback
-
-        document.body.addEventListener('htmx:beforeRequest', (evt) => {
-            const button = evt.detail.elt;
-            if (button.id === 'validateBtn') {
-                this.ui.addLoadingSpinner(button);
-            }
-        });
-
         document.body.addEventListener('htmx:afterRequest', (evt) => {
-            const button = evt.detail.elt;
-            if (button.id === 'validateBtn' || button.id === 'cancelBtn') {
-                if (button.id === 'validateBtn') this.ui.removeLoadingSpinner(button);
-
-                if (evt.detail.successful) {
-                    if (button.id !== 'cancelBtn' || evt.detail.xhr.responseText.includes('data-local-training-cancelled')) {
-                        this.handleSuccessResponse(button.id);
-                    }
-                } else {
-                    this.ui.showToast('Operation failed', 'error');
-                }
+            if (evt.detail.elt.id !== 'cancelBtn') return;
+            if (!evt.detail.successful) {
+                this.ui.showToast('Operation failed', 'error');
+            } else if (evt.detail.xhr.responseText.includes('data-local-training-cancelled')) {
+                this.ui.showToast('Training cancelled successfully!', 'success');
+                this.actions.updateButtonStates(false);
             }
         });
 
-        // Fallback for non-HTMX buttons
-        const validateBtn = document.getElementById('validateBtn');
         const runBtn = document.getElementById('runBtn');
         const cancelBtn = document.getElementById('cancelBtn');
-
-        if (validateBtn && !validateBtn.hasAttribute('hx-post')) {
-            validateBtn.addEventListener('click', (e) => {
-                e.preventDefault();
-                this.handleValidate();
-            });
-        }
 
         if (runBtn && !runBtn.hasAttribute('hx-post')) {
             runBtn.addEventListener('click', (e) => {
@@ -153,23 +129,6 @@ class TrainerMain {
                 }
             }
         });
-    }
-
-    /**
-     * Handle validation (fallback for non-HTMX)
-     */
-    async handleValidate() {
-        try {
-            this.ui.showLoadingOverlay('Validating configuration...');
-            const html = await this.validation.validateConfig(this.form.form);
-            this.ui.updateResultContainer('validation-results', html);
-            this.ui.showToast('Validation completed', 'success');
-        } catch (error) {
-            console.error('Validation error:', error);
-            this.ui.showToast(error.message, 'error');
-        } finally {
-            this.ui.hideLoadingOverlay();
-        }
     }
 
     /**
@@ -372,30 +331,6 @@ class TrainerMain {
     }
 
     /**
-     * Handle successful response
-     */
-    handleSuccessResponse(buttonId) {
-        const messages = {
-            'validateBtn': 'Configuration validated successfully!',
-            'cancelBtn': 'Training cancelled successfully!'
-        };
-
-        const message = messages[buttonId];
-        if (message) {
-            if (window.__trainerActionToastFallback) {
-                delete window.__trainerActionToastFallback;
-                return;
-            }
-            this.ui.showToast(message, 'success');
-        }
-
-        // Update button states for run/cancel
-        if (buttonId === 'cancelBtn') {
-            this.actions.updateButtonStates(false);
-        }
-    }
-
-    /**
      * Update webhook configuration
      */
     updateWebhookConfig() {
@@ -506,18 +441,6 @@ class TrainerMain {
 
             if (isTraining && window.initSSE) {
                 window.initSSE();
-            }
-
-            const statusContainer = document.getElementById('training-status');
-            if (statusContainer && isTraining && !statusContainer.innerHTML.trim()) {
-                statusContainer.innerHTML = `
-                    <div class="alert alert-info">
-                        <h6 class="mb-1"><i class="fas fa-cog fa-spin"></i> Training In Progress</h6>
-                        <p class="mb-0"><small>Job ID: ${jobId || 'pending'}</small></p>
-                    </div>
-                `;
-            } else if (statusContainer && !isTraining) {
-                statusContainer.innerHTML = '';
             }
         } catch (error) {
             console.warn('Unable to refresh training status', error);

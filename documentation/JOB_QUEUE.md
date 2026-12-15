@@ -30,9 +30,39 @@ The monitor uses the same server settings as other CLI commands, including `SIMP
 
 In the WebUI Job Queue, choose **Self-hosted** and use **Execution** to filter by Local, GPU worker, or Kubeflow. The selected job shows its execution target.
 
+## Change settings during training
+
+Use the job ID of a running server-managed trainer. Only settings returned by `list` can change. The trainer checks all values and applies them together at a synchronized step. Checkpoint and validation intervals use absolute step or epoch numbers. The saved environment stays unchanged. Checkpoints retain applied changes.
+
+```bash
+simpletuner jobs config list JOB_ID
+simpletuner jobs config get JOB_ID validation_step_interval
+simpletuner jobs config set JOB_ID checkpoint_step_interval=500 validation_step_interval=250
+simpletuner jobs config history JOB_ID
+```
+
+With Optimi AdamW and active norm or value clipping, set `max_grad_norm` to a positive threshold. With a constant schedule, `learning_rate` sets the first parameter group’s rate and preserves the ratios between groups. Warmup and decay schedules do not support this change.
+
+```bash
+simpletuner jobs config set JOB_ID max_grad_norm=0.5 learning_rate=5e-5
+```
+
+Use `--dry-run` to validate, `--no-wait` to queue or `--timeout 60` to limit the wait in seconds. If the outcome is unknown, check `history --request-id ID`. Use `--format json` for scripts.
+
+```http
+GET /api/training/jobs/{job_id}/runtime-config
+PATCH /api/training/jobs/{job_id}/runtime-config
+GET /api/training/jobs/{job_id}/runtime-config/changes
+GET /api/training/jobs/{job_id}/runtime-config/changes/{request_id}
+```
+
+```json
+{"execution_id":"<execution_id>","expected_revision":0,"changes":{"checkpoint_step_interval":500},"dry_run":true}
+```
+
 ## Queue Status
 
-Access the queue panel by clicking the **queue icon** in the Cloud tab action bar. The panel shows:
+Open **Job Queue** and choose **Queued** for pending jobs or **Approvals** to review requests. Administrators can change concurrency under **Scheduler → Limits** and manage polling, dispatch and cleanup under **Scheduler → Operations**. The runtime chart on **Job Queue** follows the selected source, status, and period.
 
 | Metric | Description |
 |--------|-------------|
@@ -648,7 +678,7 @@ Note: Cloud jobs are handled by the separate cloud queue scheduler, which also r
 
 Queue concurrency limits are configured via the API and persisted in the queue database.
 
-**Via Web UI:** Cloud tab → Queue Panel → Settings
+**Via Web UI:** Job Queue → Scheduler → Limits
 
 <details>
 <summary>API configuration example</summary>
@@ -698,7 +728,7 @@ Jobs without a `team_id` are not subject to team limits.
 
 #### Enabling Fair-Share
 
-**Via UI:** Cloud tab → Queue Panel → Toggle "Fair-Share Scheduling"
+**Via UI:** Job Queue → Scheduler → Limits → Toggle "Fair-Share Scheduling"
 
 <details>
 <summary>API example</summary>
@@ -749,7 +779,7 @@ Jobs can be marked as requiring approval (e.g., when estimated cost exceeds a th
 
 1. Job submitted with `requires_approval: true`
 2. Job enters `blocked` status
-3. Admin reviews in queue panel or via API
+3. An administrator reviews the request in **Job Queue → Approvals** or via the API.
 4. Admin approves or rejects
 5. If approved, job moves to `pending` and is scheduled normally
 

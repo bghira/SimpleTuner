@@ -80,6 +80,8 @@ def _run_self_flow_fused_block(
 
 
 class Kandinsky6Transformer(Kandinsky6Transformer3DModel):
+    ANYFLOW2_OUTPUT_PROJECTIONS = ("out_layer.out_layer",)
+
     _supports_attention_activation_offload = True
     _supports_ffn_gradient_checkpointing = True
     _musubi_block_swap = None

@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..cloud.notification.protocols import NotificationEventType
 
-EVENTS = tuple(event.value for event in NotificationEventType.job_events())
+EVENTS = tuple(event.value for event in NotificationEventType.job_events()) + ("host.unavailable",)
 VARIABLES = (
     "job_id",
     "config_name",
@@ -214,6 +214,7 @@ def build_invocation(
     workspace,
     *,
     outcomes=False,
+    unattended=False,
     chat_reply=None,
     chat_progress=False,
     native_context_tokens=None,
@@ -222,12 +223,13 @@ def build_invocation(
     dirs = [str(d) for d in cfg.directories()]
     model = ["--model", cfg.model] if cfg.model else []
     if cfg.backend in ("codex", "ollama"):
+        sandbox = ["--approve-for-me"] if unattended and cfg.backend == "codex" else ["--sandbox", "workspace-write"]
         argv = [
             "codex",
+            *(["--ask-for-approval", "never"] if unattended and cfg.backend == "ollama" else []),
             "exec",
             *(["--json"] if outcomes or chat_progress else []),
-            "--sandbox",
-            "workspace-write",
+            *sandbox,
             "-c",
             "sandbox_workspace_write.network_access=true",
             "--skip-git-repo-check",
@@ -282,7 +284,8 @@ def build_invocation(
                 extra.extend(["--output-format", "json"])
         elif outcomes:
             extra.extend(["--output-format", "stream-json", "--verbose"])
-        return ["claude", "--print", "--permission-mode", "acceptEdits", *model, *extra], prompt
+        permission_mode = "auto" if unattended else "acceptEdits"
+        return ["claude", "--print", "--permission-mode", permission_mode, *model, *extra], prompt
     if cfg.backend == "gemini":
         if image_path is not None:
             dirs.insert(0, str(image_path.parent))
@@ -295,9 +298,13 @@ def build_invocation(
             extra.extend(["--output-format", "stream-json" if chat_progress else "json"])
         elif outcomes:
             extra.extend(["--output-format", "stream-json"])
+        if unattended:
+            extra.extend(["--policy", str(Path(__file__).with_name("gemini-job-policy.toml"))])
         return ["gemini", "--approval-mode", "auto_edit", *model, *extra, "--prompt", prompt], None
     if cfg.backend == "opencode":
         extra = ["--format", "json"] if outcomes or chat_reply is not None else []
+        if unattended:
+            extra.append("--auto")
         if chat_progress:
             extra.append("--thinking")
         if image_path is not None:

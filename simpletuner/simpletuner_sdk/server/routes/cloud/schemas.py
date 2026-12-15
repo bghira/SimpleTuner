@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class JobListResponse(BaseModel):
@@ -15,6 +15,8 @@ class JobListResponse(BaseModel):
 
     jobs: List[Dict[str, Any]]
     total: int
+    total_runtime_hours: float | None = None
+    runtime_by_source: dict[str, float] | None = None
 
 
 class JobResponse(BaseModel):
@@ -44,7 +46,8 @@ class ProviderConfigUpdate(BaseModel):
     webhook_url: Optional[str] = None
     preferences: Optional[Dict[str, Any]] = None
     cost_limit_enabled: Optional[bool] = None
-    cost_limit_amount: Optional[float] = None
+    cost_limit_stop_running: Optional[bool] = None
+    cost_limit_amount: Optional[float] = Field(None, allow_inf_nan=False)
     cost_limit_period: Optional[str] = None
     cost_limit_action: Optional[str] = None
     hardware_info: Optional[Dict[str, Dict[str, Any]]] = None
@@ -65,6 +68,13 @@ class ProviderConfigUpdate(BaseModel):
     api_base_url: Optional[str] = None
     max_runtime_minutes: Optional[int] = Field(None, ge=1)
 
+    @model_validator(mode="before")
+    @classmethod
+    def validate_spending_keys(cls, data):
+        if isinstance(data, dict) and any(key.startswith("cost_limit_") and key not in cls.model_fields for key in data):
+            raise ValueError("Unknown spending limit setting")
+        return data
+
 
 class ValidateResponse(BaseModel):
     """Response for API key validation."""
@@ -83,6 +93,7 @@ class ProvidersListResponse(BaseModel):
 class SubmitJobRequest(BaseModel):
     """Request to submit a cloud training job."""
 
+    validate_config: bool = Field(False, description="Apply the WebUI training checks to the resolved configuration.")
     config: Optional[Dict[str, Any]] = None
     dataloader_config: Optional[List[Dict[str, Any]]] = None
     config_name_to_load: Optional[str] = None
@@ -98,6 +109,8 @@ class SubmitJobRequest(BaseModel):
     )
     idempotency_key: Optional[str] = Field(
         None,
+        min_length=1,
+        max_length=255,
         description="Client-generated unique key for deduplication. "
         "If a job with this key was submitted in the last 24h, returns the existing job.",
     )
@@ -143,6 +156,7 @@ class SubmitJobResponse(BaseModel):
     upload_id: Optional[str] = None
     cost_limit_warning: Optional[str] = None
     quota_warnings: List[str] = Field(default_factory=list)
+    config_warnings: List[str] = Field(default_factory=list)
     idempotent_hit: bool = Field(
         default=False, description="True if this response is for an existing job matched by idempotency_key"
     )
@@ -154,7 +168,12 @@ class MetricsResponse(BaseModel):
     credit_balance: Optional[float] = None
     estimated_jobs_remaining: Optional[int] = None
     total_cost: float = 0.0
+    billed_usd: float = 0.0
+    estimated_usd: float = 0.0
+    reserved_usd: float = 0.0
     job_count: int = 0
+    total_runtime_hours: float = 0.0
+    lifetime_runtime_hours: float = 0.0
     avg_job_duration_seconds: Optional[float] = None
     jobs_by_status: Dict[str, int] = {}
     cost_by_day: List[Dict[str, Any]] = []
@@ -177,6 +196,10 @@ class CostLimitStatusResponse(BaseModel):
     period: Optional[str] = None
     action: Optional[str] = None
     current_spend: float = 0.0
+    stop_running: bool = False
+    reserved_usd: float = 0.0
+    estimated_usd: float = 0.0
+    billed_usd: float = 0.0
     percent_used: float = 0.0
     is_exceeded: bool = False
     is_warning: bool = False

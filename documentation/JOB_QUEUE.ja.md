@@ -30,9 +30,39 @@ API では `GET /api/cloud/jobs/clearable-ids` で対象 ID を取得し、選�
 
 WebUI のジョブキューで **Self-hosted** を選ぶと、**Execution** で Local、GPU worker、Kubeflow に絞り込めます。選択したジョブの詳細には実行先が表示されます。
 
+## トレーニング中の設定変更
+
+サーバーが管理する実行中のジョブの ID を指定します。`list` に表示される設定のみ変更できます。トレーナーはすべての値を検証し、同期ステップで一括適用します。チェックポイントと検証の間隔には通算ステップ数またはエポック数を使います。保存済みの環境は変更されず、適用した変更はチェックポイントに保存されます。
+
+```bash
+simpletuner jobs config list JOB_ID
+simpletuner jobs config get JOB_ID validation_step_interval
+simpletuner jobs config set JOB_ID checkpoint_step_interval=500 validation_step_interval=250
+simpletuner jobs config history JOB_ID
+```
+
+Optimi AdamW でノルムまたは値によるクリッピングが有効な場合、`max_grad_norm` に正のしきい値を指定できます。学習率が一定の場合、`learning_rate` は最初のパラメータグループの学習率を設定し、グループ間の比率を維持します。ウォームアップや減衰を伴うスケジュールでは変更できません。
+
+```bash
+simpletuner jobs config set JOB_ID max_grad_norm=0.5 learning_rate=5e-5
+```
+
+検証には `--dry-run`、待機せずに送信するには `--no-wait`、待機秒数の指定には `--timeout 60` を使います。結果が不明な場合は `history --request-id ID` で確認します。スクリプトでは `--format json` を指定できます。
+
+```http
+GET /api/training/jobs/{job_id}/runtime-config
+PATCH /api/training/jobs/{job_id}/runtime-config
+GET /api/training/jobs/{job_id}/runtime-config/changes
+GET /api/training/jobs/{job_id}/runtime-config/changes/{request_id}
+```
+
+```json
+{"execution_id":"<execution_id>","expected_revision":0,"changes":{"checkpoint_step_interval":500},"dry_run":true}
+```
+
 ## キューの状態
 
-Cloud タブのアクションバーで **キューアイコン** をクリックするとキューパネルが開きます。表示される内容:
+**Job Queue** の **Queued** で待機中のジョブを確認し、**Approvals** でリクエストを審査します。管理者は **Scheduler → Limits** で同時実行数を設定し、**Scheduler → Operations** でポーリング、ジョブの実行、クリーンアップを管理できます。 **Job Queue** の実行時間グラフには、選択した実行元、ステータス、期間が反映されます。
 
 | 指標 | 説明 |
 |--------|-------------|
@@ -648,7 +678,7 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
 
 キューの同時実行制限は API で設定し、キューデータベースに永続化されます。
 
-**Web UI:** Cloud タブ → Queue Panel → Settings
+**Web UI:** Job Queue → Scheduler → Limits
 
 <details>
 <summary>API 設定例</summary>
@@ -698,7 +728,7 @@ curl -X POST http://localhost:8000/api/queue/concurrency \
 
 #### フェアシェアの有効化
 
-**UI:** Cloud タブ → Queue Panel → 「Fair-Share Scheduling」をオン
+**UI:** Job Queue → Scheduler → Limits → 「Fair-Share Scheduling」をオン
 
 <details>
 <summary>API 例</summary>
@@ -749,7 +779,7 @@ curl -X POST http://localhost:8000/api/queue/concurrency \
 
 1. `requires_approval: true` でジョブ送信
 2. ジョブが `blocked` 状態に入る
-3. Admin がキューパネルまたは API で確認
+3. 管理者が **Job Queue → Approvals** または API でリクエストを確認します。
 4. Admin が承認または却下
 5. 承認されると `pending` に移動し、通常通りスケジュール
 

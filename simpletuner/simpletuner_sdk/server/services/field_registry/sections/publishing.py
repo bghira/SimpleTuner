@@ -52,6 +52,23 @@ def register_publishing_fields(registry: "FieldRegistry") -> None:
 
     registry._add_field(
         ConfigField(
+            name="return_worker_outputs",
+            arg_name="--return_worker_outputs",
+            ui_label="Return Remote Worker Outputs",
+            field_type=FieldType.CHECKBOX,
+            tab="publishing",
+            section="publishing_controls",
+            default_value=False,
+            help_text="Return completed GPU worker outputs when Storage has no destination selected. Vast.ai always requires durable storage.",
+            tooltip="The worker sends an archive after successful training. The server unpacks it into a job folder under the output directory.",
+            importance=ImportanceLevel.IMPORTANT,
+            order=4,
+            documentation="OPTIONS.md#--return_worker_outputs",
+        )
+    )
+
+    registry._add_field(
+        ConfigField(
             name="publishing_config",
             arg_name="--publishing_config",
             ui_label="Additional Publishing Targets",

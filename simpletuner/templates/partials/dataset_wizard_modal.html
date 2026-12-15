@@ -1,21 +1,78 @@
 <!-- Dataset Creation Wizard Modal -->
 <div class="dataset-wizard-backdrop"
-     @keydown.escape.window="closeWizard()"
+     @keydown.escape.window="if (wizardOpen) closeWizard()"
      @click.self="closeWizard()"
      x-show="wizardOpen"
      x-transition.opacity.duration.300ms
      x-cloak>
-    <div class="modal-dialog modal-xl dataset-wizard-modal">
+    <div class="modal-dialog modal-xl dataset-dialog dataset-wizard-modal" :class="{'choosing-setup': choosingSetup}"
+         role="dialog" aria-modal="true" aria-labelledby="dataset-wizard-title">
         <div class="modal-header">
             <h5 class="modal-title">
                 <i class="fas fa-magic me-2"></i>
-                <span x-text="wizardTitle"></span>
+                <span id="dataset-wizard-title" x-text="choosingSetup ? 'Dataset Wizard' : wizardTitle"></span>
             </h5>
             <button type="button" class="btn-close" aria-label="Close" @click="closeWizard()"></button>
         </div>
 
+        <div class="modal-body dataset-setup" x-show="choosingSetup">
+            <section>
+                <h6>Guided setup</h6>
+                <p>Choose a source, configure captions and review your datasets before saving.</p>
+                <p class="text-warning" x-show="hasUnsavedChanges">Guided setup will add datasets to your unsaved draft.</p>
+                <button type="button" class="btn btn-primary" id="dataset-guided-setup" @click="startGuidedSetup()"
+                        x-effect="if (wizardOpen && choosingSetup) $nextTick(() => $el.focus())">
+                    Start guided setup <i class="fas fa-arrow-right ms-1" aria-hidden="true"></i>
+                </button>
+            </section>
+            <p class="alert alert-info mb-0" x-show="dataLoaderMode === 'json'">
+                Import JSON to Builder to add a dataset manually or use a preset.
+            </p>
+            <section x-show="dataLoaderMode === 'builder'">
+                <h6>Add manually</h6>
+                <p>Add one dataset to the current draft and edit its settings in Builder.</p>
+                <div class="dataset-type-choices">
+                    {% for type, icon, name in [
+                        ('image', 'image', 'Image'), ('video', 'film', 'Video'), ('audio', 'music', 'Audio'),
+                        ('caption', 'comment', 'Caption'), ('text_embeds', 'font', 'Text embeds'), ('image_embeds', 'images', 'Image embeds'),
+                        ('conditioning', 'sliders-h', 'Conditioning')
+                    ] %}
+                    <button type="button" class="btn btn-outline-secondary add-dataset-btn" data-dataset-type="{{ type }}"
+                            {% if type in ('image', 'video') %}x-show="!isAudioModel"{% elif type == 'audio' %}x-show="isAudioModel"{% endif %}
+                            {% if type == 'conditioning' %}:disabled="!conditioningSupported" :title="conditioningSupported ? null : 'This model does not support conditioning'"{% endif %}
+                            @click="addManualDataset('{{ type }}')">
+                        <i class="fas fa-{{ icon }}" aria-hidden="true"></i> {{ name }}
+                    </button>
+                    {% endfor %}
+                </div>
+            </section>
+            <section x-show="dataLoaderMode === 'builder'">
+                <h6>Quick start presets</h6>
+                <p x-show="!datasets.length">Start a draft with a complete set of datasets.</p>
+                <p x-show="datasets.length"><i class="fas fa-exclamation-triangle text-warning me-1" aria-hidden="true"></i>
+                    A preset <strong>replaces every dataset in this draft</strong>. The file changes only when you save.
+                </p>
+                <div class="dataset-preset-choices">
+                    {% for key, name, description in [
+                        ('simple-local', 'Simple Local', 'Local images and text embeddings'),
+                        ('aws-with-local-cache', 'AWS with Local Cache', 'Cloud images with local embedding caches'),
+                        ('video-training', 'Video Training', 'Video clips and text embeddings'),
+                        ('controlnet-training', 'ControlNet Training', 'Images with generated conditioning')
+                    ] %}
+                    <button type="button" data-preset="{{ key }}" @click="applyDatasetPreset('{{ key }}', '{{ name }}')"
+                            {% if key == 'video-training' %}:disabled="!isVideoModel" :title="isVideoModel ? null : 'Requires a video model'"
+                            {% elif key == 'controlnet-training' %}:disabled="!conditioningSupported" :title="conditioningSupported ? null : 'Requires conditioning support'"
+                            {% endif %}>
+                        <strong>{{ name }}</strong>
+                        <span>{{ description }}</span>
+                    </button>
+                    {% endfor %}
+                </div>
+            </section>
+        </div>
+
         <!-- Progress Steps (Dynamic) -->
-        <div class="wizard-progress">
+        <div class="wizard-progress" x-show.important="!choosingSetup">
             <template x-for="(step, index) in stepDefinitions" :key="step.id">
                 <div class="wizard-step"
                      :class="{ 'active': isStepActive(step.id), 'completed': isStepCompleted(step.id) }"
@@ -26,8 +83,8 @@
             </template>
         </div>
 
-        <form @submit.prevent="handleStepSubmit()" novalidate>
-            <div class="modal-body">
+        <form x-show.important="!choosingSetup" @submit.prevent="handleStepSubmit()" novalidate>
+            <div class="modal-body" x-effect="if (wizardStep) $el.scrollTop = 0">
                 <!-- Step 1: Dataset Name -->
                 <div x-show="isStepActive('name')" class="wizard-step-content">
                     <h6 class="mb-3">Enter a unique name for your dataset</h6>
@@ -36,6 +93,7 @@
                         <input type="text"
                                class="form-control"
                                x-model="currentDataset.id"
+                               x-effect="if (wizardOpen && !choosingSetup && wizardStep === 1) $nextTick(() => $el.focus())"
                                placeholder="my-training-images"
                                :disabled="editingQueuedDataset"
                                :class="{ 'is-invalid': datasetIdError }">
@@ -84,45 +142,25 @@
                     <h6 class="mb-4">Dataset Type</h6>
                     <div class="mb-4">
                         <div class="row g-3">
-                            <div class="col-md-4" x-show="!isAudioModel">
-                                <div class="backend-card"
-                                     :class="{ 'selected': currentDataset.dataset_type === 'image' }"
-                                     @click="selectDatasetType('image')">
-                                    <div class="backend-icon">
-                                        <i class="fas fa-image"></i>
-                                    </div>
-                                    <h6>Image Dataset</h6>
-                                    <p class="text-muted small mb-0">For training with still images</p>
-                                </div>
+                            {% for kind, icon, description in [
+                                ('image', 'image', 'Train on still images'),
+                                ('video', 'video', 'Train on video sequences'),
+                                ('caption', 'comment', 'Use captions or generate images from them'),
+                                ('audio', 'music', 'Train on audio or speech'),
+                            ] %}
+                            <div class="col-md-4" x-show="{{ 'isAudioModel' if kind == 'audio' else '!isAudioModel' }}">
+                                <button type="button" class="wizard-choice"
+                                        :aria-pressed="currentDataset.dataset_type === '{{ kind }}'"
+                                        @click="selectDatasetType('{{ kind }}')">
+                                    <i class="fas fa-{{ icon }}" aria-hidden="true"></i>
+                                    <strong>{{ kind|capitalize }} Dataset</strong>
+                                    <small {% if kind == 'video' %}x-show="isVideoModel"{% endif %}>{{ description }}</small>
+                                    {% if kind == 'video' %}
+                                    <small x-show="!isVideoModel">Check that this model supports video.</small>
+                                    {% endif %}
+                                </button>
                             </div>
-                            <div class="col-md-4" x-show="!isAudioModel">
-                                <div class="backend-card"
-                                     :class="{
-                                         'selected': currentDataset.dataset_type === 'video',
-                                         'opacity-50': !isVideoModel
-                                     }"
-                                     @click="selectDatasetType('video')">
-                                    <div class="backend-icon">
-                                        <i class="fas fa-video"></i>
-                                    </div>
-                                    <h6>Video Dataset</h6>
-                                    <p class="text-muted small mb-0">
-                                        <span x-show="isVideoModel">For training with video sequences</span>
-                                        <span x-show="!isVideoModel" class="text-warning">Model not marked video-capable; continue with caution.</span>
-                                    </p>
-                                </div>
-                            </div>
-                            <div class="col-md-4" x-show="isAudioModel">
-                                <div class="backend-card"
-                                     :class="{ 'selected': currentDataset.dataset_type === 'audio' }"
-                                     @click="selectDatasetType('audio')">
-                                    <div class="backend-icon">
-                                        <i class="fas fa-music"></i>
-                                    </div>
-                                    <h6>Audio Dataset</h6>
-                                    <p class="text-muted small mb-0">For training with audio/speech</p>
-                                </div>
-                            </div>
+                            {% endfor %}
                         </div>
                     </div>
 
@@ -130,22 +168,15 @@
                     <div class="row g-3">
                         <template x-for="blueprint in blueprints" :key="blueprint.id">
                             <div class="col-md-6" x-show="blueprint.datasetTypes.includes(currentDataset.dataset_type)">
-                                <div class="backend-card"
-                                     :class="{ 'selected': selectedBackend === blueprint.backendType }"
-                                     @click="selectBackend(blueprint.backendType)">
-                                    <div class="backend-icon">
-                                        <i class="fas"
-                                           :class="{
-                                               'fa-folder': blueprint.backendType === 'local',
-                                               'fa-cloud': blueprint.backendType === 'aws',
-                                               'fa-robot': blueprint.backendType === 'huggingface',
-                                               'fa-box-archive': blueprint.backendType === 'webshart',
-                                               'fa-file-csv': blueprint.backendType === 'csv'
-                                           }"></i>
-                                    </div>
-                                    <h6 x-text="blueprint.label"></h6>
-                                    <p class="text-muted small mb-0" x-text="blueprint.description"></p>
-                                </div>
+                                <button type="button" class="wizard-choice"
+                                        :aria-pressed="selectedBackend === blueprint.backendType"
+                                        :data-backend="blueprint.backendType" @click="selectBackend(blueprint.backendType)">
+                                    <i class="fas" aria-hidden="true"
+                                       :class="{'local': 'fa-folder', 'aws': 'fa-cloud', 'huggingface': 'fa-robot',
+                                                'webshart': 'fa-archive', 'csv': 'fa-file-csv'}[blueprint.backendType]"></i>
+                                    <strong x-text="blueprint.label"></strong>
+                                    <small x-text="blueprint.description"></small>
+                                </button>
                             </div>
                         </template>
                     </div>
@@ -155,54 +186,18 @@
                 <div x-show="isStepActive('config')" class="wizard-step-content">
                     <h6 class="mb-3">Configure required settings</h6>
 
-                    <!-- Cache Dataset Options -->
-                    <div class="mb-4 p-3 rounded" style="background: rgba(56, 189, 248, 0.05); border: 1px solid rgba(56, 189, 248, 0.2);">
-                        <h6 class="mb-3">
-                            <i class="fas fa-database me-2"></i>
-                            Cache Dataset Options
-                        </h6>
-                        <div class="form-text mb-3">
-                            Create separate dedicated datasets for caching embeddings. This allows you to reuse cached data across multiple training datasets.
-                        </div>
-
-                        <div class="form-check mb-2">
-                            <input class="form-check-input"
-                                   type="checkbox"
-                                   id="separateTextEmbeds"
-                                   x-model="separateTextEmbeds">
-                            <label class="form-check-label" for="separateTextEmbeds">
-                                <strong>Create separate text embeddings cache dataset</strong>
-                            </label>
-                            <div class="form-text ms-4">
-                                Creates a dedicated <code>text_embeds</code> dataset that can be shared across multiple image datasets.
-                            </div>
-                        </div>
-
-                        <div class="form-check">
-                            <input class="form-check-input"
-                                   type="checkbox"
-                                   id="separateVaeCache"
-                                   x-model="separateVaeCache">
-                            <label class="form-check-label" for="separateVaeCache">
-                                <strong>Create separate VAE latent cache dataset</strong>
-                            </label>
-                            <div class="form-text ms-4">
-                                Creates a dedicated <code>image_embeds</code> dataset for VAE latent caching. Useful when training multiple models with the same images.
-                            </div>
-                        </div>
-                    </div>
-
                     <template x-if="selectedBlueprint">
                         <div>
-                            <template x-for="field in selectedBlueprint.fields.filter(f => f.required)" :key="field.id">
+                            <template x-for="field in selectedBlueprint.fields.filter(f => f.required && f.id !== 'id')" :key="field.id">
                                 <div class="mb-3">
-                                    <label class="form-label" x-text="field.label + ' *'"></label>
+                                    <label class="form-label" :for="'dataset-wizard-' + field.id" x-text="field.label + ' *'"></label>
                                     <!-- Text input -->
                                     <template x-if="field.type === 'text'">
                                         <div class="input-group">
                                             <input type="text"
                                                    class="form-control"
                                                    :placeholder="field.placeholder"
+                                                   :id="'dataset-wizard-' + field.id"
                                                    x-model="currentDataset[field.id]">
                                             <button type="button"
                                                     class="btn btn-outline-secondary"
@@ -221,11 +216,13 @@
                                                :min="field.min"
                                                :max="field.max"
                                                :step="field.step"
+                                               :id="'dataset-wizard-' + field.id"
                                                x-model.number="currentDataset[field.id]">
                                     </template>
                                     <!-- Select dropdown -->
                                     <template x-if="field.type === 'select'">
                                         <select class="form-select"
+                                                :id="'dataset-wizard-' + field.id"
                                                 x-model="currentDataset[field.id]">
                                             <template x-for="option in field.options" :key="option.value">
                                                 <option :value="option.value" x-text="option.label"></option>
@@ -235,6 +232,53 @@
                                     <div class="form-text" x-show="field.description" x-text="field.description"></div>
                                 </div>
                             </template>
+
+                            <template x-if="selectedBackend === 'webshart'">
+                                <label class="form-label mb-3">Shard format
+                                    <select class="form-select" x-model="currentDataset.webshart.format">
+                                        {% for option in dataset_editor_fields.format[0].options %}
+                                        <option value="{{ option.value }}">{{ option.label }}</option>
+                                        {% endfor %}
+                                    </select>
+                                </label>
+                            </template>
+
+                            <!-- Shared caches -->
+                            <div class="mb-4 p-3 rounded border">
+                                <h6 class="mb-3">
+                                    <i class="fas fa-database me-2"></i>
+                                    Shared caches
+                                </h6>
+                                <div class="form-text mb-3">
+                                    Create a cache dataset to reuse embeddings across training datasets.
+                                </div>
+
+                                <div class="form-check mb-2">
+                                    <input class="form-check-input"
+                                           type="checkbox"
+                                           id="separateTextEmbeds"
+                                           x-model="separateTextEmbeds">
+                                    <label class="form-check-label" for="separateTextEmbeds">
+                                        <strong>Separate text embedding cache</strong>
+                                    </label>
+                                    <div class="form-text ms-4">
+                                        Reuse text embeddings for shared captions.
+                                    </div>
+                                </div>
+
+                                <div class="form-check">
+                                    <input class="form-check-input"
+                                           type="checkbox"
+                                           id="separateVaeCache"
+                                           x-model="separateVaeCache">
+                                    <label class="form-check-label" for="separateVaeCache">
+                                        <strong>Separate VAE cache</strong>
+                                    </label>
+                                    <div class="form-text ms-4">
+                                        Reuse latents for the same images and VAE.
+                                    </div>
+                                </div>
+                            </div>
 
                             <!-- VAE Cache Directory (conditionally disabled) -->
                             <div class="mb-3" x-init="if (currentDataset.id && currentDataset.cache_dir_vae === 'cache/vae') { currentDataset.cache_dir_vae = `cache/vae/${currentDataset.id}` }">
@@ -430,28 +474,16 @@
 
                     <h6 class="mb-3">Select Storage Backend</h6>
                     <div class="row g-3 mb-4">
+                        {% for kind, icon, label in [('local', 'folder', 'Local filesystem'), ('aws', 'cloud', 'S3-compatible storage')] %}
                         <div class="col-md-6">
-                            <div class="backend-card"
-                                 :class="{ 'selected': vaeCacheDataset.type === 'local' }"
-                                 @click="vaeCacheDataset.type = 'local'">
-                                <div class="backend-icon">
-                                    <i class="fas fa-folder"></i>
-                                </div>
-                                <h6>Local Storage</h6>
-                                <p class="text-muted small mb-0">Store VAE cache on local filesystem</p>
-                            </div>
+                            <button type="button" class="wizard-choice"
+                                    :aria-pressed="vaeCacheDataset.type === '{{ kind }}'"
+                                    @click="vaeCacheDataset.type = '{{ kind }}'">
+                                <i class="fas fa-{{ icon }}" aria-hidden="true"></i>
+                                <strong>{{ label }}</strong>
+                            </button>
                         </div>
-                        <div class="col-md-6">
-                            <div class="backend-card"
-                                 :class="{ 'selected': vaeCacheDataset.type === 'aws' }"
-                                 @click="vaeCacheDataset.type = 'aws'">
-                                <div class="backend-icon">
-                                    <i class="fas fa-cloud"></i>
-                                </div>
-                                <h6>S3-Compatible</h6>
-                                <p class="text-muted small mb-0">Store VAE cache in S3-compatible storage</p>
-                            </div>
-                        </div>
+                        {% endfor %}
                     </div>
 
                     <!-- AWS-specific fields -->
@@ -590,13 +622,7 @@
                                     </div>
                                 </template>
                             </div>
-                            <label class="form-label small text-muted mt-2">Or enter custom resolution:</label>
-                            <input type="number"
-                                   class="form-control"
-                                   x-model.number="currentDataset.resolution"
-                                   min="256"
-                                   step="64"
-                                   placeholder="e.g. 1280, 1536, 2560">
+                            {% with target="currentDataset" %}{% include "components/dataloader/resolution_input.html" %}{% endwith %}
                         </div>
 
                         <!-- Advanced Options (Collapsible) -->
@@ -790,33 +816,14 @@
                      x-effect="if (currentDataset.caption_strategy === 'parquet') { currentDataset.metadata_backend = 'parquet'; } else if (selectedBackend === 'local' || selectedBackend === 'aws') { if (currentDataset.metadata_backend === 'parquet') { currentDataset.metadata_backend = 'discovery'; } }">
                     <h6 class="mb-3">Configure caption settings</h6>
 
-                    <!-- Fixed caption strategy notice for HuggingFace/CSV/Webshart -->
-                    <template x-if="selectedBackend === 'huggingface'">
-                        <div class="p-3 mb-4 rounded" style="background: rgba(56, 189, 248, 0.1); border-left: 3px solid rgba(56, 189, 248, 0.5);">
-                            <i class="fas fa-info-circle me-2" style="color: rgba(56, 189, 248, 0.8);"></i>
-                            <span style="color: rgba(255, 255, 255, 0.9);">
-                                Hugging Face datasets use the <strong>huggingface</strong> caption strategy (fixed)
-                            </span>
-                        </div>
+                    <template x-if="currentDataset.dataset_type === 'caption'">
+                        {% with generator_dataset='currentDataset' %}
+                        {% include 'components/dataloader/caption_data_generator.html' %}
+                        {% endwith %}
                     </template>
-
-                    <template x-if="selectedBackend === 'webshart'">
-                        <div class="p-3 mb-4 rounded" style="background: rgba(56, 189, 248, 0.1); border-left: 3px solid rgba(56, 189, 248, 0.5);">
-                            <i class="fas fa-info-circle me-2" style="color: rgba(56, 189, 248, 0.8);"></i>
-                            <span style="color: rgba(255, 255, 255, 0.9);">
-                                Webshart datasets use the <strong>webshart</strong> caption strategy (fixed)
-                            </span>
-                        </div>
-                    </template>
-
-                    <template x-if="selectedBackend === 'csv'">
-                        <div class="p-3 mb-4 rounded" style="background: rgba(56, 189, 248, 0.1); border-left: 3px solid rgba(56, 189, 248, 0.5);">
-                            <i class="fas fa-info-circle me-2" style="color: rgba(56, 189, 248, 0.8);"></i>
-                            <span style="color: rgba(255, 255, 255, 0.9);">
-                                CSV datasets use the <strong>csv</strong> caption strategy (fixed)
-                            </span>
-                        </div>
-                    </template>
+                    <div class="alert alert-info" x-show="['huggingface', 'webshart', 'csv'].includes(selectedBackend)">
+                        Captions come from the <strong x-text="selectedBlueprint?.label"></strong> metadata.
+                    </div>
 
                     <!-- Caption Strategy (only for local/aws backends) -->
                     <div class="mb-4" x-show="selectedBackend === 'local' || selectedBackend === 'aws'">
@@ -825,10 +832,16 @@
                             How captions should be loaded for each image
                         </div>
                         <select class="form-select" x-model="currentDataset.caption_strategy">
+                            <option value="webshart" x-show="selectedBackend === 'webshart'">WebShart metadata</option>
+                            <option value="huggingface" x-show="selectedBackend === 'huggingface'">Hugging Face dataset</option>
+                            <option value="csv" x-show="selectedBackend === 'csv'">CSV caption column</option>
+                            <optgroup label="File sources" :disabled="['webshart','huggingface'].includes(selectedBackend)"
+                                      x-show="!['webshart','huggingface'].includes(selectedBackend)">
                             <option value="textfile">Text File - Load from .txt files next to images</option>
                             <option value="filename">Filename - Use cleaned filename as caption</option>
-                            <option value="instanceprompt">Instance Prompt - Use same caption for all images</option>
                             <option value="parquet">Parquet - Load from parquet table</option>
+                            </optgroup>
+                            <option value="instanceprompt">Instance Prompt - Use same caption for all images</option>
                         </select>
                     </div>
 
@@ -1226,10 +1239,14 @@
             </div>
 
             <div class="modal-footer">
+                <button type="button" class="btn btn-link me-auto" x-show="!deferCommit && $store.agentChat.storageKey"
+                        @click="sendDatasetToAgent()" title="Share setup choices without credentials or paths. Reopen Dataset Wizard to resume.">
+                    <i class="fas fa-robot me-1"></i> Send to agent
+                </button>
                 <button type="button"
                         class="btn btn-outline-secondary"
                         @click="wizardPrevStep()"
-                        x-show="wizardStep > 1 && !editingQueuedDataset"
+                        x-show="!editingQueuedDataset && (wizardStep > 1 || (!deferCommit && !datasetQueue.length))"
                         aria-label="Go back to previous step">
                     <i class="fas fa-arrow-left me-1"></i> Back
                 </button>
@@ -1261,251 +1278,14 @@
                         aria-label="Confirm and save all datasets">
                     <i class="fas fa-check me-1" x-show="!saving"></i>
                     <i class="fas fa-spinner fa-spin me-1" x-show="saving"></i>
-                    <span x-text="saving ? 'Saving...' : 'Confirm & Save All'"></span>
+                    <span x-text="saving ? 'Saving...' : (!deferCommit && !createNewConfig && $store.trainer.hasUnsavedChanges ? 'Add to draft' : 'Confirm & Save All')"></span>
                 </button>
             </div>
         </form>
     </div>
 </div>
 
-<!-- File Browser Modal (shared) -->
-<div class="dataset-wizard-backdrop file-browser-backdrop"
-     x-show="fileBrowserOpen"
-     x-transition.opacity
-     x-cloak>
-    <div class="modal-dialog modal-lg">
-        <div class="modal-header">
-            <h5 class="modal-title">
-                <i class="fas fa-folder-tree me-2"></i>
-                Select Dataset Directory
-            </h5>
-            <button type="button" class="btn-close" @click="closeFileBrowser()"></button>
-        </div>
-        <div class="modal-body">
-            <!-- Current path -->
-            <div class="mb-3">
-                <label class="form-label">Current Path:</label>
-                <div class="input-group">
-                    <input type="text"
-                           class="form-control font-monospace"
-                           x-model="currentPath"
-                           readonly>
-                    <button type="button"
-                            class="btn btn-outline-secondary"
-                            @click="goToParentDirectory()"
-                            :disabled="!canGoUp"
-                            title="Go up one level">
-                        <i class="fas fa-level-up-alt"></i>
-                    </button>
-                </div>
-            </div>
-
-            <!-- New Folder Input -->
-            <div x-show="showNewFolderInput" class="mb-3" x-cloak>
-                <label class="form-label">Create New Folder:</label>
-                <div class="input-group">
-                    <input type="text"
-                           class="form-control"
-                           x-model="newFolderName"
-                           placeholder="Enter folder name"
-                           @keyup.enter="createNewFolder()"
-                           @keyup.escape="cancelNewFolder()"
-                           x-ref="newFolderInput">
-                    <button type="button"
-                            class="btn btn-success"
-                            @click="createNewFolder()"
-                            :disabled="!newFolderName || creatingFolder"
-                            title="Create folder">
-                        <i class="fas" :class="creatingFolder ? 'fa-spinner fa-spin' : 'fa-check'"></i>
-                    </button>
-                    <button type="button"
-                            class="btn btn-outline-secondary"
-                            @click="cancelNewFolder()"
-                            :disabled="creatingFolder"
-                            title="Cancel">
-                        <i class="fas fa-times"></i>
-                    </button>
-                </div>
-                <div x-show="newFolderError" class="text-danger small mt-1" x-text="newFolderError"></div>
-            </div>
-
-            <!-- Directory listing -->
-            <div class="directory-list-container">
-                <!-- Loading State -->
-                <div x-show="loadingDirectories" class="text-center py-4">
-                    <i class="fas fa-spinner fa-spin fa-2x"></i>
-                    <p class="mt-2">Loading directories...</p>
-                </div>
-
-                <!-- Error State -->
-                <template x-if="!loadingDirectories && fileBrowserError">
-                    <div class="p-4 rounded" style="background: rgba(220, 38, 38, 0.1); border: 2px solid rgba(220, 38, 38, 0.3);">
-                        <div class="text-center mb-3">
-                            <i class="fas fa-exclamation-triangle fa-3x" style="color: rgba(220, 38, 38, 0.8);"></i>
-                        </div>
-                        <h6 class="text-center mb-3" style="color: rgba(220, 38, 38, 0.9);">
-                            <template x-if="fileBrowserErrorType === 'not_found'">
-                                <span>Directory Not Found</span>
-                            </template>
-                            <template x-if="fileBrowserErrorType === 'permission'">
-                                <span>Access Denied</span>
-                            </template>
-                            <template x-if="fileBrowserErrorType === 'other'">
-                                <span>Error Loading Directories</span>
-                            </template>
-                        </h6>
-                        <p class="text-center mb-4" x-text="fileBrowserError"></p>
-
-                        <!-- Action buttons -->
-                        <div class="d-flex justify-content-center gap-2">
-                            <button type="button"
-                                    class="btn btn-outline-secondary"
-                                    @click="closeFileBrowser()">
-                                <i class="fas fa-times me-1"></i>
-                                Cancel
-                            </button>
-                            <template x-if="fileBrowserErrorType === 'not_found'">
-                                <button type="button"
-                                        class="btn btn-primary"
-                                        @click="openDatasetsDirConfig()">
-                                    <i class="fas fa-cog me-1"></i>
-                                    Configure Path
-                                </button>
-                            </template>
-                        </div>
-                    </div>
-                </template>
-
-                <!-- Empty State -->
-                <template x-if="!loadingDirectories && !fileBrowserError && directories.length === 0">
-                    <div class="alert alert-info">
-                        <i class="fas fa-info-circle me-2"></i>
-                        No subdirectories found in this location.
-                    </div>
-                </template>
-
-                <!-- Success State: Directory Listing -->
-                <template x-if="!loadingDirectories && !fileBrowserError">
-                    <div class="list-group">
-                        <template x-for="dir in directories" :key="dir.path">
-                            <button type="button"
-                                    class="list-group-item list-group-item-action d-flex justify-content-between align-items-center"
-                                    @click="selectDirectory(dir.path)"
-                                    @dblclick="navigateToDirectory(dir.path)">
-                                <div>
-                                    <i class="fas fa-folder me-2" :class="{ 'text-success': dir.hasDataset }"></i>
-                                    <span x-text="dir.name"></span>
-                                    <span x-show="dir.hasDataset" class="badge bg-success ms-2">
-                                        Dataset: <span x-text="dir.datasetId"></span>
-                                    </span>
-                                </div>
-                                <div>
-                                    <span x-show="dir.fileCount !== undefined" class="badge bg-secondary me-2">
-                                        <span x-text="dir.fileCount"></span> files
-                                    </span>
-                                    <i class="fas fa-chevron-right"></i>
-                                </div>
-                            </button>
-                        </template>
-                    </div>
-                </template>
-            </div>
-
-            <!-- Dataset info if detected -->
-            <div x-show="selectedDirInfo && selectedDirInfo.hasDataset" class="mt-3 p-3 bg-dark rounded">
-                <h6 class="text-success mb-2">
-                    <i class="fas fa-check-circle me-2"></i>
-                    Existing Dataset Detected
-                </h6>
-                <template x-if="selectedDirInfo">
-                    <div>
-                        <p class="mb-2"><strong>Dataset ID:</strong> <span x-text="selectedDirInfo.datasetId"></span></p>
-                        <p class="mb-2"><strong>Type:</strong> <span x-text="selectedDirInfo.config?.dataset_type || 'image'"></span></p>
-                        <p class="mb-2"><strong>Resolution:</strong> <span x-text="selectedDirInfo.config?.resolution || 'N/A'"></span></p>
-                        <p class="mb-2"><strong>Files in buckets:</strong> <span x-text="selectedDirInfo.totalFiles || 'N/A'"></span></p>
-                        <template x-if="selectedDirInfo.filteringStatistics && selectedDirInfo.filteringStatistics.skipped">
-                            <div class="mt-2 p-2 bg-secondary bg-opacity-25 rounded">
-                                <p class="mb-1 text-muted small"><strong>Processing Statistics:</strong></p>
-                                <p class="mb-1 small" x-show="selectedDirInfo.filteringStatistics.total_processed">
-                                    <span class="text-muted">Processed:</span>
-                                    <span x-text="selectedDirInfo.filteringStatistics.total_processed"></span>
-                                </p>
-                                <p class="mb-1 small" x-show="selectedDirInfo.filteringStatistics.skipped.too_small > 0">
-                                    <span class="text-warning">Filtered (too small):</span>
-                                    <span x-text="selectedDirInfo.filteringStatistics.skipped.too_small"></span>
-                                </p>
-                                <p class="mb-1 small" x-show="selectedDirInfo.filteringStatistics.skipped.too_long > 0">
-                                    <span class="text-warning">Filtered (too long):</span>
-                                    <span x-text="selectedDirInfo.filteringStatistics.skipped.too_long"></span>
-                                </p>
-                                <p class="mb-1 small" x-show="selectedDirInfo.filteringStatistics.skipped.metadata_missing > 0">
-                                    <span class="text-warning">Filtered (metadata missing):</span>
-                                    <span x-text="selectedDirInfo.filteringStatistics.skipped.metadata_missing"></span>
-                                </p>
-                                <p class="mb-1 small" x-show="selectedDirInfo.filteringStatistics.skipped.not_found > 0">
-                                    <span class="text-danger">Not found:</span>
-                                    <span x-text="selectedDirInfo.filteringStatistics.skipped.not_found"></span>
-                                </p>
-                                <p class="mb-0 small" x-show="selectedDirInfo.filteringStatistics.skipped.other > 0">
-                                    <span class="text-warning">Other:</span>
-                                    <span x-text="selectedDirInfo.filteringStatistics.skipped.other"></span>
-                                </p>
-                            </div>
-                        </template>
-                        <button type="button"
-                                class="btn btn-sm btn-success mt-2"
-                                @click="importDatasetConfig()"
-                                x-show="fileBrowserContext === 'wizard'">
-                            <i class="fas fa-download me-1"></i>
-                            Import Configuration
-                        </button>
-                    </div>
-                </template>
-            </div>
-        </div>
-        <div class="modal-footer d-flex justify-content-between">
-            <div>
-                <button type="button"
-                        class="btn btn-outline-secondary me-2"
-                        @click="openNewFolderDialog()"
-                        :disabled="showNewFolderInput || loadingDirectories || fileBrowserError"
-                        aria-label="Create new folder">
-                    <i class="fas fa-folder-plus me-1"></i>
-                    New Folder
-                </button>
-                <button type="button"
-                        class="btn btn-outline-primary"
-                        @click="openUploadModal()"
-                        :disabled="loadingDirectories || fileBrowserError"
-                        aria-label="Upload files">
-                    <i class="fas fa-upload me-1"></i>
-                    Upload
-                </button>
-            </div>
-            <div class="d-flex gap-2 flex-wrap">
-                <button type="button" class="btn btn-outline-secondary" @click="closeFileBrowser()" aria-label="Cancel and close file browser">
-                    Cancel
-                </button>
-                <button type="button"
-                        class="btn btn-success"
-                        @click="selectedPath = currentPath; confirmDirectory()"
-                        title="Use the current directory you're browsing"
-                        aria-label="Use current directory">
-                    <i class="fas fa-folder-open me-1"></i>
-                    Use Current
-                </button>
-                <button type="button"
-                        class="btn btn-primary"
-                        @click="confirmDirectory()"
-                        :disabled="!selectedPath"
-                        aria-label="Select highlighted directory">
-                    <i class="fas fa-check me-1"></i>
-                    <span x-text="selectedPath ? 'Select: ' + selectedPath.split('/').pop() : 'Select Highlighted'"></span>
-                </button>
-            </div>
-        </div>
-    </div>
-</div>
+{% include 'partials/directory_browser.html' %}
 
 <!-- Upload Modal (higher z-index, stacks over file browser) -->
 <div class="dataset-wizard-backdrop upload-modal-backdrop"

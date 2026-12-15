@@ -19,6 +19,7 @@ WEBSHART_CACHE_KEYS = (
     "shard_cache_dir",
     "shard_cache_gb",
     "repacked_cache_gb",
+    "transform_cache_gb",
     "parallel_downloads",
     "buffer_size",
 )
@@ -151,7 +152,13 @@ class ImageBackendConfig(BaseBackendConfig):
 
         config.metadata_backend = backend_dict.get("metadata_backend")
         config.caption_strategy = backend_dict.get("caption_strategy")
-        for key in ("only_instance_prompt", "instance_prompt", "prepend_instance_prompt", "disable_multiline_split"):
+        for key in (
+            "cache_file_suffix",
+            "only_instance_prompt",
+            "instance_prompt",
+            "prepend_instance_prompt",
+            "disable_multiline_split",
+        ):
             if key in backend_dict:
                 config.config[key] = backend_dict[key]
 
@@ -218,6 +225,11 @@ class ImageBackendConfig(BaseBackendConfig):
             validators.validate_webshart_sampling_order(backend_dict.get("webshart"))
             validators.validate_webshart_shuffle_seed(backend_dict.get("webshart"))
             webshart_block = backend_dict.get("webshart") or {}
+            limit = webshart_block.get("transform_cache_gb")
+            if limit is not None and (type(limit) not in (int, float) or not 1 <= limit * 1024**3 < float("inf")):
+                raise ValueError("webshart.transform_cache_gb must be a positive GiB limit.")
+            if not isinstance(webshart_block.get("materialize_index", False), bool):
+                raise ValueError("webshart.materialize_index must be a boolean.")
             config.webshart = webshart_block
             config.webshart_caption_key = webshart_block.get("caption_key")
             validators.validate_webshart_caption_key(config.webshart_caption_key)
@@ -633,6 +645,8 @@ class ImageBackendConfig(BaseBackendConfig):
                 "window_shards",
                 "shuffle_seed",
                 "repacked_cache_gb",
+                "transform_cache_gb",
+                "materialize_index",
             ):
                 if key in (self.webshart or {}):
                     webshart_config[key] = self.webshart[key]

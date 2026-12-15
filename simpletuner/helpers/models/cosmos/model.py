@@ -22,6 +22,7 @@ from simpletuner.helpers.models.cosmos.pipeline import Cosmos2TextToImagePipelin
 from simpletuner.helpers.models.cosmos.transformer import CosmosTransformer3DModel
 from simpletuner.helpers.models.tae.types import VideoTAESpec
 from simpletuner.helpers.musubi_block_swap import apply_musubi_pretrained_defaults
+from simpletuner.helpers.scheduled_sampling.reflexflow import apply_reflexflow
 from simpletuner.helpers.training.crepa import CrepaMode
 
 logger = logging.getLogger(__name__)
@@ -577,18 +578,22 @@ class Cosmos2Image(VideoModelFoundation):
 
         loss = F.mse_loss(x0_pred, x0, reduction="none") * w
 
+        mask = None
         if apply_conditioning_mask:
             ctype = prepared_batch.get("loss_mask_type")
             if ctype == "mask":
                 m = prepared_batch["conditioning_pixel_values"][:, :1]
                 m = torch.nn.functional.interpolate(m, size=loss.shape[2:], mode="area")
-                loss *= m / 2 + 0.5
+                mask = m / 2 + 0.5
             elif ctype == "segmentation":
                 m = prepared_batch["conditioning_pixel_values"]
                 m = torch.sum(m, dim=1, keepdim=True) / 3
                 m = torch.nn.functional.interpolate(m, size=loss.shape[2:], mode="area")
-                loss *= ((m / 2 + 0.5) > 0).to(loss.dtype)
+                mask = ((m / 2 + 0.5) > 0).to(loss.dtype)
 
+        loss = apply_reflexflow(self, prepared_batch, x0_pred, loss, mask=mask)
+        if mask is not None:
+            loss = loss * mask
         return loss.mean()
 
     def _xm_diffusion_loss_tensor(

@@ -40,6 +40,7 @@ from .models import (
     User,
     UserLevel,
 )
+from .quotas import Quota, QuotaAction, QuotaChecker, QuotaType
 from .stores import (
     APIKeyStore,
     CredentialStore,
@@ -56,7 +57,7 @@ from .stores import (
 logger = logging.getLogger(__name__)
 
 # Schema version for user tables
-USER_SCHEMA_VERSION = 7
+USER_SCHEMA_VERSION = 8
 
 
 class UserStore:
@@ -222,8 +223,8 @@ class UserStore:
         if from_version < 5 <= to_version:
             self._ensure_org_id_column(cursor)
 
-        # v6 -> v7: Ensure provider_credentials has all required columns
-        if from_version < 7 <= to_version:
+        # v7 added credential metadata and v8 added the optional description.
+        if from_version < 8 <= to_version:
             self._ensure_provider_credentials_columns(cursor)
 
     def _ensure_org_id_column(self, cursor) -> None:
@@ -253,6 +254,7 @@ class UserStore:
 
         required_columns = {
             "credential_value": "TEXT NOT NULL DEFAULT ''",
+            "description": "TEXT",
             "created_at": "TEXT NOT NULL DEFAULT ''",
             "updated_at": "TEXT",
             "last_used_at": "TEXT",
@@ -449,6 +451,9 @@ class UserStore:
             user_id: User ID (for authorization check)
         """
         return await self._api_keys.delete(key_id, user_id)
+
+    async def clear_revoked_api_keys(self, user_id: int) -> int:
+        return await self._api_keys.clear_revoked(user_id)
 
     async def cleanup_expired_api_keys(self) -> int:
         """Remove expired API keys."""
@@ -689,69 +694,50 @@ class UserStore:
         """Delete a quota."""
         return await self._quotas.delete(quota_id)
 
-    async def get_user_quotas(self, user_id: int) -> List[Any]:
+    async def get_quota(self, quota_id: int) -> Optional[Quota]:
+        return await self._quotas.get(quota_id)
+
+    async def get_user_quotas(self, user_id: int) -> List[Quota]:
         """Get quotas specific to a user."""
         return await self._quotas.get_for_user(user_id)
 
-    async def get_level_quotas(self, level_ids: List[int]) -> List[Any]:
+    async def get_level_quotas(self, level_ids: List[int]) -> List[Quota]:
         """Get quotas for levels."""
         return await self._quotas.get_for_levels(level_ids)
 
-    async def get_global_quotas(self) -> List[Any]:
+    async def get_global_quotas(self) -> List[Quota]:
         """Get global default quotas."""
         return await self._quotas.get_global()
 
-    async def list_all_quotas(self) -> List[Dict[str, Any]]:
+    async def list_all_quotas(self) -> List[Quota]:
         """List all quotas with scope info."""
         return await self._quotas.list_all()
 
-    async def get_org_quotas(self, org_id: int) -> List[Any]:
+    async def get_org_quotas(self, org_id: int) -> List[Quota]:
         """Get quotas for an organization."""
         return await self._quotas.get_for_org(org_id)
 
-    async def get_team_quotas(self, team_ids: List[int]) -> List[Any]:
+    async def get_team_quotas(self, team_ids: List[int]) -> List[Quota]:
         """Get quotas for teams."""
         return await self._quotas.get_for_teams(team_ids)
 
     async def get_quotas(self, user_id: int) -> Dict[str, Any]:
-        """Get effective quota settings for a user as a simple dict.
+        """Return hard limits for consumers that need numeric caps."""
+        quotas = await QuotaChecker(None, self).get_effective_quotas(user_id)
 
-        Aggregates user, level, and global quotas into a dict with keys like
-        'max_concurrent_jobs'. Returns defaults if no quotas are configured.
-        """
-        result = {
-            "max_concurrent_jobs": 5,
-            "max_daily_jobs": 100,
-            "max_monthly_cost": None,
+        def cap(kind, default):
+            if kind not in quotas:
+                return default
+            return next(
+                (q.limit_value for q in quotas[kind].thresholds if q.action == QuotaAction.BLOCK),
+                None,
+            )
+
+        return {
+            "max_concurrent_jobs": cap(QuotaType.CONCURRENT_JOBS, 5),
+            "max_daily_jobs": cap(QuotaType.JOBS_PER_DAY, 100),
+            "max_monthly_cost": cap(QuotaType.COST_MONTHLY, None),
         }
-
-        try:
-            # Get quotas from all scopes
-            user_quotas = await self.get_user_quotas(user_id)
-            global_quotas = await self.get_global_quotas()
-
-            # Get user's level IDs
-            user = await self.get_user(user_id)
-            level_quotas = []
-            if user and user.level_ids:
-                level_quotas = await self.get_level_quotas(list(user.level_ids))
-
-            # Merge quotas - user overrides level overrides global
-            all_quotas = global_quotas + level_quotas + user_quotas
-            for quota in all_quotas:
-                quota_type = getattr(quota, "quota_type", None) or quota.get("quota_type")
-                limit_value = getattr(quota, "limit_value", None) or quota.get("limit_value")
-
-                if quota_type == "concurrent_jobs" and limit_value is not None:
-                    result["max_concurrent_jobs"] = int(limit_value)
-                elif quota_type == "daily_jobs" and limit_value is not None:
-                    result["max_daily_jobs"] = int(limit_value)
-                elif quota_type == "monthly_cost" and limit_value is not None:
-                    result["max_monthly_cost"] = float(limit_value)
-        except Exception:
-            pass
-
-        return result
 
     # ==================== Organization Operations ====================
 
@@ -842,9 +828,10 @@ class UserStore:
         provider: str,
         credential_name: str,
         credential_value: str,
+        description: Optional[str] = None,
     ) -> int:
         """Set or update a provider credential for a user."""
-        return await self._credentials.set(user_id, provider, credential_name, credential_value)
+        return await self._credentials.set(user_id, provider, credential_name, credential_value, description)
 
     async def get_provider_credential(
         self,

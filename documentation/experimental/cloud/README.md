@@ -16,6 +16,73 @@ The cloud training system provides:
 - **Cost tracking** - Monitor spending and job costs per provider with spending limits
 - **Config snapshots** - Optionally version-control your training configs with git
 
+## Shared spending limits {#spending-limits}
+
+In **Cloud**, open **Replicate → Manage limit** or **Vast.ai → Configuration**. An administrator can set one USD limit per provider for the last 24 hours, 7 days or 30 days. All users share that limit. Individual cost quotas also apply across providers. Clearing job history preserves spending.
+
+**Warn only** allows new work. **Block new spending** checks accrued costs and reservations before accepting new work. SimpleTuner reserves the estimated duration for Replicate predictions, or one minute without history. Rentals reserve one minute at the quoted rate. Reported Vast charges replace estimates for matching intervals on tracked resources.
+
+Running work continues by default. With blocking enabled, you can separately opt in to cancel managed predictions or stop managed instances when accrued spend reaches the limit. Training progress may be lost. Storage can still cost money. Monitoring requires a running server and provider access. Delayed charges and longer jobs can take spending above the limit.
+
+## Deploy one worker from a pool
+
+Open **Cloud → Worker Pools → Members** from either provider. Name your first pool or select **New pool** to create another. Choose a trusted Vast.ai host or a Replicate hardware profile and a worker-compatible Advanced Trainer version. Adding the first member saves the pool to your account. You can mix providers. Connect Remote Access and configure credentials for each provider before starting a worker. Replicate starts a prediction that can run for up to six hours.
+
+Choose a **Pricing priority** for each pool. Changes save automatically.
+
+- **Lowest estimated total** (default) combines the hourly base rate and expected transfer costs.
+- **Most GPU memory per dollar** divides total GPU memory across all cards by the estimated hourly total. For example, 80 GiB at 2 USD/hr gives 40 GiB·h/USD, ahead of 24 GiB at 1 USD/hr. Training speed depends on the workload.
+- **Lowest base rate** compares hourly prices before transfers.
+- **Lowest estimated transfer cost** compares the cost of expected uploads and downloads. Replicate’s full rate counts as base cost. With zero traffic, every transfer estimate is zero.
+
+The lower total breaks ties. The hourly limit starts at the cheapest estimated total and always includes transfers. Raise it to approve a higher-priced offer. Each deployment keeps its approved priority for retries.
+
+1. In **Compare & start**, choose the pool, GPU count, minimum VRAM per GPU and minimum rental window. Enter expected traffic to include Vast.ai network costs. Replicate uses the configured hardware rate and is eligible for windows up to six hours.
+2. Select **Compare offers** and set a maximum estimated hourly price and connection timeout. **Start paid worker** authorizes the listed eligible offers. The orchestrator checks availability and pricing again before each attempt. Actual transfer costs can vary.
+3. Follow startup in **Launch history**. A rejected offer lets SimpleTuner try the next approved offer in priority order. If the worker fails to connect, SimpleTuner verifies that the rental has ended and skips that member for this deployment. An uncertain launch pauses replacement. Check the provider before trying again.
+
+**Cancel startup** stops further attempts and releases a pending rental. Closing the dialog keeps startup running. Once connected, choose **Run** and select the worker under **GPU Workers**. End the rental at the provider. Pool replacement covers startup only. For a host-local volume or storage-only rental, choose a specific Vast.ai offer.
+
+## Browse Vast.ai GPUs
+
+Open **Cloud → Vast.ai → Find GPUs** and choose a GPU count, minimum VRAM per GPU, and minimum rental window. The search lists verified on-demand hosts that match the official CUDA 13.2 worker image. The hourly estimate covers the whole instance with 60 GB of disk, and the rental window shows how long the host is currently available.
+
+Set **Min download** and **Min upload** independently in Mbps. Leave either blank or enter zero for no minimum in that direction. Workers must still meet the limits at deployment. Pool searches exclude providers that do not report the requested speeds.
+
+Enter the expected download and upload volumes in TiB per hour from the instance’s perspective. The table adds the cost of both transfers to the base hourly price. Leave both amounts at zero to compare base prices.
+
+Vast returns up to 20 offers with the lowest base prices. The table initially sorts them by estimated hourly cost. Select a column heading to sort by that column, then select it again to reverse the order. Use the country filter and search box together to narrow the results across all pages.
+
+Expand an offer to see host and machine IDs, the rental window and disk and network rates. **Add to pool** saves the host. Choose a **Worker pool** before searching to limit results to its Vast.ai hosts. Manage membership in **Worker Pools → Members**.
+
+Check offers across pages, enter a new pool name or choose an existing one, then select **Add selected to pool**. The header checkbox selects only the current page. Failed offers stay checked for retry.
+
+If you can manage workers, both actions also register each selected machine in **GPU Workers** for manual setup. Copy each new token before closing the dialog. Adding the same machine to another pool reuses your worker and keeps its token. Neither action rents an instance.
+
+**Instances** lists current rentals on the connected Vast.ai account, including stopped instances. **Launch history** only tracks workers started from pools. Choose **Ban host** on an offer or instance, or select a known host under **Host bans**. Enter a reason to exclude that host from all your pools and future searches until you unban it. Existing rentals stay active.
+
+Browse without a key. **Configuration → Test access** checks the active key. Select **Register GPU worker** on an offer. **Register only** creates a token for [manual setup](../../DOCKER.md). With Remote Access connected and a Vast key configured, you can start a paid instance or check **Deploy storage only** to request a stopped instance with the trainer image. The first start may still download the trainer image. Storage and transfers are billable. Start a stopped instance in Vast.ai when GPUs are available. Keep the dialog open to check the worker’s connection. When the worker is ready, choose **Run** and select it under **GPU Workers**. Destroy the instance in Vast.ai to end its charges. Removing the worker or banning the host leaves existing rentals running.
+
+For a standalone Vast.ai worker, open **GPU Workers → Configure Worker** and choose **Change image**. SimpleTuner pauses scheduling during the change and preserves any manual drain. If the worker lost its connection settings, stop the instance, connect Remote Access and choose **Repair worker** in the launch alert. Confirm the token replacement, then submit the job again when ready. Back up files outside attached volumes before either action. Vast.ai may recreate the container.
+
+Choose **Start paid GPU and run** to wake a stopped worker. If Vast declines the start, SimpleTuner checks for a pending GPU request and keeps trying to stop it until Vast confirms the stop. When the queue empties, the GPU stops and disk charges continue.
+
+For a standalone worker, SimpleTuner allows up to 15 minutes for Vast to schedule and load the container. Once Vast reports it running, the worker has five minutes to connect. If either phase times out, SimpleTuner fails the waiting jobs and requests a stop. In **GPU Workers**, the state under the hourly rate shows the container status. The worker shows **stopping** until Vast confirms the stop.
+
+If you deleted the instance, a paid launch can rent the same machine again within the saved GPU and disk rates. Older workers and higher rates require a fresh quote. Review the GPU count, image, volume and charges in the alert, then choose **Recreate and run** to approve those limits and start the submitted job. SimpleTuner checks the price again before renting. The new disk is empty. A saved volume must be available to reattach.
+
+In **GPU Workers**, expand a row to see connection details and hourly charges. Replicate rates are estimates. For a stopped, standalone Vast instance, **Delete stopped instance** permanently erases its disk and keeps the worker registered. Separately rented volumes keep billing.
+
+New Vast registrations in the WebUI have **Delete stopped instances** checked by default. Once the job queue drains, SimpleTuner requests a stop and schedules deletion for 15 minutes later. The orchestrator checks the deadline during worker health checks. Starting another job cancels the timer. Clear the checkbox to keep the disk between jobs. Existing registrations are unchanged.
+
+### Keep data between workers
+
+Open **Volumes** in the Vast.ai tab to list, rent, or delete volumes. SimpleTuner uses the server's `VAST_API_KEY` when set. Otherwise it uses the personal key saved in the Vast.ai tab. **Find GPUs on this host** limits the GPU search to a volume's physical host. When renting that GPU in Vast.ai, link the volume and mount it at `/workspace` to preserve the SimpleTuner workspace and Hugging Face cache. Deleting the GPU instance does not delete the volume or stop its storage charges.
+
+For checkpoint recovery on another host, use an S3 publishing destination such as Cloudflare R2. Set `provider` to `s3`, `bucket` to your private bucket, `region` to `auto`, and `endpoint_url` to the S3 endpoint shown in your R2 dashboard. Supply the R2 S3 access key and secret to the worker, for example through `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. See [Publishing providers](../../publishing/README.md).
+
+Publish a complete checkpoint directory, including its manifest and training state. A final LoRA file alone is not resumable. On another worker, use the same publishing configuration and set `resume_from_checkpoint` to the checkpoint URI, for example `r2://training-checkpoints/run/checkpoint-100`. Keep the model, dataset configuration, and training topology unchanged.
+
 ## Key Concepts
 
 Before using cloud training, understand these three things:
@@ -43,7 +110,7 @@ Training produces a model that needs somewhere to go. Configure one of:
 | Destination | Setup | Best For |
 |-------------|-------|----------|
 | **HuggingFace Hub** | Set `HF_TOKEN` env var, enable in Publishing tab | Sharing models, easy access |
-| **Local Download** | **Cloud → Configuration → Webhook → Cloudflare Tunnel** | Privacy, local workflows |
+| **Local Download** | **Cloud → Replicate → Job updates → Cloudflare Tunnel** | Privacy, local workflows |
 | **S3 Storage** | Configure endpoint in Publishing tab | Team access, archival |
 
 See [Receiving Trained Models](TUTORIAL.md#receiving-trained-models) for step-by-step setup.
@@ -69,9 +136,9 @@ See [Costs](REPLICATE.md#costs) for pricing and limits.
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                        Web UI (Cloud Tab)                       │
+│                   Web UI (Cloud and Job Queue)                  │
 ├─────────────────────────────────────────────────────────────────┤
-│  Job List  │  Metrics/Charts  │  Actions/Config  │  Job Details │
+│ Cloud · Providers and spending │  Job Queue · Jobs and runtime  │
 └─────────────────────────────────────────────────────────────────┘
                                │
                     ┌──────────┴──────────┐
@@ -170,7 +237,7 @@ This allows "download only" mode where you:
 2. SimpleTuner auto-configures the S3 publishing settings
 3. Trained models are uploaded back to your machine
 
-In **Cloud → Configuration → Webhook**, open **Cloudflare Tunnel** to connect or reuse the orchestrator’s tunnel. Click **Use tunnel for Replicate** to save its public URL. You can also enter an existing HTTPS origin in **Public URL**.
+In **Cloud → Replicate → Job updates**, open **Cloudflare Tunnel** to connect or reuse the orchestrator’s tunnel. Click **Use tunnel for Replicate** to save its public URL. You can also enter an existing HTTPS origin in **Public URL**. Choose **Save URL** to apply a manually entered address.
 
 ## Adding New Providers
 

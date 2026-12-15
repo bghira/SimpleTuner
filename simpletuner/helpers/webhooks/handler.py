@@ -88,7 +88,13 @@ class WebhookHandler:
         self.stored_response = None
         worker_status_url = os.environ.get("SIMPLETUNER_WORKER_STATUS_URL")
         self._worker_telemetry = (
-            WorkerTelemetrySender(worker_status_url, os.environ["SIMPLETUNER_WORKER_TOKEN"]) if worker_status_url else None
+            WorkerTelemetrySender(
+                worker_status_url,
+                os.environ["SIMPLETUNER_WORKER_TOKEN"],
+                os.environ.get("SIMPLETUNER_WORKER_SESSION_ID"),
+            )
+            if worker_status_url
+            else None
         )
 
         # Handle mock config for testing
@@ -726,9 +732,19 @@ class WebhookHandler:
         if self._worker_telemetry is not None:
             if payload.get("type") in {"training.status", "training.progress"} and payload.get("progress"):
                 worker_report = {"progress": payload["progress"]}
-            elif payload.get("type") == "lifecycle.stage" and payload.get("stage", {}).get("key") == "validation":
-                stage = payload["stage"]
-                worker_report = {"validation": {"status": stage["status"], "progress": stage.get("progress")}}
+            elif payload.get("type") == "lifecycle.stage" and (stage := payload.get("stage")):
+                if stage["key"] == "validation":
+                    worker_report = {"validation": {"status": stage["status"], "progress": stage.get("progress")}}
+                elif stage["key"] not in {"training_complete", "training_abort"}:
+                    worker_report = {
+                        "stage": {
+                            "key": stage["key"],
+                            "label": stage.get("label"),
+                            "status": stage["status"],
+                            "timestamp": payload["timestamp"],
+                            "progress": stage.get("progress"),
+                        }
+                    }
             elif payload.get("type") == "validation.image":
                 data = payload["data"]
                 worker_report = {

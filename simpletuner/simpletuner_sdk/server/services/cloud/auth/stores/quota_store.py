@@ -8,8 +8,9 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import List, Optional
 
+from ..quotas import Quota, QuotaAction, QuotaType
 from .base import BaseAuthStore
 
 logger = logging.getLogger(__name__)
@@ -103,6 +104,7 @@ class QuotaStore(BaseAuthStore):
             try:
                 cursor = conn.cursor()
 
+                cursor.execute("BEGIN IMMEDIATE")
                 # Check if quota already exists for this scope
                 if user_id is not None:
                     cursor.execute(
@@ -186,208 +188,59 @@ class QuotaStore(BaseAuthStore):
         async with self._lock:
             return await loop.run_in_executor(None, _delete)
 
-    async def get_for_user(self, user_id: int) -> List[Dict[str, Any]]:
-        """Get quotas specific to a user.
-
-        Args:
-            user_id: User ID
-
-        Returns:
-            List of quota dicts
-        """
-        loop = asyncio.get_running_loop()
-
-        def _get():
+    async def _read(self, where: str, params=()) -> List[Quota]:
+        def read():
             conn = self._get_connection()
             try:
-                cursor = conn.cursor()
-                cursor.execute("SELECT * FROM quotas WHERE user_id = ?", (user_id,))
-                return [dict(row) for row in cursor.fetchall()]
+                rows = conn.execute(f"SELECT q.* FROM quotas q {where}", params)
+                return [
+                    Quota(
+                        id=row["id"],
+                        quota_type=QuotaType(row["quota_type"]),
+                        limit_value=row["limit_value"],
+                        action=QuotaAction(row["action"]),
+                        user_id=row["user_id"],
+                        level_id=row["level_id"],
+                        team_id=row["team_id"],
+                        org_id=row["org_id"],
+                    )
+                    for row in rows
+                ]
             finally:
                 conn.close()
 
-        return await loop.run_in_executor(None, _get)
+        return await asyncio.to_thread(read)
 
-    async def get_for_levels(self, level_ids: List[int]) -> List[Dict[str, Any]]:
-        """Get quotas for a list of levels.
+    async def get(self, quota_id: int) -> Optional[Quota]:
+        rows = await self._read("WHERE id = ?", (quota_id,))
+        return rows[0] if rows else None
 
-        Args:
-            level_ids: List of level IDs
+    async def get_for_user(self, user_id: int) -> List[Quota]:
+        return await self._read("WHERE user_id = ?", (user_id,))
 
-        Returns:
-            List of quota dicts ordered by level priority
-        """
+    async def get_for_levels(self, level_ids: List[int]) -> List[Quota]:
         if not level_ids:
             return []
+        placeholders = ",".join("?" * len(level_ids))
+        return await self._read(
+            f"JOIN levels l ON q.level_id = l.id WHERE q.level_id IN ({placeholders}) ORDER BY l.priority DESC, q.id",
+            level_ids,
+        )
 
-        loop = asyncio.get_running_loop()
+    async def get_for_org(self, org_id: int) -> List[Quota]:
+        return await self._read("WHERE org_id = ? AND team_id IS NULL", (org_id,))
 
-        def _get():
-            conn = self._get_connection()
-            try:
-                cursor = conn.cursor()
-                placeholders = ",".join("?" * len(level_ids))
-                cursor.execute(
-                    f"""
-                    SELECT q.*, l.priority
-                    FROM quotas q
-                    JOIN levels l ON q.level_id = l.id
-                    WHERE q.level_id IN ({placeholders}) AND q.user_id IS NULL
-                    ORDER BY l.priority DESC
-                    """,
-                    level_ids,
-                )
-                return [dict(row) for row in cursor.fetchall()]
-            finally:
-                conn.close()
-
-        return await loop.run_in_executor(None, _get)
-
-    async def get_for_org(self, org_id: int) -> List[Dict[str, Any]]:
-        """Get quotas for an organization.
-
-        Args:
-            org_id: Organization ID
-
-        Returns:
-            List of quota dicts
-        """
-        loop = asyncio.get_running_loop()
-
-        def _get():
-            conn = self._get_connection()
-            try:
-                cursor = conn.cursor()
-                cursor.execute(
-                    "SELECT * FROM quotas WHERE org_id = ? AND team_id IS NULL",
-                    (org_id,),
-                )
-                return [dict(row) for row in cursor.fetchall()]
-            finally:
-                conn.close()
-
-        return await loop.run_in_executor(None, _get)
-
-    async def get_for_teams(self, team_ids: List[int]) -> List[Dict[str, Any]]:
-        """Get quotas for a list of teams.
-
-        Args:
-            team_ids: List of team IDs
-
-        Returns:
-            List of quota dicts
-        """
+    async def get_for_teams(self, team_ids: List[int]) -> List[Quota]:
         if not team_ids:
             return []
+        placeholders = ",".join("?" * len(team_ids))
+        return await self._read(f"WHERE team_id IN ({placeholders})", team_ids)
 
-        loop = asyncio.get_running_loop()
+    async def get_global(self) -> List[Quota]:
+        return await self._read("WHERE user_id IS NULL AND level_id IS NULL AND org_id IS NULL AND team_id IS NULL")
 
-        def _get():
-            conn = self._get_connection()
-            try:
-                cursor = conn.cursor()
-                placeholders = ",".join("?" * len(team_ids))
-                cursor.execute(
-                    f"SELECT * FROM quotas WHERE team_id IN ({placeholders})",
-                    team_ids,
-                )
-                return [dict(row) for row in cursor.fetchall()]
-            finally:
-                conn.close()
-
-        return await loop.run_in_executor(None, _get)
-
-    async def get_global(self) -> List[Dict[str, Any]]:
-        """Get global default quotas.
-
-        Returns:
-            List of quota dicts
-        """
-        loop = asyncio.get_running_loop()
-
-        def _get():
-            conn = self._get_connection()
-            try:
-                cursor = conn.cursor()
-                cursor.execute(
-                    """
-                    SELECT * FROM quotas
-                    WHERE user_id IS NULL AND level_id IS NULL
-                      AND org_id IS NULL AND team_id IS NULL
-                    """
-                )
-                return [dict(row) for row in cursor.fetchall()]
-            finally:
-                conn.close()
-
-        return await loop.run_in_executor(None, _get)
-
-    async def list_all(self) -> List[Dict[str, Any]]:
-        """List all quotas with scope information.
-
-        Returns:
-            List of quota dicts with scope metadata
-        """
-        loop = asyncio.get_running_loop()
-
-        def _list():
-            conn = self._get_connection()
-            try:
-                cursor = conn.cursor()
-                cursor.execute(
-                    """
-                    SELECT q.*,
-                           u.username as user_name,
-                           l.name as level_name,
-                           o.name as org_name,
-                           t.name as team_name
-                    FROM quotas q
-                    LEFT JOIN users u ON q.user_id = u.id
-                    LEFT JOIN levels l ON q.level_id = l.id
-                    LEFT JOIN organizations o ON q.org_id = o.id
-                    LEFT JOIN teams t ON q.team_id = t.id
-                    ORDER BY q.quota_type, q.user_id, q.level_id, q.org_id, q.team_id
-                    """
-                )
-
-                quotas = []
-                for row in cursor.fetchall():
-                    scope = "global"
-                    scope_name = None
-                    if row["user_id"]:
-                        scope = "user"
-                        scope_name = row["user_name"]
-                    elif row["level_id"]:
-                        scope = "level"
-                        scope_name = row["level_name"]
-                    elif row["team_id"]:
-                        scope = "team"
-                        scope_name = row["team_name"]
-                    elif row["org_id"]:
-                        scope = "org"
-                        scope_name = row["org_name"]
-
-                    quotas.append(
-                        {
-                            "id": row["id"],
-                            "quota_type": row["quota_type"],
-                            "limit_value": row["limit_value"],
-                            "action": row["action"],
-                            "scope": scope,
-                            "scope_name": scope_name,
-                            "user_id": row["user_id"],
-                            "level_id": row["level_id"],
-                            "org_id": row["org_id"],
-                            "team_id": row["team_id"],
-                            "created_at": row["created_at"],
-                            "updated_at": row["updated_at"],
-                        }
-                    )
-                return quotas
-            finally:
-                conn.close()
-
-        return await loop.run_in_executor(None, _list)
+    async def list_all(self) -> List[Quota]:
+        return await self._read("ORDER BY quota_type, user_id, level_id, org_id, team_id")
 
 
 # Singleton accessor

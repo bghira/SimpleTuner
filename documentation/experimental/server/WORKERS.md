@@ -38,6 +38,8 @@ simpletuner server --host 0.0.0.0 --port 8001 --ssl
 
 **Optional public hostname.** Create an administrator in **Manage Users** and sign in. Install `cloudflared` from Remote Access using Homebrew or APT, or follow the manual installation link. In **GPU Workers → Remote access**, enter a Cloudflare provisioning token and choose **Find zones and check access**. Select the DNS zone, enter an unused hostname, and connect. Scope the token to the target account and zone with Cloudflare Tunnel Edit and DNS Edit. The connector token is encrypted in the credential vault. Remembering the provisioning token is optional.
 
+The **Create a scoped token** link also preselects optional permissions to list R2 buckets, Access applications, mTLS certificates, account subscriptions, and Logpush jobs. Cloudflare requires Logs Edit even to list Logpush jobs. Remove it when creating the token if you don't need that check.
+
 Once connected, open the public WebUI from your phone or copy a new worker enrollment command. The URL carries the WebUI and worker API traffic, including the event stream. Distributed training still uses the network between the GPU hosts. Disconnecting stops the local connector and preserves the tunnel and DNS record for reuse.
 
 Under **Check remote access**, **Check Access and routes** shows Cloudflare Access coverage for the browser login and worker stream. **Run connector diagnostics** checks the tunnel and the local origin.
@@ -140,6 +142,7 @@ OPTIONS:
   --worker-token TOKEN     Authentication token (or SIMPLETUNER_WORKER_TOKEN)
   --name NAME              Worker name (default: hostname)
   --persistent             Stay online between jobs (default: ephemeral)
+  --max-lifetime DURATION  Checkpoint and drain after this process uptime (implies --persistent)
   -v, --verbose            Enable debug logging
 ```
 
@@ -154,6 +157,14 @@ OPTIONS:
 - Worker stays online waiting for new jobs
 - Reconnects automatically if connection drops
 - Use for on-prem GPUs or reserved instances
+
+### Scheduled worker restarts { #scheduled-worker-restarts }
+
+If a supervisor restarts your GPU host every six hours, start the worker with `--max-lifetime 5.9h`. The value is measured from the start of the worker process, not its last connection. It implies `--persistent`. SimpleTuner does not restart the host.
+
+Configure exactly one external S3-compatible destination in the training job's publishing settings. When the limit is reached, the worker stops taking new jobs and requests a checkpoint at the next training step boundary. Training pauses after the manifest and checkpoint files are uploaded. Leave enough time for that upload before your supervisor stops the worker. When the supervisor starts a new process with the same worker credential and GPU selection, the same job resumes from that checkpoint with its original dataset configuration. Without a verified checkpoint, the job fails instead of starting over.
+
+Use this for single-worker jobs, including jobs that use several GPUs on that host. It does not coordinate restarts across several workers.
 
 ## Worker Lifecycle
 
@@ -233,9 +244,15 @@ The scheduler matches jobs to workers based on:
 
 ## Launch a job on several workers
 
-To reuse a group, open **Hardware** for the environment. Dismiss the introduction if it is shown, then use **Multi-node setup**. Check the hosts, use **Move up** or **Move down** to set their ranks, review the dataset and shared output paths, then click **Save**. **Run** uses the saved hosts. **Change workers for this run** overrides them once. A busy group queues together. An unavailable rank must be reconnected or replaced. Local copies retain the group, while portable exports omit the worker IDs.
+To reuse a group, open **Hardware** for the environment. Dismiss the introduction if it is shown, then use **Worker selection & multi-node setup**. Check the hosts, use **Move up** or **Move down** to set their ranks, review the dataset and shared output paths, then click **Save**. **Run** uses the saved hosts. **Change workers for this run** overrides them once. A busy group queues together. An unavailable rank must be reconnected or replaced. Local copies retain the group, while portable exports omit the worker IDs.
 
-To check datasets before training, select one or more workers in **Hardware → Multi-node setup** and click **Test datasets**. The check uses the saved environment configuration and tests each host in the displayed rank order. Save dataset edits before testing. The **Datasets → Test connection** button checks the dataset from the orchestrator.
+Filter the list by worker name, ID, address, GPU, provider, status or output destination. Combine terms such as `H200 busy` to narrow the list. Hidden workers keep their selections and ranks. For an on-demand Vast.ai worker, use **Run** for a single-worker launch or connect the worker and click **Refresh** to check group eligibility.
+
+By default, workers use their own dataset paths. For small local datasets, choose **Local datasets → Copy from this server** in **Review worker launch**. Check the size per worker and choose how many hours or days to keep the files after training. The default is one day. Each assigned worker downloads media and matching `.txt` and `.caption` files. Other paths must already be accessible. **Test datasets** still checks the original paths.
+
+Use updated agents on workers you own and visible subfolders of the server’s configured datasets directory. Incomplete scans and symbolic links disable copying. Keep the source unchanged until all workers have downloaded it. Reuse resets the timer. Active copies stay protected, and offline agents remove expired copies when they reconnect. Deleting a rental can erase its copy earlier.
+
+To check datasets before training, select one or more workers in **Hardware → Worker selection & multi-node setup** and click **Test datasets**. The check uses the saved environment configuration and tests each host in the displayed rank order. Save dataset edits before testing. The **Datasets → Test connection** button checks the dataset from the orchestrator.
 
 You can also run `simpletuner workers test-datasets ENV WORKER_ID [WORKER_ID ...]`. Add `--format json` for scripts. An unsuccessful or unavailable host result produces a nonzero exit status. The worker uses the managed dataset snapshot when present and reads its own dataset config otherwise. Checks cover source access and local cache permissions, including the nearest existing parent for a new cache directory. Remote cache write access may be unavailable to a read-only check. The probe does not start training or create local cache directories.
 
@@ -479,6 +496,7 @@ See [Audit Guide](AUDIT.md) for log access.
 | `/api/workers/job/{id}/status` | POST | Report job progress |
 | `/api/workers/job/{id}/validation` | POST | Publish validation output |
 | `/api/workers/job/{id}/datasets` | POST | Report the job’s dataset configuration |
+| `/api/workers/job/{id}/dataset-copy` | GET | Download the approved dataset files for an active assignment |
 
 ### Admin Endpoints (Requires `admin.workers` permission)
 

@@ -65,6 +65,7 @@ from simpletuner.helpers.models.minimaxh3.transformer import MiniMaxH3Transforme
 from simpletuner.helpers.models.prompt_upsampling import load_prompt_images
 from simpletuner.helpers.models.registry import ModelRegistry
 from simpletuner.helpers.musubi_block_swap import apply_musubi_pretrained_defaults
+from simpletuner.helpers.scheduled_sampling.reflexflow import apply_reflexflow
 from simpletuner.helpers.training.explorative_modeling import reduce_loss_to_samples, reshape_candidate_batch
 from simpletuner.helpers.training.flow_match import fix_flow_match_euler_schedule_bounds
 from simpletuner.helpers.training.lora_format import (
@@ -719,6 +720,8 @@ class MiniMaxH3(VideoModelFoundation):
         return self.processor
 
     def _h3_lora_component_name(self) -> str:
+        if getattr(self.config, "distillation_method", None) == "anyflow2":
+            return self.MODEL_TYPE.value
         return "transformer_ref" if getattr(self.config, "model_flavour", None) == "ref2va" else "transformer"
 
     def _h3_transformer_uses_gate_first_swiglu(self) -> bool:
@@ -2201,6 +2204,9 @@ class MiniMaxH3(VideoModelFoundation):
             audio_pred = torch.where(mask > 0, audio_pred, torch.zeros_like(audio_pred))
             audio_target = torch.where(mask > 0, audio_target, torch.zeros_like(audio_target))
         audio_loss = (audio_pred.float() - audio_target.float()) ** 2
+        audio_loss = apply_reflexflow(self, prepared_batch, audio_pred, audio_loss, audio=True)
+        if audio_mask is not None:
+            audio_loss = audio_loss.masked_fill(mask <= 0, 0)
         audio_loss = audio_loss.mean()
         return video_loss + audio_loss * weight, video_loss, audio_loss, weight
 

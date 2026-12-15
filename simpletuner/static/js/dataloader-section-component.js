@@ -131,12 +131,9 @@ function dataloaderSectionComponent() {
     // Dataset search
     datasetSearchQuery: '',
 
-    // Parameter filter (filters form fields by label text)
-    parameterFilterQuery: '',
-
     // Modal state for card view
     editingDataset: null,
-    modalTab: 'basic',
+
 
     init() {
         window.dataloaderSectionComponentInstance = this;
@@ -211,7 +208,9 @@ function dataloaderSectionComponent() {
             return { icon: 'fa-folder-open', label: source, title: source };
         }
         const embeds = ['text_embeds', 'image_embeds'].includes(dataset.dataset_type);
-        const path = (embeds ? dataset.cache_dir : dataset.instance_data_dir || dataset.aws_bucket_name || dataset.dataset_name) || '';
+        const path = (embeds ? dataset.cache_dir : dataset.type === 'aws' ? dataset.aws_bucket_name
+            : dataset.type === 'huggingface' ? dataset.dataset_name : dataset.type === 'csv' ? dataset.csv_file
+            : dataset.instance_data_dir) || '';
         return { icon: embeds ? 'fa-database' : 'fa-folder-open', label: path.split('/').slice(-2).join('/'), title: path };
     },
     get datasetConfigReadOnly() {
@@ -227,6 +226,7 @@ function dataloaderSectionComponent() {
         const trainer = Alpine.store('trainer');
         if (trainer) {
             trainer.dataLoaderJson = value;
+            trainer.datasetJsonError = '';
             this.markAsUnsaved();
         }
     },
@@ -390,7 +390,9 @@ function dataloaderSectionComponent() {
             }
             return (
                 (dataset.id && dataset.id.toLowerCase().includes(query)) ||
-                (dataset.instance_data_dir && dataset.instance_data_dir.toLowerCase().includes(query)) ||
+                [this.datasetStorage(dataset).title, dataset.cache_dir_vae, dataset.webshart?.cache_dir,
+                    dataset.webshart?.metadata_cache_dir, dataset.webshart?.shard_cache_dir]
+                    .some(path => path?.toLowerCase().includes(query)) ||
                 (dataset.dataset_type && dataset.dataset_type.toLowerCase().includes(query)) ||
                 (dataset.type && dataset.type.toLowerCase().includes(query))
             );
@@ -412,58 +414,176 @@ function dataloaderSectionComponent() {
         this.datasetSearchQuery = '';
     },
 
-    // Parameter filter methods
-    clearParameterFilter() {
-        this.parameterFilterQuery = '';
-    },
-
-    matchesParamFilter(...labels) {
-        if (!this.parameterFilterQuery.trim()) {
-            return true;
-        }
-        const query = this.parameterFilterQuery.toLowerCase();
-        return labels.some(label =>
-            label && label.toLowerCase().includes(query)
-        );
-    },
     supportsTrainBatchSize(dataset) {
         const datasetType = typeof dataset?.dataset_type === 'string'
             ? dataset.dataset_type.toLowerCase()
             : '';
         return TRAIN_BATCH_SIZE_DATASET_TYPES.has(datasetType);
     },
-    onDatasetTypeChange(dataset) {
-        if (dataset && !this.supportsTrainBatchSize(dataset)) {
-            delete dataset.train_batch_size;
-        }
-        if (dataset && dataset.dataset_type !== 'audio') {
-            delete dataset.data_transforms;
-        }
-        this.markAsUnsaved();
+    isEmbed(dataset) {
+        return ['text_embeds', 'image_embeds'].includes(dataset.dataset_type);
     },
-
-    // Modal methods
+    fixedMetadata(dataset) {
+        return ['huggingface', 'webshart'].includes(dataset.type);
+    },
+    shardSampling(dataset) {
+        return ['shard_local', 'rank_shard_local'].includes(dataset.webshart?.sampling_policy);
+    },
+    isS3Source(dataset) {
+        return [dataset.source, dataset.metadata].some(path => path?.startsWith('s3://'));
+    },
+    canRepack(dataset) {
+        const source = dataset.source || '';
+        return /^[^/:]+\/[^/]+$/.test(source) && dataset.webshart?.shard_cache_gb !== 0;
+    },
+    duplicateId(dataset) {
+        const id = dataset.id?.trim();
+        return id && this.datasets.some(other => other._uiKey !== dataset._uiKey && other.id?.trim() === id);
+    },
+    onDatasetTypeChange(dataset) {
+        dataset._editedSections ||= {};
+        if (!this.supportsTrainBatchSize(dataset)) delete dataset.train_batch_size;
+        if (dataset.dataset_type !== 'audio') delete dataset.data_transforms;
+        if ((dataset.type === 'webshart' && dataset.dataset_type !== 'image') ||
+            (dataset.type === 'memory' && !this.isEmbed(dataset)) ||
+            (dataset.type === 'huggingface' && this.isEmbed(dataset)) ||
+            (dataset.type === 'csv' && !['image', 'video'].includes(dataset.dataset_type))) {
+            dataset.type = 'local';
+        }
+        this.reconcileDatasetChoices(dataset);
+    },
+    reconcileDatasetChoices(dataset) {
+        const previous = dataset._backend;
+        if (previous !== dataset.type) {
+            const drafts = dataset._backendDrafts ||= {};
+            const keys = ['caption_strategy', 'metadata_backend', 'aws_region_name', 'aws_endpoint_url',
+                'aws_access_key_id', 'aws_secret_access_key', 'aws_session_token', 'aws_max_pool_connections',
+                'aws_bucket_name', 'aws_data_prefix', 'auth_token', 'huggingface', 'webshart', 'source', 'metadata'];
+            drafts[previous] = Object.fromEntries(keys.filter(key => key in dataset).map(key => [key, dataset[key]]));
+            const restore = drafts[dataset.type];
+            const strategy = dataset.caption_strategy;
+            const metadata = dataset.metadata_backend;
+            for (const key of keys) delete dataset[key];
+            if (restore) Object.assign(dataset, restore);
+            else if (!this.isEmbed(dataset)) {
+                const fixed = this.fixedMetadata(dataset);
+                const common = ['filename', 'textfile', 'jsonl', 'parquet', 'instanceprompt'];
+                const useDefault = !common.includes(strategy) || (dataset.type === 'csv' && strategy === 'textfile');
+                dataset.caption_strategy = useDefault ? 'textfile' : strategy;
+                dataset.metadata_backend = ['json', 'discovery', 'parquet'].includes(metadata) ? metadata : 'discovery';
+                if (fixed || dataset.type === 'csv') {
+                    if (strategy !== 'instanceprompt') dataset.caption_strategy = dataset.type;
+                    dataset.metadata_backend = fixed ? dataset.type : 'discovery';
+                }
+            }
+            dataset._backend = dataset.type;
+            dataset._listTab = 'storage';
+        }
+        if (dataset.type === 'webshart') this.initWebshart(dataset);
+        this.touchConnectionField(dataset);
+    },
+    initWebshart(dataset) {
+        dataset.webshart ||= {};
+        dataset.webshart.columns ||= {};
+        dataset.webshart.format ||= 'tar';
+    },
     openDatasetModal(dataset) {
         this.editingDataset = dataset;
-        this.modalTab = 'basic';
-        document.body.classList.add('modal-open');
     },
-
     closeDatasetModal() {
+        document.querySelector('dialog.dataset-modal[open]')?.close();
         this.editingDataset = null;
-        document.body.classList.remove('modal-open');
     },
-
-    // List view tab methods (per-dataset tab state)
+    availableDatasetSections(dataset) {
+        const type = dataset.dataset_type;
+        const web = dataset.type === 'webshart';
+        const shard = dataset.webshart || {};
+        const sections = [];
+        const add = (id, label, icon, summary = '') => sections.push({ id, label, icon, summary });
+        add('storage', web ? 'Source & format' : 'Storage', 'database',
+            web ? 'WebShart · ' + (shard.format === 'parquet' ? 'Parquet' : 'Tar') : dataset.type);
+        if (this.isEmbed(dataset)) return sections;
+        if (type !== 'audio') add('basic', 'Basic', 'sliders-h', [dataset.resolution, dataset.crop ? 'Crop' : 'No crop'].join(' · '));
+        if (type !== 'conditioning') add('captions', web ? 'Captions & mapping' : 'Captions & Metadata', 'comment-alt', dataset.caption_strategy);
+        add('sampling', 'Sampling', 'random', 'Batch ' + (dataset.train_batch_size || 'inherited') + ' · ' + (dataset.repeats || 0) + ' repeats');
+        if (web) add('filters', 'Filters', 'filter', Object.keys(dataset.filter_func || {}).length + ' limits');
+        if (type === 'video') add('video', 'Video', 'film');
+        if (['audio', 'video'].includes(type)) add('audio', 'Audio', 'music');
+        if (['image', 'video', 'conditioning'].includes(type) && this.shouldShowConditioningSection(dataset)) add('conditioning', 'Conditioning', 'project-diagram', dataset.conditioning_type);
+        if (['image', 'video'].includes(type)) add('grounding', 'Grounding', 'crosshairs', dataset.grounding?.enabled ? 'Enabled' : 'Off');
+        add('advanced', web ? 'Cache & downloads' : 'Caching', 'database', web
+            ? (shard.shard_cache_gb === 0 ? 'Range reads' : (shard.shard_cache_gb ?? 'Default') + ' GiB') + ' · ' + (shard.parallel_downloads ?? 4) + ' parallel' : '');
+        add('scheduling', 'Scheduling', 'clock', dataset.start_step ? 'Step ' + dataset.start_step : 'Epoch ' + (dataset.start_epoch || 1));
+        return sections;
+    },
     getListTab(dataset) {
-        if (dataset._listTab) return dataset._listTab;
-        // Default to 'storage' for types without a Basic tab
-        const noBasicTypes = ['text_embeds', 'image_embeds'];
-        return noBasicTypes.includes(dataset.dataset_type) ? 'storage' : 'basic';
+        const sections = this.availableDatasetSections(dataset);
+        return sections.some(section => section.id === dataset._listTab) ? dataset._listTab : sections[0].id;
     },
-
     setListTab(dataset, tab) {
         dataset._listTab = tab;
+    },
+    stepEditorTab(event) {
+        const buttons = [...event.currentTarget.querySelectorAll('button')];
+        const index = buttons.indexOf(event.target);
+        const next = {ArrowUp: index - 1, ArrowDown: index + 1, Home: 0, End: buttons.length - 1}[event.key];
+        if (next == null) return;
+        event.preventDefault();
+        const target = buttons[(next + buttons.length) % buttons.length];
+        target.click();
+        target.focus();
+    },
+    findDatasetSettings(root, dataset, query) {
+        const normalize = value => value.toLowerCase().replace(/[_.-]+/g, ' ').trim();
+        const needle = normalize(query);
+        if (!needle) return [];
+        const sections = this.availableDatasetSections(dataset);
+        const results = [];
+        for (const control of root.querySelectorAll('[data-section] input, [data-section] select, [data-section] textarea')) {
+            const panel = control.closest('[data-section]');
+            const section = sections.find(option => option.id === panel.dataset.section);
+            if (!section) continue;
+            const group = control.closest('[data-setting]');
+            const model = control.getAttributeNames().find(attr => attr.startsWith('x-model'));
+            const key = group?.dataset.setting || control.getAttribute(model)?.replace(/^editingDataset\./, '') || '';
+            const label = (control.labels?.[0]?.firstChild?.textContent?.trim() ||
+                control.getAttribute('aria-label') || control.labels?.[0]?.textContent || key).trim().replace(/\s+/g, ' ');
+            if (!normalize(label).includes(needle) && !normalize(key).includes(needle)) continue;
+            const formatGroup = control.closest('[data-format]');
+            const format = formatGroup?.dataset.format;
+            const unavailable = format && format !== dataset.webshart?.format;
+            let hidden = false;
+            for (let node = control; node !== panel; node = node.parentElement) {
+                if (node.style.display === 'none' && !(node === formatGroup && unavailable)) hidden = true;
+            }
+            if (hidden) continue;
+            results.push({ label, key, section, control, requires: unavailable ? format : '' });
+        }
+        return results;
+    },
+    revealDatasetSetting(root, dataset, match) {
+        if (!match) return;
+        const target = match.requires ? root.querySelector('.webshart-format') : match.control;
+        this.setListTab(dataset, match.requires ? 'storage' : match.section.id);
+        requestAnimationFrame(() => {
+            if (!target.isConnected) return;
+            for (let node = target.parentElement; node && node !== root; node = node.parentElement) {
+                if (node.tagName === 'DETAILS') node.open = true;
+            }
+            target.focus({ preventScroll: true });
+            target.scrollIntoView({ block: 'center' });
+        });
+    },
+    labelEditorFields(root, dataset) {
+        let index = 0;
+        for (const input of root.querySelectorAll('[data-section] input, [data-section] textarea, [data-section] select')) {
+            if (input.labels?.length) continue;
+            const label = input.closest('.input-group')?.previousElementSibling || input.previousElementSibling;
+            if (label?.tagName === 'LABEL' && !label.htmlFor) {
+                input.id ||= dataset._uiKey + '-field-' + index++;
+                label.htmlFor = input.id;
+            }
+        }
     },
 
     ensureCaptionFiltersLoaded() {
@@ -481,6 +601,8 @@ function dataloaderSectionComponent() {
             // This prevents key changes when the user edits the dataset ID field
             dataset._uiKey = `ds-${Date.now()}-${_datasetKeyCounter++}`;
         }
+        dataset._backend ||= dataset.type;
+        if (dataset.type === 'webshart') this.initWebshart(dataset);
         if (dataset._connectionStatus === undefined) {
             dataset._connectionStatus = null;
         }
@@ -540,7 +662,8 @@ function dataloaderSectionComponent() {
             dataset._showConditioning = true;
         }
         if (dataset._collapsed === undefined) {
-            dataset._collapsed = false;
+            dataset._collapsed = !dataset._new && (this.datasets.filter(d => !this.isEmbed(d)).length > 1 ||
+                (this.datasets.length > 1 && this.isEmbed(dataset)));
         }
         if (dataset._showBasicSection === undefined) {
             dataset._showBasicSection = true;
@@ -659,11 +782,42 @@ function dataloaderSectionComponent() {
         }
         this.touchConnectionField(dataset);
     },
+    datasetForIssue(field) {
+        return this.datasets.filter(row => field === row.id || field.startsWith(row.id + '.'))
+            .sort((a, b) => b.id.length - a.id.length)[0];
+    },
+    matchDatasetIssue(editor, dataset, field) {
+        const key = field.slice(dataset.id.length + 1);
+        return this.findDatasetSettings(editor, dataset, key).find(result => result.key === key);
+    },
+    groupDatasetIssues(editor, dataset, issues) {
+        const grouped = {};
+        for (const issue of issues) {
+            if (this.datasetForIssue(issue.field) !== dataset) continue;
+            const match = this.matchDatasetIssue(editor, dataset, issue.field);
+            if (match) (grouped[match.section.id] ||= []).push(issue);
+        }
+        return grouped;
+    },
+    locateDatasetIssue(field) {
+        const dataset = this.datasetForIssue(field);
+        if (!dataset) return;
+        this.clearDatasetSearch();
+        if (this.viewMode === 'cards') this.openDatasetModal(dataset);
+        else this.expandSectionIfCollapsed(dataset, 'card');
+        this.$nextTick(() => {
+            const editor = document.querySelector('[data-editor-key="' + dataset._uiKey + '"]');
+            if (!editor) return;
+            const match = this.matchDatasetIssue(editor, dataset, field);
+            if (match) this.revealDatasetSetting(editor, dataset, match);
+            else editor.scrollIntoView({ block: 'center' });
+        });
+    },
     touchConnectionField(dataset) {
         if (!dataset) {
             return;
         }
-        this.ensureDatasetRuntimeState(dataset);
+        dataset._connectionRevision = (dataset._connectionRevision || 0) + 1;
         dataset._connectionStatus = null;
         dataset._connectionMessage = '';
         dataset._connectionDetails = null;
@@ -759,10 +913,12 @@ function dataloaderSectionComponent() {
 
         this.ensureDatasetRuntimeState(dataset);
         dataset._connectionTesting = true;
+        dataset._connectionRevision = (dataset._connectionRevision || 0) + 1;
         dataset._connectionStatus = null;
         dataset._connectionMessage = '';
         dataset._connectionDetails = null;
 
+        const revision = dataset._connectionRevision;
         try {
             const sanitized = trainer.prepareDatasetsForSave([dataset]);
             if (!Array.isArray(sanitized) || !sanitized[0]) {
@@ -785,11 +941,13 @@ function dataloaderSectionComponent() {
                 throw new Error(message);
             }
             const result = await response.json();
+            if (dataset._connectionRevision !== revision) return;
             dataset._connectionStatus = 'success';
             dataset._connectionMessage = result.message || 'Connection successful.';
             dataset._connectionDetails = result.details || null;
             window.showToast(dataset._connectionMessage, 'success');
         } catch (error) {
+            if (dataset._connectionRevision !== revision) return;
             console.error('Dataset connection test failed:', error);
             dataset._connectionStatus = 'error';
             dataset._connectionMessage = error?.message || 'Connection test failed.';
@@ -1229,109 +1387,33 @@ function dataloaderSectionComponent() {
     },
 
     // Direct method calls with error handling
-    async saveDatasets() {
-        if (this.datasetConfigReadOnly) return;
-        const trainer = Alpine.store('trainer');
-        if (!trainer) {
-            window.showToast('Dataset builder not ready. Please wait and try again.', 'error');
-            return;
-        }
-
-        try {
-            // Direct save without going through the trainer's dialog system
-            const payloadDatasets = trainer.prepareDatasetsForSave();
-            if (trainer.datasetValidationErrors && Object.keys(trainer.datasetValidationErrors).length > 0) {
-                window.showToast('Resolve dataset validation errors before saving.', 'error');
-                return;
-            }
-            const response = await fetch('/api/datasets/plan', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({
-                    datasets: payloadDatasets,
-                    createBackup: false
-                })
-            });
-
-            if (response.ok) {
-                trainer.hasUnsavedChanges = false;
-                trainer.datasetValidationErrors = {};
-                const result = await response.json();
-                trainer.showDatasetSaveResult(result);
-                trainer.refreshDatasetsJson();
-            } else {
-                const error = await response.json();
-                if (error.detail && error.detail.validations) {
-                    // Map validation errors to field-specific errors
-                    const fieldErrors = {};
-                    const errorMessages = [];
-                    error.detail.validations.forEach(validation => {
-                        if (validation.field && validation.field.includes('.')) {
-                            fieldErrors[validation.field] = validation.message;
-                            // Extract dataset ID and field name for display
-                            const parts = validation.field.split('.');
-                            const datasetId = parts[0];
-                            const fieldName = parts.slice(1).join('.');
-                            errorMessages.push(`${datasetId}: ${validation.message}`);
-                        }
-                    });
-                    trainer.datasetValidationErrors = fieldErrors;
-
-                    // Show detailed error messages
-                    if (errorMessages.length > 0) {
-                        const errorList = errorMessages.map(msg => `• ${msg}`).join('<br>');
-                        const errorHtml = `<div style="text-align: left;"><strong>Validation errors:</strong><br>${errorList}</div>`;
-                        window.showToast(errorHtml, 'error', 8000);
-                    } else {
-                        window.showToast('Failed to save: validation errors', 'error');
-                    }
-                } else {
-                    window.showToast(`Failed to save: ${error.detail || 'Unknown error'}`, 'error');
-                }
-            }
-        } catch (error) {
-            console.error('Error saving datasets:', error);
-            window.showToast('Failed to save dataset configuration', 'error');
-        }
+    saveDatasets() {
+        return this.trainer.saveDatasets({ skipConfirmation: true });
     },
 
-    onAddDatasetClick(type) {
-        if (type === 'video' && !this.isVideoModel) {
-            const confirmed = window.confirm('This model is not marked as video-capable. Add a video dataset anyway?');
-            if (!confirmed) {
-                return;
-            }
-        }
-        this.addDataset(type);
+    async addManualDataset(type) {
+        if (this.datasetConfigReadOnly || this.datasetsLoading || this.dataLoaderMode !== 'builder') return;
+        if (type === 'video' && !this.isVideoModel &&
+            !window.confirm('This model is not marked as video-capable. Add a video dataset anyway?')) return;
+        if (await this.trainer.addDataset(type)) this.finishBuilderSetup();
     },
 
-    addDataset(type) {
-        const trainer = Alpine.store('trainer');
-        if (!trainer || !trainer.addDataset) {
-            window.showToast('Dataset builder not ready. Please wait and try again.', 'error');
-            return;
-        }
-        trainer.addDataset(type);
+    async applyDatasetPreset(preset, name) {
+        if (this.datasetConfigReadOnly || this.datasetsLoading || this.dataLoaderMode !== 'builder') return;
+        if (await this.trainer.loadPreset(preset, name)) this.finishBuilderSetup();
     },
 
-    removeDataset(datasetId) {
-        const trainer = Alpine.store('trainer');
-        if (!trainer || !trainer.removeDataset) {
-            window.showToast('Cannot remove dataset. Please wait and try again.', 'error');
-            return;
-        }
-        trainer.removeDataset(datasetId);
+    finishBuilderSetup() {
+        this.clearDatasetSearch();
+        this.closeWizard();
     },
 
-    duplicateDataset(datasetId) {
-        const trainer = Alpine.store('trainer');
-        if (!trainer || !trainer.duplicateDataset) {
-            window.showToast('Cannot duplicate dataset. Please wait and try again.', 'error');
-            return;
-        }
-        trainer.duplicateDataset(datasetId);
+    removeDataset(dataset) {
+        if (this.trainer.removeDataset(dataset._uiKey) && this.editingDataset === dataset) this.closeDatasetModal();
+    },
+
+    duplicateDataset(dataset) {
+        return this.trainer.duplicateDataset(dataset._uiKey);
     },
 
     switchDataLoaderMode(mode) {
@@ -1341,15 +1423,6 @@ function dataloaderSectionComponent() {
             return;
         }
         trainer.switchDataLoaderMode(mode);
-    },
-
-    loadPreset(presetName) {
-        const trainer = Alpine.store('trainer');
-        if (!trainer || !trainer.loadPreset) {
-            window.showToast('Cannot load preset. Please wait and try again.', 'error');
-            return;
-        }
-        trainer.loadPreset(presetName);
     },
 
     hasFieldError(datasetId, fieldName) {
@@ -1367,27 +1440,6 @@ function dataloaderSectionComponent() {
         return trainer && trainer.getDatasetTypeIcon ? trainer.getDatasetTypeIcon(type) : '';
     },
 
-    async saveJsonDatasets() {
-        if (this.datasetConfigReadOnly) return;
-        const trainer = Alpine.store('trainer');
-        if (!trainer) {
-            window.showToast('Dataset builder not ready. Please wait and try again.', 'error');
-            return;
-        }
-
-        try {
-            // Parse the JSON
-            const parsedDatasets = JSON.parse(this.dataLoaderJson);
-
-            // Update trainer datasets
-            trainer.datasets = parsedDatasets;
-
-            // Save using the direct method
-            await this.saveDatasets();
-        } catch (e) {
-            window.showToast('Invalid JSON format. Please fix the JSON and try again.', 'error');
-        }
-    },
     onCaptionFilterSelect(dataset) {
         if (!dataset) {
             return;
@@ -1422,38 +1474,6 @@ function dataloaderSectionComponent() {
         } else if (dataset.webshart) {
             delete dataset.webshart.caption_key;
         }
-        this.markAsUnsaved();
-    },
-    onStorageBackendChange(dataset) {
-        if (!dataset) {
-            return;
-        }
-        if (dataset.type !== 'aws') {
-            delete dataset.text_cache_use_listing;
-        }
-        const previousStrategy = dataset.caption_strategy;
-        const previousBackend = dataset.metadata_backend;
-
-        if (dataset.type === 'csv') {
-            if (!previousStrategy || previousStrategy === 'textfile') {
-                dataset.caption_strategy = 'csv';
-            }
-        } else if (dataset.type === 'huggingface') {
-            if (!previousStrategy || previousStrategy === 'textfile') {
-                dataset.caption_strategy = 'huggingface';
-            }
-            if (!previousBackend || previousBackend === '' || previousBackend === 'discovery') {
-                dataset.metadata_backend = 'huggingface';
-            }
-        } else if (dataset.type === 'webshart') {
-            if (previousStrategy !== 'webshart') {
-                dataset.caption_strategy = 'webshart';
-            }
-            if (previousBackend !== 'webshart') {
-                dataset.metadata_backend = 'webshart';
-            }
-        }
-
         this.markAsUnsaved();
     },
     openDatasetPathBrowser(dataset, fieldId) {
@@ -1557,19 +1577,7 @@ function dataloaderSectionComponent() {
     },
 
     markAsUnsaved() {
-        if (!this._markAsUnsavedDebounce) {
-            this._markAsUnsavedDebounce = requestAnimationFrame(() => {
-                const trainer = Alpine.store('trainer');
-                if (trainer) {
-                    if (typeof trainer.markDatasetsDirty === 'function') {
-                        trainer.markDatasetsDirty({ refresh: this.dataLoaderMode !== 'json' });
-                    } else {
-                        trainer.hasUnsavedChanges = true;
-                    }
-                }
-                this._markAsUnsavedDebounce = null;
-            });
-        }
+        this.trainer.markDatasetsDirty({ refresh: false });
     }
     }
 }

@@ -31,6 +31,7 @@ window.adminPanelComponent = function() {
 
         // Active tab
         activeTab: 'users',
+        showAdminHelp: false,
 
         // Hints (dismissable guidance)
         hints: {
@@ -43,23 +44,8 @@ window.adminPanelComponent = function() {
             auth: true,
             orgs: true,
             notifications: true,
-            registration: true,
         },
         hintsLoading: false,
-
-        // System stats
-        stats: {
-            userCount: 0,
-            activeUserCount: 0,
-            externalUserCount: 0,
-            levelCount: 0,
-            ruleCount: 0,
-            quotaCount: 0,
-            approvalRuleCount: 0,
-            pendingApprovals: 0,
-            authProvidersConfigured: 0,
-            orgCount: 0,
-        },
 
         // Users management
         users: [],
@@ -95,9 +81,11 @@ window.adminPanelComponent = function() {
         pendingApprovalsLoading: false,
         approvalConditions: [],
         approvalConditionsLoading: false,
-        // Bulk approval selection
         selectedApprovalIds: [],
-        bulkProcessing: false,
+        pendingApprovalCount: 0,
+        pendingApprovalCost: 0,
+        pendingApprovalsError: '',
+        approvalReview: null,
 
         // External auth providers
         authProviders: [],
@@ -148,22 +136,22 @@ window.adminPanelComponent = function() {
         quotaFormOpen: false,
         editingQuota: null,
         quotaForm: {
-            quota_type: 'COST_MONTHLY',
+            quota_type: 'cost_monthly',
             target_type: 'global',
             target_id: null,
             limit_value: 0,
-            action: 'WARN',
+            action: 'warn',
         },
 
         approvalRuleFormOpen: false,
         editingApprovalRule: null,
         approvalRuleForm: {
             name: '',
-            trigger_type: 'cost_threshold',
-            trigger_value: '',
-            required_level: 'lead',
+            condition: 'cost_exceeds',
+            threshold: '',
+            required_approver_level: 'lead',
             priority: 0,
-            enabled: true,
+            is_active: true,
         },
 
         authProviderFormOpen: false,
@@ -261,23 +249,12 @@ window.adminPanelComponent = function() {
         },
         savingCredentialSettings: false,
 
-        // Registration settings state
-        registrationLoading: false,
-        registrationSettings: {
-            enabled: false,
-            default_level: 'researcher',
-            email_configured: false,
-            email_required_warning: null,
-        },
-
         // Permission overrides state
         permissionOverridesModalOpen: false,
-        permissionOverridesLoading: false,
         permissionOverridesUser: null,
-        userPermissionOverrides: [],
         newOverride: {
             permission: '',
-            granted: true,
+            action: '',
         },
 
         // General state
@@ -520,7 +497,7 @@ window.adminPanelComponent = function() {
                 if (response.ok) {
                     const data = await response.json();
                     if (data.success) {
-                        // Setup complete, mark as no longer needing setup
+                        Alpine.store('cloudAuth').completeFirstAdminSetup(data.user);
                         this.setupState.needsSetup = false;
                         if (window.showToast) {
                             window.showToast('Admin account created successfully!', 'success');
@@ -555,10 +532,6 @@ window.adminPanelComponent = function() {
             // Lazy-load notifications when tab is selected
             if (tabName === 'notifications') {
                 this.loadNotificationsIfNeeded();
-            }
-            // Refresh registration settings when tab is selected
-            if (tabName === 'registration') {
-                this.loadRegistrationSettings();
             }
             // Load and auto-refresh workers when tab is selected
             if (tabName === 'workers') {

@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
+import os
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import urlparse
+
+from simpletuner.checkpoint_storage import S3CheckpointStore, checkpoint_members, verified_members
+from simpletuner.helpers.utils.checkpoint_manager import CHECKPOINT_MANIFEST_FILENAME
 
 from .base import PublishingProvider, PublishingResult
 
@@ -29,6 +34,9 @@ class S3PublishingProvider(PublishingProvider):
             "aws_session_token": config.get("session_token") or config.get("aws_session_token"),
             "region_name": config.get("region") or config.get("region_name"),
         }
+        if config.get("managed_credentials"):
+            session_kwargs["aws_access_key_id"] = os.environ["SIMPLETUNER_OUTPUT_ACCESS_KEY"]
+            session_kwargs["aws_secret_access_key"] = os.environ["SIMPLETUNER_OUTPUT_SECRET_KEY"]
         profile = config.get("profile")
         if profile:
             session_kwargs["profile_name"] = profile
@@ -40,9 +48,15 @@ class S3PublishingProvider(PublishingProvider):
         self.public_base_url = config.get("public_base_url")
         self.use_ssl = bool(config.get("use_ssl", True))
         self._session = boto3.session.Session(**{k: v for k, v in session_kwargs.items() if v is not None})
-        self._client = self._session.client("s3", endpoint_url=self.endpoint_url, use_ssl=self.use_ssl)
         self.request_headers = {str(name): str(value) for name, value in (config.get("request_headers") or {}).items()}
         self.force_single_part = bool(config.get("force_single_part", False))
+        options = {}
+        if self.force_single_part and self.request_headers:
+            from botocore.config import Config
+
+            # The orchestrator accepts raw files and cannot decode AWS chunked trailers.
+            options["config"] = Config(request_checksum_calculation="when_required")
+        self._client = self._session.client("s3", endpoint_url=self.endpoint_url, use_ssl=self.use_ssl, **options)
         if self.request_headers:
             self._client.meta.events.register("before-sign.s3", self._inject_request_headers)
 
@@ -85,6 +99,16 @@ class S3PublishingProvider(PublishingProvider):
             return candidate.lstrip("/").rstrip("/")
         return candidate.rstrip("/")
 
+    def checkpoint_manifest(self, key_prefix, manifest_filename):
+        response = self._client.get_object(Bucket=self.bucket, Key=f"{key_prefix}/{manifest_filename}")
+        with contextlib.closing(response["Body"]) as body:
+            return body.read()
+
+    def verify_checkpoint_prefix(self, prefix):
+        manifest = json.loads(self.checkpoint_manifest(prefix, CHECKPOINT_MANIFEST_FILENAME))
+        for member in checkpoint_members(manifest):
+            self._client.head_object(Bucket=self.bucket, Key=f"{prefix}/{member}")
+
     def download_checkpoint(
         self,
         *,
@@ -93,34 +117,54 @@ class S3PublishingProvider(PublishingProvider):
         manifest_filename: str,
     ) -> dict[str, Any]:
         key_prefix = key_prefix.strip("/").rstrip("/")
-        manifest_key = f"{key_prefix}/{manifest_filename}"
         local_dir = Path(local_dir)
         local_dir.mkdir(parents=True, exist_ok=True)
         try:
-            response = self._client.get_object(Bucket=self.bucket, Key=manifest_key)
+            manifest_bytes = self.checkpoint_manifest(key_prefix, manifest_filename)
         except self._client.exceptions.NoSuchKey as exc:
             raise FileNotFoundError("Remote checkpoint manifest not found.") from exc
 
-        manifest_bytes = response["Body"].read()
         manifest = json.loads(manifest_bytes.decode("utf-8"))
-        if not isinstance(manifest, dict) or "files" not in manifest:
-            raise ValueError("Remote checkpoint manifest is invalid or missing file list.")
-        files = manifest.get("files")
-        if not isinstance(files, list):
-            raise ValueError("Remote checkpoint manifest files must be a list.")
-
+        files = checkpoint_members(manifest)
         for entry in files:
-            if not isinstance(entry, str):
-                raise ValueError("Remote checkpoint manifest entries must be strings.")
-            if ".." in entry or entry.startswith(("/", "\\")):
-                raise ValueError("Remote checkpoint manifest includes unsafe paths.")
-            remote_key = f"{key_prefix}/{entry.lstrip('/')}"
+            remote_key = f"{key_prefix}/{entry}"
             target_path = local_dir / entry
             target_path.parent.mkdir(parents=True, exist_ok=True)
             self._client.download_file(self.bucket, remote_key, str(target_path))
         manifest_path = local_dir / manifest_filename
-        manifest_path.write_text(json.dumps(manifest, indent=2))
+        manifest_path.write_bytes(manifest_bytes)
         return manifest
+
+    def checkpoint_key(self, name: str) -> str:
+        return self._build_destination_root(name)
+
+    def checkpoint_names(self):
+        prefix = self.checkpoint_key("")
+        prefix = prefix + "/" if prefix else ""
+        for page in self._client.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix=prefix):
+            for item in page.get("Contents", []):
+                parts = item["Key"].removeprefix(prefix).split("/")
+                if len(parts) == 2 and parts[1] == CHECKPOINT_MANIFEST_FILENAME:
+                    yield parts[0]
+
+    def _upload_file(self, path: Path, key: str) -> None:
+        if self.force_single_part:
+            with path.open("rb") as body:
+                self._client.put_object(Bucket=self.bucket, Key=key, Body=body)
+        else:
+            self._client.upload_file(str(path), self.bucket, key)
+
+    def publish_checkpoint(self, checkpoint_path: Path, *, request_id: str | None = None) -> str:
+        """Commit the manifest last so interrupted uploads are never selected."""
+        from uuid import UUID
+
+        name = checkpoint_path.name
+        if request_id is not None:
+            name = f"worker-checkpoints/{UUID(request_id).hex}/{name}"
+        destination = self.checkpoint_key(name)
+        for member in verified_members(checkpoint_path):
+            self._upload_file(checkpoint_path / member, f"{destination}/{member}")
+        return self._build_uri(destination)
 
     def publish(
         self,
@@ -131,24 +175,19 @@ class S3PublishingProvider(PublishingProvider):
     ) -> PublishingResult:
         path = Path(artifact_path)
         metadata = dict(metadata) if metadata else {}
+        if metadata.get("artifact_stage") == "checkpoint" and self.config.get("managed_credentials"):
+            uri = S3CheckpointStore(self).write(path)
+            return self._record_result(artifact_path=path, uri=uri, metadata=metadata)
         files = self._iter_files(path)
         if not files:
             raise ValueError(f"No files found to publish under {path}")
 
         destination_root = self._build_destination_root(artifact_name or path.name) or path.name
 
-        last_key: Optional[str] = None
         for file_path in files:
             relative_key = file_path.relative_to(path).as_posix() if path.is_dir() else file_path.name
-            destination_key = "/".join([part for part in (destination_root, relative_key) if part])
-            if self.force_single_part:
-                with file_path.open("rb") as body:
-                    self._client.put_object(Bucket=self.bucket, Key=destination_key, Body=body)
-            else:
-                self._client.upload_file(str(file_path), self.bucket, destination_key)
-            last_key = destination_key
+            self._upload_file(file_path, f"{destination_root}/{relative_key}")
 
-        assert last_key is not None  # for mypy/pylint; guarded by files check
         uri = self._build_uri("/".join(part for part in destination_root.split("/") if part))
         logger.info("Published %s file(s) to %s", len(files), uri)
         return self._record_result(artifact_path=path, uri=uri, metadata=metadata)

@@ -178,10 +178,11 @@ def _maybe_snapshot_on_save(
 async def list_configs(
     config_type: str = "model",
     include_worker_sources: bool = False,
+    include_file_status: bool = False,
     user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """List all available configurations."""
-    result = _call_service(CONFIGS_SERVICE.list_configs, config_type)
+    result = _call_service(CONFIGS_SERVICE.list_configs, config_type, include_file_status=include_file_status)
     if include_worker_sources and config_type == "model":
         user_id = None if user.has_permission("job.view.all") else user.id
         remote_names = await get_job_repository().list_active_worker_environments(user_id)

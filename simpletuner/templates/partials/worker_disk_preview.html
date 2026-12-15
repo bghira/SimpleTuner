@@ -1,0 +1,162 @@
+{% set calculator = marketplace or usage_calculator %}
+<template x-if="disk">
+    <div class="small mb-3" x-data="workerDiskPreview()" aria-live="polite">
+        <p role="alert" x-show="disk.error" x-text="disk.error"></p>
+        <template x-if="!disk.error">
+            <div>
+                {% if not calculator %}
+                <template x-for="row in (disk.allocations || []).filter(row => row.volume_id)">
+                    <p class="mb-2">
+                        <strong x-text="row.name + ' · Vast volume #' + row.volume_id"></strong>
+                        stores training caches and any approved copies on the volume. The estimate includes both disks.
+                        Check free space on the volume and instance separately.
+                    </p>
+                </template>
+                <template x-for="warning in (stagingCheckpoint ? space.resume_warnings : space.warnings) || []">
+                    <p class="alert alert-warning mb-2" role="alert" x-text="warning"></p>
+                </template>
+                {% endif %}
+                <p class="mb-1" x-show="disk.local_directories">
+                    Local dataset folders on this server · <span x-text="size(disk.local_bytes)"></span>
+                    <span x-show="!disk.local_complete">(partial scan or inaccessible paths)</span>.
+                </p>
+                <p class="mb-1" x-show="disk.copy_error" x-text="disk.copy_error"></p>
+                <template x-if="disk.copy">
+                    <div class="border rounded p-2 mb-2">
+                        <label class="d-block mb-1">Local datasets
+                            <select class="form-select form-select-sm dataset-copy-mode" x-model.boolean="copyDatasets" {% if not calculator %}:disabled="busy"{% endif %}>
+                                <option value="false">Use existing worker paths</option>
+                                <option value="true">{% if calculator %}Include a copy in the estimate{% else %}Copy from this server{% endif %}</option>
+                            </select>
+                        </label>
+                        <p class="mb-0">
+                            <span x-text="disk.copy.count.toLocaleString()"></span> media and matching caption files ·
+                            <strong x-text="size(disk.copy.bytes)"></strong> per worker
+                        </p>
+                        {% if calculator %}
+                        <p x-show="copyDatasets" class="mb-0">Choose whether to transfer these files when you launch the job.</p>
+                        {% else %}
+                        <div x-show="copyDatasets">
+                            <p class="mb-1" x-show="disk.copy.workers > 1">Up to <strong x-text="size(disk.copy.bytes * disk.copy.workers)"></strong> across
+                                <span x-text="disk.copy.workers"></span> workers.</p>
+                            <p class="mb-2">Copies media and matching .txt and .caption files from
+                                <strong class="text-break" x-text="disk.copy.datasets.join(', ')"></strong>.
+                                Other files and external paths must already be available.</p>
+                            <label for="dataset-copy-retention">Keep after training</label>
+                            <div class="d-flex gap-2 mb-1">
+                                <input id="dataset-copy-retention" type="number" class="form-control form-control-sm" min="1"
+                                       :max="366 * 24 / keepUnit" step="1" x-model.number="keepAmount" :disabled="busy" required>
+                                <select class="form-select form-select-sm" aria-label="Retention unit" x-model.number="keepUnit" :disabled="busy">
+                                    <option value="1">Hours</option>
+                                    <option value="24">Days</option>
+                                </select>
+                            </div>
+                            <p class="text-warning mb-1" role="alert" x-show="!validRetention">
+                                Use whole hours or days, from 1 hour to 366 days.
+                            </p>
+                            <p class="mb-0">Reusing a copy resets its timer. Offline workers clean up on reconnect. Deleting an instance removes copies on its disk. Separate volumes keep their copies until cleanup.</p>
+                        </div>
+                        {% endif %}
+                    </div>
+                </template>
+                {% if not calculator %}
+                <details class="worker-disk-review">
+                    <summary>
+                        <strong x-text="partial ? 'Partial disk estimate per worker' : 'Estimated disk per worker'"></strong>
+                        <span x-text="requiredGB ? ' · ' + requiredGB + ' GB' : ' · More information needed'"></span>
+                    </summary>
+                <template x-for="allocation in disk.allocations">
+                    <p class="mb-1">
+                        <span x-text="allocation.name"></span> ·
+                        <span x-text="allocation.gb == null ? 'Disk allocation unavailable' :
+                            allocation.gb + (allocation.reported ? ' GB allocated' : ' GB requested')"></span>
+                    </p>
+                </template>
+                {% endif %}
+                <section class="disk-preview" aria-label="Disk estimate per worker">
+                    <div class="disk-preview__main">
+                        <div class="disk-preview__ring" :style="{'background-image': chart}">
+                            <strong x-text="requiredGB ? requiredGB.toLocaleString() + ' GB' : '—'"></strong>
+                            <span x-text="partial ? 'Partial estimate' : 'Per worker'"></span>
+                        </div>
+                        <div class="disk-preview__breakdown">
+                            <div class="disk-preview__heading">
+                                {% if calculator %}
+                                <strong><i class="fas fa-hard-drive" aria-hidden="true"></i> <span x-text="disk.environment"></span></strong>
+                                {% endif %}
+                                <span x-text="disk.mode"></span>
+                                <span x-show="disk.trainable_parameters" x-text="disk.trainable_parameters?.toLocaleString() + ' trainable parameters'"></span>
+                            </div>
+                            <dl class="disk-preview__legend">
+                                <template x-for="part in segments" :key="part.key">
+                                    <div class="disk-preview__item">
+                                        <dt><i aria-hidden="true" :style="{backgroundColor: part.color}"></i><span x-text="part.label"></span></dt>
+                                        <dd x-text="size(part.bytes)"></dd>
+                                    </div>
+                                </template>
+                            </dl>
+                        </div>
+                    </div>
+                    <div class="disk-preview__warnings" x-show="partial">
+                        <strong>Unmeasured</strong> · <span x-text="unmeasured"></span>
+                        {% if calculator %}
+                        <span x-show="disk.cache_partial && !disk.extra_bytes"> · Reserve space in Extra disk and caches.</span>
+                        {% endif %}
+                    </div>
+                    <div class="disk-preview__footer">
+                        <details class="disk-preview__details">
+                            <summary>Estimate details</summary>
+                            <div class="disk-preview__facts">
+                                <span x-text="disk.weight_bytes + ' bytes per weight'"></span>
+                                <span x-show="disk.vae_cache_samples" x-text="disk.vae_cache_samples?.toLocaleString() + (disk.vae_cache_samples === 1 ? ' cached sample' : ' cached samples')"></span>
+                                <span x-show="disk.text_cache_bytes" x-text="disk.text_cache_prompts?.toLocaleString() + (disk.text_cache_prompts === 1 ? ' training prompt' : ' training prompts') + (disk.text_cache_extra ? ' + ' + disk.text_cache_extra + ' for validation and dropout' : '')"></span>
+                                <span x-show="finalOnly">No regular or rolling checkpoints scheduled</span>
+                                <span x-show="!finalOnly"><span x-text="disk.standard ?? 'Unlimited'"></span> regular and <span x-text="disk.rolling ?? 'unlimited'"></span> rolling checkpoints</span>
+                                <span x-show="!finalOnly && disk.trainable_parameters">Each checkpoint uses <strong x-text="size(disk.checkpoint_bytes)"></strong> including <span x-text="size(disk.optimizer_bytes)"></span> optimizer state and <span x-text="size(disk.ema_bytes)"></span> EMA.</span>
+                                <template x-for="image in disk.container_images || []"><span x-text="image"></span></template>
+                            </div>
+                            <p x-show="!stagingCheckpoint && disk.checkpoint_bytes && space.resume_disk_gb > space.disk_gb" class="mb-1">Allow <strong x-text="space.resume_disk_gb + ' GB'"></strong> total when staging a checkpoint to resume.</p>
+                            <p class="mb-1" x-show="!finalOnly">Checkpoints use local disk even when publishing to R2, S3 or the Hub.</p>
+                            <p class="mb-1">Allow extra space for validation samples and existing files.</p>
+                            <template x-for="note in disk.notes"><p class="mb-1" x-text="note"></p></template>
+                        </details>
+                        {% if marketplace %}
+                        <button type="button" class="btn btn-sm btn-primary" x-show="!disk.partial"
+                                :disabled="loading" @click="diskGB = space.disk_gb; document.getElementById('cloud-vast-disk').focus()">
+                            <span x-text="'Use ' + space.disk_gb + ' GB for next search'"></span>
+                            <i aria-hidden="true" class="fas fa-arrow-right ms-1"></i>
+                        </button>
+                        {% endif %}
+                    </div>
+                </section>
+                <template x-for="plan in disk.webshart_plans || []">
+                    <details class="webshart-disk-plan mb-2 border rounded p-2">
+                        <summary>Webshart · <strong x-text="plan.id"></strong> · <span x-text="size(plan.current.peak_bytes)"></span> configured</summary>
+                        <p class="my-2">
+                            <span x-text="plan.samples.toLocaleString()"></span> rows · batch <span x-text="plan.batch_size"></span>
+                            × <span x-text="plan.ranks"></span> ranks · <span x-text="plan.shard_copies"></span> shard caches.
+                            Window sizes target one batch per bucket across <span x-text="plan.buckets"></span> assumed buckets.
+                        </p>
+                        <p class="mb-2">These estimates cover this dataset’s Webshart files and downloads before the 15% buffer.
+                            Filtering and bucket imbalance can require a larger window. A complete index keeps metadata for every row without keeping every media shard.</p>
+                        <div class="row g-2">
+                            <template x-for="mode in ['minimum', 'full']">
+                                <div class="col-12 col-lg-6">
+                                    <div class="border rounded p-2 h-100">
+                                        <strong x-text="mode === 'minimum' ? 'Low disk' : 'Complete index'"></strong>
+                                        · <span x-text="size(plan[mode].peak_bytes)"></span>
+                                        <div>Indexes and transforms · <span x-text="size(plan[mode].index_bytes)"></span></div>
+                                        <pre class="small text-break my-2" style="white-space: pre-wrap; color: inherit" x-text="JSON.stringify(plan[mode].settings, null, 2)"></pre>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                        <p class="mt-2 mb-1" x-show="plan.minimum.indexed">Both estimates include full membership. Windowed indexing requires online text, on-demand latents and a run that can train without a complete dataset view.</p>
+                        <p class="mb-1">For a new run, merge one set of values into this dataset’s <code>webshart</code> settings. Limits are in GiB. A null limit clears the cap. Keep the original sampler and window when resuming.</p>
+                    </details>
+                </template>
+                {% if not calculator %}</details>{% endif %}
+            </div>
+        </template>
+    </div>
+</template>

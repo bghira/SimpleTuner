@@ -44,6 +44,18 @@ _SAMPLER_ITER = MultiAspectSampler.__iter__
 
 
 class SamplerURIPathTests(unittest.TestCase):
+    def test_s3_samples_keep_the_same_key_for_cache_and_training(self):
+        sampler = MultiAspectSampler.__new__(MultiAspectSampler)
+        sampler.data_backend = SimpleNamespace(type="aws", read_image=Mock())
+        for root in ("train/", "tr", ["train/"], ["other/", "train/"]):
+            with self.subTest(root=root):
+                sampler.metadata_backend = SimpleNamespace(instance_data_dir=root)
+                key = "train/day/photo.png"
+                self.assertEqual(sampler._sample_path(key), key)
+                sampler.yield_single_image(key)
+                sampler.data_backend.read_image.assert_called_once_with(key)
+                sampler.data_backend.read_image.reset_mock()
+
     def test_webshart_training_paths_match_precache_identifiers(self):
         from simpletuner.helpers.utils.pathing import normalize_data_path
 

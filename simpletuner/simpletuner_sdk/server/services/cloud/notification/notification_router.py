@@ -54,6 +54,12 @@ class NotificationRouter:
         routes: List[Tuple[ChannelConfig, List[str]]] = []
 
         for pref in preferences:
+            if (
+                pref.user_id is not None
+                and pref.user_id != event.user_id
+                and event.event_type in NotificationEventType.quota_events()
+            ):
+                continue
             # Check if preference is enabled
             if not pref.is_enabled:
                 continue
@@ -126,7 +132,7 @@ class NotificationRouter:
                 from ..auth import UserStore
 
                 user_store = UserStore()
-                user = await user_store.get_user_by_id(event.user_id)
+                user = await user_store.get_user(event.user_id)
                 if user and user.email:
                     recipients.append(user.email)
             except Exception as exc:

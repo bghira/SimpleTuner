@@ -1,0 +1,136 @@
+<template x-if="workerConfig.volumes">
+    <fieldset :disabled="workerConfig.saving || workerConfig.volumes.busy"
+              x-data="{ get disk() { return this.workerConfig.volumes; }, get managed() { return this.workerConfig.worker.can_manage_vast_image; } }">
+        <legend>Vast.ai local volumes</legend>
+        <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
+            <strong><i class="fas fa-hard-drive me-1" aria-hidden="true"></i>Machine #<span x-text="workerConfig.worker.labels.vast_machine"></span></strong>
+            <button type="button" class="btn btn-sm btn-outline-secondary" @click="disk.refresh()">Refresh volumes</button>
+        </div>
+        <p class="worker-hint">Vast.ai bills storage separately until you delete the volume, even when the GPU is stopped or deleted.</p>
+        <p class="worker-hint" x-show="managed">A new volume mounts on the next replacement rental. Restarting or rebuilding this container keeps its current mounts.</p>
+        <p class="worker-hint" x-show="!managed">For this manually registered worker, attach the volume when renting GPUs on this machine.</p>
+        <template x-if="disk.inventory">
+            <div>
+                <div class="worker-address" x-show="disk.inventory.next_volume">
+                    <strong x-text="'Next rental · #' + disk.inventory.next_volume?.volume_id"></strong>
+                    <span x-text="disk.inventory.next_volume?.volume_data ? 'Datasets and caches' : 'Mount only'"></span>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" @click="disk.schedule(null)">Clear selection</button>
+                </div>
+                <p class="worker-hint" x-show="disk.inventory.next_volume">Clearing the selection keeps the volume and its charges.</p>
+                <label class="worker-check mt-2" x-show="managed">
+                    <input type="checkbox" x-model="disk.persist">
+                    Store dataset copies and training caches on the volume I select or rent
+                </label>
+                <p class="worker-hint" x-show="disk.persist">Requires a 5.2.0 or newer worker image. You can review any upgrade before launch.</p>
+                <template x-for="volume in disk.inventory.volumes" :key="volume.id">
+                    <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 border-bottom py-2">
+                        <div>
+                            <strong x-text="(volume.label || 'Volume') + ' #' + volume.id + ' · ' + volume.size_gb + ' GB'"></strong>
+                            <div class="worker-hint" x-text="disk.rate(volume)"></div>
+                        </div>
+                        <span x-show="volume.attached" x-text="disk.inventory.volume_id === volume.id ? 'Current mount' : 'Attached'"></span>
+                        <button type="button" class="btn btn-sm btn-outline-primary" x-show="managed && !volume.attached"
+                                @click="disk.schedule(volume.id)">Use on next rental</button>
+                    </div>
+                </template>
+                <details class="mt-3">
+                    <summary>New volume</summary>
+                    <div class="row g-2 align-items-end my-1">
+                        <label class="col-8">Volume name
+                            <input class="form-control form-control-sm" type="text" maxlength="64"
+                                   x-model="disk.name" @keydown.enter.prevent.stop @input="disk.offers = []" placeholder="training_data">
+                        </label>
+                        <label class="col-4">Size (GB)
+                            <input class="form-control form-control-sm" type="text" inputmode="numeric"
+                                   x-model="disk.size" @keydown.enter.prevent.stop @input="disk.offers = []">
+                        </label>
+                    </div>
+                    <p class="worker-hint">Use letters, numbers and underscores. Enter a whole number of GB.</p>
+                    <button type="button" class="btn btn-outline-primary btn-sm mt-2" :disabled="!disk.valid"
+                            @click="disk.search()">Find volume offers</button>
+                    <template x-for="offer in disk.offers" :key="offer.id">
+                        <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mt-2">
+                            <strong x-text="disk.rate(offer)"></strong>
+                            <button type="button" class="btn btn-primary btn-sm" @click="disk.rent(offer)">Rent volume</button>
+                        </div>
+                    </template>
+                </details>
+            </div>
+        </template>
+        <p class="worker-hint" role="status" x-show="disk.busy">Contacting Vast.ai…</p>
+        <p class="worker-hint" role="status" x-show="disk.message" x-text="disk.message"></p>
+        <p class="small text-danger mb-1" role="alert" x-show="disk.error" x-text="disk.error"></p>
+    </fieldset>
+</template>
+<template x-if="workerConfig.image">
+    <fieldset x-data="{ get image() { return this.workerConfig.image; } }">
+        <legend>Vast.ai Docker image</legend>
+        <p class="worker-hint" role="status" x-show="image.loading">Loading versions…</p>
+        <p class="worker-hint" role="status" x-show="image.missing && !image.updated">
+            This Vast.ai instance no longer exists. The selected image will be used for the next rental.
+        </p>
+        <template x-if="image.current && !image.updated">
+            <div>
+                <div class="worker-image-actions">
+                    <select name="vast_image_tag" class="form-select form-select-sm" aria-label="Docker image version"
+                            x-model="image.selected" :disabled="workerConfig.saving || image.tags.length < 2">
+                        <template x-for="tag in image.tags" :key="tag">
+                            <option :value="tag" x-text="tag === image.current ? tag + ' (configured)' : tag"></option>
+                        </template>
+                    </select>
+                    <button type="button" class="btn btn-sm btn-outline-secondary text-nowrap"
+                            :disabled="workerConfig.saving || !!image.blocked || (image.missing && image.selected === image.current)"
+                            @click="updateVastWorkerImage()" x-text="image.missing ? 'Save image' : image.connectionError ? 'Repair worker' : image.selected === image.current ? 'Rebuild container' : 'Change image'"></button>
+                </div>
+                <p class="worker-hint" x-show="image.tags.length < 2 && !image.connectionError">No other versions are published.</p>
+                <p class="worker-hint" x-show="image.connectionError" x-text="image.connectionError"></p>
+                <p class="worker-hint" x-show="image.blocked" x-text="image.blocked"></p>
+                <p class="worker-hint" x-show="!image.blocked && !image.missing">
+                    <span x-show="image.connectionError">Repair replaces the worker token and updates the Remote Access URL.</span>
+                    Rebuilding the container erases files outside attached volumes.
+                </p>
+            </div>
+        </template>
+        <p class="worker-hint" role="status" x-show="image.updated && image.missing">
+            Saved <strong x-text="image.selected"></strong> for the next rental.
+        </p>
+        <p class="worker-hint" role="status" x-show="image.updated && !image.missing">
+            Vast.ai accepted the rebuild using <strong x-text="image.selected"></strong>.
+            <span x-show="workerConfig.worker.status === 'draining'">Resume scheduling when ready.</span>
+        </p>
+        <p class="small text-danger mb-1" role="alert" x-show="image.error" x-text="image.error"></p>
+        <button type="button" class="btn btn-sm btn-outline-secondary mt-2" x-show="image.error || image.blocked"
+                :disabled="workerConfig.saving" @click="loadVastWorkerImage()">Reload versions</button>
+    </fieldset>
+</template>
+<template x-if="workerConfig.worker.delete_stopped != null">
+    <fieldset :disabled="workerConfig.saving"
+              x-data="{
+                  get cost() { return this.costs[this.workerConfig.worker.worker_id]; },
+                  get hasInstance() { return !this.workerConfig.deleted && !this.workerConfig.image?.missing; }
+              }">
+        <legend>Stopped instances</legend>
+        <label class="worker-check">
+            <input type="checkbox" name="delete_stopped" x-model="workerConfig.deleteStopped">
+            Auto-delete stopped instances after 15 minutes
+        </label>
+        <p class="worker-hint" x-show="workerConfig.deleteStopped">
+            The GPU stops when the queue empties. A new job cancels the timer.
+            <span x-show="!workerConfig.worker.delete_stopped && cost?.can_delete && hasInstance">
+                Saving starts the timer for this stopped instance.
+            </span>
+            <span x-show="cost?.delete_at && hasInstance"
+                  x-text="cost?.delete_at ? 'Scheduled deletion: ' + new Date(cost.delete_at * 1000).toLocaleString() : ''"></span>
+        </p>
+        <p class="worker-hint">Deletion erases the instance disk. The worker stays registered and attached volumes keep billing.</p>
+        <div x-show="hasInstance">
+            <button type="button" class="btn btn-sm btn-outline-danger mt-3"
+                    :disabled="deletingInstance !== null || !canDeleteInstance(workerConfig.worker)"
+                    @click="deleteStoppedInstance(workerConfig.worker)">Delete stopped instance</button>
+            <p class="worker-hint" x-show="!canDeleteInstance(workerConfig.worker)">
+                The worker must be offline and Vast.ai must confirm the instance has stopped.
+            </p>
+        </div>
+        <p class="small mt-2 mb-0" role="status" x-show="workerConfig.rentalMessage" x-text="workerConfig.rentalMessage"></p>
+    </fieldset>
+</template>

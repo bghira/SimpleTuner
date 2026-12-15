@@ -7,10 +7,11 @@ global route, as approvals apply to all jobs, not just cloud jobs.
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from ..services.cloud.approval import (
     ApprovalRequest,
@@ -45,6 +46,18 @@ class RuleCreateRequest(BaseModel):
     applies_to_level: Optional[str] = None
     exempt_levels: List[str] = Field(default_factory=list)
     required_approver_level: str = "lead"
+
+    @model_validator(mode="after")
+    def validate_threshold(self):
+        if self.condition == "cost_exceeds":
+            amount = float(self.threshold)
+            if not math.isfinite(amount) or amount < 0:
+                raise ValueError("Enter a finite non-negative cost")
+        elif self.condition == "daily_jobs_exceed" and int(self.threshold) < 0:
+            raise ValueError("Enter a non-negative job count")
+        elif self.condition != "first_job" and not self.threshold.strip():
+            raise ValueError("Enter a threshold")
+        return self
 
 
 class RuleResponse(BaseModel):
@@ -188,7 +201,7 @@ async def create_rule(
     return _rule_to_response(rule)
 
 
-@router.get("/rules/{rule_id}", response_model=RuleResponse)
+@router.get("/rules/{rule_id:int}", response_model=RuleResponse)
 async def get_rule(
     rule_id: int,
     user: User = Depends(require_permission("admin.approve")),
@@ -206,7 +219,7 @@ async def get_rule(
     return _rule_to_response(rule)
 
 
-@router.patch("/rules/{rule_id}", response_model=RuleResponse)
+@router.patch("/rules/{rule_id:int}", response_model=RuleResponse)
 async def update_rule(
     rule_id: int,
     request: RuleCreateRequest,
@@ -250,7 +263,7 @@ async def update_rule(
     return _rule_to_response(updated)
 
 
-@router.delete("/rules/{rule_id}")
+@router.delete("/rules/{rule_id:int}")
 async def delete_rule(
     rule_id: int,
     user: User = Depends(require_permission("admin.approve")),
@@ -333,7 +346,7 @@ async def get_pending_count(
     return {"pending_count": count}
 
 
-@router.get("/requests/{request_id}", response_model=RequestResponse)
+@router.get("/requests/{request_id:int}", response_model=RequestResponse)
 async def get_request(
     request_id: int,
     user: User = Depends(require_permission("admin.approve")),
@@ -386,7 +399,7 @@ async def approve_request(
     from .cloud._shared import get_job_store
 
     engine = ApprovalRulesEngine()
-    user_levels = [lvl.name for lvl in user.levels]
+    user_levels = ["admin"] if user.is_admin else [lvl.name for lvl in user.levels]
 
     success, error = await engine.approve(
         request_id=request_id,
@@ -452,7 +465,7 @@ async def reject_request(
         )
 
     engine = ApprovalRulesEngine()
-    user_levels = [lvl.name for lvl in user.levels]
+    user_levels = ["admin"] if user.is_admin else [lvl.name for lvl in user.levels]
 
     success, error = await engine.reject(
         request_id=request_id,
@@ -544,7 +557,7 @@ async def bulk_approve_requests(
 ) -> BulkActionResponse:
     """Bulk approve multiple pending requests."""
     engine = ApprovalRulesEngine()
-    user_levels = [lvl.name for lvl in user.levels]
+    user_levels = ["admin"] if user.is_admin else [lvl.name for lvl in user.levels]
 
     results: List[BulkActionResult] = []
     succeeded = 0
@@ -609,7 +622,7 @@ async def bulk_reject_requests(
 ) -> BulkActionResponse:
     """Bulk reject multiple pending requests."""
     engine = ApprovalRulesEngine()
-    user_levels = [lvl.name for lvl in user.levels]
+    user_levels = ["admin"] if user.is_admin else [lvl.name for lvl in user.levels]
 
     results: List[BulkActionResult] = []
     succeeded = 0

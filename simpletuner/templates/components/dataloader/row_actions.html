@@ -1,0 +1,14 @@
+<div class="dropdown" x-show="!datasetConfigReadOnly">
+    <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button"
+            data-bs-toggle="dropdown" aria-expanded="false" :aria-label="'Actions for ' + dataset.id">
+        Actions
+    </button>
+    <div class="dropdown-menu dropdown-menu-end">
+        <button type="button" class="dropdown-item" title="Duplicate" @click="duplicateDataset(dataset)">
+            <i class="fas fa-copy me-2"></i>Duplicate
+        </button>
+        <button type="button" class="dropdown-item text-danger" title="Remove" @click="removeDataset(dataset)">
+            <i class="fas fa-trash me-2"></i>Remove
+        </button>
+    </div>
+</div>

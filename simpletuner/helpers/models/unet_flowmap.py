@@ -21,6 +21,8 @@ _FLOWMAP_UNET_TIME_CONTEXT: contextvars.ContextVar[Optional[dict]] = contextvars
 
 
 class FlowMapUNet2DConditionModel(UNet2DConditionModel):
+    ANYFLOW2_OUTPUT_PROJECTIONS = ("conv_out",)
+
     def __init__(
         self,
         *args,

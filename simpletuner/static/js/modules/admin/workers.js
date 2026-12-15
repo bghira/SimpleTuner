@@ -4,6 +4,247 @@
  * Handles GPU worker CRUD, status monitoring, and token management.
  */
 
+async function fetchVastWorkerImage(workerId) {
+    const url = '/api/cloud/providers/vast/workers/' + encodeURIComponent(workerId) + '/image';
+    let response, data;
+    try {
+        response = await fetch(url, {cache: 'no-store'});
+        data = await response.json();
+    } catch {
+        throw new Error('Could not load Docker image versions. Check your connection and try again.');
+    }
+    if (!response.ok) {
+        throw new Error(window.UIHelpers.extractErrorMessage(data, 'Could not load Docker image versions.'));
+    }
+    return {
+        url, instanceId: data.instance_id, current: data.current, selected: data.current,
+        tags: [...new Set([...data.tags, data.current])],
+        missing: !!data.missing, blocked: data.blocked, connectionError: data.connection_error,
+    };
+}
+
+async function confirmVastImageUpdate(name, image) {
+    const repair = !!image.connectionError;
+    const body = {current: image.current, tag: image.selected};
+    if (image.missing) {
+        body.previous_instance_id = image.instanceId;
+    } else {
+        const action = repair
+            ? `Repair ${name} using ${image.selected} and replace its worker token?`
+            : `Rebuild ${name} using ${image.selected}?`;
+        if (!confirm(`${action} Vast.ai will recreate container #${image.instanceId} and erase files outside attached volumes. Back up your files first.`)) return false;
+        Object.assign(body, {repair, recycle_instance_id: image.instanceId});
+    }
+    let failure;
+    try {
+        const response = await fetch(image.url, {
+            method: image.missing ? 'PATCH' : 'PUT',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(body),
+        });
+        if (response.ok) return true;
+        failure = await response.json();
+    } catch {
+        throw new Error('Could not confirm the image update. Reload versions before retrying.');
+    }
+    throw new Error(window.UIHelpers.extractErrorMessage(failure, 'Could not update the Docker image.'));
+}
+
+window.vastWorkerVolumes = function(form) {
+    const worker = form.worker;
+    const path = '/api/cloud/providers/vast/workers/' + encodeURIComponent(worker.worker_id);
+    const managed = worker.can_manage_vast_image;
+
+    async function request(endpoint, method = 'GET', body) {
+        const response = await fetch(path + endpoint, {
+            method, cache: 'no-store', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(body),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(window.UIHelpers.extractErrorMessage(data, 'Could not manage Vast.ai storage.'));
+        return data;
+    }
+
+    return {
+        name: '', size: '60', persist: false, busy: false, message: '', error: '',
+        inventory: null, offers: [],
+
+        get valid() {
+            return /^[a-zA-Z0-9_]{1,64}$/.test(this.name) && /^[1-9]\d*$/.test(this.size) && Number.isSafeInteger(Number(this.size));
+        },
+
+        rate(volume) {
+            const hourly = volume.usd_per_hour;
+            return '$' + hourly.toFixed(6) + '/hr · ~$' + (hourly * 720).toFixed(2) + ' for 30 days';
+        },
+
+        async run(action, writing = false) {
+            if (this.busy || form.saving) return;
+            this.busy = true;
+            if (writing) form.saving = true;
+            this.message = this.error = '';
+            this.offers = [];
+            try {
+                await action();
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                if (writing) form.saving = false;
+                this.busy = false;
+            }
+        },
+
+        refresh() {
+            return this.run(async () => {
+                this.inventory = await request('/volumes');
+            });
+        },
+
+        search() {
+            if (!this.valid) return;
+            return this.run(async () => {
+                const result = await request('/volume-offers?size_gb=' + this.size);
+                this.offers = result.offers;
+                if (!this.offers.length) this.message = 'No offers for this size on this machine.';
+            });
+        },
+
+        schedule(id) {
+            return this.run(async () => {
+                const result = await request('/volumes', 'PUT', {volume_id: id, volume_data: !!id && this.persist});
+                this.inventory.next_volume = result.next_volume;
+                this.persist = false;
+            }, true);
+        },
+
+        rent(offer) {
+            if (!this.valid || !this.offers.includes(offer)) return;
+            const next = managed ? ' This replaces any pending volume choice for the next rental.' : '';
+            if (!confirm(`Rent ${this.size} GB on machine #${worker.labels.vast_machine} for ${this.rate(offer)}? Vast.ai starts billing now and continues until you delete the volume.${next}`)) return;
+            return this.run(async () => {
+                this.message = 'Check Vast.ai volumes before retrying if the rental cannot be confirmed.';
+                const created = await request('/volumes', 'POST', {
+                    name: this.name, size_gb: Number(this.size), offer_id: offer.id,
+                    max_usd_per_hour: offer.usd_per_hour, volume_data: this.persist,
+                });
+                this.name = '';
+                this.persist = false;
+                this.message = `Rented volume #${created.volume_id}. ` + (created.cost_limit_warning || '');
+                if (managed && !created.scheduled) {
+                    this.message += ' Worker settings changed. Select the volume again to use it on the next rental.';
+                }
+                this.inventory = await request('/volumes');
+            }, true);
+        },
+    };
+};
+
+window.vastRetryDialog = function() {
+    return {
+        button: null,
+        interval: 5,
+        limit: 'minutes',
+        minutes: 60,
+        attempts: 3,
+        busy: false,
+        error: '',
+        open(button) {
+            this.button = button;
+            this.error = '';
+            this.$refs.dialog.showModal();
+        },
+        async queue() {
+            if (this.busy) return;
+            this.busy = true;
+            this.error = '';
+            const notice = this.button.closest('.alert');
+            try {
+                const response = await ApiClient.fetch('/api/training/vast-retry/' + encodeURIComponent(this.button.dataset.job), {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        interval_minutes: this.interval,
+                        limit: this.limit,
+                        value: this.limit === 'minutes' ? this.minutes : this.attempts,
+                    }),
+                }, {forceApi: true});
+                if (!response.ok) {
+                    this.error = window.UIHelpers.extractErrorMessage(await response.json(), 'Could not queue this launch.');
+                    return;
+                }
+                const html = await response.text();
+                this.$refs.dialog.close();
+                notice.outerHTML = html;
+                this.$store.trainer.refreshManualTargets();
+            } catch {
+                this.error = 'Could not confirm the retry schedule. Check the Job Queue before retrying.';
+            } finally {
+                this.busy = false;
+            }
+        },
+    };
+};
+
+window.approveVastReplacement = async function(button) {
+    if (button.disabled) return;
+    const notice = button.closest('.alert');
+    const status = button.closest('[data-vast-replacement]').querySelector('[role="status"]');
+    button.disabled = true;
+    status.textContent = 'Checking rates and starting worker…';
+    const url = '/api/training/vast-replacement/' + encodeURIComponent(button.dataset.job) + '/' + encodeURIComponent(button.dataset.quote);
+    try {
+        const response = await fetch(url, {method: 'POST'});
+        if (!response.ok) {
+            status.textContent = window.UIHelpers.extractErrorMessage(await response.json(), 'Could not approve this quote.');
+            button.disabled = false;
+            return;
+        }
+        notice.outerHTML = await response.text();
+        window.Alpine.store('trainer').refreshManualTargets();
+    } catch {
+        status.textContent = 'Could not confirm the launch. Check the job status before retrying.';
+    }
+};
+
+window.repairVastWorker = async function(button) {
+    if (button.disabled) return;
+    const notice = button.closest('.alert');
+    const action = button.closest('[data-vast-repair]');
+    const status = action.querySelector('[role="status"]');
+    button.disabled = true;
+    status.textContent = 'Checking worker settings…';
+    try {
+        const image = await fetchVastWorkerImage(button.dataset.workerId);
+        if (!notice.isConnected) return;
+        if (image.missing) {
+            status.textContent = 'This Vast.ai instance no longer exists. Submit the job again to request a replacement.';
+            return;
+        }
+        if (image.blocked) {
+            status.textContent = image.blocked;
+            return;
+        }
+        if (image.connectionError) {
+            status.textContent = '';
+            const pending = confirmVastImageUpdate(button.dataset.workerName, image);
+            status.textContent = 'Repairing worker…';
+            if (!await pending) {
+                status.textContent = '';
+                return;
+            }
+        }
+        notice.classList.replace('alert-danger', 'alert-success');
+        notice.querySelector('span').textContent = image.connectionError
+            ? 'Vast.ai accepted the rebuild. Submit the job again once the instance is ready.'
+            : 'Worker connection settings are already current. Submit the job again when ready.';
+        action.remove();
+    } catch (error) {
+        status.textContent = error.message;
+    } finally {
+        button.disabled = false;
+    }
+};
+
 window.adminWorkerMethods = {
     async loadWorkers() {
         this.workersLoading = true;
@@ -16,6 +257,7 @@ window.adminWorkerMethods = {
                 this.workerUptimeLoadedAt = now;
                 this.workerUptimeTick = now;
                 this.updateWorkerStats();
+                await this.loadWorkerCosts();
             } else {
                 console.error('Failed to load workers:', response.statusText);
                 if (window.showToast) window.showToast('Failed to load workers', 'error');
@@ -33,6 +275,7 @@ window.adminWorkerMethods = {
             total: this.workers.length,
             idle: this.workers.filter(w => w.status === 'idle').length,
             busy: this.workers.filter(w => w.status === 'busy').length,
+            starting: this.workers.filter(w => w.status === 'starting').length,
             offline: this.workers.filter(w => w.status === 'offline').length,
         };
     },
@@ -43,6 +286,8 @@ window.adminWorkerMethods = {
             'busy': 'bg-info',
             'offline': 'bg-secondary',
             'connecting': 'bg-warning',
+            'starting': 'text-bg-warning',
+            'stopping': 'text-bg-warning',
             'draining': 'bg-warning',
         };
         return classes[status] || 'bg-secondary';
@@ -125,6 +370,7 @@ window.adminWorkerMethods = {
 
     showAddWorkerModal() {
         this.workerForm = {
+            output: '',
             name: '',
             worker_type: 'persistent',
             labels_str: '',
@@ -143,6 +389,7 @@ window.adminWorkerMethods = {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     name: this.workerForm.name,
+                    output_destination: this.workerForm.output || undefined,
                     worker_type: this.workerForm.worker_type,
                     labels: this.parseWorkerLabels(this.workerForm.labels_str),
                 }),
@@ -177,6 +424,63 @@ window.adminWorkerMethods = {
         }
     },
 
+    costs: {},
+    deletingInstance: null,
+    async loadWorkerCosts() {
+        const workers = this.workers;
+        if (!workers.some(worker => worker.provider)) {
+            this.costs = {};
+            return;
+        }
+        let costs = {};
+        try {
+            const response = await fetch('/api/admin/workers/costs', {cache: 'no-store'});
+            if (response.ok) costs = await response.json();
+        } catch {
+            // Rates refresh independently of worker health.
+        }
+        if (this.workers === workers) this.costs = costs;
+    },
+
+    canDeleteInstance(worker) {
+        const cost = this.costs[worker.worker_id];
+        return !!cost?.can_delete && !worker.connected && !worker.current_job_id &&
+            (!worker.labels?.vast_instance || cost.resource_id === worker.labels.vast_instance);
+    },
+
+    async deleteStoppedInstance(worker) {
+        const cost = this.costs[worker.worker_id];
+        const form = this.workerConfig;
+        if (!this.canDeleteInstance(worker) || this.deletingInstance || form?.saving) return;
+        if (!confirm(`Delete instance #${cost.resource_id} for ${worker.name}? Its disk and all files on it will be permanently erased. The worker stays registered. Attached volumes are kept and billed separately.`)) return;
+        this.deletingInstance = worker.worker_id;
+        if (form) form.saving = true;
+        let message;
+        try {
+            const url = '/api/admin/workers/' + encodeURIComponent(worker.worker_id) + '/instances/' + encodeURIComponent(cost.resource_id);
+            const response = await fetch(url, {method: 'DELETE'});
+            if (response.ok) {
+                message = 'Deletion requested. The worker is still registered.';
+                if (form) {
+                    form.deleted = true;
+                    if (worker.can_manage_vast_image) await this.loadVastWorkerImage();
+                }
+            } else {
+                message = window.UIHelpers.extractErrorMessage(await response.json(), 'Could not delete the instance.');
+            }
+        } catch {
+            message = 'Could not confirm deletion. Check the provider status before retrying.';
+        } finally {
+            if (form) {
+                form.rentalMessage = message;
+                form.saving = false;
+            }
+            if (this.expandedWorker === worker.worker_id) this.rentalMessage = message;
+            await this.loadWorkerCosts();
+            this.deletingInstance = null;
+        }
+    },
+
     canConfigureWorker(worker) {
         return worker.worker_type !== 'peer' &&
             !(worker.worker_type === 'ephemeral' && worker.provider === 'kubeflow' && worker.current_job_id);
@@ -184,18 +488,75 @@ window.adminWorkerMethods = {
 
     showConfigureWorkerModal(worker) {
         this.workerConfig = {
+            tabs: ['Network', 'GPUs', 'Monitoring', 'Storage'], tab: 'Network', storage: null, volumes: null,
             worker, address: worker.distributed_address_override || '',
             ids: [...(worker.gpu_ids || [])],
             breakerEnabled: worker.gpu_circuit_breaker_enabled ?? true,
             slowdownPolls: worker.gpu_slowdown_polls ?? 1,
-            saving: false, error: '',
+            deleteStopped: worker.delete_stopped, deleted: false, rentalMessage: '',
+            image: null, saving: false, error: '',
         };
         this.$nextTick(() => this.$refs.workerConfigDialog.showModal());
+    },
+
+    selectWorkerTab(tab) {
+        const form = this.workerConfig;
+        form.tab = tab;
+        if (tab !== 'Storage') return;
+        if (form.worker.can_manage_vast_image && !form.image) {
+            this.loadVastWorkerImage();
+        }
+        const worker = form.worker;
+        if (!form.volumes && worker.provider === 'vast' && worker.worker_type === 'persistent' &&
+            worker.labels?.vast_machine && !worker.labels.worker_pool) {
+            form.volumes = window.vastWorkerVolumes(form);
+            form.volumes.refresh();
+        }
+        if (!form.storage) {
+            form.storage = window.workerStoragePicker(form.worker.provider, form.worker.worker_id);
+            return form.storage.init();
+        }
+    },
+
+    async loadVastWorkerImage() {
+        const form = this.workerConfig;
+        form.image = {loading: true, error: '', current: '', selected: '', tags: []};
+        const image = form.image;
+        try {
+            const settings = await fetchVastWorkerImage(form.worker.worker_id);
+            if (form.deleted && !settings.missing) {
+                image.error = 'Vast.ai has not confirmed deletion yet. Reload versions in a moment.';
+                return;
+            }
+            Object.assign(image, settings);
+        } catch (error) {
+            image.error = error.message;
+        } finally {
+            image.loading = false;
+        }
+    },
+
+    async updateVastWorkerImage() {
+        const form = this.workerConfig;
+        const image = form.image;
+        if (form.saving || image.blocked) return;
+        form.saving = true;
+        image.error = '';
+        try {
+            image.updated = await confirmVastImageUpdate(form.worker.name, image);
+        } catch (error) {
+            image.error = error.message;
+        } finally {
+            form.saving = false;
+        }
     },
 
     workerConfigChanges() {
         const {worker, address, ids, breakerEnabled, slowdownPolls} = this.workerConfig;
         const changes = {};
+        if (worker.delete_stopped != null && this.workerConfig.deleteStopped !== worker.delete_stopped) {
+            changes.delete_stopped = this.workerConfig.deleteStopped;
+        }
         if (address.trim() !== (worker.distributed_address_override || '')) {
             changes.distributed_address_override = address.trim() || null;
         }
@@ -209,21 +570,41 @@ window.adminWorkerMethods = {
         return changes;
     },
 
-    async saveWorkerConfiguration() {
+    async saveWorkerConfiguration(element) {
         const form = this.workerConfig;
         if (!form || form.saving) return;
+        const invalid = element?.querySelector('input:invalid');
+        if (invalid) {
+            this.selectWorkerTab(invalid.closest('[role="tabpanel"]').dataset.tab);
+            await this.$nextTick();
+            invalid.reportValidity();
+            return;
+        }
         form.saving = true;
         form.error = '';
         try {
-            const response = await fetch('/api/admin/workers/' + encodeURIComponent(form.worker.worker_id), {
-                method: 'PATCH',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(this.workerConfigChanges()),
-            });
-            if (!response.ok) {
-                const data = await response.json();
-                form.error = window.UIHelpers.extractErrorMessage(data, 'Could not save worker configuration.');
-                return;
+            const changes = this.workerConfigChanges();
+            const saveWorker = Object.keys(changes).length > 0;
+            if (saveWorker) {
+                const response = await fetch('/api/admin/workers/' + encodeURIComponent(form.worker.worker_id), {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(changes),
+                });
+                if (!response.ok) {
+                    const data = await response.json();
+                    form.error = window.UIHelpers.extractErrorMessage(data, 'Could not save worker configuration.');
+                    return;
+                }
+                Object.assign(form.worker, changes);
+            }
+            if (form.storage?.changed) {
+                try {
+                    await form.storage.save();
+                } catch (error) {
+                    form.error = (saveWorker ? 'Worker settings saved. ' : '') + 'Output destination not saved. ' + error.message;
+                    return;
+                }
             }
             this.$refs.workerConfigDialog.close();
             window.showToast?.('Worker configuration saved', 'success');
@@ -398,7 +779,7 @@ window.adminWorkerMethods = {
             clearInterval(this.workerRefreshInterval);
         }
         this.workerRefreshInterval = setInterval(() => {
-            if (this.activeTab === 'workers') {
+            if (this.activeTab === 'workers' || this.$root?.id === 'workers-tab-content') {
                 this.loadWorkers();
             }
         }, 30000);
@@ -425,14 +806,84 @@ window.workersPageComponent = function() {
         saving: false,
         error: null,
 
+        expandedWorker: null,
+        rentalMessage: '',
+        toggleWorker(worker) {
+            this.expandedWorker = this.expandedWorker === worker.worker_id ? null : worker.worker_id;
+            this.rentalMessage = '';
+        },
+        workerFacts(worker) {
+            const labels = worker.labels || {};
+            const cost = this.costs[worker.worker_id];
+            return [
+                ['Worker ID', worker.worker_id],
+                ['Provider', worker.provider || 'Manual'],
+                ['Connection', worker.connected ? 'Connected' : 'Disconnected'],
+                ['Worker type', worker.worker_type],
+                ['Hardware', cost?.hardware || worker.gpu_info?.name],
+                ['Assigned GPUs', worker.gpu_ids?.join(', ')],
+                ['Worker build', worker.worker_code],
+                ['Last seen', worker.last_heartbeat && new Date(worker.last_heartbeat).toLocaleString()],
+                ['Worker pool', labels.worker_pool],
+                ['Host', labels.vast_host],
+                ['Machine', labels.vast_machine],
+                ['Training profile', labels.replicate_profile],
+                ['Trainer version', labels.replicate_version],
+            ].filter(([,value]) => value);
+        },
+        billingFacts(cost) {
+            if (!cost) return [];
+            const dollars = value => value == null ? null : '$' + value.toFixed(4);
+            return [
+                ['Resource ID', cost.resource_id],
+                ['Provider state', cost.state],
+                ['Scheduled deletion', cost.delete_at ? new Date(cost.delete_at * 1000).toLocaleString() : null],
+                ['Current / hr', dollars(cost.current)],
+                ['Compute / hr', dollars(cost.compute)],
+                ['Disk / hr', dollars(cost.storage)],
+                ['Disk size', cost.disk_gb == null ? null : cost.disk_gb + ' GB'],
+                ['Running total / hr', dollars(cost.running)],
+                ['Download / TiB', dollars(cost.download_per_tib)],
+                ['Upload / TiB', dollars(cost.upload_per_tib)],
+            ].filter(([,value]) => value != null);
+        },
+        get showWorkerCosts() {
+            return this.workers.some(worker => this.costs[worker.worker_id]);
+        },
+        workerRate(cost) {
+            if (cost?.current == null) return '—';
+            return (cost.estimated ? '≈ ' : '') + '$' + cost.current.toFixed(4);
+        },
+
         // Modal state
         workerConfig: null,
         workerFormOpen: false,
-        workerForm: { name: '', worker_type: 'persistent', labels_str: '' },
+        workerForm: { output: '', name: '', worker_type: 'persistent', labels_str: '' },
         workerTokenModalOpen: false,
         workerToken: '',
         workerConnectionCommand: '',
         workerRemoval: null,
+
+        workerLogs: null,
+
+        async showWorkerLogs(worker) {
+            this.workerLogs = {name: worker.name, status: 'Loading logs…', text: ''};
+            const view = this.workerLogs;
+            this.$refs.workerLogsDialog.showModal();
+            try {
+                const response = await fetch('/api/admin/workers/' + encodeURIComponent(worker.worker_id) + '/logs', {
+                    cache: 'no-store',
+                });
+                if (!response.ok) throw new Error();
+                const {source, logs, job_id, notice} = await response.json();
+                const labels = {vast: 'Vast.ai container logs', replicate: 'Replicate prediction logs', kubeflow: 'Kubeflow pod logs'};
+                const label = logs && (labels[source] || 'Submitted logs · ' + job_id);
+                view.status = [notice, label].filter(Boolean).join(' ') || 'No logs available for this worker.';
+                view.text = logs;
+            } catch {
+                view.status = 'Could not load logs. Close and reopen to try again.';
+            }
+        },
 
         // Auto-refresh
         workerRefreshInterval: null,

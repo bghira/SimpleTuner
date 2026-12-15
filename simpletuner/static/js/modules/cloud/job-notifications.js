@@ -71,11 +71,6 @@ window.cloudJobNotificationMethods = {
         } else if (newStatus === 'cancelled') {
             this.showJobCancelledNotification(jobId, jobName);
         }
-
-        // Refresh job list if on cloud tab
-        if (typeof this.loadJobs === 'function') {
-            this.loadJobs();
-        }
     },
 
     showJobCompletedNotification(jobId, jobName, data) {

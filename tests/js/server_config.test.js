@@ -8,12 +8,24 @@ describe('Server configuration', () => {
         jest.spyOn(document, 'readyState', 'get').mockReturnValue('loading');
         jest.spyOn(document, 'addEventListener').mockImplementation(() => {});
         window.eval(source);
+        window.waitForAuthReady = jest.fn().mockResolvedValue(true);
         window.ServerConfig.apiBaseUrl = 'http://localhost:8000';
         window.ServerConfig.callbackUrl = 'http://localhost:8000';
         AbortSignal.timeout = jest.fn(() => new AbortController().signal);
     });
 
-    afterEach(() => jest.restoreAllMocks());
+    afterEach(() => {
+        delete window.waitForAuthReady;
+        jest.restoreAllMocks();
+    });
+
+    test('skips server detection on the login screen', async () => {
+        window.waitForAuthReady.mockResolvedValue(false);
+        fetch = jest.fn().mockResolvedValue(health('unified'));
+        await window.ServerConfig.init();
+        expect(fetch).not.toHaveBeenCalled();
+        expect(window.ServerConfig.isReady).toBe(false);
+    });
 
     test('tries the second callback port after the first connection fails', async () => {
         fetch = jest.fn().mockResolvedValueOnce(health('trainer'))
@@ -21,6 +33,7 @@ describe('Server configuration', () => {
             .mockResolvedValueOnce(health('callback'));
         await window.ServerConfig.init();
         expect(fetch).toHaveBeenCalledTimes(3);
+        expect(fetch.mock.calls.map(([, options]) => options.credentials)).toEqual(['same-origin', 'omit', 'omit']);
         expect(window.ServerConfig.callbackUrl).toBe('http://localhost:8001');
         expect(window.ServerConfig.isReady).toBe(true);
     });

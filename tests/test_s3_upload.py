@@ -168,6 +168,48 @@ class TestS3PutObjectAuthentication(unittest.TestCase):
             {"ETag": result.headers["etag"], "Key": "secret.bin", "Bucket": "bucket2"},
         )
 
+    def test_replicate_publisher_sends_raw_file_and_job_token(self):
+        import asyncio
+        from urllib.parse import urlsplit
+
+        from starlette.requests import Request
+
+        from simpletuner.helpers.publishing.providers.s3 import S3PublishingProvider
+        from simpletuner.simpletuner_sdk.server.routes.cloud.storage import put_object
+        from simpletuner.simpletuner_sdk.server.services.cloud.job_submission import JobSubmissionService
+
+        config = {"output_dir": "old-output"}
+        with patch(
+            "simpletuner.simpletuner_sdk.server.routes.cloud.helpers.get_local_upload_dir", return_value=Path(self.temp_dir)
+        ):
+            output, token = JobSubmissionService(None)._setup_publishing_config(config, "https://server.example/callback")
+        self.assertNotIn("output_dir", config)
+        target = config["publishing_config"][0]
+        self.assertTrue(target["required"])
+        publisher = S3PublishingProvider(target)
+        store = MagicMock()
+        store.get_job_by_upload_token = AsyncMock(return_value=MockJob(provider="replicate"))
+
+        def receive(request):
+            key = urlsplit(request.url).path.removeprefix("/api/cloud/storage/outputs/")
+            headers = [(k.lower().encode(), v) for k, v in request.headers.items()]
+            incoming = Request({"type": "http", "headers": headers, "client": ("127.0.0.1", 1234)})
+            incoming.body = AsyncMock(return_value=request.body.read())
+            result = asyncio.run(put_object("outputs", key, incoming))
+            self.assertEqual(result.status_code, 200)
+            raise StopIteration
+
+        artifact = Path(self.temp_dir) / "model.bin"
+        artifact.write_bytes(b"weights")
+        with (
+            patch("simpletuner.simpletuner_sdk.server.routes.cloud.storage.get_job_store", return_value=store),
+            patch.object(publisher._client._endpoint.http_session, "send", side_effect=receive),
+            self.assertRaises(StopIteration),
+        ):
+            publisher.publish(artifact)
+        store.get_job_by_upload_token.assert_awaited_once_with(token)
+        self.assertEqual((Path(output) / "model.bin" / "model.bin").read_bytes(), b"weights")
+
     def test_kubeflow_upload_is_registered_on_the_job(self):
         """Test Kubeflow uploads are recorded before job completion."""
         import asyncio

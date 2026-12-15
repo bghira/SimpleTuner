@@ -3,24 +3,15 @@
     <!-- Toolbar -->
     <div class="admin-toolbar">
         <div class="d-flex gap-2 align-items-center flex-wrap">
-            <div class="input-group input-group-sm" style="max-width: 300px;">
-                <span class="input-group-text bg-dark border-secondary">
-                    <i class="fas fa-search text-muted"></i>
-                </span>
-                <input type="text"
-                       class="form-control bg-dark text-light border-secondary"
-                       placeholder="Search users..."
-                       x-model="userSearch"
-                       @input="filterUsers()">
-            </div>
-            <button class="btn btn-sm btn-outline-warning"
+            <input type="search" class="form-control form-control-sm admin-search me-auto" aria-label="Search users"
+                   placeholder="Search users…" x-model="userSearch" @input="filterUsers()">
+            <button type="button" class="btn btn-sm btn-outline-secondary px-2"
                     @click="checkAllUsersStaleCredentials()"
                     :disabled="bulkStaleCheckLoading"
                     title="Check all users for stale credentials">
-                <i class="fas" :class="bulkStaleCheckLoading ? 'fa-spinner fa-spin' : 'fa-key'"></i>
-                <span class="d-none d-md-inline ms-1">Check Stale</span>
+                <i class="fas me-1" aria-hidden="true" :class="bulkStaleCheckLoading ? 'fa-spinner fa-spin' : 'fa-key'"></i>Check credentials
             </button>
-            <button class="btn btn-sm btn-primary" @click="showCreateUserForm()">
+            <button type="button" class="btn btn-sm btn-primary px-2" @click="showCreateUserForm()">
                 <i class="fas fa-plus me-1"></i>Add User
             </button>
         </div>
@@ -28,13 +19,13 @@
 
     <!-- Users Table -->
     <div class="admin-table-container">
-        <table class="table table-dark table-hover mb-0">
+        <table class="table table-hover mb-0 admin-users">
             <thead>
                 <tr>
-                    <th style="width: 50px;">Status</th>
                     <th>User</th>
-                    <th class="d-none d-md-table-cell">Auth</th>
-                    <th class="d-none d-md-table-cell">Levels</th>
+                    <th>Status</th>
+                    <th>Sign-in</th>
+                    <th>Levels</th>
                     <th class="d-none d-lg-table-cell">Last Login</th>
                     <th style="width: 120px;">Actions</th>
                 </tr>
@@ -57,15 +48,9 @@
                 <template x-for="user in filteredUsers" :key="user.id">
                     <tr>
                         <td>
-                            <span class="badge" :class="user.is_active ? 'bg-success' : 'bg-secondary'"
-                                  :title="user.is_active ? 'Active' : 'Inactive'">
-                                <i class="fas" :class="user.is_active ? 'fa-check' : 'fa-pause'"></i>
-                            </span>
-                        </td>
-                        <td>
                             <div class="d-flex align-items-center">
                                 <div>
-                                    <div class="fw-medium" x-text="user.display_name || user.username"></div>
+                                    <div class="fw-semibold" x-text="user.display_name || user.username"></div>
                                     <div class="text-muted small" x-text="user.email"></div>
                                 </div>
                                 <span class="badge bg-warning ms-2" x-show="user.is_admin" title="Administrator">
@@ -78,31 +63,33 @@
                                 </span>
                             </div>
                         </td>
-                        <td class="d-none d-md-table-cell">
-                            <span class="badge" :class="user.auth_provider === 'local' ? 'bg-secondary' : 'bg-info'"
-                                  x-text="user.auth_provider || 'local'"></span>
+                        <td class="text-nowrap">
+                            <i class="fas me-1" :class="user.is_active ? 'fa-check-circle text-success' : 'fa-pause-circle text-muted'" aria-hidden="true"></i>
+                            <span x-text="user.is_active ? 'Active' : 'Inactive'"></span>
                         </td>
-                        <td class="d-none d-md-table-cell">
-                            <template x-for="level in (user.level_names || [])" :key="level">
-                                <span class="badge bg-primary me-1" x-text="level"></span>
-                            </template>
-                            <span class="text-muted small" x-show="!user.level_names || user.level_names.length === 0">-</span>
+                        <td>
+                            <span class="admin-user-label text-muted">Sign-in</span>
+                            <span x-text="user.auth_provider || 'local'"></span>
+                        </td>
+                        <td>
+                            <span class="admin-user-label text-muted">Levels</span>
+                            <span x-text="user.levels.map(level => level.name).join(', ') || 'None'"></span>
                         </td>
                         <td class="d-none d-lg-table-cell text-muted small">
                             <span x-text="user.last_login_at ? formatDate(user.last_login_at) : 'Never'"></span>
                         </td>
                         <td>
-                            <div class="btn-group btn-group-sm">
-                                <button class="btn btn-outline-primary" @click="showEditUserForm(user)" title="Edit">
+                            <div class="btn-group btn-group-sm" role="group" :aria-label="'Actions for ' + user.username">
+                                <button type="button" class="btn btn-outline-primary" @click="showEditUserForm(user)" title="Edit">
                                     <i class="fas fa-edit"></i>
                                 </button>
-                                <button class="btn btn-outline-info" @click="openCredentialsModal(user)" title="Cloud Provider Credentials">
+                                <button type="button" class="btn btn-outline-info" @click="openCredentialsModal(user)" title="Cloud Provider Credentials">
                                     <i class="fas fa-cloud"></i>
                                 </button>
-                                <button class="btn btn-outline-warning" @click="openPermissionOverridesModal(user)" title="Permission Overrides">
+                                <button type="button" class="btn btn-outline-warning" @click="openPermissionOverridesModal(user)" title="Permission Overrides">
                                     <i class="fas fa-user-lock"></i>
                                 </button>
-                                <button class="btn btn-outline-danger" @click="confirmDeleteUser(user)" title="Delete"
+                                <button type="button" class="btn btn-outline-danger" @click="confirmDeleteUser(user)" title="Delete"
                                         :disabled="user.id === currentUser?.id">
                                     <i class="fas fa-trash"></i>
                                 </button>

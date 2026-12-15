@@ -128,3 +128,31 @@ per-device isolated Torch generator से sample करता है। इस�
 
 Forward training `anyflow_forward_loss`, timestep और interval values, और global branch fractions जोड़ती है। On-policy
 training `anyflow_dmd_loss`, `anyflow_dmd_gradient_norm`, `anyflow_dmd_sigma`, और `anyflow_rollout_steps` भी जोड़ती है।
+
+## AnyFlow 2 · ट्रैजेक्टरी डिस्टिलेशन
+
+AnyFlow 2 उन फ़्लो-मैचिंग मॉडलों पर मानक PEFT LoRA प्रशिक्षित करता है जो AnyFlow v1 के समय अंतराल का समर्थन करते हैं। द्विदिश Wan टेक्स्ट-टू-वीडियो और Anima केवल कैप्शन वाले डेटासेट भी स्वीकार करते हैं।
+
+अपने मॉडल और वेरिएंट के लिए काम करने वाली छवि, वीडियो या ऑडियो कॉन्फ़िगरेशन से शुरू करें। `distillation_method=anyflow2` सेट करें और v1 के `stage` तथा `deltatime_type` विकल्प हटाएँ। संदर्भ छवियों, एडिट मास्क, कीफ़्रेम और वाणी या संगीत की कंडीशनिंग के साथ मूल डेटालोडर बनाए रखें। इन मॉडलों के लिए `data_free_latent_shape` छोड़ दें।
+
+हर बैच से लेटेंट का आकार और कंडीशनिंग मिलती है। दोनों ऑप्टिमाइज़र एक ही कंडीशनिंग के साथ स्वतंत्र ट्रैजेक्टरी सैंपल करते हैं। प्रशिक्षण में हर अंतराल के लिए एक फ़ॉरवर्ड पास होता है। गाइडेंस 1 पर वैलिडेशन में हर ऑयलर चरण के लिए एक फ़ॉरवर्ड पास होता है। हर बैच में एक ही लक्ष्य मोडैलिटी रखें।
+
+### Wan T2V / Anima
+
+हर बैच जनरेटर और उत्पन्न वितरण का अनुमान लगाने वाले अडैप्टर के लिए अलग प्रॉम्प्ट देता है। बैच आकार प्रति ऑप्टिमाइज़र तय करें और कैप्शन डेटासेट को टेक्स्ट एम्बेडिंग कैश से जोड़ें। चेकपॉइंट से आगे बढ़ते समय डेटासेट, टोपोलॉजी, ग्रेडिएंट संचय और रोलआउट सेटिंग बनाए रखें।
+
+```json
+{
+  "distillation_method": "anyflow2",
+  "distillation_config": {
+    "anyflow2": {
+      "num_horizon_basis": 128, "shift": 10.0, "final_step_size_scale": 0.3,
+      "rollout_step_choices": [4], "data_free_latent_shape": [16, 21, 60, 104],
+      "regression_mirror_raw": true, "guidance_scale": 5.0, "teacher_guidance_skip_layers": [12],
+      "trajectory_loss_weight": 1.0, "distribution_loss_weight": 1.0, "dm_warmup_iters": 200
+    }
+  }
+}
+```
+
+प्रशिक्षण एक डिवाइस, डेटा-पैरेलल प्रतिकृतियों और ऐसे FSDP2 सेटअप पर चलता है जिनमें हर रैंक को पैच का पूरा क्रम मिलता है। स्थानीय मॉडल के लिए `model_card_base_model` में सार्वजनिक Hub आईडी देने पर वह एक्सपोर्ट किए गए अडैप्टर के मेटाडेटा में दर्ज होती है।

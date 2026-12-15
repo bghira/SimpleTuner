@@ -12,8 +12,9 @@ from simpletuner.worker_dataset_preflight import PREFLIGHT_WORKER_TIMEOUT, Datas
 from simpletuner.worker_latency import MAX_WORKERS
 from simpletuner.worker_protocol import bundled_dataloader
 
-from .dataset_connection_service import resolve_worker_dataset_snapshot
+from .cloud.vast_volume import volume_event
 from .dataset_credentials import DatasetCredentialError, dataset_token_environment
+from .worker_config import resolve_worker_dataset_snapshot
 from .worker_groups import launch_inventory, worker_processes_per_node
 
 
@@ -33,6 +34,7 @@ _CONFIG_KEYS = {
     "data_backend_config",
     "output_dir",
     "model_family",
+    "model_flavour",
     "cache_dir",
     "cache_dir_text",
     "cache_dir_vae",
@@ -151,7 +153,9 @@ async def preflight_worker_datasets(body: DatasetPreflightRequest, user) -> dict
     selected = [by_id[worker_id] for worker_id in body.worker_ids]
     nnodes = len(selected)
     nproc = worker_processes_per_node(selected)
-    hosts = await asyncio.gather(
-        *(_check_host(rank, worker, config, dataloader, credentials, nnodes, nproc) for rank, worker in enumerate(selected))
-    )
+    checks = []
+    for rank, worker in enumerate(selected):
+        paths = volume_event(worker, {"config": config, "dataloader": dataloader}, user.id, environment)
+        checks.append(_check_host(rank, worker, paths["config"], paths["dataloader"], credentials, nnodes, nproc))
+    hosts = await asyncio.gather(*checks)
     return {"environment": environment, "hosts": hosts}

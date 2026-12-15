@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -17,21 +16,6 @@ from simpletuner.helpers.data_backend.huggingface import test_huggingface_datase
 from simpletuner.helpers.data_backend.webshart import test_webshart_connection
 from simpletuner.simpletuner_sdk.server.services.webui_state import WebUIStateStore
 from simpletuner.simpletuner_sdk.server.utils.paths import resolve_config_path
-
-
-def resolve_worker_dataset_snapshot(config: dict, config_dir: Path) -> tuple[dict, list[dict] | None]:
-    """Bundle a managed dataloader exactly as for worker launch."""
-    if not isinstance(config, dict):
-        raise ValueError("The selected environment must contain a model configuration object.")
-    config = {key.removeprefix("--"): value for key, value in config.items()}
-    if path := config.get("data_backend_config"):
-        resolved = resolve_config_path(path, config_dir=config_dir, check_cwd_first=False)
-        if resolved and resolved.resolve().is_relative_to(config_dir.resolve()) and resolved.suffix == ".json":
-            dataloader = json.loads(resolved.read_text(encoding="utf-8"))
-            if not isinstance(dataloader, list):
-                raise ValueError("The selected dataset configuration must contain a list of datasets.")
-            return config, dataloader
-    return config, None
 
 
 class DatasetConnectionError(Exception):

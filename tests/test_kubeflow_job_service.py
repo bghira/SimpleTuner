@@ -10,8 +10,13 @@ from unittest.mock import AsyncMock, patch
 
 from simpletuner.simpletuner_sdk.server.services.cloud.base import CloudJobStatus, JobType, UnifiedJob
 from simpletuner.simpletuner_sdk.server.services.cloud.job_logs import fetch_job_logs
-from simpletuner.simpletuner_sdk.server.services.kubeflow import KubeflowPhase, KubeflowResources, KubeflowSettings
+from simpletuner.simpletuner_sdk.server.services.kubeflow import (
+    KubeflowResources,
+    KubeflowSettings,
+    KubeflowWorkerProvisioner,
+)
 from simpletuner.simpletuner_sdk.server.services.kubeflow_job_service import KubeflowJobService
+from simpletuner.simpletuner_sdk.server.services.worker_deployment import DeploymentPhase
 
 
 class KubeflowJobServiceTestCase(unittest.IsolatedAsyncioTestCase):
@@ -29,13 +34,16 @@ class KubeflowJobServiceTestCase(unittest.IsolatedAsyncioTestCase):
         )
         self.job_store = AsyncMock()
         self.worker_repository = AsyncMock()
-        self.provisioner = AsyncMock()
-        self.provisioner.create.return_value = KubeflowResources(
+        self.provisioner = KubeflowWorkerProvisioner.__new__(KubeflowWorkerProvisioner)
+        self.provisioner.settings = self.settings
+        for method in ("provision", "delete", "get_logs", "get_phase"):
+            setattr(self.provisioner, method, AsyncMock())
+        self.provisioner.provision.return_value = KubeflowResources(
             namespace="simpletuner",
             trainjob_name="simpletuner-kjob-123",
             secret_name="simpletuner-worker-kjob-123",
             trainjob_uid="uid-123",
-        )
+        ).to_dict()
         self.service = KubeflowJobService(
             settings=self.settings,
             provisioner=self.provisioner,
@@ -91,12 +99,13 @@ class KubeflowJobServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.job_store.add_job.assert_awaited_once()
         created_worker = self.worker_repository.create_worker.await_args.args[0]
         self.assertEqual(created_worker.current_job_id, job.job_id)
+        self.assertEqual(created_worker.bound_job_id, job.job_id)
         self.assertEqual(created_worker.provider, "kubeflow")
-        self.provisioner.create.assert_awaited_once_with(
-            job_id=job.job_id,
-            worker_id=created_worker.worker_id,
-            worker_token="test-token",
-        )
+        deployment, handle = self.provisioner.provision.await_args.args
+        self.assertEqual(deployment.job_id, job.job_id)
+        self.assertEqual(deployment.worker_id, created_worker.worker_id)
+        self.assertIsNone(handle["trainjob_uid"])
+        self.assertEqual(self.provisioner.provision.await_args.kwargs["worker_token"], "test-token")
 
     async def test_fetch_logs_reads_active_worker_pod(self) -> None:
         """Verify the existing logs endpoint polls Kubeflow through the Server."""
@@ -148,8 +157,8 @@ class KubeflowJobServiceTestCase(unittest.IsolatedAsyncioTestCase):
             await self.service.cancel(job.job_id)
 
         self.provisioner.delete.assert_awaited_once()
-        self.worker_repository.delete_worker.assert_awaited_once_with(job.metadata["worker_id"])
-        terminal_update = self.job_store.update_job.await_args_list[-1].args[1]
+        self.worker_repository.delete_worker.assert_awaited_once_with(job.metadata["worker_id"], expected_job_id=job.job_id)
+        terminal_update = self.job_store.update_job.await_args_list[-2].args[1]
         self.assertEqual(terminal_update["status"], CloudJobStatus.CANCELLED.value)
         self.assertEqual(
             terminal_update["metadata"]["infrastructure_phase"],
@@ -167,7 +176,7 @@ class KubeflowJobServiceTestCase(unittest.IsolatedAsyncioTestCase):
             created_at=datetime.now(timezone.utc).isoformat(),
             metadata={
                 "worker_id": "worker-123",
-                "infrastructure_phase": KubeflowPhase.STARTING.value,
+                "infrastructure_phase": DeploymentPhase.STARTING.value,
                 "kubernetes": {
                     "namespace": "simpletuner",
                     "trainjob_name": "simpletuner-kjob-123",
@@ -192,14 +201,14 @@ class KubeflowJobServiceTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(archived_log.read_text(encoding="utf-8"), "training complete")
 
         self.assertEqual(events, ["logs", "delete"])
-        metadata_update = self.job_store.update_job.await_args.args[1]["metadata"]
+        metadata_update = self.job_store.update_job.await_args_list[-2].args[1]["metadata"]
         self.assertIn(
             f"outputs/{job.job_id}/worker.log",
             metadata_update["artifact_upload"]["received_files"],
         )
         self.assertEqual(
             metadata_update["infrastructure_phase"],
-            KubeflowPhase.COMPLETED.value,
+            DeploymentPhase.COMPLETED.value,
         )
 
     async def test_reconcile_failed_trainjob_releases_bound_resources(self) -> None:
@@ -221,13 +230,13 @@ class KubeflowJobServiceTestCase(unittest.IsolatedAsyncioTestCase):
             },
         )
         self.job_store.list_jobs.return_value = [job]
-        self.provisioner.get_phase.return_value = KubeflowPhase.FAILED
+        self.provisioner.get_phase.return_value = DeploymentPhase.FAILED
 
         await self.service.reconcile_once()
 
         self.provisioner.delete.assert_awaited_once()
-        self.worker_repository.delete_worker.assert_awaited_once_with("worker-123")
-        updates = self.job_store.update_job.await_args.args[1]
+        self.worker_repository.delete_worker.assert_awaited_once_with("worker-123", expected_job_id=job.job_id)
+        updates = self.job_store.update_job.await_args_list[-2].args[1]
         self.assertEqual(updates["status"], CloudJobStatus.FAILED.value)
 
     async def test_reconcile_completed_trainjob_without_artifact_fails(self) -> None:
@@ -249,11 +258,11 @@ class KubeflowJobServiceTestCase(unittest.IsolatedAsyncioTestCase):
             },
         )
         self.job_store.list_jobs.return_value = [job]
-        self.provisioner.get_phase.return_value = KubeflowPhase.COMPLETED
+        self.provisioner.get_phase.return_value = DeploymentPhase.COMPLETED
 
         await self.service.reconcile_once()
 
-        updates = self.job_store.update_job.await_args.args[1]
+        updates = self.job_store.update_job.await_args_list[-2].args[1]
         self.assertEqual(updates["status"], CloudJobStatus.FAILED.value)
         self.assertIn("artifact", updates["error_message"].lower())
 

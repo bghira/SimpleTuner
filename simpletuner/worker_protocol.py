@@ -1,14 +1,32 @@
 """Payloads and limits shared by workers and the orchestrator."""
 
 import re
+from argparse import ArgumentTypeError
+from decimal import Decimal
 from ipaddress import ip_address
 
+WORKER_UI_FIELDS = frozenset({"vast_image_tag", "delete_stopped", "worker_removal_text", "worker_removal_acknowledged"})
+WORKER_JSON_INPUTS = ("lycoris_config", "user_prompt_library", "deepspeed_config")
 WORKER_LOG_TAIL_SIZE = 50_000
 WORKER_HEARTBEAT_SECONDS = 30
 WORKER_JOB_PROVIDERS = {"worker", "kubeflow"}
 WORKER_JOB_ACTIVE_STATUSES = {"starting", "training", "running"}
 GPU_CIRCUIT_BREAKER_ENABLED_ENV = "SIMPLETUNER_GPU_CIRCUIT_BREAKER_ENABLED"
 GPU_SLOWDOWN_POLLS_ENV = "SIMPLETUNER_GPU_SLOWDOWN_POLLS"
+
+
+MAX_WORKER_LIFETIME_SECONDS = 366 * 24 * 60 * 60
+
+
+def parse_worker_lifetime(value: str) -> int:
+    """Parse a positive duration in seconds, minutes, hours, or days."""
+    match = re.fullmatch(r"([0-9]{1,9}(?:\.[0-9]{1,6})?)([smhd])", value)
+    if match:
+        amount, unit = match.groups()
+        seconds = Decimal(amount) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[unit]
+        if 1 <= seconds <= MAX_WORKER_LIFETIME_SECONDS and seconds == int(seconds):
+            return int(seconds)
+    raise ArgumentTypeError("Use a duration in whole seconds from 1s to 366d, such as 30m or 5.9h.")
 
 
 def bundled_dataloader(metadata: dict) -> list[dict] | None:

@@ -170,6 +170,33 @@ class WebUIStateAPITestCase(_WebUIBaseTestCase):
         self.assertEqual(overrides.get("device_ids"), [0, 1])
         self.assertEqual(overrides.get("manual_count"), 4)
 
+    def test_only_admins_can_change_admin_tab_visibility(self) -> None:
+        user = Mock(is_admin=False)
+        self.client.app.dependency_overrides[webui_state.get_current_user] = lambda: user
+        for is_admin in (False, True):
+            with self.subTest(is_admin=is_admin):
+                user.is_admin = is_admin
+                response = self.client.post("/api/webui/defaults/update", json={"admin_tab_enabled": False})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(self.state_store.load_defaults().admin_tab_enabled, not is_admin)
+
+    def test_settings_validate_upload_consent_and_keep_it_on_unrelated_updates(self) -> None:
+        endpoint = "/api/webui/defaults/update"
+        for consent in ("deny", "allow", "ask"):
+            response = self.client.post(endpoint, json={"cloud_data_consent": consent})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["resolved_defaults"]["cloud_data_consent"], consent)
+            self.client.post(endpoint, json={"event_stream_enabled": False})
+            self.assertEqual(self.state_store.load_defaults().cloud_data_consent, consent)
+        self.assertEqual(self.client.post(endpoint, json={"cloud_data_consent": "invalid"}).status_code, 422)
+        self.assertEqual(self.state_store.load_defaults().cloud_data_consent, "ask")
+
+    def test_clearing_output_directory_restores_the_default(self) -> None:
+        response = self.client.post("/api/webui/defaults/update", json={"output_dir": ""})
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(self.state_store.load_defaults().output_dir)
+        self.assertEqual(response.json()["resolved_defaults"]["output_dir__source"], "fallback")
+
     def test_update_defaults_partial(self) -> None:
         # Use temp directories
         old_configs_dir = str(self.temp_dir / "old_configs")
@@ -315,11 +342,81 @@ class TrainingAPITestCase(_WebUIBaseTestCase):
         defaults = WebUIDefaults(configs_dir=self.default_configs_dir, output_dir=self.default_output_dir)
         self.state_store.save_defaults(defaults)
 
+    def test_run_offers_replicate_only_with_credentials_and_submission_permission(self):
+        from unittest.mock import AsyncMock
+
+        from simpletuner.simpletuner_sdk.server.routes import training
+        from simpletuner.simpletuner_sdk.server.services.cloud import credential_resolver, secrets
+        from simpletuner.simpletuner_sdk.server.services.cloud.auth.models import User
+
+        environment = training.training_service.get_config_store().get_active_config() or "default"
+        with (
+            patch.object(training, "_launch_workers", return_value=[]),
+            patch.object(credential_resolver, "get_credential_resolver") as resolver,
+            patch.object(secrets, "get_secrets_manager") as manager,
+            patch.object(User, "has_permission", autospec=True) as permitted,
+        ):
+            for personal, shared, allowed, expected in (
+                (None, None, True, False),
+                ("personal", None, True, True),
+                (None, "shared", True, True),
+                ("personal", "shared", False, False),
+            ):
+                with self.subTest(personal=personal, shared=shared, allowed=allowed):
+                    resolver.return_value.get_replicate_credential_name = AsyncMock(return_value=personal)
+                    manager.return_value.get_replicate_token.return_value = shared
+                    permitted.side_effect = lambda user, permission: permission != "job.submit" or allowed
+                    response = self.client.get("/api/training/launch-workers", params={"environment": environment})
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response.json()["replicate_available"], expected)
+                    self.assertEqual(response.json()["workers"], [])
+
     def test_validate_config(self) -> None:
         form_data = {"--model_type": "lora", "--model_family": "flux", "--resolution": "1024"}
         response = self.client.post("/api/training/validate", data=form_data)
         self.assertEqual(response.status_code, 200)
         self.assertIn("alert", response.text)
+
+    def _valid_training_form(self) -> dict[str, str]:
+        return {
+            "--model_family": "flux",
+            "--model_type": "lora",
+            "--lora_rank": "16",
+            "--num_train_epochs": "1",
+            "--max_train_steps": "0",
+            "--pretrained_model_name_or_path": "fixture/model",
+            "--output_dir": self.default_output_dir,
+            "--tracker_project_name": "validation-fixture",
+        }
+
+    def test_htmx_validation_success_clears_the_inline_result_and_sets_a_toast(self) -> None:
+        response = self.client.post(
+            "/api/training/validate", headers={"HX-Request": "true"}, data=self._valid_training_form()
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.text, "")
+        self.assertEqual(response.headers.get("X-Success-Message"), "Configuration valid. Ready to train.")
+
+    def test_htmx_validation_issues_remain_inline_without_a_success_toast(self) -> None:
+        for form_change, expected_alert in (
+            ({"--num_train_epochs": "0"}, "alert-danger"),
+            ({"--model_family": "unknown-fixture"}, "alert-warning"),
+        ):
+            with self.subTest(expected_alert=expected_alert):
+                response = self.client.post(
+                    "/api/training/validate", headers={"HX-Request": "true"}, data=self._valid_training_form() | form_change
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertIn(expected_alert, response.text)
+                self.assertNotIn("X-Success-Message", response.headers)
+
+    def test_legacy_validation_keeps_the_success_response_body(self) -> None:
+        response = self.client.post("/api/training/configuration/check", data=self._valid_training_form())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Configuration Valid", response.text)
+        self.assertNotIn("X-Success-Message", response.headers)
 
     def test_save_training_config(self) -> None:
         form_data = {"--model_type": "lora", "--output_dir": "/test/output"}
@@ -327,6 +424,46 @@ class TrainingAPITestCase(_WebUIBaseTestCase):
             response = self.client.post("/api/training/config", data=form_data)
             self.assertEqual(response.status_code, 200)
             self.assertIn("Configuration saved", response.text)
+
+    def test_start_validates_before_local_launch_or_worker_review(self) -> None:
+        from simpletuner.simpletuner_sdk.server.routes import queue, training
+
+        with (
+            patch.object(training, "_launch_workers", return_value=[]),
+            patch.object(training, "resolve_worker_group", return_value=[Mock()]),
+            patch.object(training, "review_worker_launch") as review,
+            patch.object(queue, "submit_selected_worker_job") as submit,
+            patch.object(training.training_service, "start_training_job") as local,
+        ):
+            for target, launch in (("local", "review"), ("worker-1", "review"), ("worker-1", "{}")):
+                with self.subTest(target=target, launch=launch):
+                    response = self.client.post(
+                        "/api/training/start",
+                        headers={"X-Training-Destination": target, "X-Worker-Launch": launch},
+                        data=self._valid_training_form() | {"--max_train_steps": "5"},
+                    )
+                    self.assertIn("num_train_epochs and max_train_steps cannot both be set", response.text)
+                    self.assertIn("alert-danger", response.text)
+                    self.assertEqual(response.headers["X-Launch-Error"], "1")
+            local.assert_not_called()
+            review.assert_not_awaited()
+            submit.assert_not_awaited()
+
+    def test_start_shows_warnings_without_blocking_or_repeating_launch(self) -> None:
+        from simpletuner.simpletuner_sdk.server.routes import training
+
+        with patch.object(training.training_service, "start_training_job") as local:
+            local.return_value.status = "running"
+            local.return_value.job_id = "local-job"
+            response = self.client.post(
+                "/api/training/start",
+                headers={"X-Training-Destination": "local"},
+                data=self._valid_training_form() | {"--model_family": "unknown<fixture>"},
+            )
+            self.assertIn("alert-warning", response.text)
+            self.assertIn("unknown&lt;fixture&gt;", response.text)
+            self.assertIn('data-local-training-started="local-job"', response.text)
+            local.assert_called_once()
 
     def test_start_training(self) -> None:
         from simpletuner.simpletuner_sdk.server.routes import training
@@ -347,7 +484,8 @@ class TrainingAPITestCase(_WebUIBaseTestCase):
                         headers={"X-Training-Destination": target} if target else {},
                         data={"--tracker_project_name": "edited", "--output_dir": "/test/output", "--num_train_epochs": "1"},
                     )
-                    self.assertIn("Training Starting", response.text)
+                    self.assertIn('hidden data-local-training-started="local-job"', response.text)
+                    self.assertNotIn("alert-info", response.text)
                     self.assertEqual(local.call_args.args[0]["--tracker_project_name"], "edited")
             self.assertEqual(local.call_count, 3)
 

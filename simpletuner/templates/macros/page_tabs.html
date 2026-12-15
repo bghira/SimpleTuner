@@ -1,0 +1,16 @@
+{% macro page_tabs(label) %}
+<nav class="nav nav-tabs mb-3" role="tablist" aria-label="{{ label }}" @keydown="navigateSettingsTabs($event)">
+    {{ caller() }}
+</nav>
+{% endmacro %}
+
+{% macro section_tabs(label, prefix, tabs, active, select, test_ids={}) %}
+{% call page_tabs(label) %}
+    {% for key, name in tabs %}
+    <button type="button" role="tab" class="nav-link" id="{{ prefix }}-tab-{{ key }}" aria-controls="{{ prefix }}-panel-{{ key }}"
+            {% if key in test_ids %}data-testid="{{ test_ids[key] }}"{% endif %}
+            :class="{active: {{ active }} === '{{ key }}'}" :aria-selected="{{ active }} === '{{ key }}'"
+            :tabindex="{{ active }} === '{{ key }}' ? 0 : -1" @click="{{ select }}('{{ key }}')">{{ name }}</button>
+    {% endfor %}
+{% endcall %}
+{% endmacro %}

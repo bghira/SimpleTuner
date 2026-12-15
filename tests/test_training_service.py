@@ -332,6 +332,10 @@ class TrainingServiceTests(unittest.TestCase):
         self.assertNotIn("accelerate_visible_devices", bundle.save_config)
 
     def test_start_training_job_updates_api_state(self) -> None:
+        from simpletuner.simpletuner_sdk.server.services.callback_service import CallbackService
+        from simpletuner.simpletuner_sdk.server.services.event_store import EventStore
+
+        callbacks = CallbackService(EventStore())
         captured = {}
 
         def fake_submit(job_id, func, config, *, credential_env):
@@ -341,6 +345,7 @@ class TrainingServiceTests(unittest.TestCase):
             captured["config"] = config
 
         with (
+            patch.object(training_service, "get_default_callback_service", return_value=callbacks),
             patch.object(training_service, "get_webui_state", return_value=(None, WebUIDefaults())),
             patch.object(training_service.process_keeper, "submit_job", side_effect=fake_submit),
             patch(
@@ -355,6 +360,8 @@ class TrainingServiceTests(unittest.TestCase):
             result = training_service.start_training_job({"--foo": "bar"})
             job_id = result.job_id
 
+        (row,) = callbacks.training_runs_since(-1)[1]
+        self.assertEqual((row["job_id"], row["status"], row["is_local"]), (job_id, "starting", True))
         self.assertEqual(job_id, captured["job_id"])
         self.assertIs(captured["func"], training_service.run_trainer_job)
         self.assertEqual(captured["config"]["__job_id__"], job_id)
@@ -444,13 +451,13 @@ class TrainingServiceTests(unittest.TestCase):
             ),
         ):
             result = training_service.start_training_job(
-                {"--user_prompt_library": "config/examples/_shared/minimaxmusic-prompts.json"}
+                {"--user_prompt_library": "config/examples/_shared/flux3_image-prompts.json"}
             )
 
         runtime_path = Path(captured["config"]["--user_prompt_library"])
         self.assertEqual(result.job_id, captured["job_id"])
         self.assertTrue(runtime_path.exists())
-        self.assertIn("neon_pop_hook", json.loads(runtime_path.read_text(encoding="utf-8")))
+        self.assertIn("portrait", json.loads(runtime_path.read_text(encoding="utf-8")))
 
     def test_start_training_job_missing_prompt_library_raises(self) -> None:
         with (
@@ -515,6 +522,17 @@ class TrainingServiceTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             training_service.request_manual_checkpoint()
 
+    def test_build_config_bundle_filters_worker_controls(self):
+        bundle = self._build_bundle(
+            {"vast_image_tag": "current", "--delete_stopped": "on", "--model_family": "sdxl"},
+            stored_config={"--vast_image_tag": "old", "delete_stopped": True},
+            destination="worker",
+        )
+        for config in (bundle.config_dict, bundle.complete_config, bundle.save_config):
+            keys = {key.removeprefix("--") for key in config}
+            self.assertFalse(keys & {"vast_image_tag", "delete_stopped"})
+            self.assertIn("model_family", keys)
+
     def test_build_config_bundle_filters_webui_only_fields(self) -> None:
         """Test that webui_only fields are filtered from config_dict and don't appear in trainer configs."""
 
@@ -538,6 +556,8 @@ class TrainingServiceTests(unittest.TestCase):
             "--num_validation_images": "5",
             "--configs_dir": "/custom/configs",
             "--datasets_dir": "/some/datasets",
+            "worker_removal_acknowledged": "on",
+            "--worker_removal_text": "DELETE",
             "--learning_rate": "1e-4",
             "--output_dir": "/output",
         }
@@ -550,6 +570,8 @@ class TrainingServiceTests(unittest.TestCase):
         self.assertNotIn("webhook_reporting_interval", bundle.save_config)
         self.assertNotIn("num_validation_images", bundle.save_config)
         self.assertNotIn("datasets_dir", bundle.save_config)
+        for config in (bundle.config_dict, bundle.complete_config, bundle.save_config):
+            self.assertFalse(any(key.lstrip("-").startswith("worker_removal_") for key in config))
 
         # User-provided webhook_config SHOULD be in save_config (users can save their webhooks)
         self.assertIn("webhook_config", bundle.save_config)
@@ -573,6 +595,13 @@ class TrainingServiceTests(unittest.TestCase):
         # Regular trainer fields should still be present
         self.assertIn("--learning_rate", bundle.complete_config)
         self.assertIn("--output_dir", bundle.complete_config)
+
+    def test_omitted_lycoris_path_stays_absent_for_standard_lora(self):
+        field_defaults = {"--lycoris_config": "config/lycoris_config.json", "--lora_type": "standard"}
+        bundle = self._build_bundle({}, field_defaults=field_defaults)
+        self.assertNotIn("--lycoris_config", bundle.complete_config)
+        lycoris = self._build_bundle({"--lora_type": "lycoris"}, field_defaults=field_defaults)
+        self.assertEqual(lycoris.complete_config["--lycoris_config"], field_defaults["--lycoris_config"])
 
     def test_preserve_defaults_excludes_default_values(self) -> None:
         """

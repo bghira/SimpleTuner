@@ -19,6 +19,7 @@ from simpletuner.helpers.acceleration import (
     get_sdnq_presets,
     get_torchao_presets,
 )
+from simpletuner.helpers.models.anyflow2 import WAN_BLOCK_TARGETS
 from simpletuner.helpers.models.common import (
     ModelTypes,
     PipelineConditioningImageEmbedder,
@@ -343,6 +344,8 @@ class Wan(VideoModelFoundation):
         manual_targets = self._get_peft_lora_target_modules()
         if manual_targets:
             return manual_targets
+        if getattr(self.config, "distillation_method", None) == "anyflow2":
+            return [*WAN_BLOCK_TARGETS, "proj_out.basis_proj"]
         if not self._configured_anyflow() or str(getattr(self.config, "lora_type", "standard")).lower() != "standard":
             return super().get_lora_target_layers()
 
@@ -972,8 +975,9 @@ class Wan(VideoModelFoundation):
         self.config.wan_boundary_ratio = stage_info["boundary_ratio"]
 
         self.config.flow_schedule_shift = stage_info["flow_shift"]
-        self.config.validation_num_inference_steps = stage_info["sample_steps"]
-        self.config.validation_guidance = stage_info["guidance"][stage_info["trained_stage"]]
+        if getattr(self.config, "distillation_method", None) != "anyflow2":
+            self.config.validation_num_inference_steps = stage_info["sample_steps"]
+            self.config.validation_guidance = stage_info["guidance"][stage_info["trained_stage"]]
 
         if not hasattr(self.config, "wan_validation_load_other_stage"):
             self.config.wan_validation_load_other_stage = False
@@ -1298,7 +1302,14 @@ class Wan(VideoModelFoundation):
             pipeline_kwargs["last_image"] = input_image
 
         stage_info = self._wan_stage_info()
-        if stage_info is not None:
+        if stage_info is not None and getattr(self.config, "distillation_method", None) == "anyflow2":
+            if self._should_load_other_stage():
+                trained = stage_info["trained_stage"]
+                guidance = {**stage_info["guidance"], trained: pipeline_kwargs.get("guidance_scale", 1.0)}
+                pipeline_kwargs.update(guidance_scale=guidance["high"], guidance_scale_2=guidance["low"])
+            else:
+                pipeline_kwargs.pop("guidance_scale_2", None)
+        elif stage_info is not None:
             trained_stage = stage_info["trained_stage"]
             pipeline_kwargs["num_inference_steps"] = stage_info["sample_steps"]
             pipeline_kwargs["guidance_scale"] = stage_info["guidance"][trained_stage]
@@ -1411,6 +1422,10 @@ class Wan(VideoModelFoundation):
         }
         wan_transformer_kwargs = self.update_model_predict_kwargs(prepared_batch, wan_transformer_kwargs)
 
+        if "anyflow2_intervals" in prepared_batch:
+            wan_transformer_kwargs["anyflow2_intervals"] = prepared_batch["anyflow2_intervals"]
+        if "skip_layers" in prepared_batch:
+            wan_transformer_kwargs["skip_layers"] = prepared_batch["skip_layers"]
         capture_hidden = bool(crepa and crepa.wants_hidden_states() and capture_block_index is not None)
         if capture_hidden:
             wan_transformer_kwargs["output_hidden_states"] = True
@@ -1502,7 +1517,8 @@ class Wan(VideoModelFoundation):
         stage_info = self._wan_stage_info()
         if stage_info is not None:
             trained_stage = stage_info["trained_stage"]
-            self.config.validation_guidance = stage_info["guidance"][trained_stage]
+            if getattr(self.config, "distillation_method", None) != "anyflow2":
+                self.config.validation_guidance = stage_info["guidance"][trained_stage]
             if hasattr(self.config, "validation_guidance_skip_layers"):
                 self.config.validation_guidance_skip_layers = None
             if hasattr(self.config, "validation_guidance_skip_layers_start"):

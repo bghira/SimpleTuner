@@ -37,6 +37,7 @@ except ImportError:
 from simpletuner.diff2flow import DiffusionToFlowBridge
 from simpletuner.helpers.assistant_lora import build_adapter_stack, set_adapter_stack
 from simpletuner.helpers.data_backend.runtime.context_parallel_sync import resolve_distributed_batch_layout
+from simpletuner.helpers.models.anyflow2 import uses_wan_reference_precision
 from simpletuner.helpers.models.foundation_mixins import (
     AudioTransformMixin,
     PipelineSupportMixin,
@@ -48,8 +49,8 @@ from simpletuner.helpers.models.prediction import PredictionTypes
 from simpletuner.helpers.models.prompt_upsampling import ImagePromptUpsamplingMixin
 from simpletuner.helpers.models.tae import load_tae_decoder
 from simpletuner.helpers.models.xm_mixin import ExplorativeModelingMixin
-from simpletuner.helpers.scheduled_sampling import build_rollout_schedule
-from simpletuner.helpers.training.adapter import load_lora_weights
+from simpletuner.helpers.scheduled_sampling.reflexflow import apply_reflexflow
+from simpletuner.helpers.training.adapter import load_lora_weights, set_lora_alpha
 from simpletuner.helpers.training.crepa import CrepaFeatureSource, CrepaMode, CrepaRegularizer, UrepaRegularizer
 from simpletuner.helpers.training.custom_schedule import (
     apply_flow_schedule_shift,
@@ -1009,11 +1010,11 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
         return combined
 
     def _prepare_init_lora_state_dict(self, state_dict: dict, metadata: Optional[dict] = None) -> dict:
-        del metadata
         return state_dict
 
-    def _load_init_lora_state_dict(self) -> dict | None:
-        init_lora_path = getattr(self.config, "init_lora", None)
+    def _load_init_lora_state_dict(self, init_lora_path: str | None = None) -> dict | None:
+        if init_lora_path is None:
+            init_lora_path = getattr(self.config, "init_lora", None)
         if not init_lora_path or not isinstance(init_lora_path, str) or not os.path.isfile(init_lora_path):
             return None
 
@@ -1030,7 +1031,14 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
             adapter_metadata = json.loads(raw_adapter_metadata) if raw_adapter_metadata else None
         except Exception as exc:
             raise ValueError(f"Unable to inspect init_lora checkpoint `{init_lora_path}` for LoRA rank metadata.") from exc
-        return self._prepare_init_lora_state_dict(state_dict, metadata=adapter_metadata)
+        state_dict = self._prepare_init_lora_state_dict(state_dict, metadata=adapter_metadata)
+        if getattr(self.config, "distillation_method", None) == "anyflow2":
+            from simpletuner.helpers.models.anyflow2 import normalize_adapter_weights
+
+            state_dict = normalize_adapter_weights(
+                state_dict, adapter_metadata, self.MODEL_TYPE.value, self.get_trained_component()
+            )
+        return state_dict
 
     def _init_lora_config_kwargs(self, state_dict: dict | None = None) -> dict:
         state_dict = self._load_init_lora_state_dict() if state_dict is None else state_dict
@@ -1046,6 +1054,10 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
 
         init_lora_state_dict = self._load_init_lora_state_dict()
         target_modules = self.get_lora_target_layers()
+        if getattr(self.config, "distillation_method", None) == "anyflow2":
+            from simpletuner.helpers.models.anyflow2 import native_adapter_targets
+
+            target_modules = native_adapter_targets(self.get_trained_component(), target_modules)
         save_modules = self.get_lora_save_layers()
         addkeys, misskeys = [], []
 
@@ -1125,6 +1137,8 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
                 state_dict=init_lora_state_dict,
             )
 
+        if getattr(self.config, "distillation_method", None) == "anyflow2" and (addkeys or misskeys):
+            raise ValueError(f"AnyFlow 2 adapter target mismatch: unexpected={addkeys}, missing={misskeys}")
         return addkeys, misskeys
 
     def enable_chunked_feed_forward(self, *, chunk_size: Optional[int] = None, chunk_dim: int = 0) -> None:
@@ -1862,25 +1876,7 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
             if name not in alpha_map:
                 continue
 
-            try:
-                alpha_value = alpha_map[name]
-                if torch.is_tensor(alpha_value):
-                    alpha_value = alpha_value.detach().float().cpu().item()
-                alpha_value = float(alpha_value)
-            except Exception:
-                continue
-
-            layer.lora_alpha[adapter_name] = alpha_value
-            if adapter_name in getattr(layer, "r", {}) and layer.r[adapter_name]:
-                try:
-                    scaling = (
-                        alpha_value / math.sqrt(layer.r[adapter_name])
-                        if getattr(layer, "use_rslora", False)
-                        else alpha_value / layer.r[adapter_name]
-                    )
-                    layer.scaling[adapter_name] = scaling
-                except Exception:
-                    continue
+            set_lora_alpha(layer, adapter_name, alpha_map[name])
 
     def _collect_wrapped_component_classes(self, component):
         classes = set()
@@ -1949,10 +1945,16 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
                     f"Expected main model type {type(self.unwrap_model(self.model))}"
                 )
 
-        pipeline_cls = self.PIPELINE_CLASSES[PipelineTypes.TEXT2IMG]
         load_kwargs_hook = getattr(self, "_lora_state_dict_load_kwargs", None)
         lora_load_kwargs = load_kwargs_hook() if callable(load_kwargs_hook) else {}
-        lora_state = pipeline_cls.lora_state_dict(input_dir, **lora_load_kwargs)
+        anyflow2 = getattr(self.config, "distillation_method", None) == "anyflow2"
+        if anyflow2:
+            from simpletuner.helpers.training.save_hooks import LORA_SAFETENSORS_FILENAME
+
+            denoiser = self.unwrap_model(denoiser)
+            lora_state = self._load_init_lora_state_dict(os.path.join(input_dir, LORA_SAFETENSORS_FILENAME))
+        else:
+            lora_state = self.PIPELINE_CLASSES[PipelineTypes.TEXT2IMG].lora_state_dict(input_dir, **lora_load_kwargs)
         network_alphas = None
         adapter_metadata = None
 
@@ -1985,7 +1987,7 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
         if not isinstance(lora_state_dict, dict):
             raise ValueError("LoRA checkpoint did not return a state dictionary.")
         prepare_state_hook = getattr(self, "_prepare_loaded_lora_state_dict", None)
-        if callable(prepare_state_hook):
+        if not anyflow2 and callable(prepare_state_hook):
             lora_state_dict = prepare_state_hook(lora_state_dict, metadata=adapter_metadata)
 
         def _normalise_alpha_map(alpha_dict: dict) -> dict:
@@ -2006,8 +2008,8 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
             return results
 
         config_format = normalize_lora_format(getattr(self.config, "lora_format", None))
-        active_format = config_format
-        if getattr(self, "AUTO_LORA_FORMAT_DETECTION", False) and config_format == PEFTLoRAFormat.DIFFUSERS:
+        active_format = PEFTLoRAFormat.DIFFUSERS if anyflow2 else config_format
+        if not anyflow2 and getattr(self, "AUTO_LORA_FORMAT_DETECTION", False) and config_format == PEFTLoRAFormat.DIFFUSERS:
             detected_format = detect_state_dict_format(lora_state_dict)
             if detected_format == PEFTLoRAFormat.COMFYUI:
                 logger.info("Detected ComfyUI-formatted LoRA checkpoint, converting to Diffusers/PEFT format.")
@@ -3584,7 +3586,8 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
             )
         if move_to_device and self.model is not None and not self._ramtorch_enabled():
             # Skip device move when ramtorch is enabled - ramtorch keeps weights on CPU
-            self.model.to(self.accelerator.device, dtype=self.config.weight_dtype)
+            move_dtype = None if uses_wan_reference_precision(self.config) else self.config.weight_dtype
+            self.model.to(self.accelerator.device, dtype=move_dtype)
 
         self.configure_chunked_feed_forward()
 
@@ -4587,6 +4590,10 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
         if direction == 0.0:
             raise ValueError("Flow-matching target direction may not be zero.")
         return flow * direction
+
+    def scheduled_sampling_prediction(self, prediction, noisy, sigma):
+        """Convert the public prediction to d(x_sigma)/d(sigma) for an Euler step."""
+        return self.prediction_to_noiseward_flow(prediction)
 
     def prediction_to_noiseward_flow(self, prediction: torch.Tensor) -> torch.Tensor:
         direction = float(self.flow_matching_target_direction())
@@ -6055,32 +6062,6 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
                 batch["sigmas"] = sigmas
                 self._prepare_twinflow_metadata(batch)
 
-        self._maybe_enable_reflexflow_default()
-        if getattr(self.config, "scheduled_sampling_max_step_offset", 0) > 0:
-            effective_prob = float(getattr(self.config, "scheduled_sampling_probability", 0.0) or 0.0)
-            prob_start = float(getattr(self.config, "scheduled_sampling_prob_start", effective_prob) or effective_prob)
-            prob_end = float(getattr(self.config, "scheduled_sampling_prob_end", effective_prob) or effective_prob)
-            ramp_steps = int(getattr(self.config, "scheduled_sampling_ramp_steps", 0) or 0)
-            ramp_shape = getattr(self.config, "scheduled_sampling_ramp_shape", "linear") or "linear"
-            ramp_start = int(getattr(self.config, "scheduled_sampling_start_step", 0) or 0)
-            global_step = int(state.get("global_step", 0) or 0)
-            if ramp_steps > 0 and global_step >= ramp_start:
-                progress = min(1.0, max(0.0, (global_step - ramp_start) / max(ramp_steps, 1)))
-                if ramp_shape == "cosine":
-                    progress = 0.5 - 0.5 * math.cos(math.pi * progress)
-                effective_prob = prob_start + (prob_end - prob_start) * progress
-            else:
-                effective_prob = prob_start if ramp_steps > 0 else effective_prob
-            batch["scheduled_sampling_plan"] = build_rollout_schedule(
-                num_train_timesteps=self.noise_schedule.config.num_train_timesteps,
-                batch_size=bsz,
-                max_step_offset=getattr(self.config, "scheduled_sampling_max_step_offset", 0),
-                device=self.accelerator.device,
-                base_timesteps=batch["timesteps"],
-                strategy=getattr(self.config, "scheduled_sampling_strategy", "uniform"),
-                apply_probability=effective_prob,
-            )
-
         batch = self.prepare_batch_conditions(batch=batch, state=state)
 
         return batch
@@ -6290,7 +6271,6 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
         """
         target = self.get_prediction_target(prepared_batch)
         model_pred = model_output["model_prediction"]
-        extra_sample_loss = None
         if target is None:
             raise ValueError("Target is None. Cannot compute loss.")
 
@@ -6315,6 +6295,8 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
             if flow_target is None:
                 raise ValueError("Flow target is None while diff2flow_loss is enabled.")
             loss = F.mse_loss(flow_pred.float(), flow_target.float(), reduction="none")
+        elif self.PREDICTION_TYPE is PredictionTypes.SAMPLE:
+            loss = F.mse_loss(model_pred.float(), target.float(), reduction="none")
         elif self.PREDICTION_TYPE.is_flow_prediction:
             # Check if we're using Huber or smooth L1 loss
             if loss_type in ["huber", "smooth_l1"]:
@@ -6353,38 +6335,6 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
                     )
             else:
                 loss = F.mse_loss(model_pred.float(), target.float(), reduction="none")
-            if getattr(self.config, "scheduled_sampling_reflexflow", False):
-                clean_pred = prepared_batch.get("_reflexflow_clean_pred")
-                biased_pred = prepared_batch.get("_reflexflow_biased_pred")
-                beta2 = getattr(self.config, "scheduled_sampling_reflexflow_beta2", 1.0)
-                beta2 = 1.0 if beta2 is None else float(beta2)
-                if clean_pred is not None and biased_pred is not None:
-                    # Weight toward components that vanish in the rollout (clean > biased).
-                    exposure = (clean_pred - biased_pred).detach()
-                    norm_dims = tuple(range(1, exposure.dim()))
-                    exposure_norm = exposure.abs().sum(dim=norm_dims, keepdim=True).clamp_min(1e-6)
-                    alpha = float(getattr(self.config, "scheduled_sampling_reflexflow_alpha", 1.0) or 0.0)
-                    if alpha != 0.0:
-                        weight = 1.0 + alpha * exposure / exposure_norm
-                        loss = loss * weight
-                if beta2 != 1.0:
-                    loss = loss * beta2
-
-                adr_scale = float(getattr(self.config, "scheduled_sampling_reflexflow_beta1", 10.0) or 0.0)
-                if adr_scale != 0.0:
-                    biased_latents = prepared_batch.get("noisy_latents")
-                    clean_latents = prepared_batch.get("latents")
-                    if biased_latents is not None and clean_latents is not None:
-                        # Align with the flow-matching vector field (clean -> noise).
-                        target_vec = biased_latents - clean_latents
-                        flat_target = target_vec.reshape(target_vec.shape[0], -1)
-                        flat_pred = model_pred.reshape(model_pred.shape[0], -1)
-                        target_norm = torch.norm(flat_target, dim=1, keepdim=True).clamp_min(1e-6)
-                        pred_norm = torch.norm(flat_pred, dim=1, keepdim=True).clamp_min(1e-6)
-                        target_dir = flat_target / target_norm
-                        pred_dir = flat_pred / pred_norm
-                        adr = (pred_dir - target_dir).pow(2).sum(dim=1)
-                        extra_sample_loss = adr_scale * adr
         elif self.PREDICTION_TYPE in [
             PredictionTypes.EPSILON,
             PredictionTypes.V_PREDICTION,
@@ -6469,6 +6419,7 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
             raise NotImplementedError(f"Loss calculation not implemented for prediction type {self.PREDICTION_TYPE}.")
 
         # Apply conditioning mask if needed
+        mask_image = None
         loss_mask_type = prepared_batch.get("loss_mask_type")
         # Backwards compatibility: fall back to conditioning_type if loss_mask_type not set
         if not loss_mask_type:
@@ -6482,7 +6433,6 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
             )
             mask_image = torch.nn.functional.interpolate(mask_image, size=loss.shape[2:], mode="area")
             mask_image = mask_image / 2 + 0.5
-            loss = loss * mask_image
         elif loss_mask_type == "segmentation" and apply_conditioning_mask:
             if random.random() < self.config.masked_loss_probability:
                 mask_image = prepared_batch["conditioning_pixel_values"].to(dtype=loss.dtype, device=loss.device)
@@ -6490,13 +6440,11 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
                 mask_image = torch.nn.functional.interpolate(mask_image, size=loss.shape[2:], mode="area")
                 mask_image = mask_image / 2 + 0.5
                 mask_image = (mask_image > 0).to(dtype=loss.dtype, device=loss.device)
-                loss = loss * mask_image
 
-        loss = loss.mean(dim=list(range(1, len(loss.shape))))
-        if extra_sample_loss is not None:
-            loss = loss + extra_sample_loss.to(device=loss.device, dtype=loss.dtype)
-        loss = loss.mean()
-        return loss
+        loss = apply_reflexflow(self, prepared_batch, model_pred, loss, mask=mask_image)
+        if mask_image is not None:
+            loss = loss * mask_image
+        return loss.mean(dim=list(range(1, len(loss.shape)))).mean()
 
     def auxiliary_loss(
         self,

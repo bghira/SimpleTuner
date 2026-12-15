@@ -1,8 +1,10 @@
-<!-- templates/ui_settings_tab.html - WebUI preferences tab -->
+{% from 'macros/workspace_header.html' import workspace_header, form_mode_selector %}
+{% from 'macros/page_tabs.html' import section_tabs %}
+{% set panels = [('configuration', 'Configuration'), ('appearance', 'Appearance'), ('backups', 'Backups'), ('workers', 'GPU Workers')] %}
 <!-- CSS auto cache-busted by autoCacheBustCSS() on HTMX load -->
 <link rel="stylesheet" href="/static/css/form-sections.css" id="css-form-sections-ui">
 {% set ui_context = ui_settings | default({}) %}
-{% set defaults = ui_context.defaults | default({}) %}
+<link rel="stylesheet" href="/static/css/ui-settings.css" id="css-ui-settings">
 <script>
 if (!window.personalCredentialsComponent) {
     window.personalCredentialsComponent = function() {
@@ -122,7 +124,8 @@ if (!window.uiSettingsTabComponent) {
         const initial = initialData || {};
         return {
             defaults: initial.defaults || {},
-            fallbacks: initial.fallbacks || {},
+            ...window.formMode('ui_settings'),
+            activeSection: 'configuration',
             themeOptions: initial.themes || [],
             eventIntervals: initial.event_interval_options || [5, 10, 15, 30, 60],
             settings: {},
@@ -130,128 +133,40 @@ if (!window.uiSettingsTabComponent) {
             saving: false,
             successMessage: '',
             errorMessage: '',
-            gpuInventory: {
-                loading: false,
-                error: '',
-                devices: [],
-                backend: null,
-                count: 0,
-                detected: false,
-                optimalProcesses: 1,
+            get gpuInventory() {
+                return this.$store.trainer.gpuInventory;
             },
             maintenance: {
                 busy: false,
                 message: '',
                 error: '',
             },
-            authStatus: {
-                checked: false,
-                inUse: false,
-                userCount: 0,
-                hasProviders: false,
-            },
             init() {
+                const section = new URLSearchParams(location.search).get('settings');
+                if ({{ panels | map(attribute=0) | list | tojson }}.includes(section)) this.activeSection = section;
                 this.resetFromDefaults();
-                this.ensureGpuInventory();
-                this.checkAuthStatus();
+                this.$store.trainer.ensureGpuInventory();
             },
-            async checkAuthStatus() {
-                try {
-                    const response = await fetch('/api/users/meta/auth-status');
-                    if (response.ok) {
-                        const data = await response.json();
-                        this.authStatus.inUse = data.in_use || false;
-                        this.authStatus.userCount = data.user_count || 0;
-                        this.authStatus.hasProviders = data.has_external_providers || false;
-                    }
-                } catch (error) {
-                    console.debug('Auth status check failed:', error);
-                }
-                this.authStatus.checked = true;
+            destroy() {
+                this.restoreSavedTheme();
+                if (this.hasChanges) this.syncSoundManager(this.original);
             },
-            get canDisableAdminTab() {
-                // Can only disable if auth is not in use
-                return !this.authStatus.inUse;
+            selectSection(section) {
+                this.activeSection = section;
+                const url = new URL(location.href);
+                if (section === 'configuration') url.searchParams.delete('settings');
+                else url.searchParams.set('settings', section);
+                history.replaceState(history.state, '', url);
             },
-            normalizeAccelerateSelection(rawValue) {
-                const fallback = {
-                    mode: 'auto',
-                    manual_count: null,
-                    device_ids: [],
-                    '--num_processes': null,
-                };
-                if (!rawValue) {
-                    return { ...fallback };
-                }
-                let payload = rawValue;
-                if (typeof rawValue === 'string') {
-                    const trimmed = rawValue.trim();
-                    if (!trimmed) {
-                        return { ...fallback };
-                    }
-                    try {
-                        payload = JSON.parse(trimmed);
-                    } catch (_) {
-                        const parsed = parseInt(trimmed, 10);
-                        if (Number.isFinite(parsed)) {
-                            return {
-                                mode: parsed > 1 ? 'manual' : 'disabled',
-                                manual_count: parsed,
-                                device_ids: [],
-                                '--num_processes': parsed,
-                            };
-                        }
-                        return { ...fallback };
-                    }
-                }
-                if (!payload || typeof payload !== 'object') {
-                    return { ...fallback };
-                }
-                const clone = { ...payload };
-                const rawDevices = Array.isArray(clone.device_ids) ? clone.device_ids : [];
-                const deviceIds = rawDevices
-                    .map((value) => {
-                        const parsed = parseInt(value, 10);
-                        return Number.isNaN(parsed) ? null : parsed;
-                    })
-                    .filter((value) => value !== null);
-                const manualCount = typeof clone.manual_count === 'number'
-                    ? clone.manual_count
-                    : parseInt(clone.manual_count, 10);
-                const numProcesses = typeof clone['--num_processes'] === 'number'
-                    ? clone['--num_processes']
-                    : parseInt(clone['--num_processes'], 10);
-                const validModes = ['auto', 'manual', 'disabled', 'hardware'];
-                let mode = typeof clone.mode === 'string' ? clone.mode.trim().toLowerCase() : undefined;
-                if (!validModes.includes(mode || '')) {
-                    if (deviceIds.length > 1) {
-                        mode = 'manual';
-                    } else if (Number.isFinite(numProcesses) && numProcesses > 1) {
-                        mode = 'manual';
-                    } else if (Number.isFinite(numProcesses) && numProcesses <= 1) {
-                        mode = 'disabled';
-                    } else {
-                        mode = 'auto';
-                    }
-                }
-                const normalizedMode = validModes.includes(mode || '') ? mode : 'auto';
-                return {
-                    mode: normalizedMode || 'auto',
-                    manual_count:
-                        normalizedMode === 'manual' && Number.isFinite(manualCount) && manualCount > 0
-                            ? manualCount
-                            : null,
-                    device_ids: deviceIds,
-                    '--num_processes':
-                        normalizedMode === 'hardware'
-                            ? null
-                            : Number.isFinite(numProcesses) && numProcesses > 0
-                                ? numProcesses
-                                : null,
-                };
+            showInvalidField(section, field) {
+                this.selectSection(section);
+                this.$nextTick(() => {
+                    field.focus();
+                    field.reportValidity();
+                });
             },
             prepareAccelerateState(rawValue) {
-                const normalized = this.normalizeAccelerateSelection(rawValue);
+                const normalized = this.$store.trainer.normalizeAccelerateSelection(rawValue);
                 const deviceIds = Array.from(new Set(normalized.device_ids || []));
                 const fallbackProcesses = normalized['--num_processes']
                     || normalized.manual_count
@@ -318,18 +233,8 @@ if (!window.uiSettingsTabComponent) {
             clone(value) {
                 return JSON.parse(JSON.stringify(value));
             },
-            syncSoundManager() {
-                if (window.SoundManager) {
-                    window.SoundManager.updateSettings({
-                        sounds_enabled: this.settings.sounds_enabled,
-                        sounds_volume: this.settings.sounds_volume,
-                        sounds_success_enabled: this.settings.sounds_success_enabled,
-                        sounds_error_enabled: this.settings.sounds_error_enabled,
-                        sounds_warning_enabled: this.settings.sounds_warning_enabled,
-                        sounds_info_enabled: this.settings.sounds_info_enabled,
-                        sounds_retro_hover_enabled: this.settings.sounds_retro_hover_enabled,
-                    });
-                }
+            syncSoundManager(settings = this.settings) {
+                window.SoundManager?.updateSettings(settings);
             },
             resetFromDefaults() {
                 const normalized = this.normalizeDefaults(this.defaults);
@@ -340,6 +245,7 @@ if (!window.uiSettingsTabComponent) {
                 this.syncSoundManager();
             },
             syncDefaults(detail) {
+                if (detail?.source === 'ui-settings') return;
                 const payload = detail && (detail.resolved_defaults || detail.defaults);
                 if (!payload) {
                     return;
@@ -350,7 +256,7 @@ if (!window.uiSettingsTabComponent) {
                 this.original = this.clone(normalized);
                 this.successMessage = '';
                 this.errorMessage = '';
-                this.ensureGpuInventory();
+                this.$store.trainer.ensureGpuInventory();
                 this.syncSoundManager();
             },
             markDirty() {
@@ -359,54 +265,6 @@ if (!window.uiSettingsTabComponent) {
             },
             get hasChanges() {
                 return JSON.stringify(this.settings) !== JSON.stringify(this.original);
-            },
-            get defaultConfigsDir() {
-                return this.defaults.configs_dir || this.fallbacks.configs_dir || 'system default';
-            },
-            ensureGpuInventory() {
-                if (this.gpuInventory.loading || this.gpuInventory.devices.length || this.gpuInventory.detected) {
-                    return;
-                }
-                this.gpuInventory.loading = true;
-                this.gpuInventory.error = '';
-                fetch('/api/hardware/gpus')
-                    .then(async (response) => {
-                        if (!response.ok) {
-                            throw new Error(`GPU inventory request failed with status ${response.status}`);
-                        }
-                        return response.json();
-                    })
-                    .then((payload) => {
-                        const devices = Array.isArray(payload.devices) ? payload.devices : [];
-                        this.gpuInventory.devices = devices.map((device, index) => ({
-                            index: typeof device.index === 'number' ? device.index : index,
-                            id: device.id ?? device.index ?? index,
-                            name: device.name || `GPU ${typeof device.index === 'number' ? device.index : index}`,
-                            memory_gb: typeof device.memory_gb === 'number' ? device.memory_gb : null,
-                        }));
-                        this.gpuInventory.backend = payload.backend || null;
-                        this.gpuInventory.count = typeof payload.count === 'number'
-                            ? payload.count
-                            : this.gpuInventory.devices.length;
-                        this.gpuInventory.detected = Boolean(payload.detected && this.gpuInventory.devices.length > 0);
-                        let optimal = typeof payload.optimal_processes === 'number' ? payload.optimal_processes : null;
-                        if (!optimal || optimal < 1) {
-                            optimal = this.gpuInventory.devices.length || 1;
-                        }
-                        this.gpuInventory.optimalProcesses = optimal;
-                    })
-                    .catch((error) => {
-                        console.error('Failed to detect GPU inventory', error);
-                        this.gpuInventory.error = 'Unable to detect GPUs automatically. Configure processes manually if needed.';
-                        this.gpuInventory.devices = [];
-                        this.gpuInventory.backend = null;
-                        this.gpuInventory.count = 0;
-                        this.gpuInventory.detected = false;
-                        this.gpuInventory.optimalProcesses = 1;
-                    })
-                    .finally(() => {
-                        this.gpuInventory.loading = false;
-                    });
             },
             async parseErrorResponse(response) {
                 try {
@@ -492,6 +350,11 @@ if (!window.uiSettingsTabComponent) {
                     window.applyTheme(theme);
                 }
             },
+            restoreSavedTheme() {
+                if (this.settings.theme !== this.original.theme && typeof window.applyTheme === 'function') {
+                    window.applyTheme(this.original.theme);
+                }
+            },
             async refreshThemes() {
                 try {
                     const response = await fetch('/api/themes/refresh', { method: 'POST' });
@@ -503,23 +366,6 @@ if (!window.uiSettingsTabComponent) {
                     console.error('Failed to refresh themes:', error);
                 }
             },
-            toggleEventStream() {
-                this.settings.event_stream_enabled = !this.settings.event_stream_enabled;
-                this.markDirty();
-            },
-            updateInterval(value) {
-                const parsed = Number(value);
-                this.settings.event_polling_interval = Number.isFinite(parsed) && parsed > 0 ? parsed : 5;
-                this.markDirty();
-            },
-            updateOutputDir(value) {
-                this.settings.output_dir = value;
-                this.markDirty();
-            },
-            updateConfigsDir(value) {
-                this.settings.configs_dir = value;
-                this.markDirty();
-            },
             setAccelerateMode(mode) {
                 this.settings.accelerate.mode = mode;
                 if (mode === 'disabled') {
@@ -528,22 +374,15 @@ if (!window.uiSettingsTabComponent) {
                 } else if (mode === 'hardware') {
                     this.settings.accelerate.deviceIds = [];
                 } else {
-                    this.ensureGpuInventory();
+                    this.$store.trainer.ensureGpuInventory();
                 }
                 this.markDirty();
             },
-            updateManualAccelerateCount(value) {
-                const parsed = parseInt(value, 10);
-                this.settings.accelerate.manualCount = Number.isFinite(parsed) && parsed > 0 ? parsed : this.settings.accelerate.manualCount;
-                this.markDirty();
-            },
-            toggleAccelerateDevice() {
-                if (this.settings.accelerate.mode === 'manual') {
-                    const selected = (this.settings.accelerate.deviceIds || []).length;
-                    if (selected > 0) {
-                        this.settings.accelerate.manualCount = selected;
-                    }
-                }
+            selectDevice(id, checked) {
+                const state = this.settings.accelerate;
+                state.deviceIds = state.deviceIds.filter(value => value !== id);
+                if (checked) state.deviceIds.push(id);
+                if (state.deviceIds.length) state.manualCount = state.deviceIds.length;
                 this.markDirty();
             },
             accelerateSummary() {
@@ -564,121 +403,42 @@ if (!window.uiSettingsTabComponent) {
                 const processes = this.gpuInventory.optimalProcesses || 1;
                 return `Auto mode launches ${processes} process${processes === 1 ? '' : 'es'} (one per detected GPU).`;
             },
-            serializeAccelerateSettings() {
-                const state = this.settings.accelerate || {};
-                const mode = (state.mode || 'auto').toLowerCase();
-                const validModes = ['auto', 'manual', 'disabled', 'hardware'];
-                const normalizedMode = validModes.includes(mode) ? mode : 'auto';
-                const uniqueDeviceIds = Array.isArray(state.deviceIds)
-                    ? Array.from(new Set(
-                        state.deviceIds
-                            .map((value) => {
-                                const parsed = parseInt(value, 10);
-                                return Number.isNaN(parsed) ? null : parsed;
-                            })
-                            .filter((value) => value !== null),
-                    ))
-                    : [];
-                const manualCountParsed = parseInt(state.manualCount, 10);
-                const hasManualCount = Number.isFinite(manualCountParsed) && manualCountParsed > 0;
-                const manualCount = hasManualCount ? manualCountParsed : null;
-
-                if (normalizedMode === 'hardware') {
-                    return { mode: 'hardware' };
-                }
-
-                let numProcesses;
-                if (normalizedMode === 'disabled') {
-                    numProcesses = 1;
-                } else if (normalizedMode === 'auto') {
-                    numProcesses = this.gpuInventory.optimalProcesses || this.gpuInventory.count || manualCount || 1;
-                } else if (normalizedMode === 'manual') {
-                    if (uniqueDeviceIds.length > 0) {
-                        numProcesses = uniqueDeviceIds.length;
-                    } else if (manualCount) {
-                        numProcesses = manualCount;
-                    } else {
-                        this.errorMessage = 'Select at least one GPU or provide a process count.';
-                        return null;
-                    }
-                } else {
-                    numProcesses = this.gpuInventory.optimalProcesses || 1;
-                }
-
-                const normalizedProcesses = Math.max(1, parseInt(numProcesses, 10) || 1);
-                const payload = {
-                    mode: normalizedMode === 'manual' ? 'manual' : normalizedMode === 'disabled' ? 'disabled' : 'auto',
-                    '--num_processes': normalizedProcesses,
-                };
-                if (normalizedMode === 'manual' && uniqueDeviceIds.length > 0) {
-                    payload.device_ids = uniqueDeviceIds;
-                } else if (normalizedMode === 'manual' && manualCount) {
-                    payload.manual_count = Math.max(1, manualCount);
-                }
-                return payload;
-            },
             async saveSettings() {
                 if (this.saving || !this.hasChanges) {
                     return;
                 }
-                if (!this.$refs.visibleJobs.reportValidity()) return;
+                if (!this.$refs.visibleJobs.checkValidity()) {
+                    this.showInvalidField('configuration', this.$refs.visibleJobs);
+                    return;
+                }
+                if (this.settings.accelerate.mode === 'manual' && !this.gpuInventory.devices.length &&
+                    !this.settings.accelerate.deviceIds.length && !this.$refs.manualCount.checkValidity()) {
+                    this.showInvalidField('workers', this.$refs.manualCount);
+                    return;
+                }
+                if (!this.settings.configs_dir.trim()) {
+                    this.showInvalidField('configuration', this.$refs.configsDir);
+                    this.errorMessage = 'Configuration library path is required.';
+                    return;
+                }
+
+                const { accelerate, ...preferences } = this.settings;
+                const payload = Object.fromEntries(
+                    Object.entries(preferences).filter(([key, value]) => this.original[key] !== value)
+                );
+                if (this.$store.cloudAuth.authStatus.inUse) delete payload.admin_tab_enabled;
+                if (JSON.stringify(accelerate) !== JSON.stringify(this.original.accelerate)) {
+                    payload.accelerate_overrides = this.$store.trainer.serializeAccelerateSelection(accelerate);
+                    if (!payload.accelerate_overrides) {
+                        this.selectSection('workers');
+                        this.errorMessage = 'Select at least one GPU or provide a process count.';
+                        return;
+                    }
+                }
+
                 this.saving = true;
                 this.errorMessage = '';
                 this.successMessage = '';
-
-                const payload = {
-                    theme: this.settings.theme,
-                    training_progress_visible_jobs: this.settings.training_progress_visible_jobs,
-                    event_polling_interval: this.settings.event_polling_interval,
-                    event_stream_enabled: this.settings.event_stream_enabled,
-                    auto_preserve_defaults: this.settings.auto_preserve_defaults,
-                    show_documentation_links: this.settings.show_documentation_links,
-                };
-
-                const trimmedConfigsDir = typeof this.settings.configs_dir === 'string' ? this.settings.configs_dir.trim() : '';
-                if (!trimmedConfigsDir) {
-                    this.errorMessage = 'Configuration library path is required.';
-                    this.saving = false;
-                    if (window.showToast) {
-                        window.showToast(this.errorMessage, 'error');
-                    }
-                    return;
-                }
-                payload.configs_dir = trimmedConfigsDir;
-
-                if (typeof this.settings.output_dir === 'string' && this.settings.output_dir.trim()) {
-                    payload.output_dir = this.settings.output_dir.trim();
-                }
-
-                const acceleratePayload = this.serializeAccelerateSettings();
-                if (!acceleratePayload) {
-                    this.saving = false;
-                    if (this.errorMessage && window.showToast) {
-                        window.showToast(this.errorMessage, 'error');
-                    }
-                    return;
-                }
-                payload.accelerate_overrides = acceleratePayload;
-
-                payload.cloud_tab_enabled = this.settings.cloud_tab_enabled;
-                payload.cloud_webhook_url = this.settings.cloud_webhook_url || null;
-                payload.cloud_data_consent = this.settings.cloud_data_consent || 'ask';
-                payload.admin_tab_enabled = this.settings.admin_tab_enabled;
-                payload.git_mirror_enabled = this.settings.git_mirror_enabled;
-                payload.git_auto_commit = this.settings.git_auto_commit;
-                payload.git_require_clean = this.settings.git_require_clean;
-                payload.git_include_untracked = this.settings.git_include_untracked;
-                payload.git_push_on_snapshot = this.settings.git_push_on_snapshot;
-                payload.git_remote = this.settings.git_remote || null;
-                payload.git_branch = this.settings.git_branch || null;
-
-                payload.sounds_enabled = this.settings.sounds_enabled;
-                payload.sounds_volume = this.settings.sounds_volume;
-                payload.sounds_success_enabled = this.settings.sounds_success_enabled;
-                payload.sounds_error_enabled = this.settings.sounds_error_enabled;
-                payload.sounds_warning_enabled = this.settings.sounds_warning_enabled;
-                payload.sounds_info_enabled = this.settings.sounds_info_enabled;
-                payload.sounds_retro_hover_enabled = this.settings.sounds_retro_hover_enabled;
 
                 try {
                     const response = await fetch('/api/webui/defaults/update', {
@@ -701,12 +461,13 @@ if (!window.uiSettingsTabComponent) {
                     const data = await response.json();
                     if (data) {
                         const defaultsPayload = data.resolved_defaults || data.defaults || {};
-                        this.fallbacks = data.fallbacks || this.fallbacks || {};
                         this.defaults = defaultsPayload;
                         const normalized = this.normalizeDefaults(defaultsPayload);
                         this.settings = this.clone(normalized);
                         this.original = this.clone(normalized);
-                        this.successMessage = 'Preferences saved.';
+                        this.successMessage = 'cloud_tab_enabled' in payload || 'git_mirror_enabled' in payload
+                            ? 'Preferences saved. Reload the page to update the sidebar.'
+                            : 'Preferences saved.';
                         if (typeof window.applyTheme === 'function') {
                             window.applyTheme(this.settings.theme);
                         }
@@ -732,6 +493,7 @@ if (!window.uiSettingsTabComponent) {
                 }
             },
             discardChanges() {
+                this.restoreSavedTheme();
                 this.resetFromDefaults();
             },
         };
@@ -739,756 +501,58 @@ if (!window.uiSettingsTabComponent) {
 }
 </script>
 
-<div class="tab-fragment"
-     id="ui-settings-tab-content"
-     data-tab-name="ui_settings"
-     x-data='uiSettingsTabComponent({{ ui_context | tojson | safe }})'
-     x-on:webui-defaults-updated.window="syncDefaults($event.detail)">
-    <div class="card">
-        <div class="card-header">
-            <h5 class="mb-1"><i class="fas fa-sliders-h me-2"></i>WebUI Preferences</h5>
-            <p class="text-muted mb-0">Adjust the appearance and behaviour of the training studio interface.</p>
+{% macro toggle(key, label, disabled='') %}
+<div class="form-check">
+    <input type="checkbox" class="form-check-input" id="ui-{{ key | replace('_', '-') }}"
+           x-model="settings.{{ key }}" {% if disabled %}:disabled="{{ disabled }}" {% endif %}@change="markDirty()">
+    <label class="form-check-label" for="ui-{{ key | replace('_', '-') }}">{{ label }}</label>
+</div>
+{% endmacro %}
+
+<div class="tab-fragment" id="ui-settings-tab-content" data-tab-name="ui_settings" @input.stop @change.stop
+     x-data='uiSettingsTabComponent({{ ui_context | tojson }})'
+     @webui-defaults-updated.window="syncDefaults($event.detail)">
+    {% call workspace_header(tab_config.title, 'sliders') %}
+        {{ form_mode_selector(tab_config.title, 'hints.ez_mode') }}
+    {% endcall %}
+    {{ section_tabs('Settings sections', 'settings', panels, 'activeSection', 'selectSection') }}
+
+    {% set full_options = {
+        'configuration': 'polling intervals, administration and cache maintenance',
+        'appearance': 'notification categories and hover sounds',
+        'backups': 'snapshot rules, remote URL and branch',
+        'workers': 'the GPU inventory and Replicate webhook'
+    } %}
+    {% for key, label in panels %}
+    <div id="settings-panel-{{ key }}" role="tabpanel" aria-labelledby="settings-tab-{{ key }}"
+         x-show="activeSection === '{{ key }}'" x-cloak>
+        {% include 'components/settings/' ~ key ~ '.html' %}
+    </div>
+    {% endfor %}
+
+    <div class="card-footer">
+        <div role="status" class="small">
+            <span class="text-muted" x-show="hints.ez_mode && !hasChanges && !successMessage && !errorMessage">
+                Use Full Form for <span x-text='{{ full_options | tojson }}[activeSection]'></span>.
+            </span>
+            <span class="text-success" x-show="successMessage" x-text="successMessage"></span>
+            <span class="text-danger" x-show="errorMessage" x-text="errorMessage"></span>
+            <span class="text-muted" x-show="hasChanges && !errorMessage">Saving applies changes across all tabs.</span>
         </div>
-        <div class="card-body">
-            <div class="row g-4">
-                <div class="col-xl-6">
-                    <div class="preference-card">
-                        <div class="d-flex justify-content-between align-items-center mb-3">
-                            <div>
-                                <h6 class="mb-1">Theme</h6>
-                                <p class="text-muted small mb-0">Switch between available UI themes. Changes apply instantly.</p>
-                            </div>
-                            <div class="d-flex align-items-center gap-2">
-                                <button type="button"
-                                        class="btn btn-sm btn-outline-secondary"
-                                        @click="refreshThemes()"
-                                        title="Refresh theme list">
-                                    <i class="fas fa-sync-alt"></i>
-                                </button>
-                                <span class="badge bg-secondary" x-text="settings.theme.toUpperCase()"></span>
-                            </div>
-                        </div>
-                        <div class="row g-3">
-                            <template x-for="option in themeOptions" :key="option.value">
-                                <div class="col-sm-6">
-                                    <button type="button"
-                                            class="theme-tile"
-                                            :class="{ 'active': settings.theme === option.value }"
-                                            @click="selectTheme(option.value)">
-                                        <div class="theme-tile-body">
-                                            <div class="d-flex justify-content-between align-items-center">
-                                                <div class="theme-title">
-                                                    <i class="fas fa-circle me-2"
-                                                       :class="settings.theme === option.value ? 'text-success' : 'text-muted'"></i>
-                                                    <span x-text="option.label"></span>
-                                                </div>
-                                                <span class="badge"
-                                                      :class="{
-                                                          'bg-secondary': option.source === 'builtin',
-                                                          'bg-info': option.source === 'pip',
-                                                          'bg-success': option.source === 'local'
-                                                      }"
-                                                      x-text="option.source === 'builtin' ? 'Built-in' :
-                                                              option.source === 'pip' ? 'Package' : 'Local'"
-                                                      style="font-size: 0.65rem;"></span>
-                                            </div>
-                                            <p class="text-muted small mb-0 mt-1" x-text="option.description || ''"></p>
-                                        </div>
-                                    </button>
-                                </div>
-                            </template>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="col-xl-6">
-                    <div class="preference-card">
-                        <h6 class="mb-3">Event Stream</h6>
-                        <div class="form-check form-switch form-switch-lg mb-3">
-                            <input class="form-check-input"
-                                   type="checkbox"
-                                   id="ui-event-stream-toggle"
-                                   :checked="settings.event_stream_enabled"
-                                   @change="toggleEventStream()">
-                            <label class="form-check-label" for="ui-event-stream-toggle">
-                                Enable real-time event polling
-                            </label>
-                        </div>
-                        <label class="form-label" for="ui-event-interval">Update interval</label>
-                        <select id="ui-event-interval"
-                                class="form-select"
-                                x-model.number="settings.event_polling_interval"
-                                @change="updateInterval($event.target.value)">
-                            <template x-for="interval in eventIntervals" :key="interval">
-                                <option :value="interval" x-text="interval + ' seconds'"></option>
-                            </template>
-                        </select>
-                        <p class="text-muted small mt-2">
-                            When disabled, event updates only refresh when triggered manually. Longer intervals reduce background activity.
-                        </p>
-                        <label class="form-label" for="ui-progress-visible-jobs">Visible Training Progress jobs</label>
-                        <input id="ui-progress-visible-jobs" class="form-control" type="number" min="1" step="1" required
-                               x-ref="visibleJobs" x-model.number="settings.training_progress_visible_jobs" @input="markDirty()"
-                               aria-describedby="ui-progress-visible-jobs-help">
-                        <p id="ui-progress-visible-jobs-help" class="text-muted small mt-2 mb-0">
-                            Scroll within Training Progress to see additional jobs.
-                        </p>
-                    </div>
-                </div>
-
-                <div class="col-xl-6">
-                    <div class="preference-card">
-                        <h6 class="mb-3">Configuration Saves</h6>
-                        <div class="form-check form-switch form-switch-lg mb-3">
-                            <input class="form-check-input"
-                                   type="checkbox"
-                                   id="ui-auto-preserve-defaults"
-                                   x-model="settings.auto_preserve_defaults"
-                                   @change="markDirty()">
-                            <label class="form-check-label" for="ui-auto-preserve-defaults">
-                                Automatically preserve defaults when saving
-                            </label>
-                        </div>
-                        <p class="text-muted small mb-0">
-                            When enabled, configuration saves keep only values that differ from their defaults without asking each time.
-                            Disable this to review the save options before writing a config.
-                        </p>
-                    </div>
-                </div>
-
-                <div class="col-xl-6">
-                    <div class="preference-card">
-                        <h6 class="mb-3">Documentation Links</h6>
-                        <div class="form-check form-switch form-switch-lg mb-3">
-                            <input class="form-check-input"
-                                   type="checkbox"
-                                   id="ui-show-documentation-links"
-                                   x-model="settings.show_documentation_links"
-                                   @change="markDirty()">
-                            <label class="form-check-label" for="ui-show-documentation-links">
-                                Show documentation links in dataloader
-                            </label>
-                        </div>
-                        <p class="text-muted small mb-0">
-                            When enabled, external link icons appear next to dataloader form fields linking to documentation.
-                            Disable this if you prefer a cleaner interface without the link indicators.
-                        </p>
-                    </div>
-                </div>
-
-                <div class="col-xl-6">
-                    <div class="preference-card">
-                        <h6 class="mb-3">Cloud Training</h6>
-                        <p class="text-muted small mb-2">
-                            <i class="fas fa-info-circle me-1"></i>
-                            <strong>Enabled by default.</strong> Uncheck to hide the Cloud tab from the sidebar.
-                        </p>
-                        <div class="form-check form-switch form-switch-lg mb-3">
-                            <input class="form-check-input"
-                                   type="checkbox"
-                                   id="ui-cloud-tab-enabled"
-                                   x-model="settings.cloud_tab_enabled"
-                                   @change="markDirty()">
-                            <label class="form-check-label" for="ui-cloud-tab-enabled">
-                                Show Cloud tab in sidebar
-                            </label>
-                        </div>
-                        <div class="mb-3" x-show="settings.cloud_tab_enabled">
-                            <label class="form-label" for="ui-cloud-webhook-url">Webhook URL</label>
-                            <input type="url"
-                                   id="ui-cloud-webhook-url"
-                                   class="form-control"
-                                   placeholder="https://training.example.com"
-                                   x-model="settings.cloud_webhook_url"
-                                   @input="markDirty()">
-                            <div class="form-text">
-                                Public URL for receiving Replicate training events (e.g., via ngrok or cloudflared).
-                            </div>
-                        </div>
-                        <div class="mb-3" x-show="settings.cloud_tab_enabled">
-                            <label class="form-label" for="ui-cloud-data-consent">Data Upload Consent</label>
-                            <select id="ui-cloud-data-consent"
-                                    class="form-select"
-                                    x-model="settings.cloud_data_consent"
-                                    @change="markDirty()">
-                                <option value="ask">Always Ask - Review data before each upload</option>
-                                <option value="allow">Always Allow - Auto-consent to uploads</option>
-                                <option value="deny">Never Upload - Disable cloud training (local only)</option>
-                            </select>
-                            <div class="form-text">
-                                Controls whether to ask for confirmation before uploading training data to cloud providers.
-                            </div>
-                        </div>
-                        <p class="text-muted small mb-0">
-                            When enabled, the Cloud tab provides access to Replicate cloud training and job management.
-                            Set <code>REPLICATE_API_TOKEN</code> environment variable to authenticate.
-                            <a href="{{ docs_url('experimental/cloud/README.md') }}" target="_blank" class="text-info ms-1"
-                               x-show="settings.show_documentation_links">
-                                <i class="fas fa-external-link-alt"></i> Docs
-                            </a>
-                        </p>
-                        <!-- Personal Cloud Credentials -->
-                        <div class="mt-3 pt-3 border-top border-secondary" x-show="settings.cloud_tab_enabled && authStatus.inUse"
-                             x-data="personalCredentialsComponent()" x-init="loadCredentials()">
-                            <div class="d-flex justify-content-between align-items-center mb-2">
-                                <h6 class="mb-0 small"><i class="fas fa-key me-2"></i>Personal API Token</h6>
-                                <span class="badge" :class="credentialSource === 'user' ? 'bg-success' : (credentialSource === 'global' ? 'bg-info' : 'bg-secondary')"
-                                      x-text="credentialSource === 'user' ? 'Using your token' : (credentialSource === 'global' ? 'Using global token' : 'Not configured')"></span>
-                            </div>
-                            <p class="text-muted small mb-2">
-                                Optionally provide your own Replicate API token. If set, it will be used instead of the global token.
-                            </p>
-                            <div class="input-group input-group-sm mb-2">
-                                <input type="password"
-                                       class="form-control form-control-sm"
-                                       placeholder="r8_xxxxxxxxxxxx"
-                                       x-model="newToken"
-                                       :disabled="savingCredential">
-                                <button class="btn btn-outline-primary"
-                                        type="button"
-                                        @click="saveToken()"
-                                        :disabled="!newToken || savingCredential">
-                                    <i class="fas" :class="savingCredential ? 'fa-spinner fa-spin' : 'fa-save'"></i>
-                                </button>
-                                <button class="btn btn-outline-info"
-                                        type="button"
-                                        @click="validateToken()"
-                                        :disabled="validatingCredential"
-                                        title="Validate current token">
-                                    <i class="fas" :class="validatingCredential ? 'fa-spinner fa-spin' : 'fa-check-circle'"></i>
-                                </button>
-                                <button class="btn btn-outline-danger"
-                                        type="button"
-                                        @click="deleteToken()"
-                                        :disabled="credentialSource !== 'user' || deletingCredential"
-                                        title="Remove your token (use global instead)">
-                                    <i class="fas" :class="deletingCredential ? 'fa-spinner fa-spin' : 'fa-trash'"></i>
-                                </button>
-                            </div>
-                            <template x-if="validationResult">
-                                <div class="small"
-                                     :class="validationResult.valid ? 'text-success' : 'text-danger'">
-                                    <i class="fas" :class="validationResult.valid ? 'fa-check-circle' : 'fa-times-circle'"></i>
-                                    <span x-text="validationResult.valid ? 'Valid (' + validationResult.username + ')' : validationResult.error"></span>
-                                </div>
-                            </template>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="col-xl-6" x-data="remoteAccessSettings()" x-show="visible" x-cloak>
-                    <div x-ref="panel" class="preference-card" id="remote-access-settings">
-                        <div class="d-flex align-items-center justify-content-between mb-3">
-                            <h6 class="mb-0">Remote WebUI Access</h6>
-                            <span class="badge bg-secondary text-capitalize" role="status" x-text="status.phase"></span>
-                        </div>
-                        {% include "components/remote_access.html" %}
-                    </div>
-                </div>
-
-                <div class="col-xl-6">
-                    <div class="preference-card">
-                        <h6 class="mb-3">User Management</h6>
-                        <p class="text-muted small mb-2">
-                            <i class="fas fa-info-circle me-1"></i>
-                            <strong>Enabled by default.</strong> When auth is configured, only admins see this tab.
-                        </p>
-                        <div class="form-check form-switch form-switch-lg mb-3">
-                            <input class="form-check-input"
-                                   type="checkbox"
-                                   id="ui-admin-tab-enabled"
-                                   x-model="settings.admin_tab_enabled"
-                                   :disabled="!canDisableAdminTab"
-                                   @change="markDirty()">
-                            <label class="form-check-label" for="ui-admin-tab-enabled">
-                                Show Administration tab in sidebar
-                            </label>
-                        </div>
-                        <template x-if="authStatus.inUse">
-                            <div class="alert alert-info py-2 small mb-3">
-                                <i class="fas fa-lock me-1"></i>
-                                <span x-text="'Authentication is active (' + authStatus.userCount + ' user' + (authStatus.userCount === 1 ? '' : 's') + (authStatus.hasProviders ? ', external providers configured' : '') + '). The Administration tab is automatically shown to admin users and cannot be fully hidden.'"></span>
-                            </div>
-                        </template>
-                        <template x-if="!authStatus.inUse">
-                            <p class="text-muted small mb-0">
-                                <i class="fas fa-user me-1"></i>
-                                No authentication configured. The Administration tab is visible to all users in single-user mode.
-                                Configure users in the Administration tab to enable access control.
-                            </p>
-                        </template>
-                    </div>
-                </div>
-
-                <div class="col-xl-6">
-                    <div class="preference-card">
-                        <h6 class="mb-3">Git Mirror</h6>
-                        <div class="form-check form-switch form-switch-lg mb-2">
-                            <input class="form-check-input"
-                                   type="checkbox"
-                                   id="ui-git-mirror-enabled"
-                                   x-model="settings.git_mirror_enabled"
-                                   @change="markDirty()">
-                            <label class="form-check-label" for="ui-git-mirror-enabled">
-                                Enable Git Mirror tab
-                            </label>
-                        </div>
-                        <div class="form-check form-switch form-switch-lg mb-2">
-                            <input class="form-check-input"
-                                   type="checkbox"
-                                   id="ui-git-auto-commit"
-                                   x-model="settings.git_auto_commit"
-                                   @change="markDirty()">
-                            <label class="form-check-label" for="ui-git-auto-commit">
-                                Auto-commit on save
-                            </label>
-                        </div>
-                        <div class="form-check form-switch form-switch-lg mb-2">
-                            <input class="form-check-input"
-                                   type="checkbox"
-                                   id="ui-git-require-clean"
-                                   x-model="settings.git_require_clean"
-                                   @change="markDirty()">
-                            <label class="form-check-label" for="ui-git-require-clean">
-                                Require clean tree before saving
-                            </label>
-                        </div>
-                        <div class="form-check form-switch form-switch-lg mb-2">
-                            <input class="form-check-input"
-                                   type="checkbox"
-                                   id="ui-git-include-untracked"
-                                   x-model="settings.git_include_untracked"
-                                   @change="markDirty()">
-                            <label class="form-check-label" for="ui-git-include-untracked">
-                                Include untracked files when snapshotting
-                            </label>
-                        </div>
-                        <div class="form-check form-switch form-switch-lg mb-3">
-                            <input class="form-check-input"
-                                   type="checkbox"
-                                   id="ui-git-push-on-snapshot"
-                                   x-model="settings.git_push_on_snapshot"
-                                   @change="markDirty()">
-                            <label class="form-check-label" for="ui-git-push-on-snapshot">
-                                Push after snapshot
-                            </label>
-                        </div>
-                        <div class="row g-2">
-                            <div class="col-sm-6">
-                                <label class="form-label">Remote URL</label>
-                                <input type="text"
-                                       class="form-control"
-                                       placeholder="https://example.com/repo.git"
-                                       x-model="settings.git_remote"
-                                       @input="markDirty()">
-                            </div>
-                            <div class="col-sm-6">
-                                <label class="form-label">Default branch</label>
-                                <input type="text"
-                                       class="form-control"
-                                       placeholder="main"
-                                       x-model="settings.git_branch"
-                                       @input="markDirty()">
-                            </div>
-                        </div>
-                        <p class="text-muted small mt-2 mb-0">
-                            Git preferences apply to the configs directory. Enable the tab to expose the Git Mirror controls.
-                        </p>
-                    </div>
-                </div>
-
-                <div class="col-xl-6">
-                    <div class="preference-card">
-                        <div class="d-flex justify-content-between align-items-center mb-3">
-                            <div>
-                                <h6 class="mb-1"><i class="fas fa-volume-up me-2"></i>UI Sounds</h6>
-                                <p class="text-muted small mb-0">Audio feedback for notifications and events.</p>
-                            </div>
-                            <div class="form-check form-switch form-switch-lg">
-                                <input class="form-check-input"
-                                       type="checkbox"
-                                       id="ui-sounds-enabled"
-                                       x-model="settings.sounds_enabled"
-                                       @change="markDirty(); if (window.SoundManager) { window.SoundManager.setEnabled(settings.sounds_enabled); }">
-                            </div>
-                        </div>
-                        <div x-show="settings.sounds_enabled">
-                            <label class="form-label" for="ui-sounds-volume">Volume</label>
-                            <div class="d-flex align-items-center gap-3 mb-3">
-                                <i class="fas fa-volume-off text-muted"></i>
-                                <input type="range"
-                                       id="ui-sounds-volume"
-                                       class="form-range flex-grow-1"
-                                       min="0"
-                                       max="100"
-                                       step="5"
-                                       x-model.number="settings.sounds_volume"
-                                       @input="markDirty(); if (window.SoundManager) { window.SoundManager.setVolume(settings.sounds_volume); }"
-                                       @change="if (window.SoundManager) { window.SoundManager.testSound('info'); }">
-                                <i class="fas fa-volume-up text-muted"></i>
-                                <span class="badge bg-secondary" x-text="settings.sounds_volume + '%'" style="min-width: 3rem;"></span>
-                            </div>
-                            <div class="fw-semibold small mb-2">Notification Categories</div>
-                            <div class="row g-2">
-                                <div class="col-6">
-                                    <div class="form-check">
-                                        <input class="form-check-input"
-                                               type="checkbox"
-                                               id="ui-sounds-success"
-                                               x-model="settings.sounds_success_enabled"
-                                               @change="markDirty(); if (window.SoundManager) { window.SoundManager.setCategoryEnabled('success', settings.sounds_success_enabled); }">
-                                        <label class="form-check-label" for="ui-sounds-success">
-                                            <i class="fas fa-check-circle text-success me-1"></i> Success
-                                        </label>
-                                    </div>
-                                </div>
-                                <div class="col-6">
-                                    <div class="form-check">
-                                        <input class="form-check-input"
-                                               type="checkbox"
-                                               id="ui-sounds-error"
-                                               x-model="settings.sounds_error_enabled"
-                                               @change="markDirty(); if (window.SoundManager) { window.SoundManager.setCategoryEnabled('error', settings.sounds_error_enabled); }">
-                                        <label class="form-check-label" for="ui-sounds-error">
-                                            <i class="fas fa-times-circle text-danger me-1"></i> Error
-                                        </label>
-                                    </div>
-                                </div>
-                                <div class="col-6">
-                                    <div class="form-check">
-                                        <input class="form-check-input"
-                                               type="checkbox"
-                                               id="ui-sounds-warning"
-                                               x-model="settings.sounds_warning_enabled"
-                                               @change="markDirty(); if (window.SoundManager) { window.SoundManager.setCategoryEnabled('warning', settings.sounds_warning_enabled); }">
-                                        <label class="form-check-label" for="ui-sounds-warning">
-                                            <i class="fas fa-exclamation-triangle text-warning me-1"></i> Warning
-                                        </label>
-                                    </div>
-                                </div>
-                                <div class="col-6">
-                                    <div class="form-check">
-                                        <input class="form-check-input"
-                                               type="checkbox"
-                                               id="ui-sounds-info"
-                                               x-model="settings.sounds_info_enabled"
-                                               @change="markDirty(); if (window.SoundManager) { window.SoundManager.setCategoryEnabled('info', settings.sounds_info_enabled); }">
-                                        <label class="form-check-label" for="ui-sounds-info">
-                                            <i class="fas fa-info-circle text-info me-1"></i> Info
-                                        </label>
-                                    </div>
-                                </div>
-                            </div>
-                            <button type="button"
-                                    class="btn btn-outline-secondary btn-sm mt-3"
-                                    @click="if (window.SoundManager) { window.SoundManager.testSound('success'); }">
-                                <i class="fas fa-play me-1"></i> Test Sound
-                            </button>
-                            <hr class="my-3 opacity-25">
-                            <div class="form-check">
-                                <input class="form-check-input"
-                                       type="checkbox"
-                                       id="ui-sounds-retro-hover"
-                                       x-model="settings.sounds_retro_hover_enabled"
-                                       @change="markDirty(); if (window.SoundManager) { window.SoundManager.setRetroHoverEnabled(settings.sounds_retro_hover_enabled); }">
-                                <label class="form-check-label" for="ui-sounds-retro-hover">
-                                    <i class="fas fa-compact-disc text-info me-1"></i> Retro hover sounds
-                                    <span class="ms-1">🥚</span>
-                                </label>
-                            </div>
-                            <p class="text-muted small mt-1 mb-0">
-                                <i class="fas fa-history me-1"></i>
-                                Play Norton SystemWorks 2006 sounds when hovering over menu items.
-                                For millennials and Gen X'ers who remember.
-                            </p>
-                        </div>
-                        <p class="text-muted small mt-3 mb-0" x-show="!settings.sounds_enabled">
-                            Enable sounds to receive audio feedback when notifications appear.
-                        </p>
-                    </div>
-                </div>
-
-                <div class="col-12">
-                    <div class="preference-card">
-                        <h6 class="mb-3">WebUI Paths</h6>
-                        <div class="row g-3">
-                            <div class="col-md-6">
-                                <label class="form-label" for="ui-output-dir">Output directory</label>
-                                <div class="input-group">
-                                    <span class="input-group-text"><i class="fas fa-folder"></i></span>
-                                    <input type="text"
-                                           id="ui-output-dir"
-                                           class="form-control"
-                                           placeholder="/path/to/output"
-                                           x-model="settings.output_dir"
-                                           @input="updateOutputDir($event.target.value)">
-                                </div>
-                                <p class="text-muted small mt-2">
-                                    Used as the base path when the project configuration references relative output locations.
-                                </p>
-                            </div>
-                            <div class="col-md-6">
-                                <label class="form-label" for="ui-configs-dir">Configuration library</label>
-                                <div class="input-group">
-                                    <span class="input-group-text"><i class="fas fa-archive"></i></span>
-                                    <input type="text"
-                                           id="ui-configs-dir"
-                                           class="form-control"
-                                           placeholder="/path/to/config"
-                                           x-model="settings.configs_dir"
-                                           @input="updateConfigsDir($event.target.value)">
-                                </div>
-                                <p class="text-muted small mt-2 mb-0">
-                                    Defines where configuration folders are created and loaded. Leave blank to continue using
-                                    <span class="fw-semibold" x-text="defaultConfigsDir"></span>.
-                                </p>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="col-12">
-                    <div class="preference-card" x-init="ensureGpuInventory()">
-                        <div class="d-flex justify-content-between align-items-center mb-3">
-                            <div>
-                                <h6 class="mb-1">Local GPU defaults (Accelerate)</h6>
-                                <p class="text-muted small mb-0">Local jobs inherit this GPU selection. Override it for an environment in Hardware. An explicit Accelerate config file takes precedence.</p>
-                            </div>
-                        </div>
-
-                        <div class="mb-3">
-                            <div class="form-check">
-                                <input class="form-check-input"
-                                       type="radio"
-                                       id="ui-accelerate-mode-disabled"
-                                       value="disabled"
-                                       name="ui-accelerate-mode"
-                                       :checked="settings.accelerate.mode === 'disabled'"
-                                       @change="setAccelerateMode('disabled')">
-                                <label class="form-check-label" for="ui-accelerate-mode-disabled">
-                                    Single GPU only
-                                </label>
-                            </div>
-                            <div class="form-check">
-                                <input class="form-check-input"
-                                       type="radio"
-                                       id="ui-accelerate-mode-auto"
-                                       value="auto"
-                                       name="ui-accelerate-mode"
-                                       :checked="settings.accelerate.mode === 'auto'"
-                                       @change="setAccelerateMode('auto')">
-                                <label class="form-check-label" for="ui-accelerate-mode-auto">
-                                    Auto-detect available GPUs
-                                    <span class="text-muted" x-show="gpuInventory.devices.length">&mdash; launches <span x-text="gpuInventory.optimalProcesses"></span> process<span x-text="gpuInventory.optimalProcesses === 1 ? '' : 'es'"></span></span>
-                                </label>
-                            </div>
-                            <div class="form-check">
-                                <input class="form-check-input"
-                                       type="radio"
-                                       id="ui-accelerate-mode-manual"
-                                       value="manual"
-                                       name="ui-accelerate-mode"
-                                       :checked="settings.accelerate.mode === 'manual'"
-                                       @change="setAccelerateMode('manual')">
-                                <label class="form-check-label" for="ui-accelerate-mode-manual">
-                                    Choose GPUs manually
-                                </label>
-                            </div>
-                            <div class="form-check">
-                                <input class="form-check-input"
-                                       type="radio"
-                                       id="ui-accelerate-mode-hardware"
-                                       value="hardware"
-                                       name="ui-accelerate-mode"
-                                       :checked="settings.accelerate.mode === 'hardware'"
-                                       @change="setAccelerateMode('hardware')">
-                                <label class="form-check-label" for="ui-accelerate-mode-hardware">
-                                    Use the GPU count specified in each environment
-                                    <span class="text-muted d-block small">Trainer Hardware > Accelerate settings control the launch count.</span>
-                                </label>
-                            </div>
-                        </div>
-
-                        <template x-if="gpuInventory.loading">
-                            <div class="alert alert-info py-2">Detecting GPUs…</div>
-                        </template>
-                        <template x-if="!gpuInventory.loading && gpuInventory.error">
-                            <div class="alert alert-warning py-2" x-text="gpuInventory.error"></div>
-                        </template>
-
-                        <template x-if="!gpuInventory.loading && gpuInventory.devices.length">
-                            <div class="gpu-device-list mt-3">
-                                <div class="fw-semibold mb-2">Detected GPUs</div>
-                                <div class="list-group">
-                                    <template x-for="device in gpuInventory.devices" :key="device.index">
-                                        <label class="list-group-item d-flex align-items-center justify-content-between">
-                                            <div>
-                                                <span class="fw-medium" x-text="device.name"></span>
-                                                <span class="text-muted ms-2" x-show="device.memory_gb" x-text="device.memory_gb + ' GB'"></span>
-                                            </div>
-                                            <input type="checkbox"
-                                                   class="form-check-input"
-                                                   x-model.number="settings.accelerate.deviceIds"
-                                                   :value="device.index"
-                                                   :disabled="settings.accelerate.mode !== 'manual'"
-                                                   @change="toggleAccelerateDevice()">
-                                        </label>
-                                    </template>
-                                </div>
-                            </div>
-                        </template>
-
-                        <div class="mt-3" x-show="settings.accelerate.mode === 'manual' && !gpuInventory.devices.length">
-                            <label class="form-label" for="ui-accelerate-manual-count">Processes to launch</label>
-                            <input type="number"
-                                   min="1"
-                                   id="ui-accelerate-manual-count"
-                                   class="form-control"
-                                   x-model.number="settings.accelerate.manualCount"
-                                   @input="updateManualAccelerateCount($event.target.value)">
-                            <div class="form-text">Set to the number of GPUs or processes to run.</div>
-                        </div>
-
-                        <div class="mt-3 text-muted" x-text="accelerateSummary()"></div>
-                    </div>
-                </div>
-
-                <div class="col-xl-6">
-                    <div class="preference-card">
-                        <h6 class="mb-3">Cache Maintenance</h6>
-                        <p class="text-muted small">
-                            Clear cached metadata generated by FSDP2 block detection or DeepSpeed offload runs.
-                        </p>
-                        <div class="d-grid gap-2 mb-3">
-                            <button type="button"
-                                    class="btn btn-outline-secondary btn-sm"
-                                    :disabled="maintenance.busy"
-                                    @click="clearFsdpCache()">
-                                <i class="fas fa-broom me-1"></i> Clear FSDP Detection Cache
-                            </button>
-                            <button type="button"
-                                    class="btn btn-outline-secondary btn-sm"
-                                    :disabled="maintenance.busy"
-                                    @click="clearDeepSpeedCache()">
-                                <i class="fas fa-broom me-1"></i> Clear DeepSpeed Offload Cache
-                            </button>
-                        </div>
-                        <template x-if="maintenance.message">
-                            <div class="alert alert-success py-2" x-text="maintenance.message"></div>
-                        </template>
-                        <template x-if="maintenance.error">
-                            <div class="alert alert-danger py-2" x-text="maintenance.error"></div>
-                        </template>
-                        <template x-if="!maintenance.message && !maintenance.error">
-                            <p class="text-muted small mb-0">
-                                DeepSpeed clearing removes <code>zero_stage_*</code> folders inside the configured offload directory.
-                            </p>
-                        </template>
-                    </div>
-                </div>
-            </div>
-        </div>
-        <div class="card-footer d-flex justify-content-between align-items-center">
-            <div>
-                <span class="text-success small" x-show="successMessage" x-text="successMessage"></span>
-                <span class="text-danger small" x-show="errorMessage" x-text="errorMessage"></span>
-            </div>
-            <div class="d-flex gap-2">
-                <button type="button"
-                        class="btn btn-outline-secondary btn-sm"
-                        :disabled="saving || !hasChanges"
-                        @click="discardChanges()">
-                    <i class="fas fa-undo me-1"></i>Discard Changes
-                </button>
-                <button type="button"
-                        class="btn btn-primary btn-sm"
-                        :disabled="saving || !hasChanges"
-                        @click="saveSettings()">
-                    <i class="fas fa-save me-1" :class="{ 'fa-spin': saving }"></i>
-                    <span x-text="saving ? 'Saving…' : 'Save Preferences'"></span>
-                </button>
-            </div>
+        <div class="preference-actions">
+            <button type="button"
+                    class="btn btn-outline-secondary btn-sm"
+                    :disabled="saving || !hasChanges"
+                    @click="discardChanges()">
+                <i class="fas fa-undo me-1"></i>Discard Changes
+            </button>
+            <button type="button"
+                    class="btn btn-primary btn-sm"
+                    :disabled="saving || !hasChanges"
+                    @click="saveSettings()">
+                <i class="fas fa-save me-1" :class="{ 'fa-spin': saving }"></i>
+                <span x-text="saving ? 'Saving…' : 'Save Preferences'"></span>
+            </button>
         </div>
     </div>
 </div>
-
-<style>
-.preference-card {
-    padding: 1.25rem;
-    border: 1px solid rgba(255, 255, 255, 0.06);
-    border-radius: 0.75rem;
-    background-color: rgba(15, 23, 42, 0.35);
-    backdrop-filter: blur(6px);
-    min-height: 100%;
-}
-
-.theme-tile {
-    width: 100%;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 0.75rem;
-    padding: 0;
-    background: rgba(15, 23, 42, 0.3);
-    color: #e2e8f0;
-    transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-.theme-tile:hover {
-    transform: translateY(-2px);
-    border-color: rgba(129, 140, 248, 0.6);
-    box-shadow: 0 8px 20px rgba(79, 70, 229, 0.25);
-}
-
-.theme-tile.active {
-    border-color: rgba(129, 140, 248, 0.95);
-    box-shadow: 0 12px 28px rgba(99, 102, 241, 0.35);
-}
-
-.theme-tile-body {
-    padding: 1rem 1.1rem;
-    text-align: left;
-}
-
-.theme-title {
-    font-weight: 600;
-    font-size: 0.95rem;
-    margin-bottom: 0.35rem;
-}
-
-.form-switch.form-switch-lg .form-check-input {
-    height: 1.5rem;
-    width: 3rem;
-}
-
-.form-switch.form-switch-lg .form-check-label {
-    margin-left: 0.5rem;
-    font-weight: 500;
-}
-
-#ui-settings-tab-content input.form-control,
-#ui-settings-tab-content select.form-select {
-    background-color: rgba(15, 23, 42, 0.6);
-    border-color: rgba(148, 163, 184, 0.25);
-    color: #e2e8f0;
-}
-
-#ui-settings-tab-content input.form-control:focus,
-#ui-settings-tab-content select.form-select:focus {
-    border-color: rgba(129, 140, 248, 0.7);
-    box-shadow: 0 0 0 0.25rem rgba(129, 140, 248, 0.15);
-}
-
-.gpu-device-list .list-group-item {
-    background: rgba(15, 23, 42, 0.45);
-    color: #e2e8f0;
-    border-color: rgba(255, 255, 255, 0.05);
-}
-
-.gpu-device-list .list-group-item:hover {
-    background: rgba(129, 140, 248, 0.12);
-}
-
-.gpu-device-list .form-check-input {
-    width: 1.1rem;
-    height: 1.1rem;
-}
-</style>

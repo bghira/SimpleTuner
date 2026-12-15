@@ -70,16 +70,6 @@
     TrainerMain.prototype.setupEventListeners = function() {
         var self = this;
 
-        // Validation button click handler
-        document.addEventListener('click', function(e) {
-            if (e.target && e.target.id === 'validate-config') {
-                e.preventDefault();
-                if (window.TrainerValidation) {
-                    window.TrainerValidation.validateConfiguration();
-                }
-            }
-        });
-
         // Start training button handler
         document.addEventListener('click', function(e) {
             if (e.target && e.target.id === 'start-training') {

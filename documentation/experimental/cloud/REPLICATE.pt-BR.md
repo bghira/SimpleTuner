@@ -14,7 +14,10 @@ Replicate e uma plataforma de nuvem para rodar modelos de ML. O SimpleTuner usa 
    export REPLICATE_API_TOKEN="r8_your_token_here"
    simpletuner server
    ```
-3. Abra a web UI → aba Cloud → clique em **Validate** para verificar
+3. Em **Cloud → Replicate**, clique no ícone de plugue para testar a conexão com a API. Conclua a configuração e defina o modelo e a quantidade padrão de GPUs em **Training defaults**.
+4. Escolha **Run → Replicate**. Confirme o padrão ou escolha outro hardware para esta tarefa. Revise os custos e os dados a enviar antes de confirmar. O SimpleTuner verifica a configuração de treinamento selecionada antes de enviar os dados. Corrija os erros e envie a tarefa novamente. Os avisos permitem continuar.
+
+Para usar uma chave pessoal, salve-a com o provedor **Replicate** em **Cloud → Replicate → Account → My API Credentials**. Se houver uma única chave ativa, ela será usada automaticamente, qualquer que seja o nome. Se houver várias chaves do Replicate, dê o nome `api_token` à que quiser usar. Se não houver uma chave pessoal selecionada, o SimpleTuner ainda pode usar o token compartilhado do servidor.
 
 ## Fluxo de dados
 
@@ -47,7 +50,9 @@ Veja [Replicate Security Docs](https://replicate.com/docs/reference/security) pa
 | H100 | 80GB | Veja os precos da Replicate | Modelos grandes, fine-tuning completo |
 | L40S | 48GB | Veja os precos da Replicate | Treinamento LoRA menor |
 
-O modal de envio da WebUI permite escolher um perfil de hardware por job. Pela CLI:
+**Don’t ask again** pula a confirmação de hardware e usa o padrão nas próximas execuções. Você ainda revisa cada tarefa antes do envio. Para voltar a ver a pergunta, ative **Confirm hardware on Run** em **Cloud → Replicate → Training defaults**.
+
+Também é possível selecionar um perfil pela CLI.
 
 ```bash
 simpletuner cloud jobs submit my-config --hardware-profile h100-x4
@@ -64,9 +69,7 @@ simpletuner cloud jobs submit my-config --hardware-profile h100-x4
 
 ### Protecao de custos
 
-Defina limites de gasto na aba Cloud → Settings:
-- Ative "Cost Limit" com valor/periodo (diario/semanal/mensal)
-- Escolha a acao: **Warn** ou **Block**
+A estimativa usa a quantidade de GPUs selecionada e a tarifa aplicável. Ao concluir, usa-se o tempo de previsão informado, se disponível. Consulte os [limites de gastos compartilhados](README.md#spending-limits) para configurar avisos, bloqueio e cancelamento opcional.
 
 ## Entrega de resultados
 
@@ -75,10 +78,11 @@ Defina limites de gasto na aba Cloud → Settings:
 1. Defina a variavel de ambiente `HF_TOKEN`
 2. Aba Publishing → habilite "Push to Hub"
 3. Defina `hub_model_id` (ex.: `username/my-lora`)
+   Um nome sem prefixo usa a conta do token de publicação. Um `namespace/name` explícito é mantido.
 
 ### Opcao 2: Download local via webhook
 
-Em **Cloud → Configuration → Webhook**, abra **Cloudflare Tunnel** para conectar ou reutilizar o túnel do orquestrador. Clique em **Use tunnel for Replicate** para salvar a URL pública. Também é possível inserir uma origem HTTPS existente em **Public URL**.
+Em **Cloud → Replicate → Job updates**, abra **Cloudflare Tunnel** para conectar ou reutilizar o túnel do orquestrador. Clique em **Use tunnel for Replicate** para salvar a URL pública. Também é possível inserir uma origem HTTPS existente em **Public URL**. Clique em **Save URL** para aplicar um endereço digitado manualmente.
 
 Modelos sao baixados para `~/.simpletuner/cloud_outputs/`
 
@@ -115,7 +119,7 @@ O orquestrador verifica a assinatura de cada callback de predição. Se também 
 
 ## Deploy em producao
 
-Em **Cloud → Configuration → Webhook**, abra **Cloudflare Tunnel** para conectar o orquestrador ou reutilizar o túnel ativo. Selecione **Use tunnel for Replicate** para salvar a URL pública. Se o Cloudflare Access proteger o domínio, permita requisições de máquina para `/api/webhooks/replicate/prediction` e `/api/webhooks/replicate/probe`. O orquestrador verifica a assinatura da Replicate nas atualizações. A sonda apenas testa a conectividade.
+Em **Cloud → Replicate → Job updates**, abra **Cloudflare Tunnel** para conectar o orquestrador ou reutilizar o túnel ativo. Selecione **Use tunnel for Replicate** para salvar a URL pública. Se o Cloudflare Access proteger o domínio, permita requisições de máquina para `/api/webhooks/replicate/prediction` e `/api/webhooks/replicate/probe`. O orquestrador verifica a assinatura da Replicate nas atualizações. A sonda apenas testa a conectividade.
 
 Endpoint de webhook: **`POST /api/webhooks/replicate/prediction`**
 

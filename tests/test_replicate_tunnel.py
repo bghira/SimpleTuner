@@ -33,7 +33,9 @@ class ReplicateTunnelTests(unittest.TestCase):
         )
         self.store = AsyncMock()
         self.store.get_provider_config.return_value = {"webhook_require_signature": False}
-        self.job = SimpleNamespace(provider="replicate", status="running", job_id="tracking-id")
+        self.job = SimpleNamespace(
+            provider="replicate", status="running", job_id="tracking-id", user_id=17, metadata={}, cost_usd=None
+        )
         self.store.get_job.return_value = None
         self.store.find_job_by_external_id.return_value = self.job
         self.enterContext(patch.object(webhooks, "get_job_store", return_value=self.store))
@@ -49,9 +51,10 @@ class ReplicateTunnelTests(unittest.TestCase):
         )
         self.path = "/api/webhooks/replicate/prediction"
 
-    def send(self, status="succeeded", key=None, timestamp=None):
+    def send(self, status="succeeded", key=None, timestamp=None, **extra):
         body = json.dumps(
             {
+                **extra,
                 "id": "prediction-id",
                 "status": status,
                 "output": ["https://example.com/result"],
@@ -70,6 +73,18 @@ class ReplicateTunnelTests(unittest.TestCase):
             },
         )
 
+    def test_completion_prices_exact_profile_and_late_metrics_once(self):
+        self.job.metadata = {"hardware_profile": "h100-x4"}
+        self.assertEqual(self.send(metrics={"predict_time": 3600}).status_code, 200)
+        self.assertAlmostEqual(self.store.update_job.await_args.args[1]["cost_usd"], 21.96)
+        self.job.status = "completed"
+        self.job.metadata["usd_per_second"] = 0.01
+        self.assertEqual(self.send(metrics={"predict_time": 60}).status_code, 200)
+        self.assertEqual(self.store.update_job.await_args.args[1], {"cost_usd": 0.6})
+        self.job.cost_usd = 0.6
+        self.assertEqual(self.send(metrics={"predict_time": 60}).status_code, 200)
+        self.assertEqual(self.store.update_job.await_count, 2)
+
     def test_signed_terminal_delivery_is_scoped_and_idempotent(self):
         self.assertEqual(self.send().status_code, 200)
         self.store.find_job_by_external_id.assert_awaited_with("prediction-id", provider="replicate")
@@ -82,6 +97,30 @@ class ReplicateTunnelTests(unittest.TestCase):
         self.job.status = "completed"
         self.assertEqual(self.send().status_code, 200)
         self.assertEqual(self.send("starting").status_code, 200)
+        self.store.update_job.assert_awaited_once()
+
+    def test_named_credential_webhook_checks_the_job_owners_signing_key(self):
+        self.job.metadata["replicate_credential_name"] = "training"
+        owner_signing_key = b"owner-signing-key"
+        self.secret.return_value = base64.b64encode(owner_signing_key).decode()
+        with patch.object(
+            webhooks, "get_replicate_job_auth", new=AsyncMock(return_value={"api_token": "owner-token"})
+        ) as auth:
+            self.assertEqual(self.send().status_code, 401)
+            self.store.update_job.assert_not_awaited()
+            self.assertEqual(self.send(key=owner_signing_key).status_code, 200)
+        auth.assert_awaited_with(self.job)
+        self.secret.assert_awaited_with(api_token="owner-token")
+        self.store.update_job.assert_awaited_once()
+
+    def test_signed_aborted_delivery_closes_prediction_without_a_start(self):
+        self.assertEqual(self.send("aborted").status_code, 200)
+        updates = self.store.update_job.await_args.args[1]
+        self.assertEqual(updates["status"], "cancelled")
+        self.assertIsNone(updates["started_at"])
+        self.assertIn("before training started", updates["error_message"])
+        self.job.status = "cancelled"
+        self.assertEqual(self.send("processing").status_code, 200)
         self.store.update_job.assert_awaited_once()
 
     def test_signed_update_waits_for_registration_and_ignores_other_providers(self):

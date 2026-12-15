@@ -132,7 +132,7 @@ WantedBy=multi-user.target
 version: '3.8'
 services:
   simpletuner:
-    image: ghcr.io/bghira/simpletuner:latest
+    image: ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
     command: simpletuner server --host 0.0.0.0 --port 8001
     deploy:
       resources:
@@ -892,6 +892,16 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
 ```
 
 标签支持 glob 模式（`*` 匹配任意字符）。
+
+### 请求 worker 保存持久检查点
+
+要在 worker 之外保存可恢复的检查点，请在任务的 `publishing_config` 中配置且仅配置一个外部 S3 兼容存储。当前 worker 和替代 worker 都需要能够访问该存储。请使用最新的 worker agent。
+
+```bash
+curl -s -X POST 'http://localhost:8001/api/training/checkpoint/run?job_id=JOB_ID&worker_id=WORKER_ID&durable=true'
+```
+
+响应中包含 `checkpoint_request_id`。轮询 `GET /api/cloud/jobs/<job_id>`，等待对应的 `job.metadata.durable_checkpoint.receipt` 包含 `uri` 和 `step`。回执包含 `error` 表示上传失败。不要仅凭请求响应停止 worker。
 
 ## 常用端点一览
 

@@ -419,7 +419,13 @@ function searchComponent() {
                 try {
                     const elements = strategy();
                     if (elements && elements.length > 0) {
-                        return Array.from(elements);
+                        return Array.from(elements, field => {
+                            const target = field.dataset.searchTarget;
+                            if (target && (field.type === 'hidden' || field.matches(':disabled'))) {
+                                return document.getElementById(target);
+                            }
+                            return field;
+                        });
                     }
                 } catch (e) {
                     console.debug('Field search strategy error:', e);
@@ -478,14 +484,19 @@ function searchComponent() {
             if (!element) return false;
 
             const fullForm = element.closest('[data-search-full-form]');
-            if (fullForm && !fullForm.getClientRects().length) {
-                Alpine.$data(fullForm).hints.ez_mode = false;
-                await this.$nextTick();
+            if (fullForm) {
+                await fullForm.closest('.tab-fragment').sectionsReady;
+                if (this.searchVersion !== version || !element.isConnected) return false;
+                if (!element.getClientRects().length) {
+                    // Reveal this result without changing the saved view for this tab.
+                    Alpine.$data(fullForm).hints.ez_mode = false;
+                    await this.$nextTick();
+                }
             }
             const toggles = this.expandCollapsedSections(element);
             if (toggles.length) this.highlightToggleButtons(toggles);
             await this.$nextTick();
-            if (!element.getClientRects().length) return false;
+            if (this.searchVersion !== version || !element.getClientRects().length) return false;
             this.hasPrimaryHighlight = true;
             this.highlightPrimaryField(element);
             this.scrollToElement(element);
@@ -683,15 +694,18 @@ function searchComponent() {
         },
 
         scrollToElement(element) {
-            element.scrollIntoView({
-                behavior: 'smooth',
-                block: 'center'
-            });
+            // Center in the space left by the fixed toolbar and resizable event dock.
+            const top = document.querySelector('.topbar').offsetHeight;
+            const bottom = document.querySelector('.event-dock').offsetHeight;
+            const previousMargin = element.style.scrollMarginBlock;
+            element.style.scrollMarginBlock = `${top}px ${bottom}px`;
+            element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            element.style.scrollMarginBlock = previousMargin;
         },
 
         focusField(element) {
             if (element.tagName === 'INPUT' || element.tagName === 'TEXTAREA' || element.tagName === 'SELECT') {
-                element.focus();
+                element.focus({ preventScroll: true });
 
                 // For text-based inputs, move cursor to end (only if selection is supported)
                 const textInputTypes = ['text', 'email', 'password', 'search', 'tel', 'url'];

@@ -1,0 +1,76 @@
+{% macro launch_htmx() %}
+    hx-trigger="launch-selected"
+    hx-sync="this:drop"
+    hx-on::config-request="event.detail.headers['X-Worker-Launch'] = this.dataset.workerLaunch || 'review'; event.detail.headers['X-Training-Destination'] = this.dataset.destination; if (this.dataset.onDemand) event.detail.headers['X-On-Demand-Worker'] = this.dataset.onDemand; event.detail.headers['X-Training-Environment'] = this.dataset.environment; if (this.dataset.allowMixedGpuModels !== undefined) event.detail.parameters.__allow_mixed_gpu_models = this.dataset.allowMixedGpuModels"
+    hx-vals="js:{...Alpine.store('trainer').localGpuFormFields}"
+    hx-post="/api/training/start"
+    hx-include="#trainer-form"
+    hx-target="#training-status"
+    hx-swap="innerHTML"
+    hx-disabled-elt="this"
+{% endmacro %}
+
+{% macro launch_dialog(placement) %}
+    <template x-teleport="body">
+        <dialog id="training-launch-picker-{{ placement }}" x-ref="picker" aria-labelledby="training-launch-title-{{ placement }}"
+                class="launch-modal text-start">
+            <div class="modal-header">
+                <h2 id="training-launch-title-{{ placement }}" class="modal-title h5" tabindex="-1" autofocus>
+                    <i class="fas fa-play me-2" aria-hidden="true"></i>Run training on
+                </h2>
+            </div>
+            <div class="modal-body training-launch-options">
+                <button type="button" class="training-launch-option training-launch-local" @click="launch('local')"
+                        aria-describedby="training-local-output-{{ placement }}">
+                    <span class="wizard-icon"><i class="fas fa-desktop text-info" aria-hidden="true"></i></span>
+                    <span>
+                        <strong>Local</strong>
+                        <small>This machine</small>
+                    </span>
+                    <span class="fw-semibold">Run here<i class="fas fa-play fa-sm ms-2" aria-hidden="true"></i></span>
+                </button>
+                <small id="training-local-output-{{ placement }}" class="text-muted text-break" x-show="localOutputDefault"
+                       x-text="localOutputDefault && 'Local output default · ' + localOutputDefault"></small>
+                <div class="worker-selection-tools justify-content-between mb-0" x-show="workers.length">
+                    <h3 class="h6 mb-0">GPU workers</h3>
+                    {% include 'components/worker_group_gpu_models.html' %}
+                </div>
+                <div class="list-group worker-group-list" x-show="workers.length">
+                    {% with compact=true %}{% include 'components/worker_group_choices.html' %}{% endwith %}
+                </div>
+                <p class="small text-muted mb-0" x-show="!workers.length && !replicateAvailable">
+                    No GPU workers are available. Register a worker in GPU Workers to run on a remote machine.
+                </p>
+                <div role="status" :hidden="!selectionIssues.length">
+                    <template x-for="issue in selectionIssues" :key="issue">
+                        <small class="d-block" x-text="issue"></small>
+                    </template>
+                </div>
+                <small class="text-muted" x-show="hasCompatiblePair()">Select hosts in rank order. The first checked host is rank 0.</small>
+                <p class="mb-0" x-show="selected.length > 1" x-text="groupSummary()"></p>
+                <p class="small text-warning mb-0" role="status" x-show="selected.length && !canLaunchSelected">
+                    Review the selected workers or choose another destination.
+                </p>
+                <p class="small text-warning mb-0" role="status" x-show="startsOnDemand">
+                    Starting this Vast.ai instance incurs GPU and transfer charges. SimpleTuner stops it when its queue empties.
+                    Disk storage stays billable. If the instance was deleted, a new rental on the same machine can start within your approved rates.
+                </p>
+                <button type="button" class="training-launch-option" x-show="replicateAvailable"
+                        aria-haspopup="dialog" @click="chooseReplicate()" data-testid="run-replicate">
+                    <span class="wizard-icon"><i class="fas fa-cloud text-info" aria-hidden="true"></i></span>
+                    <span>
+                        <strong>Replicate</strong>
+                        <small>Hosted GPUs</small>
+                    </span>
+                    <span class="fw-semibold">Continue<i class="fas fa-chevron-right fa-sm ms-2" aria-hidden="true"></i></span>
+                </button>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" @click="$refs.picker.close()">Cancel</button>
+                <button type="button" class="btn btn-primary" x-show="workers.length" :disabled="!canLaunchSelected"
+                        @click="launch(selected.join(','))"
+                        x-text="launchLabel">Review worker launch</button>
+            </div>
+        </dialog>
+    </template>
+{% endmacro %}

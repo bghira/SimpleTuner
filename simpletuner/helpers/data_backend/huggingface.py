@@ -9,9 +9,11 @@ from itertools import accumulate, pairwise
 from pathlib import Path
 from typing import Any, BinaryIO, Dict, Optional, Union
 
+import huggingface_hub
 import numpy as np
 import torch
 from atomicwrites import atomic_write
+from huggingface_hub.file_download import REGEX_COMMIT_HASH, repo_folder_name
 from PIL import Image
 
 try:
@@ -553,8 +555,9 @@ class HuggingfaceDatasetsBackend(BaseDataBackend):
             return None
 
         try:
-            # Get the item from dataset
-            item = self.dataset[index]
+            item = self.get_dataset_item(index)
+            if item is None:
+                return None
             if self.dataset_type is DatasetType.VIDEO:
                 column = self.video_column
             elif self.dataset_type is DatasetType.AUDIO:
@@ -957,7 +960,29 @@ class HuggingfaceDatasetsBackend(BaseDataBackend):
         if not self.streaming and (index < 0 or index >= len(self.dataset)):
             logger.warning(f"Retrieving {index=} for {len(self.dataset)=}, returning None")
             return None
-        return self.dataset[index]
+        try:
+            return self.dataset[index]
+        except FileNotFoundError as exc:
+            # An Arrow row can outlive the Hub snapshot file it references.
+            cache = Path(huggingface_hub.constants.HF_HUB_CACHE)
+            if not exc.filename or not Path(exc.filename).is_relative_to(cache):
+                raise
+            parts = Path(exc.filename).relative_to(cache).parts
+            if len(parts) < 4 or ".." in parts:
+                raise
+            repo, directory, revision, *filename = parts
+            if directory != "snapshots" or not REGEX_COMMIT_HASH.fullmatch(revision):
+                raise
+            if repo != repo_folder_name(repo_id=self.dataset_name, repo_type="dataset"):
+                raise
+            huggingface_hub.hf_hub_download(
+                repo_id=self.dataset_name,
+                repo_type="dataset",
+                revision=revision,
+                filename="/".join(filename),
+                token=sdk_token(self.hf_dataset_token_names),
+            )
+            return self.dataset[index]
 
     def __len__(self):
         if self.streaming:

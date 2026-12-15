@@ -976,6 +976,111 @@ class TestTrainer(unittest.TestCase):
         for weight in lora_weights:
             self.assertEqual(weight.device, device)
 
+    def test_init_vae_leaves_source_logging_to_the_model(self):
+        trainer = object.__new__(Trainer)
+        trainer.job_id = "load"
+        trainer.config = SimpleNamespace(
+            pretrained_vae_model_name_or_path=None, vae_path="nvidia/Cosmos-Predict2-2B-Text2Image"
+        )
+        trainer.model = Mock(AUTOENCODER_CLASS=object)
+        trainer._emit_event = Mock()
+
+        with patch("simpletuner.helpers.training.trainer.StateTracker"), self.assertNoLogs("SimpleTuner", level="INFO"):
+            trainer.init_vae()
+
+        trainer.model.load_vae.assert_called_once_with(move_to_device=True)
+        stages = [call.args[0]["stage"] for call in trainer._emit_event.call_args_list]
+        self.assertEqual(
+            [(stage["key"], stage["status"]) for stage in stages], [("init_vae", "running"), ("init_vae", "completed")]
+        )
+
+    def test_loading_stage_reports_hub_bytes_and_restores_loading_before_completion(self):
+        from huggingface_hub.utils.tqdm import tqdm as hub_tqdm
+
+        trainer = object.__new__(Trainer)
+        trainer.job_id = "load"
+        trainer._emit_event = Mock()
+        with trainer._loading_stage("init_text_encoder", "Loading text encoder"):
+            first = hub_tqdm(name="huggingface_hub.http_get", unit="B", total=600, initial=100, disable=True)
+            second = hub_tqdm(name="huggingface_hub.http_get", unit="B", total=400, disable=True)
+            second.update(150)
+            stage = trainer._emit_event.call_args.args[0]["stage"]
+            self.assertEqual(stage["progress"]["percent"], 25)
+            self.assertIn("Loading text encoder", stage["label"])
+            self.assertIn("250B", stage["label"])
+            first.update(500)
+            second.update(250)
+            stage = trainer._emit_event.call_args.args[0]["stage"]
+            self.assertEqual(stage["status"], "running")
+            self.assertEqual(stage["label"], "Loading text encoder")
+            self.assertNotIn("percent", stage["progress"])
+
+        self.assertEqual(trainer._emit_event.call_args.args[0]["stage"]["status"], "completed")
+
+    def test_base_model_download_with_unknown_size_reports_bytes_without_a_percentage(self):
+        from huggingface_hub.utils.tqdm import tqdm as hub_tqdm
+
+        trainer = object.__new__(Trainer)
+        trainer.job_id = "load"
+        trainer.config = SimpleNamespace(pretrained_model_name_or_path="example/model")
+        trainer._emit_event = Mock()
+        trainer._send_webhook_msg = Mock()
+        trainer.accelerator = Mock()
+        trainer._report_cuda_usage_if_requested = Mock()
+
+        def load_model(move_to_device):
+            hub_tqdm(name="huggingface_hub.snapshot_download", unit="it", total=2, disable=True).update()
+            hub_tqdm(name="huggingface_hub.http_get", unit="B", total=None, disable=True).update(128)
+
+        trainer.model = SimpleNamespace(load_model=load_model)
+        trainer.init_load_base_model()
+        start, download, end = [call.args[0] for call in trainer._emit_event.call_args_list]
+        self.assertEqual(start["stage"]["key"], "init_load_base_model")
+        self.assertIn("128B downloaded", download["stage"]["label"])
+        self.assertNotIn("percent", download["stage"]["progress"])
+        self.assertEqual(end["stage"]["status"], "completed")
+        self.assertEqual(end["message"], "Base model has loaded.")
+
+    def test_xet_progress_counts_reconstructed_bytes_once_and_keeps_the_transfer_visible(self):
+        from huggingface_hub.utils.tqdm import tqdm as hub_tqdm
+
+        trainer = object.__new__(Trainer)
+        trainer.job_id = "load"
+        trainer._emit_event = Mock()
+        original_update = hub_tqdm.update
+        with patch("simpletuner.helpers.training.model_download.monotonic", side_effect=[0, 0.5, 1]):
+            with self.assertRaisesRegex(RuntimeError, "interrupted"), trainer._loading_stage("init_vae", "Loading VAE"):
+                name = "huggingface_hub.snapshot_download"
+                files = hub_tqdm(name=name, unit="B", total=0, disable=True)
+                network = hub_tqdm(name=name + ".transfer", unit="B", total=0, disable=True)
+                files.total = 1000
+                network.update(320)
+                self.assertIn("320B received", trainer._emit_event.call_args.args[0]["stage"]["label"])
+                network.update(80)
+                self.assertEqual(trainer._emit_event.call_count, 2)
+                files.update(300)
+                stage = trainer._emit_event.call_args.args[0]["stage"]
+                self.assertEqual(stage["progress"]["percent"], 30)
+                self.assertIn("400B received", stage["label"])
+                raise RuntimeError("interrupted")
+        self.assertIs(hub_tqdm.update, original_update)
+        self.assertEqual(trainer._emit_event.call_args.args[0]["stage"]["status"], "failed")
+
+    def test_preprocessing_reports_loading_and_propagates_errors(self):
+        trainer = object.__new__(Trainer)
+        trainer.job_id = "load"
+        trainer.init_vae = Mock()
+        trainer.init_text_encoder = Mock()
+        trainer._emit_event = Mock()
+        trainer.init_preprocessing_models()
+        trainer.init_text_encoder.side_effect = RuntimeError("encoder unavailable")
+        with self.assertRaisesRegex(RuntimeError, "encoder unavailable"):
+            trainer.init_preprocessing_models()
+        events = [call.args[0] for call in trainer._emit_event.call_args_list]
+        self.assertEqual([event["stage"]["status"] for event in events], ["running", "completed", "running", "failed"])
+        self.assertEqual(events[0]["stage"]["label"], "Loading text encoder")
+        self.assertEqual(events[0]["job_id"], "load")
+
     def test_init_text_encoder_disables_fsdp_cpu_ram_efficient_loading_during_load(self):
         trainer = object.__new__(Trainer)
         observed_env_values = []
@@ -3418,6 +3523,7 @@ class TestTrainer(unittest.TestCase):
                         global_step=110,
                         epoch=1,
                         checkpoint_path=str(incoming_checkpoint),
+                        checkpoint_assets=None,
                     )
                     trainer._drain_hub_upload_futures.assert_called_once_with(wait=True)
 
@@ -3500,6 +3606,16 @@ class TestTrainer(unittest.TestCase):
                 global_step=110,
                 epoch=1,
             )
+
+    def test_checkpoint_assets_are_written_only_by_the_main_process(self):
+        trainer = object.__new__(Trainer)
+        trainer.accelerator = Mock(is_main_process=False)
+        trainer._populate_checkpoint_assets = Mock()
+        trainer._schedule_checkpoint_hub_upload = Mock()
+        trainer._finalize_checkpoint_assets("checkpoint-110", upload_to_hub=True)
+        trainer.accelerator.wait_for_everyone.assert_called_once_with()
+        trainer._populate_checkpoint_assets.assert_not_called()
+        trainer._schedule_checkpoint_hub_upload.assert_not_called()
 
     def test_populate_checkpoint_assets_copies_audio_files(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -3883,6 +3999,8 @@ class TestTrainer(unittest.TestCase):
         trainer.distiller = None
         trainer.optimizer = Mock()
         trainer.optimizer.param_groups = [{"lr": 0.1}]
+        # Loading a checkpoint replaces the group objects, as in torch.optim.Optimizer.
+        trainer.accelerator.load_state.side_effect = lambda _: setattr(trainer.optimizer, "param_groups", [{"lr": 0.05}])
         trainer._emit_event = Mock()
         trainer.job_id = "test-job"
         trainer.model_hooks = SimpleNamespace(training_state_path="training_state-rank1.json")
@@ -3910,6 +4028,7 @@ class TestTrainer(unittest.TestCase):
             ):
                 sampler.reset_mock()
                 trainer.init_resume_checkpoint(lr_scheduler=lr_scheduler)
+                self.assertEqual(trainer.optimizer.param_groups[0]["lr"], 0.1)
                 self.assertEqual(trainer.state["resume_epoch_boundary"], expected_boundary)
                 mode = {"next_epoch": expected_boundary} if expected_boundary is not None else {}
                 sampler.load_states.assert_called_once_with(

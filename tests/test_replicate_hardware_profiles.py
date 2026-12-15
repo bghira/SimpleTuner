@@ -20,6 +20,16 @@ class ReplicateHardwareProfileTests(unittest.IsolatedAsyncioTestCase):
             "simpletuner/advanced-trainer-l40s-x8",
         )
 
+    def test_listed_profiles_report_memory_per_gpu(self):
+        from simpletuner.simpletuner_sdk.server.services.cloud.replicate_profiles import list_replicate_hardware_profiles
+
+        profiles = {profile["id"]: profile for profile in list_replicate_hardware_profiles()}
+        for family, memory in (("h100", 80), ("l40s", 48)):
+            for count in (1, 2, 4, 8):
+                profile = profiles[family if count == 1 else f"{family}-x{count}"]
+                self.assertEqual(profile["num_gpus"], count)
+                self.assertEqual(profile["memory_gb"], memory)
+
     def test_invalid_profile_raises(self):
         from simpletuner.simpletuner_sdk.server.services.cloud.replicate_profiles import normalize_replicate_hardware_profile
 
@@ -108,7 +118,12 @@ class ReplicateHardwareProfileTests(unittest.IsolatedAsyncioTestCase):
         client.get_effective_version = AsyncMock(return_value="simpletuner/advanced-trainer-h100:version123")
         client._get_http_client = AsyncMock(return_value=http_client)
 
-        config = {"--model_type": "lora", "agent_config": {"enabled": True}, "--agent_config": "private.json"}
+        config = {
+            "--model_type": "lora",
+            "distillation_method": "",
+            "agent_config": {"enabled": True},
+            "--agent_config": "private.json",
+        }
         with patch.object(client, "_get_headers", return_value={"Authorization": "Bearer r8-token"}):
             await client.run_job(config=config, dataloader=[], lycoris_config={"algo": "lokr"})
 
@@ -120,7 +135,17 @@ class ReplicateHardwareProfileTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("lycoris_config", prediction_input)
         self.assertNotIn("lycoris_json", prediction_input)
 
-        await client.run_job(config=config, dataloader=[], webhook_url="https://train.example.net/")
+        await client.run_job(
+            config=config,
+            dataloader=[],
+            webhook_url="https://train.example.net/",
+            output_credentials={
+                "SIMPLETUNER_OUTPUT_ACCESS_KEY": "access-example",
+                "SIMPLETUNER_OUTPUT_SECRET_KEY": "secret-example",
+            },
+        )
+        self.assertEqual(http_client.payload["input"]["s3_secret_key"], "secret-example")
+        self.assertNotIn("secret-example", http_client.payload["input"]["config_json"])
         self.assertEqual(http_client.payload["webhook"], "https://train.example.net/api/webhooks/replicate/prediction")
         self.assertEqual(http_client.payload["webhook_events_filter"], ["start", "completed"])
         self.assertNotIn("webhook_config", http_client.payload["input"])

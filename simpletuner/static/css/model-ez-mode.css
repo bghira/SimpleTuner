@@ -22,6 +22,18 @@
     overflow: hidden;
 }
 
+.ez-step:has(.dropdown-menu.show) {
+    overflow: visible;
+    z-index: 1;
+}
+
+#restore-model-path {
+    white-space: normal;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    text-align: start;
+}
+
 .ez-step-header {
     display: flex;
     align-items: center;
@@ -395,126 +407,17 @@
     flex-shrink: 0;
 }
 
-/* ========================================
-   Inline Options (like LoRA Rank)
-   ======================================== */
-.ez-inline-option {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: var(--spacing-md-lg) var(--spacing-lg);
-    background: var(--slate-800-40);
-    border-radius: var(--border-radius-md);
-    gap: var(--spacing-lg);
+.ez-compact-choice:focus-within {
+    outline: 2px solid var(--focus-ring-color);
+    outline-offset: 2px;
 }
 
-.ez-inline-label {
-    display: flex;
-    flex-direction: column;
-    gap: 0.15rem;
+.ez-mode-form .audio-validation [data-field-name="validation_resolution"] {
+    display: none;
 }
 
-.ez-inline-label strong {
-    color: var(--text-heading);
-    font-size: var(--typography-font-size-sm);
-}
-
-.ez-inline-hint {
-    font-size: var(--typography-font-size-xs);
-    color: var(--text-muted);
-}
-
-.ez-inline-input {
-    width: 80px !important;
-    text-align: center;
-}
-
-/* LoRA Rank Slider */
-.ez-rank-slider {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    min-width: 160px;
-}
-
-.ez-rank-slider .form-range {
-    flex: 1;
-    height: 6px;
-    background: var(--surface-field-border);
-    border-radius: 3px;
-    cursor: pointer;
-}
-
-.ez-rank-slider .form-range::-webkit-slider-thumb {
-    width: 18px;
-    height: 18px;
-    background: var(--violet-gradient);
-    border: 2px solid var(--border-soft);
-    border-radius: var(--border-radius-full);
-    cursor: pointer;
-    transition: transform 0.15s ease;
-}
-
-.ez-rank-slider .form-range::-webkit-slider-thumb:hover {
-    transform: scale(1.15);
-}
-
-.ez-rank-slider .form-range::-moz-range-thumb {
-    width: 18px;
-    height: 18px;
-    background: var(--violet-gradient);
-    border: 2px solid var(--border-soft);
-    border-radius: var(--border-radius-full);
-    cursor: pointer;
-}
-
-.ez-rank-value {
-    min-width: 36px;
-    padding: var(--spacing-xs) var(--spacing-sm);
-    background: var(--indigo-bg-active);
-    color: var(--indigo-300);
-    font-size: 0.85rem;
-    font-weight: var(--typography-font-weight-semibold);
-    text-align: center;
-    border-radius: 6px;
-}
-
-/* LoRA Rank Section */
-.ez-lora-rank-section {
-    background: var(--slate-800-40);
-    border-radius: var(--border-radius-md);
-    padding: var(--spacing-lg);
-}
-
-.ez-lora-rank-section .ez-inline-option {
-    background: transparent;
-    padding: 0;
-    margin-bottom: var(--spacing-md);
-}
-
-.ez-rank-explanation {
-    border-top: 1px solid var(--slate-border-subtle);
-    padding-top: var(--spacing-md);
-}
-
-.ez-rank-explanation p {
-    font-size: 0.78rem;
-    color: var(--text-secondary);
-    line-height: var(--typography-line-height-normal);
-    margin-bottom: var(--spacing-sm);
-}
-
-.ez-rank-explanation p strong {
-    color: var(--text-body);
-}
-
-.ez-rank-explanation .text-muted {
-    font-size: 0.72rem;
-    color: var(--text-muted) !important;
-}
-
-.ez-rank-explanation .fa-lightbulb {
-    color: var(--amber-400);
+.ez-mode-form [data-field-name="pretrained_model_name_or_path"] {
+    width: 100%;
 }
 
 /* ========================================
@@ -543,42 +446,6 @@
 .ez-option-row.ez-option-subtle {
     background: var(--slate-800-15);
     border: 1px dashed var(--slate-border);
-}
-
-.ez-option-toggle,
-.ez-option-input {
-    flex-shrink: 0;
-    padding-top: 0.1rem;
-}
-
-.ez-option-toggles {
-    display: flex;
-    align-items: center;
-    flex-shrink: 0;
-}
-
-/* VAE Options Section */
-.ez-vae-section {
-    padding: var(--spacing-md-lg) var(--spacing-lg);
-    background: var(--slate-800-15);
-    border: 1px dashed var(--slate-border);
-    border-radius: var(--border-radius-md);
-}
-
-.ez-vae-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 1rem;
-}
-
-.ez-vae-item {
-    padding: 0.5rem 0;
-}
-
-@media (max-width: 768px) {
-    .ez-vae-grid {
-        grid-template-columns: 1fr;
-    }
 }
 
 .ez-option-info {
@@ -647,56 +514,6 @@
     padding: 0.35rem 0.6rem;
 }
 
-/* Checkboxes */
-.ez-mode-form .form-check-input {
-    background-color: var(--slate-800-80);
-    border: 1.5px solid var(--slate-border-strong);
-    width: 1.15em;
-    height: 1.15em;
-    cursor: pointer;
-}
-
-.ez-mode-form .form-check-input:checked {
-    background-color: var(--violet-600);
-    border-color: var(--violet-600);
-}
-
-.ez-mode-form .form-check-input:focus {
-    border-color: var(--violet-400);
-    box-shadow: 0 0 0 0.2rem rgba(167, 139, 250, 0.2);
-}
-
-.ez-mode-form .form-check-label {
-    color: var(--text-heading);
-    font-size: 0.85rem;
-    cursor: pointer;
-}
-
-/* Field hints */
-.ez-field-hint {
-    font-size: var(--typography-font-size-xs);
-    color: var(--text-secondary);
-    margin-top: var(--spacing-sm);
-    line-height: 1.4;
-}
-
-.ez-field-hint.text-warning {
-    color: var(--amber-400) !important;
-}
-
-.ez-field-hint strong {
-    color: var(--text-body);
-}
-
-.ez-field-hint .text-success {
-    color: var(--success-bright) !important;
-}
-
-/* Warning border for dangerous options */
-.ez-mode-form .form-select.border-warning {
-    border-color: var(--warning) !important;
-}
-
 /* ========================================
    Footer
    ======================================== */
@@ -719,44 +536,67 @@
     color: var(--text-body);
 }
 
-.ez-mode-footer .btn-outline-light {
-    color: var(--text-heading);
-    border-color: rgba(148, 163, 184, 0.35);
+/* Persistent form navigation */
+.form-mode-header,
+.form-mode-header h2,
+.form-mode-actions {
+    display: flex;
+    align-items: center;
 }
 
-.ez-mode-footer .btn-outline-light:hover {
-    background: var(--slate-border);
-    color: var(--text-bright);
+.form-mode-header {
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 1rem;
+    margin-bottom: 1.25rem;
+    padding-bottom: 1rem;
+    border-bottom: 1px solid var(--panel-border);
 }
 
-/* ========================================
-   Hero Header Adjustments
-   ======================================== */
-.model-ez-mode-hero .hero-cta {
-    text-align: left;
-    padding: 1.75rem 2rem 1.5rem;
-}
-
-.model-ez-mode-hero .hero-content {
-    max-width: none;
-}
-
-.model-ez-mode-hero .hero-icon {
-    width: 52px;
-    height: 52px;
-    font-size: 1.35rem;
+.form-mode-header h2 {
+    gap: .75rem;
     margin: 0;
+    color: var(--text-heading);
+    font-size: 1.5rem;
+    font-weight: 600;
 }
 
-.model-ez-mode-hero .hero-title {
-    font-size: 1.15rem;
-    margin-bottom: 0.35rem;
+.form-mode-header h2 i {
+    display: grid;
+    place-items: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    background: var(--indigo-bg-active);
+    border: 1px solid var(--indigo-border);
+    border-radius: .625rem;
+    font-size: 1.1rem;
 }
 
-.model-ez-mode-hero .hero-description {
-    font-size: 0.85rem;
-    margin-bottom: 0;
-    color: var(--text-secondary);
+.form-mode-actions {
+    gap: .5rem;
+    flex-wrap: wrap;
+}
+
+@media (max-width: 640px) {
+    .form-mode-header {
+        gap: .625rem;
+        margin-bottom: .75rem;
+        padding-bottom: .75rem;
+    }
+
+    .form-mode-header h2 {
+        font-size: 1.25rem;
+    }
+
+    .form-mode-header h2 i {
+        width: 2rem;
+        height: 2rem;
+    }
+
+    .ez-step-content,
+    .ez-step-header {
+        padding: .75rem;
+    }
 }
 
 /* ========================================
@@ -789,15 +629,6 @@
         margin-top: 0.5rem;
     }
 
-    .ez-inline-option {
-        flex-direction: column;
-        align-items: stretch;
-    }
-
-    .ez-inline-input {
-        width: 100% !important;
-    }
-
     .ez-option-row {
         flex-direction: column;
         gap: 0.5rem;
@@ -826,11 +657,6 @@
 
     .ez-option-row.ez-option-subtle {
         flex-direction: column;
-    }
-
-    .ez-option-toggles {
-        flex-wrap: wrap;
-        gap: 0.5rem;
     }
 
     .ez-mode-footer {
@@ -870,4 +696,77 @@
 /* Loading spinner */
 .model-ez-mode-hero .spinner-border {
     color: var(--violet-400) !important;
+}
+
+/* Easy Mode uses the same controls and leaves Full Form collapse preferences intact. */
+.form-easy [data-full-only],
+.form-easy .section-toggle,
+.form-easy:not(:has(#push_to_hub:checked)) #section-repository {
+    display: none !important;
+}
+
+.form-easy .form-section > .row.collapse {
+    display: flex;
+}
+
+.form-easy > .card-body {
+    padding: 0;
+}
+
+.form-easy.card {
+    background: transparent;
+    border: 0;
+}
+
+.form-easy .form-section,
+.form-mode-overrides {
+    background: var(--card-bg);
+    border: 1px solid var(--panel-border);
+    border-radius: var(--border-radius-lg);
+    overflow-wrap: anywhere;
+}
+
+.form-mode-overrides {
+    padding: .75rem 1rem;
+    font-size: .875rem;
+    color: var(--text-secondary);
+}
+
+.form-easy .form-section .section-title {
+    text-transform: none;
+    letter-spacing: normal;
+    font-size: 1.05rem;
+    color: var(--text-heading);
+}
+
+.form-easy .form-section .form-text {
+    color: var(--text-secondary);
+}
+
+.form-easy .form-check-input {
+    appearance: auto;
+    accent-color: var(--accent-purple);
+}
+
+.form-easy .form-check .form-check-label {
+    margin-left: 0;
+}
+
+.form-easy .form-label {
+    color: var(--text-heading);
+}
+
+.form-easy .worker-selection-intro {
+    gap: .5rem;
+    flex-wrap: wrap;
+}
+
+.form-easy .form-section:last-of-type {
+    margin-bottom: 0 !important;
+}
+
+@media (max-width: 640px) {
+    .form-easy .form-section {
+        padding: .75rem;
+    }
 }

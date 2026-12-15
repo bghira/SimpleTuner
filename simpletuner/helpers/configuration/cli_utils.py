@@ -46,7 +46,8 @@ _LEGACY_ARG_HANDLERS: dict[str, Callable[[object, list[str], dict[str, object]],
 
 
 def normalize_model_family(value: str) -> str:
-    return (value or "").strip().lower()
+    normalized = (value or "").strip().lower()
+    return "z_image" if normalized == "z-image" else normalized
 
 
 def normalize_lr_scheduler_value(value: object, warmup_steps: object | None = None) -> object:
@@ -289,13 +290,7 @@ def mapping_to_cli_args(
         if not value_str:
             if canonical_key in {"webhook_config", "publishing_config", "peft_lora_target_modules"}:
                 continue
-            if isinstance(value, str) and field is not None and getattr(field, "allow_empty", False):
-                if field.field_type == FieldType.SELECT:
-                    choice_values = [
-                        choice.get("value") if isinstance(choice, Mapping) else choice for choice in (field.choices or [])
-                    ]
-                    if None in choice_values and "" not in choice_values:
-                        continue
+            if isinstance(value, str) and field is not None and field.allow_empty and not field.empty_select_uses_default:
                 cli_args.append(_format_key_value(key, ""))
             continue
 

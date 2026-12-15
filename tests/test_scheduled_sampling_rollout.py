@@ -4,13 +4,15 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import torch
+import torch.nn.functional as F
 from diffusers import DDPMScheduler
 from torch.testing import assert_close
 
 from simpletuner.diff2flow.bridge import DiffusionToFlowBridge
 from simpletuner.helpers.models.common import ModelFoundation, PredictionTypes
-from simpletuner.helpers.scheduled_sampling.plan import ScheduledSamplingPlan, build_rollout_schedule
-from simpletuner.helpers.scheduled_sampling.rollout import _slice_batch_for_index, apply_scheduled_sampling_rollout
+from simpletuner.helpers.scheduled_sampling.plan import ScheduledSamplingPlan, build_rollout_schedule, rollout_probability
+from simpletuner.helpers.scheduled_sampling.reflexflow import apply_reflexflow, flow_coordinates
+from simpletuner.helpers.scheduled_sampling.rollout import apply_scheduled_sampling_rollout
 from simpletuner.helpers.scheduled_sampling.skrample_adapter import make_sampler, make_sigma_schedule_from_ddpm
 
 
@@ -45,6 +47,11 @@ class _DummyFlowScheduler:
 class _DummyFlowModel:
     PREDICTION_TYPE = PredictionTypes.FLOW_MATCHING
 
+    flow_matching_timesteps_from_sigmas = ModelFoundation.flow_matching_timesteps_from_sigmas
+    scheduled_sampling_prediction = ModelFoundation.scheduled_sampling_prediction
+    prediction_to_noiseward_flow = ModelFoundation.prediction_to_noiseward_flow
+    flow_matching_target_direction = ModelFoundation.flow_matching_target_direction
+
     def __init__(self, value: float = 0.1):
         self.value = value
 
@@ -53,19 +60,193 @@ class _DummyFlowModel:
 
 
 class ScheduledSamplingRolloutTests(unittest.TestCase):
-    def test_nested_conditioning_latents_follow_batched_references_flag(self):
-        references = [torch.tensor([[1], [2]]), torch.tensor([[3, 4], [5, 6]])]
-        batch = {"model_inputs": {"video": {"conditioning_latents": references}}}
-        device = torch.device("cpu")
+    def test_batched_shifted_flow_preserves_conditioning_and_target_coordinates(self):
+        scheduler = _DummyFlowScheduler(1000)
+        scheduler.sigmas = torch.linspace(1, 0, 1000)
+        model = _DummyFlowModel()
+        sigmas = torch.tensor([0.79925, 0.8, 0.2]).reshape(-1, 1, 1, 1)
+        target = sigmas.flatten() * 1000
+        steps = torch.tensor([2, 1, 0])
+        references = [torch.arange(3), torch.arange(3) + 4]
+        text = (torch.randn(3, 4, 2), torch.ones(3, 4), None, None)
+        batch = dict(
+            latents=torch.zeros_like(sigmas),
+            input_noise=torch.ones_like(sigmas),
+            noise=torch.zeros_like(sigmas),
+            noisy_latents=sigmas.clone(),
+            sigmas=sigmas,
+            timesteps=target,
+            hdit_conditioning=text,
+            model_inputs={"video": {"conditioning_latents": references}},
+            scheduled_sampling_plan=ScheduledSamplingPlan(target.long(), target.long() + steps, steps),
+        )
+        calls = []
 
-        sliced = _slice_batch_for_index(batch, 1, device, batched_references=True)
-        nested = sliced["model_inputs"]["video"]["conditioning_latents"]
-        self.assertEqual(len(nested), len(references))
-        for result, reference in zip(nested, references):
-            assert_close(result, reference[1:2])
+        def predict(prepared_batch):
+            self.assertFalse(torch.is_grad_enabled())
+            self.assertIs(prepared_batch["hdit_conditioning"], text)
+            self.assertIs(prepared_batch["model_inputs"]["video"]["conditioning_latents"], references)
+            self.assertEqual(len(prepared_batch["noisy_latents"]), 3)
+            assert_close(prepared_batch["sigmas"].flatten() * 1000, prepared_batch["timesteps"])
+            calls.append(prepared_batch["sigmas"].flatten())
+            return torch.zeros_like(sigmas)
 
-        unsliced = _slice_batch_for_index(batch, 1, device)
-        self.assertIs(unsliced["model_inputs"]["video"]["conditioning_latents"], references)
+        model.controlnet_predict = predict
+        apply_scheduled_sampling_rollout(model, batch, scheduler, SimpleNamespace(controlnet=True))
+        self.assertEqual(len(calls), 2)
+        assert_close(calls[0], torch.tensor([0.80125, 0.801, 0.2]))
+        assert_close(calls[1], torch.tensor([0.80025, 0.8, 0.2]))
+        assert_close(batch["noisy_latents"].flatten(), calls[0])
+        self.assertIs(batch["timesteps"], target)
+        self.assertIs(batch["sigmas"], sigmas)
+
+    def test_native_inverse_time_and_velocity_with_generated_plan(self):
+        model = _DummyFlowModel(-1.0)
+        model.flow_matching_timesteps_from_sigmas = lambda sigma, **kwargs: 1 - sigma
+        model.flow_matching_target_direction = lambda: -1
+        sigma = torch.tensor([0.3, 0.9995, 1.0])
+        latents = torch.zeros(3, 2, 2)
+        batch = dict(
+            latents=latents,
+            noise=torch.ones_like(latents),
+            sigmas=sigma,
+            timesteps=1 - sigma,
+            noisy_latents=sigma[:, None, None].expand_as(latents),
+        )
+        with patch.object(model, "model_predict", wraps=model.model_predict) as predict:
+            apply_scheduled_sampling_rollout(
+                model,
+                batch,
+                _DummyFlowScheduler(1000),
+                SimpleNamespace(scheduled_sampling_max_step_offset=1, scheduled_sampling_probability=1.0),
+            )
+        predict.assert_called_once()
+        assert_close(predict.call_args.kwargs["prepared_batch"]["timesteps"], torch.tensor([0.699, 0.0, 0.0]))
+        assert_close(batch["noisy_latents"][:, 0, 0], sigma)
+
+    def test_edm_rollout_in_normalized_coordinates(self):
+        model = _DummyModel()
+        model.PREDICTION_TYPE = PredictionTypes.SAMPLE
+        model.sigma_max = 80.0
+        sigma = torch.tensor([0.2, 1.0, 80.0])
+        latents = torch.randn(3, 2, 3, 2, 2)
+        noise = torch.randn_like(latents)
+        base = latents + sigma.view(3, 1, 1, 1, 1) * noise
+        batch = dict(latents=latents, noise=noise, noisy_latents=base, sigmas=sigma, timesteps=sigma)
+
+        def predict(prepared_batch):
+            assert_close(prepared_batch["noisy_latents"], latents + prepared_batch["sigmas"].view(3, 1, 1, 1, 1) * noise)
+            return latents
+
+        model.model_predict = predict
+        apply_scheduled_sampling_rollout(
+            model, batch, None, SimpleNamespace(scheduled_sampling_max_step_offset=1, scheduled_sampling_probability=1.0)
+        )
+        assert_close(batch["noisy_latents"], base)
+
+    def test_batched_diffusion_matches_single_trajectories(self):
+        scheduler = DDPMScheduler(num_train_timesteps=100)
+        target = torch.tensor([12, 22, 12, 45, 25])
+        steps = torch.tensor([3, 2, 3, 0, 1])
+        latents = torch.randn(5, 2, 2, 2)
+        noise = torch.randn_like(latents)
+        model = _DummyModel()
+
+        def run(index):
+            t, k = target[index], steps[index]
+            batch = dict(
+                latents=latents[index],
+                noise=noise[index],
+                timesteps=t,
+                noisy_latents=scheduler.add_noise(latents[index], noise[index], t),
+                scheduled_sampling_plan=ScheduledSamplingPlan(t, t + k, k),
+            )
+            return apply_scheduled_sampling_rollout(model, batch, scheduler, config)["noisy_latents"]
+
+        for kind in (PredictionTypes.EPSILON, PredictionTypes.V_PREDICTION, PredictionTypes.SAMPLE):
+            model.PREDICTION_TYPE = kind
+            for sampler in ("euler", "unip", "unipc", "dpm"):
+                with self.subTest(kind=kind, sampler=sampler):
+                    config = SimpleNamespace(scheduled_sampling_sampler=sampler)
+                    with patch.object(model, "model_predict", wraps=model.model_predict) as predict:
+                        result = run(slice(None))
+                    self.assertEqual(predict.call_count, 3)
+                    self.assertEqual([len(c.kwargs["prepared_batch"]["timesteps"]) for c in predict.call_args_list], [5] * 3)
+                    assert_close(result, torch.cat([run(slice(i, i + 1)) for i in range(5)]))
+
+    def test_stride_changes_distance_without_adding_forwards(self):
+        model = _DummyFlowModel(0.0)
+        scheduler = _DummyFlowScheduler(1000)
+        sigma = torch.tensor([0.48, 0.9905, 1.0])
+        batch = dict(
+            latents=torch.zeros(3, 1),
+            noise=torch.ones(3, 1),
+            timesteps=sigma * 1000,
+            sigmas=sigma,
+            noisy_latents=sigma[:, None],
+        )
+        config = SimpleNamespace(
+            scheduled_sampling_step_stride=32, scheduled_sampling_max_step_offset=1, scheduled_sampling_probability=1.0
+        )
+        with patch.object(model, "model_predict", wraps=model.model_predict) as predict:
+            apply_scheduled_sampling_rollout(model, batch, scheduler, config)
+        predict.assert_called_once()
+        assert_close(batch["noisy_latents"].flatten(), torch.tensor([0.512, 1.0, 1.0]))
+        assert_close(batch["sigmas"], sigma)
+        assert_close(predict.call_args.kwargs["prepared_batch"]["timesteps"], torch.tensor([512.0, 1000.0, 1000.0]))
+
+    def test_discrete_stride_clips_first_step_and_preserves_solver_history(self):
+        scheduler = DDPMScheduler(num_train_timesteps=100)
+        target = torch.tensor([5, 72, 91, 99])
+        clean = torch.randn(4, 2, 2, 2)
+        noise = torch.randn_like(clean)
+        model = _DummyModel()
+        model.PREDICTION_TYPE = PredictionTypes.SAMPLE
+        with patch("torch.randint", return_value=torch.tensor([3, 3, 3, 3])):
+            plan = build_rollout_schedule(
+                num_train_timesteps=100, batch_size=4, max_step_offset=3, device="cpu", base_timesteps=target, step_stride=20
+            )
+        self.assertEqual(plan.source_timesteps.tolist(), [65, 99, 99, 99])
+        self.assertEqual(plan.rollout_steps.tolist(), [3, 2, 1, 0])
+        for sampler in ("euler", "unip", "unipc", "dpm"):
+            with self.subTest(sampler=sampler):
+                times = []
+
+                def predict(prepared_batch):
+                    times.append(prepared_batch["timesteps"].tolist())
+                    return clean
+
+                model.model_predict = predict
+                expected = scheduler.add_noise(clean, noise, target)
+                batch = dict(
+                    latents=clean, noise=noise, timesteps=target, noisy_latents=expected, scheduled_sampling_plan=plan
+                )
+                apply_scheduled_sampling_rollout(
+                    model, batch, scheduler, SimpleNamespace(scheduled_sampling_sampler=sampler)
+                )
+                self.assertEqual(times, [[65, 99, 99, 99], [45, 92, 91, 99], [25, 72, 91, 99]])
+                assert_close(batch["noisy_latents"], expected, rtol=2e-5, atol=2e-5)
+
+    def test_stride_requires_positive_integer(self):
+        for stride in (0, -2, 1.5, True):
+            with self.assertRaisesRegex(ValueError, "scheduled_sampling_step_stride"):
+                build_rollout_schedule(
+                    num_train_timesteps=10, batch_size=1, max_step_offset=1, device="cpu", step_stride=stride
+                )
+
+    def test_ramp_respects_zero_endpoints_and_delayed_start(self):
+        cfg = SimpleNamespace(
+            scheduled_sampling_probability=0.7,
+            scheduled_sampling_prob_start=0.0,
+            scheduled_sampling_prob_end=1.0,
+            scheduled_sampling_ramp_steps=10,
+            scheduled_sampling_start_step=5,
+        )
+        self.assertEqual([rollout_probability(cfg, i) for i in (0, 5, 10, 15)], [0.0, 0.0, 0.5, 1.0])
+        cfg.scheduled_sampling_prob_end = 0.0
+        self.assertEqual(rollout_probability(cfg, 15), 0.0)
+        cfg.scheduled_sampling_ramp_steps = 0
+        self.assertEqual(rollout_probability(cfg, 4), 0.0)
 
     def test_diff2flow_bridge_matches_flow_target(self):
         scheduler = DDPMScheduler(num_train_timesteps=8)
@@ -254,19 +435,17 @@ class ScheduledSamplingRolloutTests(unittest.TestCase):
 
         updated = apply_scheduled_sampling_rollout(model, prepared_batch, scheduler, config)
 
-        expected = torch.tensor([0.9333], dtype=torch.float32)
+        expected = torch.tensor([1 / 3 + 0.5 * 0.9], dtype=torch.float32)
         assert_close(updated["noisy_latents"].flatten(), expected, atol=1e-3, rtol=1e-3)
         self.assertEqual(updated["timesteps"][0].item(), 1)
         assert_close(updated["sigmas"][0], scheduler.sigmas[1], atol=1e-6, rtol=1e-6)
         # ReflexFlow caches should be populated
         assert "_reflexflow_clean_pred" in updated
-        assert "_reflexflow_biased_pred" in updated
+        self.assertNotIn("_reflexflow_biased_pred", updated)
+        assert_close(updated["_reflexflow_mask"], torch.tensor([True]))
 
-    def test_continuous_flow_rollout_slices_references_and_advances_paired_audio(self):
+    def test_continuous_flow_rollout_batches_references_and_advances_paired_audio(self):
         class _JointFlowModel(_DummyFlowModel):
-            SCHEDULED_SAMPLING_FLOW_TIMESTEP_SCALE = 1000.0
-            SCHEDULED_SAMPLING_JOINT_AUDIO = True
-            SCHEDULED_SAMPLING_BATCHED_REFERENCES = True
 
             def model_predict(self, prepared_batch):
                 self.calls.append(prepared_batch)
@@ -300,8 +479,8 @@ class ScheduledSamplingRolloutTests(unittest.TestCase):
         apply_scheduled_sampling_rollout(
             model, batch, _DummyFlowScheduler(1000), SimpleNamespace(scheduled_sampling_reflexflow=True)
         )
-        self.assertEqual([call["timesteps"].item() for call in model.calls], [500.25, 502.25, 501.25, 500.25, 400.5])
-        self.assertTrue(all(ref.shape[0] == 1 for call in model.calls for ref in call["conditioning_latents"]))
+        assert_close(torch.stack([call["timesteps"][0] for call in model.calls]), torch.tensor([500.25, 502.25, 501.25]))
+        self.assertTrue(all(ref.shape[0] == 2 for call in model.calls for ref in call["conditioning_latents"]))
         assert_close(batch["timesteps"], base_timesteps)
         assert_close(batch["sigmas"], sigmas)
         assert_close(batch["noisy_latents"][:, 0, 0, 0, 0], torch.tensor([0.50225, 0.4005]))
@@ -393,6 +572,97 @@ class _FlowLossModel(ModelFoundation):
 
 
 class ReflexFlowLossTests(unittest.TestCase):
+    def test_disabled_or_inactive_rows_keep_exact_base_loss_and_gradient(self):
+        model = _FlowLossModel()
+        model.config.scheduled_sampling_reflexflow_alpha = 0
+        model.config.scheduled_sampling_reflexflow_beta2 = 2
+        x = torch.zeros(2, 1, 1, 2)
+        pred = torch.tensor([0.0, 1.0]).repeat(2, 1).reshape_as(x).requires_grad_()
+        noise = torch.tensor([1.0, 0.0]).repeat(2, 1).reshape_as(x)
+        batch = dict(latents=x, noise=noise, noisy_latents=noise / 2, sigmas=torch.tensor([0.5, 0.5]))
+        output = {"model_prediction": pred}
+        base = model.loss(batch, output)
+        grad = torch.autograd.grad(base, pred)[0]
+        self.assertEqual(base.item(), 1.0)
+        batch["_reflexflow_mask"] = torch.tensor([True, False])
+        loss = model.loss(batch, output)
+        # Orthogonal predicted and target directions give ADR=2 for the first row.
+        assert_close(loss, torch.tensor((2 + 20 + 1) / 2))
+        loss.backward()
+        assert_close(pred.grad[1], grad[1], atol=0, rtol=0)
+        self.assertLess(pred.grad[0, 0, 0, 0].item(), grad[0, 0, 0, 0].item())
+
+    def test_native_prediction_conversions_agree_and_backpropagate(self):
+        model = _FlowLossModel()
+        model.noise_schedule = scheduler = DDPMScheduler(num_train_timesteps=100)
+        x = torch.randn(2, 2, 3, 4)
+        noise = torch.randn_like(x)
+        t = torch.tensor([17, 89])
+        state = scheduler.add_noise(x, noise, t)
+        targets = {
+            PredictionTypes.SAMPLE: x,
+            PredictionTypes.EPSILON: noise,
+            PredictionTypes.V_PREDICTION: scheduler.get_velocity(x, noise, t),
+        }
+        for kind, native in targets.items():
+            with self.subTest(kind=kind):
+                model.PREDICTION_TYPE = kind
+                pred = native.clone().requires_grad_()
+                batch = dict(
+                    noisy_latents=state,
+                    latents=x,
+                    noise=noise,
+                    timesteps=t,
+                    _reflexflow_mask=torch.tensor([True, False]),
+                    _reflexflow_clean_pred=noise - x,
+                )
+                normalized, velocity = flow_coordinates(model, batch, pred)
+                assert_close(velocity, noise - x, atol=2e-5, rtol=1e-5)
+                assert_close(
+                    F.normalize((normalized - x).flatten(1)), F.normalize(velocity.flatten(1)), atol=2e-5, rtol=1e-5
+                )
+                loss = model.loss(batch, {"model_prediction": pred})
+                self.assertLess(loss.item(), 1e-8)
+                loss.backward()
+                self.assertTrue(pred.grad.isfinite().all())
+
+    def test_direction_is_native_and_excludes_masked_pixels(self):
+        model = _FlowLossModel()
+        model.flow_matching_target_direction = lambda: -1.0
+        model.config.scheduled_sampling_reflexflow_alpha = 0
+        noisy = torch.tensor([[[[0.5, 1.0]]]])
+        batch = dict(
+            noisy_latents=noisy,
+            latents=torch.zeros_like(noisy),
+            sigmas=torch.tensor([0.5]),
+            _reflexflow_mask=torch.tensor([True]),
+        )
+        pred = torch.tensor([[[[-1.0, 100.0]]]])
+        result = apply_reflexflow(model, batch, pred, torch.zeros_like(pred), mask=torch.tensor([[[[1, 0]]]]))
+        assert_close(result, torch.zeros_like(result))
+
+    def test_adr_only_skips_clean_forward_and_never_backprops_through_rollout(self):
+        model = _DummyFlowModel()
+        config = SimpleNamespace(
+            scheduled_sampling_max_step_offset=1,
+            scheduled_sampling_probability=1.0,
+            scheduled_sampling_reflexflow=True,
+            scheduled_sampling_reflexflow_alpha=0,
+        )
+        x = torch.zeros(2, 3)
+        batch = dict(
+            latents=x,
+            noise=torch.ones_like(x),
+            noisy_latents=x + 0.5,
+            sigmas=torch.full((2,), 0.5),
+            timesteps=torch.full((2,), 500.0),
+        )
+        with patch.object(model, "model_predict", wraps=model.model_predict) as predict:
+            apply_scheduled_sampling_rollout(model, batch, _DummyFlowScheduler(1000), config)
+            predict.assert_called_once()
+        self.assertNotIn("_reflexflow_clean_pred", batch)
+        self.assertFalse(batch["noisy_latents"].requires_grad)
+
     def test_reflexflow_weighting_and_adr(self):
         model = _FlowLossModel()
         latents = torch.zeros((1, 1, 1, 1), dtype=torch.float32)
@@ -403,13 +673,14 @@ class ReflexFlowLossTests(unittest.TestCase):
             "noisy_latents": torch.full_like(latents, 0.3),
             "timesteps": torch.tensor([1.0]),
             "_reflexflow_clean_pred": torch.full_like(latents, 0.6),
-            "_reflexflow_biased_pred": torch.full_like(latents, 0.4),
+            "_reflexflow_mask": torch.tensor([True]),
+            "sigmas": torch.tensor([0.3]),
         }
         model_output = {"model_prediction": torch.full_like(latents, 0.7)}
 
         loss = model.loss(prepared_batch, model_output, apply_conditioning_mask=False)
-        # Base loss (0.09) is doubled by FC weighting; ADR term is zero when aligned with the noise-facing flow vector.
-        self.assertAlmostEqual(loss.item(), 0.18, places=4)
+        # The residual is doubled before squaring. The predicted and noise-facing directions agree.
+        self.assertAlmostEqual(loss.item(), 0.36, places=4)
 
 
 if __name__ == "__main__":

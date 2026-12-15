@@ -11,7 +11,6 @@
         this.form = null; // Will be set after DOM is loaded
         this.apiBaseUrl = null; // Will be set after config detection
         this.callbackUrl = null; // Will be set after config detection
-        this.modelFlavours = {}; // Cache model flavour responses by family
         this.modelDetails = {}; // Cache model metadata keyed by family
         this._modelDetailsRequestToken = null;
         this.fsdpModal = null;
@@ -104,6 +103,17 @@
             }
         });
 
+        window.addEventListener('trainer-form-values-applied', () => {
+            const family = document.getElementById('model_family');
+            const flavour = document.getElementById('model_flavour');
+            if (!family || !flavour) return;
+            if (flavour.dataset.family !== family.value) {
+                this.updateModelFlavours(family.value, false);
+            } else {
+                this.updateModelSource(flavour, false);
+            }
+        });
+
         this._htmxHandlersRegistered = true;
     }
 
@@ -170,13 +180,11 @@
     }
 
     setupFieldDependencies() {
-        this.initializeModelFlavours();
-
         const modelType = document.getElementById('model_type');
         const modelFamily = document.getElementById('model_family');
         const loraType = document.getElementById('lora_type');
 
-        const updateDependencies = async () => {
+        const updateDependencies = (event) => {
             const modelTypeValue = modelType ? modelType.value : undefined;
             const modelFamilyValue = modelFamily ? modelFamily.value : undefined;
             const loraTypeValue = loraType ? loraType.value : undefined;
@@ -185,8 +193,9 @@
             this.updateFluxLoraVisibility(modelFamilyValue, modelTypeValue);
             this.updateLycorisVisibility(loraTypeValue, modelTypeValue);
             this.updateQuantizationAvailability(modelTypeValue);
-            await this.updateModelFlavours(modelFamilyValue);
-            await this.updateTextEncoderCapabilities(modelFamilyValue);
+            if (modelFamily && (!event || event.target === modelFamily)) {
+                this.updateModelFlavours(modelFamilyValue, Boolean(event));
+            }
         };
 
         if (modelType && !modelType.dataset.dependenciesBound) {
@@ -207,12 +216,6 @@
         updateDependencies();
         this.observeDangerModeToggle();
         this.enforceDangerModeGates();
-    }
-
-    initializeModelFlavours() {
-        if (!this.modelFlavours) {
-            this.modelFlavours = {};
-        }
     }
 
     async fetchModelDetails(modelFamily) {
@@ -321,20 +324,7 @@
         return Boolean(value);
     }
 
-    async updateTextEncoderCapabilities(modelFamily) {
-        const requestToken = Symbol('model-details');
-        this._modelDetailsRequestToken = requestToken;
-
-        const details = await this.fetchModelDetails(modelFamily);
-
-        if (this._modelDetailsRequestToken !== requestToken) {
-            return; // A newer request superseded this one
-        }
-
-        if (modelFamily && !details) {
-            return; // Preserve existing visibility when metadata lookup fails
-        }
-
+    updateTextEncoderCapabilities(details) {
         let supportsTextEncoder = false;
         let encoderCount = 0;
 
@@ -370,146 +360,63 @@
         });
     }
 
-    async fetchModelFlavours(modelFamily) {
-        if (!modelFamily) {
-            return [];
-        }
+    updateModelSource(select, changed) {
+        const path = document.getElementById('pretrained_model_name_or_path');
+        const details = this.modelDetails[select.dataset.family];
+        const flavour = select.value || details?.default_flavour;
+        const source = details?.attributes.huggingface_paths?.[flavour];
+        path.placeholder = source || 'Leave blank to use the selected flavour';
+        if (!changed || !path.value || path.value === source) return;
 
-        // Check cache first
-        if (this.modelFlavours[modelFamily]) {
-            return this.modelFlavours[modelFamily];
-        }
-
-        try {
-            const response = await fetch(`${this.callbackUrl}/api/models/${modelFamily}/flavours`);
-            if (!response.ok) {
-                throw new Error(`Failed to fetch flavours for ${modelFamily}`);
-            }
-            const data = await response.json();
-            // Cache the flavours - just use the raw values from backend
-            this.modelFlavours[modelFamily] = data.flavours.map(flavour => ({
-                value: flavour,
-                label: flavour,
-                path: '' // Path will be determined by backend based on flavour
-            }));
-            return this.modelFlavours[modelFamily];
-        } catch (error) {
-            console.error(`Error fetching flavours for ${modelFamily}:`, error);
-            return [];
-        }
+        const restore = document.getElementById('restore-model-path');
+        const previous = path.value;
+        path.value = '';
+        path.dispatchEvent(new Event('input', { bubbles: true }));
+        restore.textContent = `Restore previous path · ${previous}`;
+        restore.onclick = () => {
+            path.value = previous;
+            path.dispatchEvent(new Event('input', { bubbles: true }));
+        };
+        path.oninput = () => { restore.hidden = true; };
+        restore.hidden = false;
     }
 
-    async updateModelFlavours(modelFamily) {
-        const flavourSelect = document.getElementById('model_flavour');
+    async updateModelFlavours(family, familyChanged) {
+        const select = document.getElementById('model_flavour');
+        if (!select) return;
 
-        if (!flavourSelect) {
+        select.dataset.family = family;
+        const request = Symbol('model-details');
+        this._modelDetailsRequestToken = request;
+        const saved = select.value;
+        if (familyChanged) {
+            select.replaceChildren(new Option('Loading flavours…', ''));
+            select.dispatchEvent(new Event('input', { bubbles: true }));
+            this.updateModelSource(select, true);
+        }
+        select.disabled = true;
+        if (!family) {
+            select.replaceChildren(new Option('Select a model family first', ''));
             return;
         }
 
-        const wrapper = flavourSelect.closest('.mb-3') || flavourSelect.parentElement;
-        const initialValue = flavourSelect.dataset.currentValue
-            || flavourSelect.dataset.initialValue
-            || flavourSelect.value
-            || '';
-
-        if (!modelFamily) {
-            flavourSelect.innerHTML = '<option value="">Select a model family first</option>';
-            flavourSelect.disabled = true;
-            if (wrapper) {
-                wrapper.classList.remove('d-none');
-            }
+        const details = await this.fetchModelDetails(family);
+        if (this._modelDetailsRequestToken !== request || !select.isConnected) return;
+        if (!details) {
+            if (familyChanged) select.replaceChildren(new Option('Could not load flavours', ''));
+            select.disabled = familyChanged;
             return;
         }
-
-        flavourSelect.disabled = true;
-        flavourSelect.innerHTML = '<option value="">Loading flavours...</option>';
-
-        const flavours = await this.fetchModelFlavours(modelFamily);
-
-        // Reset options regardless of result to avoid stale entries
-        flavourSelect.innerHTML = '<option value="">Default</option>';
-
-        if (!Array.isArray(flavours) || flavours.length === 0) {
-            flavourSelect.innerHTML = '<option value="">No flavours available</option>';
-            flavourSelect.disabled = true;
-            flavourSelect.dataset.currentValue = '';
-            return;
-        }
-
-        const normalizedFlavours = flavours.map((entry) => (
-            typeof entry === 'string'
-                ? { value: entry, label: entry, path: '' }
-                : entry
-        ));
-
-        normalizedFlavours.forEach((flavour) => {
-            const option = document.createElement('option');
-            option.value = flavour.value;
-            option.textContent = flavour.label || flavour.value;
-            if (flavour.path) {
-                option.dataset.path = flavour.path;
-            }
-            flavourSelect.appendChild(option);
-        });
-
-        if (!flavourSelect.dataset.listenerAdded) {
-            flavourSelect.addEventListener('change', (event) => {
-                flavourSelect.dataset.currentValue = event.target.value || '';
-
-                const selectedOption = event.target.selectedOptions[0];
-                const modelPath = document.getElementById('model_path');
-
-                if (selectedOption && selectedOption.dataset.path && modelPath) {
-                    modelPath.value = selectedOption.dataset.path;
-                    modelPath.dataset.autofilled = 'true';
-                } else if (!event.target.value && modelPath && modelPath.dataset.autofilled === 'true') {
-                    modelPath.value = '';
-                    delete modelPath.dataset.autofilled;
-                }
-            });
-            flavourSelect.dataset.listenerAdded = 'true';
-        }
-
-        let targetValue = '';
-
-        if (initialValue && normalizedFlavours.some((flavour) => flavour.value === initialValue)) {
-            targetValue = initialValue;
-        } else if (normalizedFlavours.length === 1) {
-            targetValue = normalizedFlavours[0].value;
-        } else {
-            const details = await this.fetchModelDetails(modelFamily);
-            const defaultFlavour = details?.default_flavour
-                || details?.attributes?.default_model_flavour
-                || '';
-
-            if (defaultFlavour && normalizedFlavours.some((flavour) => flavour.value === defaultFlavour)) {
-                targetValue = defaultFlavour;
-            }
-        }
-
-        if (targetValue) {
-            flavourSelect.value = targetValue;
-            flavourSelect.dataset.currentValue = targetValue;
-
-            const selectedOption = flavourSelect.selectedOptions[0];
-            const modelPath = document.getElementById('model_path');
-
-            if (selectedOption && selectedOption.dataset.path && modelPath) {
-                modelPath.value = selectedOption.dataset.path;
-                modelPath.dataset.autofilled = 'true';
-            }
-        } else {
-            flavourSelect.value = '';
-            flavourSelect.dataset.currentValue = '';
-
-            const modelPath = document.getElementById('model_path');
-            if (modelPath && modelPath.dataset.autofilled === 'true') {
-                modelPath.value = '';
-                delete modelPath.dataset.autofilled;
-            }
-        }
-
-        flavourSelect.disabled = false;
+        this.updateTextEncoderCapabilities(details);
+        const choices = details.flavours;
+        const label = details.default_flavour ? `Default (${details.default_flavour})` : 'Default';
+        select.replaceChildren(new Option(label, ''), ...choices.map(value => new Option(value, value)));
+        const draft = window.Alpine.store('trainer').formValueStore['--model_flavour']?.value;
+        const value = familyChanged ? '' : draft ?? saved;
+        select.value = choices.includes(value) ? value : '';
+        select.disabled = !choices.length;
+        select.onchange = () => this.updateModelSource(select, true);
+        this.updateModelSource(select, false);
     }
 
     observeDangerModeToggle() {
@@ -665,20 +572,8 @@
     }
 
     setupButtonHandlers() {
-        const validateBtn = document.getElementById('validateBtn');
         const runBtn = document.getElementById('runBtn');
         const cancelBtn = document.getElementById('cancelBtn');
-
-        const validateUsesHTMX = validateBtn?.hasAttribute('hx-post');
-        if (validateBtn && !validateUsesHTMX && !validateBtn.dataset.listenerAdded) {
-            validateBtn.addEventListener('click', (e) => {
-                e.preventDefault();
-                this.handleValidate();
-            });
-            validateBtn.dataset.listenerAdded = 'true';
-        } else if (!validateBtn) {
-            console.error('Validate button not found');
-        }
 
         if (!runBtn) {
             console.error('Run button not found');
@@ -972,30 +867,6 @@
         return this.fsdpModal;
     }
 
-    async handleValidate() {
-        // Starting validation
-        const payload = this.getPayload();
-        if (!payload) {
-            console.error('Failed to get payload');
-            return;
-        }
-        // Validation payload prepared
-
-        const button = document.getElementById('validateBtn');
-        this.setButtonLoading(button, true, 'Validating...');
-
-        try {
-            const response = await this.apiCall('/api/training/validate', payload);
-            // Validation completed successfully
-            this.handleResponse(response, 'Configuration validated successfully!');
-        } catch (error) {
-            console.error('Validation error:', error);
-            this.showError(error.message);
-        } finally {
-            this.setButtonLoading(button, false, '<i class="fas fa-check-circle"></i> Validate Config');
-        }
-    }
-
     async handleRun() {
         const payload = this.getPayload();
         if (!payload) return;
@@ -1075,22 +946,7 @@
 
         if (trainerStore) {
             try {
-                if (typeof trainerStore.normalizeCheckboxFormData === 'function') {
-                    trainerStore.normalizeCheckboxFormData.call(trainerStore, formData);
-                }
-                if (typeof trainerStore.ensureCompleteFormData === 'function') {
-                    trainerStore.ensureCompleteFormData.call(trainerStore, formData);
-                }
-                if (typeof trainerStore.appendConfigValuesToFormData === 'function') {
-                    trainerStore.appendConfigValuesToFormData.call(
-                        trainerStore,
-                        formData,
-                        trainerStore.activeEnvironmentConfig || {},
-                    );
-                }
-                if (typeof trainerStore.normalizeCheckboxFormData === 'function') {
-                    trainerStore.normalizeCheckboxFormData.call(trainerStore, formData);
-                }
+                trainerStore.mergeConfigFormData(formData);
             } catch (error) {
                 console.warn('Unable to merge full trainer form data from store:', error);
             }

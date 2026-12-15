@@ -19,12 +19,14 @@ _DELIVERY_QUEUE_SIZE = 128
 class WorkerTelemetrySender:
     """Send progress snapshots, validation outputs, and training milestones in the background."""
 
-    def __init__(self, url: str, token: str):
+    def __init__(self, url: str, token: str, session_id: str | None = None):
         self._url = url
         self._validation_url = url.removesuffix("/status") + "/validation"
         self._milestone_url = url.removesuffix("/status") + "/milestone"
         self.callback_url = url.partition("/api/workers/job/")[0] + "/callback"
         self._headers = {"X-Worker-Token": token}
+        if session_id:
+            self._headers["X-Worker-Session"] = session_id
         self._pending: dict[str, dict] = {}
         self._deliveries: deque[tuple[str, dict]] = deque(maxlen=_DELIVERY_QUEUE_SIZE)
         self._condition = Condition()
@@ -52,7 +54,7 @@ class WorkerTelemetrySender:
         return reports
 
     def enqueue(self, report: dict) -> None:
-        kind = next((key for key in ("rank_observation", "validation") if key in report), "progress")
+        kind = next((key for key in ("rank_observation", "validation", "stage") if key in report), "progress")
         with self._condition:
             if self._closed:
                 return
@@ -151,6 +153,10 @@ class WorkerTelemetrySender:
                 self._post(session, self._url, batch[kind])
             except requests.RequestException as exc:
                 logging.warning("Could not report worker training progress: %s", exc)
+                # Older orchestrators reject stage reports. Retrying them would block step updates.
+                if kind == "stage" and exc.response is not None and exc.response.status_code == 422:
+                    del batch[kind]
+                    continue
                 with self._condition:
                     if not self._closed:
                         unsuperseded = {key: report for key, report in batch.items() if key not in self._pending}

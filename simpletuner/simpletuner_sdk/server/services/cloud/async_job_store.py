@@ -22,11 +22,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .base import CloudJobStatus, JobType, UnifiedJob
+from .spending import Spending
 from .storage import (
     AuditStore,
     BackupManager,
@@ -135,6 +137,7 @@ class AsyncJobStore:
         # Initialize component stores with shared db path
         self._jobs = JobRepository(self._db_path)
         self._provider_config = ProviderConfigStore(self._db_path)
+        self.spending = Spending(self, self._jobs)
         self._upload_progress = UploadProgressStore(self._db_path)
 
         # Async stores need explicit initialization
@@ -155,6 +158,10 @@ class AsyncJobStore:
         self._initialized = True
 
     # ==================== Idempotency ====================
+
+    @property
+    def submission_keys(self) -> IdempotencyStore:
+        return self._idempotency
 
     async def check_idempotency_key(self, key: str, user_id: Optional[int] = None) -> Optional[str]:
         """Check if an idempotency key exists and return the associated job_id."""
@@ -180,9 +187,9 @@ class AsyncJobStore:
 
     # ==================== Job CRUD ====================
 
-    async def add_job(self, job: UnifiedJob) -> None:
-        """Add a new job."""
-        await self._jobs.add(job)
+    async def add_job(self, job: UnifiedJob) -> bool:
+        """Insert a new job and report whether it was created."""
+        return await self._jobs.add(job)
 
     async def create_worker_retry(
         self, parent: UnifiedJob, child: UnifiedJob, principal: str, key: str | None, revision: str | None
@@ -195,6 +202,9 @@ class AsyncJobStore:
 
     async def finish_group_member(self, job_id, worker_id, status, error, log_tail):
         return await self._jobs.finish_group_member(job_id, worker_id, status, error, log_tail)
+
+    async def worker_resume_runs(self, owner, environment, source_id=None):
+        return await self._jobs.worker_resume_runs(owner, environment, source_id)
 
     async def get_job(self, job_id: str) -> Optional[UnifiedJob]:
         """Get a job by ID."""
@@ -236,6 +246,14 @@ class AsyncJobStore:
         """List jobs with filtering."""
         return await self._jobs.list(limit, offset, job_type, status, user_id, provider)
 
+    async def get_job_runtime(
+        self, days: int, job_type: JobType | None, status: str | None, user_id: int | None, provider: str | None
+    ) -> dict[str, float]:
+        runtime, _ = await self._metrics.runtime_by_source(
+            datetime.now(timezone.utc), days, job_type=job_type, status=status, user_id=user_id, provider=provider
+        )
+        return runtime
+
     async def finished_job_ids(
         self, job_type: JobType | None, status: str | None, user_id: int | None, provider: str | None
     ) -> list[str]:
@@ -252,7 +270,9 @@ class AsyncJobStore:
         from .job_logs import clear_local_job_logs
 
         return await self._jobs.delete(
-            job.job_id, expected_status=job.status, on_delete=partial(clear_local_job_logs, job) if clear_logs else None
+            job.job_id,
+            expected_status=job.status,
+            on_delete=partial(clear_local_job_logs, job) if clear_logs else None,
         )
 
     async def cleanup_old_jobs(self, retention_days: int = 90) -> int:
@@ -261,13 +281,27 @@ class AsyncJobStore:
 
     # ==================== Metrics ====================
 
-    async def get_job_history_for_chart(self, days: int = 30) -> List[Dict[str, Any]]:
+    async def get_job_history_for_chart(self, days: int = 30, provider: str | None = None) -> List[Dict[str, Any]]:
         """Get job history aggregated by day."""
-        return await self._metrics.get_daily_breakdown(days)
+        jobs = {row["date"]: row for row in await self._metrics.get_daily_breakdown(days, provider)}
+        costs = await self.spending.daily_costs(days, provider=provider)
+        rows = []
+        for day in sorted(jobs.keys() | costs.keys()):
+            row = jobs.get(day, dict(date=day, total_jobs=0, completed=0, failed=0, cancelled=0, local_jobs=0, cloud_jobs=0))
+            rows.append(dict(row, total_cost_usd=costs.get(day, 0)))
+        return rows
 
-    async def get_metrics_summary(self, days: int = 30) -> Dict[str, Any]:
+    async def average_prediction_duration(self, provider: str, profile: str):
+        return await self._metrics.average_prediction_duration(provider, profile)
+
+    async def get_metrics_summary(self, days: int = 30, provider: str | None = None) -> Dict[str, Any]:
         """Get summary metrics."""
-        return await self._metrics.get_summary(days)
+        summary = await self._metrics.get_summary(days, provider)
+        usage = await self.spending.usage(days, provider=provider)
+        summary.update(
+            total_cost_usd=usage.spent, billed_usd=usage.billed, estimated_usd=usage.estimated, reserved_usd=usage.reserved
+        )
+        return summary
 
     # ==================== Provider Config ====================
 

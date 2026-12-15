@@ -48,6 +48,44 @@ class RemoteGateTests(unittest.TestCase):
         self.assertEqual(response.status_code, 409)
         authenticate.assert_awaited_once_with("test-worker")
 
+    def test_worker_cache_reply_uses_worker_auth_on_published_listener(self):
+        from uuid import uuid4
+
+        route = "/api/workers/model-cache-result"
+        reply = {"request_id": str(uuid4()), "result": {"revisions": []}}
+        self.assertEqual(self.client.post(route, json=reply).status_code, 422)
+        with patch(
+            "simpletuner.simpletuner_sdk.server.routes.workers.validate_worker_token",
+            new=AsyncMock(return_value=SimpleNamespace(worker_id="gpu")),
+        ) as authenticate:
+            response = self.client.post(route, headers={"X-Worker-Token": "test-worker"}, json=reply)
+        self.assertEqual(response.status_code, 404)
+        authenticate.assert_awaited_once_with("test-worker")
+
+    def test_inference_routes_require_worker_credentials_and_assignment(self):
+        from uuid import uuid4
+
+        probe = str(uuid4())
+        for method, path, kwargs in (
+            ("GET", f"probe/{probe}", {}),
+            ("POST", "probe", {"json": {"request_id": probe, "access": "cached", "gbps": 1}}),
+            ("GET", "one/file/0", {}),
+            ("POST", "one/status", {"json": {"status": "running"}}),
+            ("POST", "one/output", {"data": {"metadata": "{}"}, "files": {"media": ("test.png", b"sample")}}),
+        ):
+            route = f"/api/workers/inference/{path}"
+            with (
+                self.subTest(path=path),
+                patch(
+                    "simpletuner.simpletuner_sdk.server.routes.workers.validate_worker_token",
+                    new=AsyncMock(return_value=SimpleNamespace(worker_id="gpu")),
+                ) as authenticate,
+            ):
+                self.assertEqual(self.client.request(method, route, **kwargs).status_code, 422)
+                response = self.client.request(method, route, headers={"X-Worker-Token": "worker"}, **kwargs)
+                self.assertEqual(response.status_code, 409)
+                authenticate.assert_awaited_once_with("worker")
+
     def test_worker_checkpoint_reply_uses_worker_auth_on_published_listener(self):
         from uuid import uuid4
 
@@ -72,6 +110,56 @@ class RemoteGateTests(unittest.TestCase):
             response = self.client.post(route, headers={"X-Worker-Token": "test-worker"}, json=reply)
         self.assertEqual(response.status_code, 200, response.text)
         authenticate.assert_awaited_once_with("test-worker")
+
+    def test_worker_milestone_uses_worker_auth_on_published_listener(self):
+        route = "/api/workers/job/one/milestone"
+        payload = {"event": "checkpoint_saved", "timestamp": "1970-01-01T00:00:01Z"}
+        worker = SimpleNamespace(worker_id="lead")
+        job = SimpleNamespace(
+            job_id="one", provider="worker", status="running", is_terminal=False, metadata={"worker_id": "lead"}
+        )
+        with (
+            patch(
+                "simpletuner.simpletuner_sdk.server.routes.workers.validate_worker_token", new=AsyncMock(return_value=worker)
+            ) as authenticate,
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository.get_job_repository",
+                return_value=SimpleNamespace(get=AsyncMock(return_value=job)),
+            ),
+            patch("simpletuner.simpletuner_sdk.server.routes.workers.publish_trainer_event") as publish,
+        ):
+            response = self.client.post(route, headers={"X-Worker-Token": "test-worker"}, json=payload)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(self.client.post(route, json=payload).status_code, 422)
+        authenticate.assert_awaited_once_with("test-worker")
+        publish.assert_called_once_with("one", "checkpoint_saved", 1.0)
+
+    def test_durable_checkpoint_receipt_uses_worker_auth_on_published_listener(self):
+        from uuid import uuid4
+
+        route = "/api/workers/job/one/durable-checkpoint"
+        request = uuid4()
+        uri = f"s3://checkpoints/run/worker-checkpoints/{request.hex}/checkpoint-11"
+        payload = {"request_id": str(request), "uri": uri, "step": 11}
+        self.assertEqual(self.client.post(route, json=payload).status_code, 422)
+        worker = SimpleNamespace(worker_id="lead", session_id="training-session")
+        job = SimpleNamespace(job_id="one", attempt=2, metadata={"worker_id": "lead"})
+        jobs = SimpleNamespace(get=AsyncMock(return_value=job), record_worker_checkpoint=AsyncMock(return_value=True))
+        with (
+            patch(
+                "simpletuner.simpletuner_sdk.server.routes.workers.validate_worker_token", new=AsyncMock(return_value=worker)
+            ) as authenticate,
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository.get_job_repository",
+                return_value=jobs,
+            ),
+        ):
+            response = self.client.post(route, headers={"X-Worker-Token": "test-worker"}, json=payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        authenticate.assert_awaited_once_with("test-worker")
+        jobs.record_worker_checkpoint.assert_awaited_once_with(
+            "one", "lead", 2, request.hex, "training-session", receipt={"uri": uri, "step": 11}
+        )
 
     def test_browser_can_open_login_shell(self):
         response = self.client.get("/web")

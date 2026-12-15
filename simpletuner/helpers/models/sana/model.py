@@ -26,6 +26,7 @@ from simpletuner.helpers.models.common import (
 )
 from simpletuner.helpers.models.sana.pipeline import SanaImg2ImgPipeline
 from simpletuner.helpers.models.sana.transformer import SanaTransformer2DModel
+from simpletuner.helpers.scheduled_sampling.reflexflow import apply_reflexflow
 from simpletuner.helpers.training.flow_match import fix_flow_match_euler_schedule_bounds
 
 logger = logging.getLogger(__name__)
@@ -361,6 +362,7 @@ class Sana(ImageModelFoundation):
 
         loss = weighting * (model_pred.float() - target.float()) ** 2
 
+        mask_image = None
         loss_mask_type = prepared_batch.get("loss_mask_type")
         if loss_mask_type == "mask" and apply_conditioning_mask:
             mask_image = (
@@ -368,7 +370,6 @@ class Sana(ImageModelFoundation):
             )
             mask_image = torch.nn.functional.interpolate(mask_image, size=loss.shape[2:], mode="area")
             mask_image = mask_image / 2 + 0.5
-            loss = loss * mask_image
         elif loss_mask_type == "segmentation" and apply_conditioning_mask:
             if random.random() < self.config.masked_loss_probability:
                 mask_image = prepared_batch["conditioning_pixel_values"].to(dtype=loss.dtype, device=loss.device)
@@ -376,8 +377,10 @@ class Sana(ImageModelFoundation):
                 mask_image = torch.nn.functional.interpolate(mask_image, size=loss.shape[2:], mode="area")
                 mask_image = mask_image / 2 + 0.5
                 mask_image = (mask_image > 0).to(dtype=loss.dtype, device=loss.device)
-                loss = loss * mask_image
 
+        loss = apply_reflexflow(self, prepared_batch, model_pred, loss, mask=mask_image)
+        if mask_image is not None:
+            loss = loss * mask_image
         loss = loss.mean(dim=list(range(1, len(loss.shape)))).mean()
         return loss
 
@@ -405,8 +408,9 @@ class Sana(ImageModelFoundation):
             weighting = compute_loss_weighting_for_sd3(weighting_scheme, sigmas=sigmas.to(model_pred.device))
         weighting = weighting.view(weighting.shape[0], *([1] * (model_pred.dim() - 1)))
         loss = weighting * (model_pred.float() - target.float()) ** 2
-        return self._apply_xm_conditioning_mask(
+        return self._finalize_xm_loss(
             prepared_batch,
+            model_pred,
             loss,
             apply_conditioning_mask=apply_conditioning_mask,
             family_name=family_name or "Sana",

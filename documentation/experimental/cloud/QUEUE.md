@@ -1,7 +1,7 @@
 # Queue System
 
 > **Status:** Experimental
-> **Available in:** Web UI (Cloud tab)
+> **Available in:** Web UI (Job Queue tab)
 
 The queue system manages job scheduling, concurrency limits, and fair-share allocation for cloud training jobs. It's always active, even in single-user mode, enabling features like overnight job scheduling and controlled resource usage.
 
@@ -15,7 +15,7 @@ When you submit a cloud training job, it's added to the queue and processed base
 
 ## Queue Status
 
-Access the queue panel by clicking the **queue icon** in the Cloud tab action bar. The panel shows:
+Open **Job Queue** and choose **Queued** for pending jobs or **Approvals** to review requests. Administrators can change concurrency under **Scheduler → Limits** and manage polling, dispatch and cleanup under **Scheduler → Operations**. The runtime chart on **Job Queue** follows the selected source, status, and period.
 
 | Metric | Description |
 |--------|-------------|
@@ -158,7 +158,7 @@ Cancels a job that hasn't started yet.
 POST /api/queue/{job_id}/approve
 ```
 
-Admin-only. Approves a job that requires approval (e.g., exceeds cost threshold).
+This endpoint releases a `blocked` scheduler entry. For a Replicate response with `pending_approval`, use `GET /api/approvals/requests?pending_only=true` and the **request ID** with `POST /api/approvals/requests/{id}/approve`. The queue job ID cannot authorize that purchase.
 
 ### Reject Blocked Job
 
@@ -487,7 +487,7 @@ curl -X POST http://localhost:8000/api/queue/concurrency \
   }'
 ```
 
-**Via Web UI:** Cloud tab → Queue Panel → Settings
+**Via Web UI:** Job Queue → Scheduler → Limits
 
 | Setting | Default | Description |
 |---------|---------|-------------|
@@ -521,7 +521,7 @@ Jobs without a `team_id` are not subject to team limits.
 
 #### Enabling Fair-Share
 
-**Via UI:** Cloud tab → Queue Panel → Toggle "Fair-Share Scheduling"
+**Via UI:** Job Queue → Scheduler → Limits → Toggle "Fair-Share Scheduling"
 
 **Via API:**
 
@@ -562,14 +562,23 @@ Jobs waiting longer than `starvation_threshold_minutes` receive a priority boost
 
 ## Approval Workflow
 
-Jobs can be marked as requiring approval (e.g., when estimated cost exceeds a threshold):
+When an authenticated Replicate submission to `POST /api/cloud/jobs/submit` matches a rule or a `require_approval` quota, the response has `status: "pending_approval"`. SimpleTuner encrypts the submitted inputs and holds the request for up to 24 hours. No prediction runs and no concurrency slot stays reserved while it waits.
 
-1. Job submitted with `requires_approval: true`
-2. Job enters `blocked` status
-3. Admin reviews in queue panel or via API
-4. Admin approves or rejects
-5. If approved, job moves to `pending` and is scheduled normally
+A different authorized reviewer can use Administration → Approvals or the API below. Quota exceptions require an administrator. Approval rechecks the submitter’s permissions, price, hardware, quotas and shared budget. A higher estimate requires a new review. Rejection or expiry ends the request without a launch.
 
+```http
+GET /api/approvals/requests?pending_only=true
+
+POST /api/approvals/requests/{id}/approve
+Content-Type: application/json
+
+{}
+
+POST /api/approvals/requests/{id}/reject
+Content-Type: application/json
+
+{"reason": "Over budget"}
+```
 See [Enterprise Guide](../server/ENTERPRISE.md) for approval rule configuration.
 
 ## Troubleshooting

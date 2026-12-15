@@ -1,108 +1,77 @@
-<!-- Auth Provider Form Modal -->
-<div class="modal fade" :class="{ 'show d-block': authProviderFormOpen }" tabindex="-1"
-     x-show="authProviderFormOpen" @keydown.escape="authProviderFormOpen = false">
-    <div class="modal-dialog modal-dialog-centered modal-lg">
-        <div class="modal-content bg-dark">
-            <div class="modal-header border-secondary py-2">
-                <h6 class="modal-title">
-                    <i class="fas me-2" :class="authProviderForm.provider_type === 'oidc' ? 'fa-openid' : 'fa-sitemap'"></i>
-                    <span x-text="editingAuthProvider ? 'Edit Auth Provider' : 'Add Auth Provider'"></span>
-                </h6>
-                <button type="button" class="btn-close btn-close-white" @click="authProviderFormOpen = false"></button>
-            </div>
-            <div class="modal-body">
-                <div class="row mb-3">
-                    <div class="col-md-6">
-                        <label class="form-label small">Provider Name</label>
-                        <input type="text" class="form-control form-control-sm bg-dark text-light border-secondary"
-                               x-model="authProviderForm.name" required placeholder="e.g., Corporate SSO">
-                    </div>
-                    <div class="col-md-3">
-                        <label class="form-label small">Type</label>
-                        <select class="form-select form-select-sm bg-dark text-light border-secondary"
-                                x-model="authProviderForm.provider_type" :disabled="editingAuthProvider">
-                            <option value="oidc">OIDC</option>
-                            <option value="ldap">LDAP</option>
-                        </select>
-                    </div>
-                    <div class="col-md-3 d-flex align-items-end">
-                        <div class="form-check">
-                            <input class="form-check-input" type="checkbox" id="auth-provider-enabled" x-model="authProviderForm.enabled">
-                            <label class="form-check-label small" for="auth-provider-enabled">Enabled</label>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- OIDC Configuration -->
-                <div x-show="authProviderForm.provider_type === 'oidc'">
-                    <h6 class="small text-muted mb-2"><i class="fab fa-openid me-1"></i>OIDC Configuration</h6>
-                    <div class="mb-3">
-                        <label class="form-label small">Issuer URL</label>
-                        <input type="url" class="form-control form-control-sm bg-dark text-light border-secondary"
-                               x-model="authProviderForm.config.issuer_url" placeholder="https://auth.example.com/realms/myrealm">
-                        <div class="form-text small">The OpenID Connect discovery URL (without .well-known/openid-configuration)</div>
-                    </div>
-                    <div class="row mb-3">
-                        <div class="col-md-6">
-                            <label class="form-label small">Client ID</label>
-                            <input type="text" class="form-control form-control-sm bg-dark text-light border-secondary"
-                                   x-model="authProviderForm.config.client_id" placeholder="simpletuner">
-                        </div>
-                        <div class="col-md-6">
-                            <label class="form-label small">Client Secret</label>
-                            <input type="password" class="form-control form-control-sm bg-dark text-light border-secondary"
-                                   x-model="authProviderForm.config.client_secret" placeholder="••••••••">
-                        </div>
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label small">Scopes</label>
-                        <input type="text" class="form-control form-control-sm bg-dark text-light border-secondary"
-                               x-model="authProviderForm.config.scopes" placeholder="openid email profile">
-                    </div>
-                </div>
-
-                <!-- LDAP Configuration -->
-                <div x-show="authProviderForm.provider_type === 'ldap'">
-                    <h6 class="small text-muted mb-2"><i class="fas fa-sitemap me-1"></i>LDAP Configuration</h6>
-                    <div class="mb-3">
-                        <label class="form-label small">Server URL</label>
-                        <input type="text" class="form-control form-control-sm bg-dark text-light border-secondary"
-                               x-model="authProviderForm.config.server_url" placeholder="ldap://ldap.example.com:389">
-                    </div>
-                    <div class="row mb-3">
-                        <div class="col-md-6">
-                            <label class="form-label small">Bind DN</label>
-                            <input type="text" class="form-control form-control-sm bg-dark text-light border-secondary"
-                                   x-model="authProviderForm.config.bind_dn" placeholder="cn=admin,dc=example,dc=com">
-                        </div>
-                        <div class="col-md-6">
-                            <label class="form-label small">Bind Password</label>
-                            <input type="password" class="form-control form-control-sm bg-dark text-light border-secondary"
-                                   x-model="authProviderForm.config.bind_password" placeholder="••••••••">
-                        </div>
-                    </div>
-                    <div class="row mb-3">
-                        <div class="col-md-6">
-                            <label class="form-label small">User Base DN</label>
-                            <input type="text" class="form-control form-control-sm bg-dark text-light border-secondary"
-                                   x-model="authProviderForm.config.user_base_dn" placeholder="ou=users,dc=example,dc=com">
-                        </div>
-                        <div class="col-md-6">
-                            <label class="form-label small">User Search Filter</label>
-                            <input type="text" class="form-control form-control-sm bg-dark text-light border-secondary"
-                                   x-model="authProviderForm.config.user_search_filter" placeholder="(uid={username})">
-                        </div>
-                    </div>
-                </div>
-            </div>
-            <div class="modal-footer border-secondary py-2">
-                <button type="button" class="btn btn-secondary btn-sm" @click="authProviderFormOpen = false">Cancel</button>
-                <button type="button" class="btn btn-primary btn-sm" @click="saveAuthProvider()" :disabled="saving">
-                    <i class="fas fa-spinner fa-spin me-1" x-show="saving"></i>
-                    <span x-text="editingAuthProvider ? 'Update' : 'Create'"></span>
-                </button>
-            </div>
-        </div>
-    </div>
+{% macro provider_field(key, label, placeholder='', type='text', required=false) %}
+<div class="mt-3">
+    <label class="form-label" for="provider-{{ key }}">{{ label }}</label>
+    <input class="form-control" id="provider-{{ key }}" type="{{ type }}" x-model="authProviderForm.config.{{ key }}"
+           {% if type == 'password' %}autocomplete="new-password"{% endif %}
+           {% if required %}required{% endif %} placeholder="{{ placeholder }}">
 </div>
-<div class="modal-backdrop fade show" x-show="authProviderFormOpen" @click="authProviderFormOpen = false"></div>
+{% endmacro %}
+
+<dialog class="admin-editor" id="auth-provider-editor" aria-labelledby="auth-provider-title"
+        x-effect="authProviderFormOpen ? $el.showModal() : $el.close()"
+        @close="authProviderFormOpen = false; authProviderForm.config = {}" @cancel="if (saving) $event.preventDefault()">
+    <div class="modal-header px-3 py-2">
+        <h3 id="auth-provider-title" class="modal-title h5 text-break"
+            x-text="editingAuthProvider ? 'Edit ' + editingAuthProvider.name : 'Add ' + authProviderForm.provider_type.toUpperCase() + ' provider'"></h3>
+    </div>
+    <form id="provider-form" class="modal-body p-3" @submit.prevent="saveAuthProvider()">
+        <fieldset :disabled="saving">
+            <div x-show="!editingAuthProvider" class="mb-3">
+                <label class="form-label" for="provider-name">Provider name</label>
+                <input id="provider-name" class="form-control" x-model.trim="authProviderForm.name"
+                       :disabled="!!editingAuthProvider" required pattern="[^\/]+" title="Use a name without slashes">
+            </div>
+            <div class="row g-2">
+                <div class="col-sm-5">
+                    <label for="auth-provider-enabled" class="form-label">Sign-in</label>
+                    <select id="auth-provider-enabled" class="form-select" x-model.boolean="authProviderForm.enabled">
+                        <option value="true">Enabled</option>
+                        <option value="false">Disabled</option>
+                    </select>
+                </div>
+                <div class="col-sm-7">
+                    <label for="provider-create-users" class="form-label">First sign-in</label>
+                    <select id="provider-create-users" class="form-select" x-model.boolean="authProviderForm.auto_create_users">
+                        <option value="true">Create an account</option>
+                        <option value="false">Existing accounts only</option>
+                    </select>
+                </div>
+            </div>
+            <p x-show="editingAuthProvider" class="form-text mt-3 mb-0">
+                Leave fields blank to keep the saved settings. Add a new provider to use a different server.
+            </p>
+            <template x-if="authProviderForm.provider_type === 'oidc'">
+                <div>
+                    <template x-if="!editingAuthProvider">
+                        <div>
+                            {{ provider_field('issuer', 'Issuer URL', 'https://auth.example.com', 'url', true) }}
+                            {{ provider_field('client_id', 'Client ID', 'simpletuner', required=true) }}
+                        </div>
+                    </template>
+                    {{ provider_field('client_secret', 'Client secret', type='password') }}
+                    {{ provider_field('scopes', 'Scopes', 'openid email profile') }}
+                </div>
+            </template>
+            <template x-if="authProviderForm.provider_type === 'ldap'">
+                <div>
+                    <template x-if="!editingAuthProvider">
+                        <div>
+                            {{ provider_field('server', 'Server URL', 'ldaps://ldap.example.com', 'url', true) }}
+                            {{ provider_field('base_dn', 'Base DN', 'dc=example,dc=com', required=true) }}
+                        </div>
+                    </template>
+                    {{ provider_field('bind_dn', 'Bind DN', 'cn=admin,dc=example,dc=com') }}
+                    {{ provider_field('bind_password', 'Bind password', type='password') }}
+                    {{ provider_field('user_search_base', 'User search base', 'ou=people,dc=example,dc=com') }}
+                    {{ provider_field('user_search_filter', 'User search filter', '(uid={username})') }}
+                </div>
+            </template>
+        </fieldset>
+        <p class="text-danger mt-2 mb-0" role="alert" x-show="providerFormError" x-text="providerFormError"></p>
+    </form>
+    <div class="modal-footer gap-2 p-2">
+        <button type="button" class="btn btn-sm btn-outline-secondary" @click="authProviderFormOpen = false" :disabled="saving">Cancel</button>
+        <button type="submit" form="provider-form" class="btn btn-sm btn-primary" :disabled="saving"
+                x-text="editingAuthProvider ? 'Save changes' : 'Add provider'"></button>
+    </div>
+</dialog>

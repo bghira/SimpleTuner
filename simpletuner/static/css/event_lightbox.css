@@ -224,13 +224,17 @@
     max-height: 240px;
 }
 
-/* Consecutive validation events share the dock grid. Log entries span the row. */
+/* Keep previews together. The last column fills the remaining space so logs span the whole list. */
 .event-dock .event-list:has(> .event-item-validation-media:not([hidden])) {
+    --preview-columns: 5;
+    --preview-gap: 0.5rem;
+    --preview-max-width: 9rem;
+    --preview-size: min(var(--preview-max-width), (100% + var(--preview-gap)) / var(--preview-columns) - var(--preview-gap));
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 9rem));
+    grid-template-columns: repeat(calc(var(--preview-columns) - 1), var(--preview-size)) minmax(0, 1fr);
     grid-auto-rows: max-content;
     align-content: start;
-    column-gap: 0.5rem;
+    column-gap: var(--preview-gap);
 }
 
 .event-dock .event-list > :not(.event-item-validation-media),
@@ -248,6 +252,7 @@
     flex-direction: column;
     gap: 0.2rem;
     min-width: 0;
+    max-width: var(--preview-max-width);
     margin: 0.25rem 0;
     padding: 0.3rem;
     overflow: hidden;
@@ -316,7 +321,7 @@
 /* Responsive design */
 @media (max-width: 768px) {
     .event-dock .event-list:has(> .event-item-validation-media:not([hidden])) {
-        grid-template-columns: repeat(3, minmax(0, 9rem));
+        --preview-columns: 3;
     }
 
     .event-lightbox-content {
@@ -363,7 +368,7 @@
 
 @media (max-width: 480px) {
     .event-dock .event-list:has(> .event-item-validation-media:not([hidden])) {
-        grid-template-columns: repeat(2, minmax(0, 9rem));
+        --preview-columns: 2;
     }
 
     .event-lightbox-content {

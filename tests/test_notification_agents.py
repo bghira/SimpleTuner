@@ -83,6 +83,74 @@ class AgentTest(unittest.TestCase):
         self.assertIsNone(restarted.next_run())
         self.assertEqual(len(restarted.runs()), 1)
 
+    def test_history_preserves_failure_message_from_before_dispatch(self):
+        self.store.save_config(AgentConfig(enabled=True))
+        self.store.save_template(
+            AgentTemplate(name="Repair", prompt="Inspect", enabled=True, events=["job.failed"]), "job-repair"
+        )
+        self.job("training")
+        error = "ValueError: missing captions\nDataset: <training>"
+        with self.jobs.transaction() as db:
+            db.execute("UPDATE jobs SET status='failed',error_message=? WHERE job_id='training'", (error,))
+            db.execute("UPDATE jobs SET status='pending',error_message=NULL WHERE job_id='training'")
+        run_id = self.store.next_run()
+        self.assertEqual(self.store.run(run_id)["trigger_error"], error)
+        with self.jobs.transaction() as db:
+            db.execute("UPDATE jobs SET status='failed',error_message='Later error' WHERE job_id='training'")
+        run = self.store.run(run_id)
+        self.assertEqual(run["trigger_error"], error)
+        self.assertIsNone(run["current_job_error"])
+        self.assertNotIn("trigger_error", self.store.runs()[0])
+        manual = self.store.manual("job-repair", "training")
+        self.assertIsNone(manual["trigger_error"])
+        self.assertIsNone(manual["current_job_error"])
+
+    def test_history_exposes_surviving_job_error_separately_for_legacy_failures(self):
+        self.store.save_config(AgentConfig(enabled=True))
+        self.store.save_template(
+            AgentTemplate(name="Repair", prompt="Inspect", enabled=True, events=["job.failed"]), "job-repair"
+        )
+        self.job("legacy", "failed")
+        run_id = self.store.next_run()
+        with self.jobs.transaction() as db:
+            db.execute("UPDATE jobs SET error_message='Recorded on the job' WHERE job_id='legacy'")
+            for trigger in ("submitted", "initial", "transition"):
+                db.execute(f"DROP TRIGGER agent_job_{trigger}")
+            db.execute("ALTER TABLE agent_signals DROP COLUMN trigger_error")
+            db.execute("ALTER TABLE agent_runs DROP COLUMN trigger_error")
+        AgentStore.reset_instance()
+        upgraded = AgentStore(self.jobs.get_database_path())
+        run = upgraded.run(run_id)
+        self.assertIsNone(run["trigger_error"])
+        self.assertEqual(run["current_job_error"], "Recorded on the job")
+
+    def test_upgrade_retires_automatic_repairs_for_legacy_imports(self):
+        self.store.save_config(AgentConfig(enabled=True))
+        template = AgentTemplate(name="repair", prompt="inspect", enabled=True, events=["job.failed"])
+        self.store.save_template(template, "job-repair")
+        with self.jobs.transaction() as db:
+            db.execute("UPDATE schema_version SET version=8")
+            for job_id, extra in (("imported", {}), ("managed", {"hardware_profile": "h100"})):
+                db.execute(
+                    """INSERT INTO jobs(job_id,job_type,provider,status,created_at,metadata)
+                       VALUES(?, 'cloud','replicate','failed','now',?)""",
+                    (job_id, json.dumps(dict(prediction_id=job_id, model="trainer", **extra))),
+                )
+        queued = self.store.next_run()
+        self.assertEqual(self.store.run(queued)["job_id"], "imported")
+        manual = self.store.manual("job-repair", "imported")["id"]
+
+        path = self.jobs.get_database_path()
+        JobRepository.reset_instance()
+        AgentStore.reset_instance()
+        JobRepository(path)
+        store = AgentStore(path)
+        self.assertEqual(store.run(queued)["status"], "cancelled")
+        self.assertEqual(store.run(manual)["status"], "queued")
+        eligible = store.next_run()
+        self.assertEqual(store.run(eligible)["job_id"], "managed")
+        self.assertEqual(store.claim(eligible, "first")["attempt"], 1)
+
     def test_template_edits_preserve_streaks_and_stop_queued_automatic_runs(self):
         self.store.save_config(AgentConfig(enabled=True))
         template = AgentTemplate(name="Before", prompt="inspect {job_id}", enabled=True, threshold=2, events=["job.failed"])
@@ -748,6 +816,169 @@ class AgentTest(unittest.TestCase):
             self.assertEqual(client.get(unread_path).json(), {"unread_failure": None})
         AgentStore.reset_instance()
         self.assertIsNone(AgentStore(self.store.get_database_path()).unread_failure())
+
+    def test_mark_all_read_includes_failures_beyond_the_history_page(self):
+        queued = "c" * 32
+        with self.store.transaction() as db:
+            db.executemany(
+                """INSERT INTO agent_runs(id, template_id, job_id, event, status, template, failure_version, acknowledged_at)
+                   VALUES (?, 'job-repair', 'original', 'manual', ?, '{}', ?, ?)""",
+                [(str(i), "failed", f"{i:032x}", None) for i in range(101)]
+                + [("seen", "failed", "f" * 32, 1.0), (queued, "queued", None, None)],
+            )
+        app = FastAPI()
+        app.state.agent_store = self.store
+        app.include_router(router)
+        user = User(id=7, email="admin@example.com", username="admin", is_admin=True)
+        path = "/api/agents/runs"
+        with (
+            TestClient(app) as client,
+            patch(
+                "simpletuner.simpletuner_sdk.server.routes.agents.get_auth_context",
+                return_value=AuthContext(user=user, is_authenticated=True, session_id="fixture"),
+            ),
+        ):
+            self.assertTrue(client.get(path).json()["has_more"])
+            for count in (101, 0):
+                response = client.post(path + "/acknowledge-all")
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json(), {"acknowledged": count, "unread_failure": None})
+            self.assertEqual(self.store.run("seen")["acknowledged_at"], 1.0)
+            self.assertIsNone(self.store.run(queued)["acknowledged_at"])
+            self.assertIsNotNone(self.store.run("0")["acknowledged_at"])
+            self.store.claim(queued, TOKEN_PREFIX + queued)
+            self.store.progress(queued, "", "failed", outcome=Outcome.runner_failure(queued, "New failure"))
+            self.assertEqual(client.get(path + "/unread-failure").json()["unread_failure"]["id"], queued)
+
+    def test_clear_history_respects_run_status_archive_and_attempt_history(self):
+        self.job("original")
+        self.job("archive-job")
+        self.store.save_config(AgentConfig(enabled=True, log_retention_jobs=1))
+        archived = self.store.manual("job-repair", "archive-job")["id"]
+        self.store.claim(archived, "archive")
+        self.store.append_log(archived, "archived log")
+        self.store.progress(archived, "archived preview", "completed")
+        self.assertEqual(self.store.archive_completed_runs(), 1)
+        completed = self.store.manual("job-repair", "original")["id"]
+        self.store.claim(completed, "first")
+        self.store.append_log(completed, "work finished")
+        self.store.progress(completed, "success", "completed")
+        failed = self.store.manual("job-repair", "original")["id"]
+        self.store.claim(failed, "failed")
+        self.store.append_log(failed, "failure log")
+        self.store.progress(failed, "failure output", "failed", outcome=Outcome.runner_failure(failed, "Agent failed"))
+        # Push both finished runs beyond the first history page.
+        statuses = ["queued", "running", "waiting", "failed", "cancelled"] + ["queued"] * 95
+        with self.store.transaction() as db:
+            db.executemany(
+                """INSERT INTO agent_runs(id, template_id, job_id, event, status, template)
+                   VALUES (?, 'job-repair', 'original', 'manual', ?, '{}')""",
+                [(str(i), status) for i, status in enumerate(statuses)],
+            )
+
+        app = FastAPI()
+        app.state.agent_store = self.store
+        app.include_router(router)
+        admin = User(id=7, email="admin@example.com", username="admin", is_admin=True)
+        with (
+            TestClient(app) as client,
+            patch(
+                "simpletuner.simpletuner_sdk.server.routes.agents.get_auth_context",
+                return_value=AuthContext(user=admin, is_authenticated=True, session_id="fixture"),
+            ),
+        ):
+            path = "/api/agents/runs"
+            for size in (0, 101):
+                self.assertEqual(client.get(path, params={"page_size": size}).status_code, 422)
+            history = client.get(path).json()
+            self.assertTrue(history["has_completed"])
+            self.assertNotIn(completed, [row["id"] for row in history["runs"]])
+            result = client.post(path + "/clear-completed").json()
+            self.assertEqual(result["cleared"], 1)
+            self.assertFalse(result["has_completed"])
+            self.assertEqual(result["runs"], history["runs"])
+            self.assertEqual(client.post(path + "/clear-completed").json()["cleared"], 0)
+            self.assertEqual(client.get(f"{path}/{completed}/log").status_code, 404)
+            self.assertEqual(client.get(f"{path}/{completed}").json()["output"], "")
+            self.store.append_log(completed, "late log")
+            with self.store.transaction() as db:
+                self.assertIsNone(db.execute("SELECT 1 FROM agent_log_chunks WHERE run_id=?", (completed,)).fetchone())
+            self.assertEqual([r["id"] for r in client.get(path + "?archived=true").json()["runs"]], [archived])
+            self.assertEqual(client.get(f"{path}/{archived}/log").json()["text"], "archived log")
+            self.assertEqual(client.get(f"{path}/{archived}").json()["output"], "archived preview")
+            self.assertEqual(client.post(path + "/archive-completed").json()["archived"], 0)
+            self.assertTrue(result["can_clear_history"])
+            self.assertEqual(result["unread_failure"]["id"], failed)
+            self.assertNotIn(failed, [row["id"] for row in result["runs"]])
+            with self.store.transaction() as db:
+                db.execute("UPDATE agent_runs SET status='completed' WHERE id='0'")
+            cleared = client.post(path + "/clear-history", params={"page_size": 10}).json()
+            self.assertEqual(cleared["cleared"], 3)
+            self.assertEqual(len(cleared["runs"]), 10)
+            self.assertFalse(cleared["can_clear_history"])
+            self.assertIsNone(cleared["unread_failure"])
+            self.assertEqual(client.get(f"{path}/{failed}/log").status_code, 404)
+            self.assertEqual(client.get(f"{path}/{failed}").json()["output"], "")
+            self.assertEqual(client.get(f"{path}/{archived}/log").json()["text"], "archived log")
+            self.assertTrue(self.store.progress("1", "later", "completed"))
+            self.assertEqual(client.post(path + "/clear-completed?archived=true").json()["cleared"], 1)
+            self.assertEqual(client.get(f"{path}/{archived}/log").status_code, 404)
+            self.assertEqual(client.get(path + "?archived=true").json()["runs"], [])
+        attempt, _ = self.store.preview_job_context("original", "example", None)
+        self.assertEqual(attempt, 3)
+        AgentStore.reset_instance()
+        reopened = AgentStore(self.store.get_database_path())
+        self.assertTrue(reopened.has_current_runs("completed"))
+        self.assertEqual(reopened.clear_run_history(), 1)
+        self.assertEqual({r["id"] for r in reopened.runs()}, {str(i) for i in range(100)} - {"0", "1", "3"})
+
+    def test_archive_lists_older_runs_and_respects_the_clear_scope(self):
+        from simpletuner.simpletuner_sdk.server.routes.agents import archive_completed_runs, runs
+
+        with self.store.transaction() as db:
+            db.executemany(
+                """INSERT INTO agent_runs(id, template_id, job_id, event, status, template)
+                   VALUES (?, 'job-repair', 'original', 'manual', 'completed', '{}')""",
+                [(str(i),) for i in range(101)],
+            )
+        first = runs(self.store, page_size=10)
+        self.assertTrue(first["has_more"])
+        self.assertEqual([r["id"] for r in first["runs"]], [str(i) for i in range(100, 90, -1)])
+        last = runs(self.store, page=10, page_size=10)
+        self.assertFalse(last["has_more"])
+        self.assertEqual([r["id"] for r in last["runs"]], ["0"])
+        result = archive_completed_runs(self.store, run_id="0", page_size=10)
+        self.assertEqual(result["archived"], 1)
+        self.assertEqual(result["runs"], first["runs"])
+        self.assertFalse(runs(self.store, page=9, page_size=10)["has_more"])
+        self.assertEqual([r["id"] for r in self.store.runs(archived=True)], ["0"])
+        self.assertEqual(archive_completed_runs(self.store)["archived"], 100)
+        first = runs(self.store, archived=True)
+        self.assertTrue(first["has_more"])
+        self.assertEqual(len(first["runs"]), 100)
+        last = runs(self.store, archived=True, page=1)
+        self.assertFalse(last["has_more"])
+        self.assertEqual([row["id"] for row in last["runs"]], ["0"])
+        self.assertEqual(self.store.clear_run_history(), 0)
+        self.assertEqual(self.store.clear_run_history(archived=True), 101)
+
+    def test_previously_hidden_runs_migrate_to_archive_with_their_log(self):
+        self.job("original")
+        self.store.save_config(AgentConfig(enabled=True))
+        run_id = self.store.manual("job-repair", "original")["id"]
+        self.store.claim(run_id, "test-token")
+        self.store.append_log(run_id, "saved session")
+        self.store.progress(run_id, "done", "completed")
+        with self.store.transaction() as db:
+            db.execute("DROP INDEX agent_run_history")
+            db.execute("ALTER TABLE agent_runs DROP COLUMN history_state")
+            db.execute("ALTER TABLE agent_runs ADD COLUMN history_cleared INTEGER NOT NULL DEFAULT 0")
+            db.execute("UPDATE agent_runs SET history_cleared=1 WHERE id=?", (run_id,))
+        AgentStore.reset_instance()
+        store = AgentStore(self.store.get_database_path())
+        self.assertEqual(store.runs(), [])
+        self.assertEqual([r["id"] for r in store.runs(archived=True)], [run_id])
+        self.assertEqual(store.session_log(run_id, 0, 10)["text"], "saved session")
 
     def test_legacy_runs_get_attempts_without_fabricating_outcomes(self):
         self.store.save_config(AgentConfig(enabled=True))

@@ -149,19 +149,12 @@ curl -X POST http://localhost:8001/api/cloud/jobs/sync
 
 #### Web UI 同步按钮
 
-Cloud 面板包含同步按钮，用于发现孤儿任务：
-
-1. 点击任务列表工具栏中的 **Sync** 按钮
-2. 同步期间按钮显示加载动画
-3. 成功后弹出通知：*"Discovered N jobs from Replicate"*
-4. 任务列表与指标自动刷新
+打开 **Job Queue → More actions → Sync Replicate**。SimpleTuner 会调用 `POST /api/cloud/jobs/sync`，显示发现的任务数，并刷新任务列表和运行时间总计。
 
 **使用场景：**
 - 发现通过 Replicate API 或 Web 控制台直接提交的任务
 - 数据库重置后的恢复
 - 从团队共享 Replicate 账号导入任务
-
-同步按钮内部调用 `POST /api/cloud/jobs/sync`，并随后刷新任务列表与仪表盘指标。
 
 ### 2. 活跃任务状态同步（`sync_active`）
 
@@ -333,8 +326,8 @@ await stop_background_tasks()
 |----------|---------------------|
 | 初次页面加载 | `GET /jobs` 不同步（更快） |
 | 定期刷新（30s） | `GET /jobs?sync_active=true` |
-| 用户点击“刷新” | `POST /jobs/sync`（用于发现） |
-| 运行任务详情 | Inline Progress API（5s） |
+| 用户点击“Sync Replicate” | `POST /jobs/sync`（用于发现） |
+| 运行任务详情 | Inline Progress API（10s） |
 | 生产部署 | Background poller + webhooks |
 
 ### 2. 避免过度轮询

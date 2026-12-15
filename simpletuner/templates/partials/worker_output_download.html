@@ -1,0 +1,5 @@
+<template x-if="selectedJob.metadata?.worker_output_archive">
+    <a class="small text-info d-block" :href="'/api/cloud/jobs/' + encodeURIComponent(selectedJob.job_id) + '/output-archive'">
+        Download worker outputs
+    </a>
+</template>

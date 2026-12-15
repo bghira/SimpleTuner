@@ -114,3 +114,6 @@ package-lock.json
 
 # Catch any multidatabackend files anywhere
 **/multidatabackend*
+
+# Keep the bundled dataset examples in the installed package.
+!simpletuner/examples/**/multidatabackend*.json

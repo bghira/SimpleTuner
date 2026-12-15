@@ -96,6 +96,16 @@ describe('datasetWizardComponent', () => {
         };
     });
 
+    test.each([
+        ['demo/plan.json', 'plan.json'],
+        ['demo\\plan.json', 'plan.json'],
+        ['demo/nested/plan.json', 'nested/plan.json'],
+        ['demo-copy/plan.json', 'demo-copy/plan.json'],
+        ['plan.json', 'plan.json'],
+    ])('dataloader label removes only the repeated environment from %s', (path, expected) => {
+        expect(component.dataloaderFileLabel({ environment: 'demo', path })).toBe(expected);
+    });
+
     describe('component initialization', () => {
         test('initializes with correct default state', () => {
             // Modal state
@@ -356,6 +366,32 @@ describe('Dataset Wizard Modal State Transitions', () => {
             fileInput: { value: '' },
             zipInput: { value: '' },
         };
+    });
+
+    test('only guided setup loads the saved plan', async () => {
+        component.loadExistingConfig = jest.fn();
+        await component.openWizard();
+        expect(component.choosingSetup).toBe(true);
+        expect(component.loadExistingConfig).not.toHaveBeenCalled();
+        await component.startGuidedSetup();
+        expect(component.choosingSetup).toBe(false);
+        expect(component.loadExistingConfig).toHaveBeenCalledTimes(1);
+        component.wizardPrevStep();
+        expect(component.choosingSetup).toBe(true);
+    });
+
+    test('the training wizard defers saving without changing the next Builder session', async () => {
+        component.loadExistingConfig = jest.fn();
+        await component.openWizard({ deferCommit: true, createNewConfig: true });
+        expect(component.createNewConfig).toBe(true);
+        expect(component.loadExistingConfig).toHaveBeenCalledTimes(1);
+        component.wizardPrevStep();
+        expect(component.choosingSetup).toBe(false);
+        component.closeWizard();
+        await component.openWizard();
+        expect(component.choosingSetup).toBe(true);
+        expect(component.createNewConfig).toBe(false);
+        expect(component.deferCommit).toBe(false);
     });
 
     test('opening new folder dialog from closed state', () => {

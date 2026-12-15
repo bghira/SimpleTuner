@@ -1,104 +1,72 @@
-/**
- * Tests for cloud queue management module.
- *
- * Tests queue stats, concurrency settings, and queue admin operations.
- */
-
-// Load the queue module
+require('../../simpletuner/static/js/modules/cloud/state/queue-state.js');
 require('../../simpletuner/static/js/modules/cloud/queue.js');
+require('../../simpletuner/static/js/modules/job_queue.js');
 
-describe('cloudQueueMethods', () => {
+describe('scheduler and approval operations', () => {
     let context;
 
     beforeEach(() => {
-        // Reset fetch mock
+        window.showToast = jest.fn();
+        global.confirm = jest.fn(() => true);
         fetch.mockReset();
-        fetch.mockResolvedValue({
-            ok: true,
-            json: () => Promise.resolve({}),
-        });
-
-        // Create a fresh context with required state
-        context = {
-            showQueuePanel: false,
-            loadingQueueStats: false,
-            savingQueueSettings: false,
-            processingQueue: false,
-            cleaningQueue: false,
-            cleanupDays: 7,
-            lastCleanupResult: null,
-            hasAdminAccess: false,
-            currentUser: { id: 'user-1' },
-            queueStats: {
-                pending: 0,
-                running: 0,
-                blocked: 0,
-            },
-            queueSettings: {
-                max_concurrent: 5,
-                user_max_concurrent: 2,
-                team_max_concurrent: 10,
-                enable_fair_share: false,
-            },
-            queuePendingJobs: [],
-            queueBlockedJobs: [],
-            approvalModal: {
-                open: false,
-                action: null,
-                job: null,
-                reason: '',
-                notes: '',
-                processing: false,
-            },
-            refreshQueueStats: jest.fn(),
-            loadJobs: jest.fn(),
-            loadQueuePendingJobs: jest.fn(),
-            loadQueueBlockedJobs: jest.fn(),
-            loadPendingApprovals: jest.fn(),
+        context = window.jobQueueManager();
+        context.$store = {cloudAuth: {shouldShowAdminTab: true}};
+        context.$refs = {
+            approvalDialog: {showModal: jest.fn(), close: jest.fn()},
+            cleanup: {close: jest.fn()},
+            limits: {focus: jest.fn()},
+            queueToggle: {focus: jest.fn()},
         };
-
-        // Bind methods to context
-        Object.keys(window.cloudQueueMethods).forEach((key) => {
-            if (typeof window.cloudQueueMethods[key] === 'function') {
-                context[key] = window.cloudQueueMethods[key].bind(context);
-            }
-        });
+        context.$nextTick = fn => fn();
+        context.loadJobs = context.refreshQueuePanel = jest.fn();
+        context.queueStats = {max_concurrent: 5, user_max_concurrent: 2, team_max_concurrent: 10, enable_fair_share: false};
+        context.setLimits(context.queueStats);
     });
 
-    describe('toggleQueuePanel', () => {
-        test('opens panel and triggers refresh methods', () => {
-            context.showQueuePanel = false;
+    test('closing the scheduler cannot be undone by a late response', async () => {
+        let resolve;
+        fetch.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+        const pending = context.loadQueueEntries('pending');
+        context.fetchPollingStatus = jest.fn();
+        context.toggleQueuePanel();
+        context.toggleQueuePanel();
+        resolve({ok: true, json: async () => ({entries: [{job_id: 'mine', position: 1}]})});
+        await pending;
+        expect(context.showQueuePanel).toBe(false);
+        expect(context.visiblePendingJobs[0].position).toBe(1);
+    });
 
-            // Replace bound methods with spies
-            const refreshSpy = jest.fn();
-            const pendingSpy = jest.fn();
-            const blockedSpy = jest.fn();
-            context.refreshQueueStats = refreshSpy;
-            context.loadQueuePendingJobs = pendingSpy;
-            context.loadQueueBlockedJobs = blockedSpy;
+    test('paging approval requests includes later pages and excludes non-approval blocks', async () => {
+        const row = {status: 'blocked', requires_approval: true};
+        fetch.mockResolvedValueOnce({ok: true, json: async () => ({
+            entries: Array.from({length: 200}, (_, i) => ({...row, job_id: String(i)}))
+        })}).mockResolvedValueOnce({ok: true, json: async () => ({
+            entries: [{...row, job_id: 'last'}, {...row, requires_approval: false}, {...row, status: 'running'}]
+        })});
+        await context.loadQueueEntries('blocked');
+        expect(fetch).toHaveBeenLastCalledWith('/api/queue?status=blocked&limit=200&offset=200');
+        expect(context.visibleBlockedJobs).toHaveLength(201);
+        expect(context.visibleBlockedJobs.at(-1).job_id).toBe('last');
+    });
 
-            // Re-bind toggleQueuePanel to use the spies
-            context.toggleQueuePanel = window.cloudQueueMethods.toggleQueuePanel.bind(context);
+    test('latest queue refresh wins even when earlier requests finish last', async () => {
+        let resolve;
+        fetch.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+        const earlier = context.loadQueueEntries('pending');
+        fetch.mockResolvedValueOnce({ok: true, json: async () => ({entries: [{job_id: 'current'}]})});
+        await context.loadQueueEntries('pending');
+        resolve({ok: true, json: async () => ({entries: [{job_id: 'stale'}]})});
+        await earlier;
+        expect(context.queuePendingJobs).toEqual([{job_id: 'current'}]);
+    });
 
-            context.toggleQueuePanel();
-
-            expect(context.showQueuePanel).toBe(true);
-            expect(refreshSpy).toHaveBeenCalled();
-            expect(pendingSpy).toHaveBeenCalled();
-            expect(blockedSpy).toHaveBeenCalled();
-        });
-
-        test('closes panel without refresh', () => {
-            context.showQueuePanel = true;
-            const refreshSpy = jest.fn();
-            context.refreshQueueStats = refreshSpy;
-            context.toggleQueuePanel = window.cloudQueueMethods.toggleQueuePanel.bind(context);
-
-            context.toggleQueuePanel();
-
-            expect(context.showQueuePanel).toBe(false);
-            expect(refreshSpy).not.toHaveBeenCalled();
-        });
+    test('refresh updates usage while retaining unsaved changes', async () => {
+        context.queueSettings.max_concurrent = 8;
+        fetch.mockResolvedValueOnce({ok: true, json: async () => ({...context.queueStats, running: 3})});
+        await context.refreshQueueStats();
+        expect(context.queueSettings.max_concurrent).toBe(8);
+        expect(context.queueStats.running).toBe(3);
+        expect(context.limitsChanged).toBe(true);
     });
 
     describe('refreshQueueStats', () => {
@@ -135,99 +103,10 @@ describe('cloudQueueMethods', () => {
             expect(context.loadingQueueStats).toBe(false);
         });
 
-        test('prevents concurrent requests', async () => {
-            context.loadingQueueStats = true;
-
-            await context.refreshQueueStats();
-
-            // Should not make another fetch call
-            expect(fetch).not.toHaveBeenCalled();
-        });
-    });
-
-    describe('loadQueuePendingJobs', () => {
-        test('fetches pending jobs from API', async () => {
-            const mockData = {
-                entries: [
-                    { job_id: 'job-1', status: 'pending' },
-                    { job_id: 'job-2', status: 'pending' },
-                ],
-            };
-
-            fetch.mockResolvedValueOnce({
-                ok: true,
-                json: () => Promise.resolve(mockData),
-            });
-
-            await context.loadQueuePendingJobs();
-
-            expect(fetch).toHaveBeenCalledWith('/api/queue?status=pending&limit=20');
-            expect(context.queuePendingJobs).toHaveLength(2);
-        });
-
-        test('auto-shows queue panel for non-admin with pending jobs', async () => {
-            context.hasAdminAccess = false;
-            context.currentUser = { id: 'user-1' };
-            context.showQueuePanel = false;
-
-            const mockData = {
-                entries: [
-                    { job_id: 'job-1', user_id: 'user-1', status: 'pending' },
-                ],
-            };
-
-            fetch.mockResolvedValueOnce({
-                ok: true,
-                json: () => Promise.resolve(mockData),
-            });
-
-            await context.loadQueuePendingJobs();
-
-            expect(context.showQueuePanel).toBe(true);
-        });
-
-        test('does not auto-show for admin', async () => {
-            context.hasAdminAccess = true;
-            context.showQueuePanel = false;
-
-            const mockData = {
-                entries: [
-                    { job_id: 'job-1', user_id: 'user-1', status: 'pending' },
-                ],
-            };
-
-            fetch.mockResolvedValueOnce({
-                ok: true,
-                json: () => Promise.resolve(mockData),
-            });
-
-            await context.loadQueuePendingJobs();
-
-            expect(context.showQueuePanel).toBe(false);
-        });
-    });
-
-    describe('loadQueueBlockedJobs', () => {
-        test('fetches blocked jobs from API', async () => {
-            const mockData = {
-                entries: [
-                    { job_id: 'job-1', status: 'blocked' },
-                ],
-            };
-
-            fetch.mockResolvedValueOnce({
-                ok: true,
-                json: () => Promise.resolve(mockData),
-            });
-
-            await context.loadQueueBlockedJobs();
-
-            expect(fetch).toHaveBeenCalledWith('/api/queue?status=blocked&limit=20');
-            expect(context.queueBlockedJobs).toHaveLength(1);
-        });
     });
 
     describe('updateConcurrencyLimits', () => {
+        beforeEach(() => { context.queueSettings.max_concurrent = 7; });
         test('sends updated settings to API', async () => {
             context.queueSettings = {
                 max_concurrent: 8,
@@ -268,6 +147,7 @@ describe('cloudQueueMethods', () => {
             await context.updateConcurrencyLimits();
 
             expect(window.showToast).toHaveBeenCalledWith('Queue settings updated', 'success');
+            expect(context.queueStats.max_concurrent).toBe(context.queueSettings.max_concurrent);
 
             delete window.showToast;
         });
@@ -345,9 +225,8 @@ describe('cloudQueueMethods', () => {
             delete window.showToast;
         });
 
-        test('requires confirmation', async () => {
-            global.confirm = jest.fn(() => false);
-
+        test.each([0, 366, 1.5, null])('rejects invalid age %s', async days => {
+            context.cleanupDays = days;
             await context.cleanupQueue();
 
             expect(fetch).not.toHaveBeenCalled();
@@ -395,164 +274,32 @@ describe('cloudQueueMethods', () => {
         });
     });
 
-    describe('approveQueuedJob', () => {
-        test('sends approve request', async () => {
-            fetch.mockResolvedValueOnce({
-                ok: true,
-                json: () => Promise.resolve({}),
-            });
-
-            window.showToast = jest.fn();
-
-            await context.approveQueuedJob('job-123');
-
-            expect(fetch).toHaveBeenCalledWith(
-                '/api/queue/job-123/approve',
-                expect.objectContaining({ method: 'POST' })
-            );
-            expect(window.showToast).toHaveBeenCalledWith('Job approved', 'success');
-
-            delete window.showToast;
-        });
+    test.each([
+        ['approve', '', '/api/queue/job-1/approve'],
+        ['reject', 'Too expensive', '/api/queue/job-1/reject?reason=Too%20expensive'],
+    ])('%s closes the review and updates both job lists', async (action, reason, url) => {
+        context.refreshQueuePanel = jest.fn();
+        fetch.mockResolvedValueOnce({ok: true, json: async () => ({success: true})});
+        context.openApprovalModal(action, {job_id: 'job-1'});
+        expect(context.$refs.approvalDialog.showModal).toHaveBeenCalled();
+        context.approvalModal.reason = reason;
+        await context.submitApprovalAction();
+        expect(fetch).toHaveBeenCalledWith(url, {method: 'POST'});
+        expect(context.$refs.approvalDialog.close).toHaveBeenCalled();
+        expect(context.refreshQueuePanel).toHaveBeenCalled();
+        expect(context.loadJobs).toHaveBeenCalled();
     });
 
-    describe('rejectQueuedJob', () => {
-        test('sends reject request with reason', async () => {
-            fetch.mockResolvedValueOnce({
-                ok: true,
-                json: () => Promise.resolve({}),
-            });
-
-            window.showToast = jest.fn();
-
-            await context.rejectQueuedJob('job-123', 'Cost too high');
-
-            expect(fetch).toHaveBeenCalledWith(
-                '/api/queue/job-123/reject?reason=Cost%20too%20high',
-                expect.objectContaining({ method: 'POST' })
-            );
-            expect(window.showToast).toHaveBeenCalledWith('Job rejected', 'success');
-
-            delete window.showToast;
-        });
-    });
-
-    describe('approval modal', () => {
-        test('openApprovalModal sets up modal state', () => {
-            const job = { job_id: 'job-456', config_name: 'test' };
-
-            context.openApprovalModal('approve', job);
-
-            expect(context.approvalModal.open).toBe(true);
-            expect(context.approvalModal.action).toBe('approve');
-            expect(context.approvalModal.job).toBe(job);
-            expect(context.approvalModal.reason).toBe('');
-        });
-
-        test('closeApprovalModal resets modal state', () => {
-            context.approvalModal.open = true;
-            context.approvalModal.action = 'reject';
-            context.approvalModal.job = { job_id: 'test' };
-            context.approvalModal.reason = 'some reason';
-
-            context.closeApprovalModal();
-
-            expect(context.approvalModal.open).toBe(false);
-            expect(context.approvalModal.action).toBeNull();
-            expect(context.approvalModal.job).toBeNull();
-            expect(context.approvalModal.reason).toBe('');
-        });
-
-        test('submitApprovalAction calls approve for approve action', async () => {
-            context.approvalModal.job = { job_id: 'job-789' };
-            context.approvalModal.action = 'approve';
-
-            // Mock approveQueuedJob
-            context.approveQueuedJob = jest.fn().mockResolvedValue();
-
-            await context.submitApprovalAction();
-
-            expect(context.approveQueuedJob).toHaveBeenCalledWith('job-789');
-        });
-
-        test('submitApprovalAction calls reject with reason for reject action', async () => {
-            context.approvalModal.job = { job_id: 'job-789' };
-            context.approvalModal.action = 'reject';
-            context.approvalModal.reason = 'Too expensive';
-
-            // Mock rejectQueuedJob
-            context.rejectQueuedJob = jest.fn().mockResolvedValue();
-
-            await context.submitApprovalAction();
-
-            expect(context.rejectQueuedJob).toHaveBeenCalledWith('job-789', 'Too expensive');
-        });
-
-        test('submitApprovalAction requires reason for reject', async () => {
-            context.approvalModal.job = { job_id: 'job-789' };
-            context.approvalModal.action = 'reject';
-            context.approvalModal.reason = '   '; // Empty after trim
-
-            window.showToast = jest.fn();
-
-            await context.submitApprovalAction();
-
-            expect(window.showToast).toHaveBeenCalledWith('Rejection reason is required', 'error');
-
-            delete window.showToast;
-        });
-
-        test('submitApprovalAction does nothing without job', async () => {
-            context.approvalModal.job = null;
-            context.approveQueuedJob = jest.fn();
-
-            await context.submitApprovalAction();
-
-            expect(context.approveQueuedJob).not.toHaveBeenCalled();
-        });
-    });
-});
-
-describe('Queue Position Calculation', () => {
-    test('calculates user position in queue', () => {
-        function calculateUserPosition(userId, pendingJobs) {
-            const userJobs = pendingJobs.filter(j => j.user_id === userId);
-            if (userJobs.length === 0) return null;
-
-            // Find the earliest position of user's jobs
-            const position = pendingJobs.findIndex(j => j.user_id === userId);
-            return position + 1; // 1-indexed
-        }
-
-        const pendingJobs = [
-            { job_id: 'job-1', user_id: 'user-a' },
-            { job_id: 'job-2', user_id: 'user-b' },
-            { job_id: 'job-3', user_id: 'user-a' },
-            { job_id: 'job-4', user_id: 'user-c' },
-        ];
-
-        expect(calculateUserPosition('user-a', pendingJobs)).toBe(1);
-        expect(calculateUserPosition('user-b', pendingJobs)).toBe(2);
-        expect(calculateUserPosition('user-c', pendingJobs)).toBe(4);
-        expect(calculateUserPosition('user-d', pendingJobs)).toBeNull();
-    });
-
-    test('estimates wait time based on position', () => {
-        function estimateWaitTime(position, avgJobDuration, maxConcurrent) {
-            if (!position) return null;
-
-            // Rough estimate: position / concurrent * avg duration
-            const batches = Math.ceil(position / maxConcurrent);
-            return batches * avgJobDuration;
-        }
-
-        // 3rd position, 30 min avg, 2 concurrent = 2 batches * 30 = 60 min
-        expect(estimateWaitTime(3, 1800, 2)).toBe(3600);
-
-        // 5th position, 30 min avg, 5 concurrent = 1 batch * 30 = 30 min
-        expect(estimateWaitTime(5, 1800, 5)).toBe(1800);
-
-        // No position
-        expect(estimateWaitTime(null, 1800, 5)).toBeNull();
+    test('empty reasons and unsuccessful requests keep the review open', async () => {
+        context.openApprovalModal('reject', {job_id: 'job-1'});
+        context.approvalModal.reason = ' ';
+        await context.submitApprovalAction();
+        expect(fetch).not.toHaveBeenCalled();
+        context.approvalModal.reason = 'Budget';
+        fetch.mockResolvedValueOnce({ok: false, json: async () => ({detail: 'Not allowed'})});
+        await context.submitApprovalAction();
+        expect(window.showToast).toHaveBeenCalledWith('Not allowed', 'error');
+        expect(context.$refs.approvalDialog.close).not.toHaveBeenCalled();
+        expect(context.approvalModal.processing).toBe(false);
     });
 });

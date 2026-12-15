@@ -1,7 +1,7 @@
 # Sistema de colas
 
 > **Estado:** Experimental
-> **Disponible en:** Web UI (pestaña Cloud)
+> **Disponible en:** Web UI (pestaña Job Queue)
 
 El sistema de colas gestiona la planificación de trabajos, los límites de concurrencia y la asignación de recursos equitativa para trabajos de entrenamiento en la nube. Siempre está activo, incluso en modo de usuario único, habilitando funciones como programación nocturna de trabajos y uso controlado de recursos.
 
@@ -15,7 +15,7 @@ Cuando envías un trabajo de entrenamiento en la nube, se agrega a la cola y se 
 
 ## Estado de la cola
 
-Accede al panel de cola haciendo clic en el **icono de cola** en la barra de acciones de la pestaña Cloud. El panel muestra:
+En **Job Queue**, selecciona **Queued** para ver los trabajos pendientes o **Approvals** para revisar las solicitudes. Los administradores pueden ajustar la concurrencia en **Scheduler → Limits** y gestionar el sondeo, el envío y la limpieza en **Scheduler → Operations**. El gráfico de tiempo de ejecución de **Job Queue** refleja el origen, el estado y el período seleccionados.
 
 | Métrica | Descripción |
 |---------|-------------|
@@ -158,7 +158,7 @@ Cancela un trabajo que aún no ha iniciado.
 POST /api/queue/{job_id}/approve
 ```
 
-Solo admin. Aprueba un trabajo que requiere aprobación (p. ej., supera el umbral de costo).
+Este endpoint libera una entrada `blocked` del planificador. Si Replicate devuelve `pending_approval`, consulta `GET /api/approvals/requests?pending_only=true` y usa el **ID de solicitud** con `POST /api/approvals/requests/{id}/approve`. El ID del trabajo en cola no autoriza esa compra.
 
 ### Rechazar trabajo bloqueado
 

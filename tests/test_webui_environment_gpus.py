@@ -23,12 +23,10 @@ class EnvironmentGPUSelectionTest(WebUITestCase):
                 header = driver.find_element(
                     By.CSS_SELECTOR, f"#hardware-tab-content button[data-bs-target='#{section.get_attribute('id')}']"
                 )
-                dismiss = driver.find_element(By.CSS_SELECTOR, "#hardware-tab-content .hero-dismiss-btn")
-                wait.until(lambda d: dismiss.is_displayed() or header.is_displayed())
-                if dismiss.is_displayed():
-                    driver.execute_script("arguments[0].scrollIntoView({block:'center'})", dismiss)
+                full = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "#hardware-tab-content [data-mode='full']")))
+                if full.get_attribute("aria-pressed") != "true":
                     self.dismiss_onboarding(driver)
-                    driver.execute_script("arguments[0].click()", dismiss)
+                    full.click()
                 wait.until(lambda d: header.is_displayed())
                 if header.get_attribute("aria-expanded") == "false":
                     driver.execute_script("arguments[0].scrollIntoView({block:'center'})", header)

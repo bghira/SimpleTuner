@@ -2003,6 +2003,29 @@ class TestAPIKeyAuditEvents(unittest.IsolatedAsyncioTestCase):
 
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
+    async def test_clear_revoked_keys_is_owner_scoped_and_repeatable(self) -> None:
+        from simpletuner.simpletuner_sdk.server.routes.auth import clear_revoked_api_keys
+        from simpletuner.simpletuner_sdk.server.services.cloud.audit import AuditEventType, get_audit_store
+
+        owner = await self.store.create_user("owner@example.com", "owner", "password123", is_admin=True)
+        other = await self.store.create_user("other@example.com", "other", "password123", level_names=["researcher"])
+        active, _ = await self.store.create_api_key(owner.id, "Active")
+        expired, _ = await self.store.create_api_key(owner.id, "Expired", expires_in_days=-1)
+        for name in ("Old CLI", "Old automation"):
+            key, _ = await self.store.create_api_key(owner.id, name)
+            await self.store.revoke_api_key(key.id, owner.id)
+        other_key, _ = await self.store.create_api_key(other.id, "Other revoked key")
+        await self.store.revoke_api_key(other_key.id, other.id)
+
+        self.assertEqual(await clear_revoked_api_keys(owner), {"deleted": 2})
+        self.assertEqual(await clear_revoked_api_keys(owner), {"deleted": 0})
+        self.assertEqual({k.id for k in await self.store.list_api_keys(owner.id)}, {active.id, expired.id})
+        self.assertEqual([k.id for k in await self.store.list_api_keys(other.id)], [other_key.id])
+        events = await get_audit_store().query(
+            event_types=[AuditEventType.REVOKED_API_KEYS_CLEARED.value], actor_id=owner.id
+        )
+        self.assertEqual([event.details["deleted"] for event in events], [2])
+
     async def test_api_key_created_audit_logged(self) -> None:
         """Test that API key creation creates audit log entry."""
         from simpletuner.simpletuner_sdk.server.services.cloud.audit import AuditEventType, audit_log, get_audit_store
@@ -2128,6 +2151,174 @@ class TestCredentialAuditEvents(unittest.IsolatedAsyncioTestCase):
             os.environ.pop("SIMPLETUNER_CONFIG_DIR", None)
 
         shutil.rmtree(self.temp_dir, ignore_errors=True)
+
+    async def test_list_credentials_from_v7_database(self) -> None:
+        import sqlite3
+
+        from simpletuner.simpletuner_sdk.server.routes.users import list_my_credentials
+
+        owner = await self.store.create_user("owner@example.com", "owner", password="example-pass")
+        created = "2026-01-01T00:00:00+00:00"
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("ALTER TABLE provider_credentials DROP COLUMN description")
+            conn.execute("UPDATE user_schema_version SET version = 7")
+            conn.execute(
+                """INSERT INTO provider_credentials
+                   (user_id, provider, credential_name, credential_value, created_at)
+                   VALUES (?, 'replicate', 'api_token', 'legacy-token', ?)""",
+                (owner.id, created),
+            )
+
+        self.store._init_db()
+        (credential,) = await list_my_credentials(user=owner)
+        self.assertIsNone(credential.description)
+        self.assertEqual(credential.updated_at, created)
+        self.assertEqual(await self.store.get_provider_credential(owner.id, "replicate", "api_token"), "legacy-token")
+
+    async def test_save_replace_and_resolve_provider_credential(self) -> None:
+        from simpletuner.simpletuner_sdk.server.routes import users
+        from simpletuner.simpletuner_sdk.server.services.cloud.auth.credential_encryption import reset_cipher
+        from simpletuner.simpletuner_sdk.server.services.cloud.credential_resolver import CredentialResolver
+
+        owner = await self.store.create_user("owner@example.com", "owner", password="example-pass")
+        admin = await self.store.create_user("admin@example.com", "admin", password="example-pass", is_admin=True)
+        resolver = CredentialResolver(self.store)
+        key = {"provider": "replicate", "credential_name": "api_token"}
+        reset_cipher()
+        self.addCleanup(reset_cipher)
+        with patch.dict(os.environ, {"SIMPLETUNER_CREDENTIAL_KEY": "test-key"}):
+            await self.store.set_provider_credential(owner.id, "replicate", "api_token", "old-plaintext-token")
+            self.assertEqual(await resolver.get_replicate_token(owner.id), "old-plaintext-token")
+            created = await users.set_my_credential(users.SetCredentialRequest(**key, value="first-token"), owner)
+            replaced = await users.set_user_credential(
+                owner.id, users.SetCredentialRequest(**key, value="replacement-token", description="Training"), admin
+            )
+            self.assertGreater(created["id"], 0)
+            self.assertEqual(replaced["id"], created["id"])
+            self.assertEqual(await resolver.get_replicate_token(owner.id), "replacement-token")
+            stored = await self.store.get_provider_credential(owner.id, **key)
+            self.assertNotIn("replacement-token", stored)
+            credentials = await users.list_my_credentials(provider="replicate", user=owner)
+            self.assertEqual([row.description for row in credentials], ["Training"])
+            self.assertNotIn("replacement-token", credentials[0].model_dump_json())
+            self.assertNotIn(stored, credentials[0].model_dump_json())
+
+    async def test_replicate_uses_one_named_credential_without_sharing_it(self) -> None:
+        from simpletuner.simpletuner_sdk.server.services.cloud.credential_resolver import CredentialResolver
+
+        owner = await self.store.create_user("owner@example.com", "owner", password="example-pass")
+        other = await self.store.create_user("other@example.com", "other", password="example-pass")
+        resolver = CredentialResolver(self.store)
+        secrets = MagicMock()
+        secrets.get.return_value = None
+
+        with patch.object(resolver, "_get_secrets_manager", return_value=secrets):
+            await self.store.set_provider_credential(owner.id, "replicate", "my-training-key", "fixture-only-token")
+            self.assertEqual(await resolver.get_replicate_token(owner.id), "fixture-only-token")
+            self.assertIsNone(await resolver.get_replicate_token(other.id))
+            self.assertIsNone(await resolver.get_replicate_token())
+            await self.store.set_provider_credential(owner.id, "replicate", "other-account", "fixture-other-token")
+            self.assertIsNone(await resolver.get_replicate_token(owner.id))
+            await self.store.set_provider_credential(owner.id, "replicate", "api_token", "fixture-default-token")
+            self.assertEqual(await resolver.get_replicate_token(owner.id), "fixture-default-token")
+
+    async def test_replicate_settings_use_a_signed_in_users_saved_key(self) -> None:
+        import httpx
+
+        from simpletuner.simpletuner_sdk.server.routes.cloud import _shared, providers
+        from simpletuner.simpletuner_sdk.server.services.cloud import credential_resolver, replicate_client
+
+        owner = await self.store.create_user("owner@example.com", "owner", password="example-pass")
+        other = await self.store.create_user("other@example.com", "other", password="example-pass")
+        await self.store.set_provider_credential(owner.id, "replicate", "my-training-key", "fixture-owner-token")
+        resolver = credential_resolver.CredentialResolver(self.store)
+        resolver._secrets = MagicMock()
+        resolver._secrets.get.return_value = None
+        resolver._secrets.get_replicate_token.return_value = None
+        store = AsyncMock()
+        store.get_provider_config.return_value = {}
+        client = replicate_client.ReplicateCogClient()
+        authenticated = []
+
+        def account(request):
+            self.assertEqual(request.url.path, "/v1/account")
+            authenticated.append(request.headers["authorization"])
+            return httpx.Response(200, json={"username": "fixture-account"})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(account)) as http:
+            with (
+                patch.object(credential_resolver, "get_credential_resolver", return_value=resolver),
+                patch.object(replicate_client, "_get_credential_resolver", return_value=resolver),
+                patch.object(providers.ProviderFactory, "get_provider", return_value=client),
+                patch.object(client, "_get_http_client", return_value=http),
+                patch.object(_shared, "get_job_store", return_value=store),
+                patch.object(providers, "get_secrets_manager", return_value=resolver._secrets),
+                patch(
+                    "simpletuner.simpletuner_sdk.server.services.cloud.secrets.get_secrets_manager",
+                    return_value=resolver._secrets,
+                ),
+            ):
+                owner_providers = await providers.list_providers(owner)
+                other_providers = await providers.list_providers(other)
+                self.assertTrue(next(item for item in owner_providers.providers if item["id"] == "replicate")["configured"])
+                self.assertFalse(next(item for item in other_providers.providers if item["id"] == "replicate")["configured"])
+                status = await providers.validate_replicate_key(owner)
+                self.assertTrue(status.valid)
+                self.assertEqual(status.user_info["credential_name"], "my-training-key")
+                self.assertEqual(status.user_info["token_source"], "user")
+                self.assertNotIn("fixture-owner-token", status.model_dump_json())
+                self.assertFalse((await providers.validate_replicate_key(other)).valid)
+        self.assertEqual(authenticated, ["Bearer fixture-owner-token"])
+
+    async def test_validate_selected_replicate_credential(self) -> None:
+        import httpx
+
+        from simpletuner.simpletuner_sdk.server.routes import users
+        from simpletuner.simpletuner_sdk.server.services.cloud import replicate_client
+        from simpletuner.simpletuner_sdk.server.services.cloud.auth.credential_encryption import reset_cipher
+        from simpletuner.simpletuner_sdk.server.services.cloud.credential_resolver import CredentialResolver
+
+        owner = await self.store.create_user("owner@example.com", "owner", password="example-pass")
+        other = await self.store.create_user("other@example.com", "other", password="example-pass")
+        resolver = CredentialResolver(self.store)
+        secrets = MagicMock()
+        secrets.get.return_value = "shared-token"
+        tokens = []
+
+        def account(request):
+            self.assertEqual(request.url.path, "/v1/account")
+            token = request.headers["Authorization"].removeprefix("Bearer ")
+            tokens.append(token)
+            if token == "revoked":
+                return httpx.Response(401)
+            return httpx.Response(200, json={"username": "example"})
+
+        async def validate(name, user=owner):
+            return await users.validate_my_credential(
+                users.ValidateCredentialRequest(provider="replicate", credential_name=name), user
+            )
+
+        reset_cipher()
+        self.addCleanup(reset_cipher)
+        with (
+            patch.dict(os.environ, {"SIMPLETUNER_CREDENTIAL_KEY": "test-key"}),
+            patch.object(replicate_client, "_get_credential_resolver", return_value=resolver),
+            patch.object(resolver, "_get_secrets_manager", return_value=secrets),
+        ):
+            async with httpx.AsyncClient(transport=httpx.MockTransport(account)) as client:
+                with patch.object(replicate_client.ReplicateCogClient, "_get_http_client", return_value=client):
+                    self.assertEqual((await validate("api_token"))["token_source"], "global")
+                    for name, token in [("api_token", "default-token"), ("training", "selected-token"), ("old", "revoked")]:
+                        await users.set_my_credential(
+                            users.SetCredentialRequest(provider="replicate", credential_name=name, value=token), owner
+                        )
+                    self.assertEqual(
+                        await validate("training"), {"valid": True, "username": "example", "token_source": "user"}
+                    )
+                    self.assertFalse((await validate("old"))["valid"])
+                    self.assertFalse((await validate("training", other))["valid"])
+                    self.assertEqual((await validate("api_token"))["token_source"], "user")
+        self.assertEqual(tokens, ["shared-token", "selected-token", "revoked", "default-token"])
 
     async def test_credential_created_audit_logged(self) -> None:
         """Test that credential creation creates audit log entry."""

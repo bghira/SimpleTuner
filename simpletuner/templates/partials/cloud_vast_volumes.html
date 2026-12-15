@@ -1,0 +1,81 @@
+<section class="cloud-card" id="cloud-vast-volumes" x-show="vastPanel === 'volumes'"
+         role="tabpanel" aria-labelledby="vast-tab-volumes">
+    <div class="cloud-card-body p-3">
+        <header class="vast-search-header">
+            <i class="fas fa-database" aria-hidden="true"></i>
+            <h3 class="h5 mb-0" id="cloud-vast-volumes-heading" tabindex="-1">Persistent volumes</h3>
+            <p class="small text-muted mb-0">Vast.ai bills storage separately from GPU time, even when detached. Charges continue until you delete the volume.</p>
+            <button type="button" class="btn btn-outline-secondary btn-sm" x-show="!volumeNeedsKey"
+                    @click="loadVolumes()" :disabled="volumeBusy">
+                <i class="fas fa-sync me-1" aria-hidden="true"></i>Refresh volumes
+            </button>
+        </header>
+        <div class="vast-guides">
+            <div class="vast-callout">
+                <i class="fas fa-hard-drive" aria-hidden="true"></i>
+                <div>
+                    <strong>Reuse datasets on one machine</strong>
+                    <p>Rent a volume in <a href="#workers" hx-get="/web/trainer/tabs/workers" hx-target="#tab-content"
+                          hx-swap="innerHTML" @click="$store.trainer.switchTab('workers')">GPU Workers</a> → Configure Worker → Storage.
+                        You can also find GPUs on an existing volume’s machine and use it for dataset copies and training caches.
+                        You can also upload files to <code x-text="settings?.volume_mount"></code> and use their paths in Datasets.
+                        Files on the volume survive instance deletion.</p>
+                </div>
+            </div>
+            <div class="vast-callout">
+                <i class="fas fa-cloud-arrow-up" aria-hidden="true"></i>
+                <div>
+                    <strong>Resume on another machine</strong>
+                    <p>Save checkpoints to an S3-compatible bucket such as Cloudflare R2, then choose it as your Vast.ai output destination.</p>
+                    <button type="button" class="pool-inline-link" id="vast-storage-targets"
+                            hx-get="/web/trainer/tabs/storage?section=targets" hx-target="#tab-content" hx-swap="innerHTML"
+                            @click="$store.trainer.switchTab('storage')">Set up storage targets <i class="fas fa-arrow-right" aria-hidden="true"></i></button>
+                </div>
+            </div>
+        </div>
+        <div x-show="volumeNeedsKey">
+            <p class="small">Connect your Vast.ai account to view your volumes.</p>
+            <button type="button" class="btn btn-outline-secondary btn-sm"
+                    aria-haspopup="dialog" aria-controls="cloud-settings-panel" @click="settingsSection = 'provider'">
+                Configure API Key
+            </button>
+        </div>
+        <p class="small text-muted" x-show="volumeBusy" role="status">Contacting Vast.ai…</p>
+        <p class="alert alert-warning py-2" x-show="volumeError" x-text="volumeError" role="alert"></p>
+        <p class="small text-success" x-show="volumeMessage" x-text="volumeMessage" role="status"></p>
+        <div x-show="volumeLoaded && !volumeNeedsKey">
+            <p class="small text-muted" x-show="!volumeError && !volumeBusy && !volumes.length">No local volumes in this account.</p>
+            <div class="table-responsive" x-show="volumes.length">
+                <table class="table table-sm align-middle">
+                    <thead><tr><th>Volume</th><th>Machine</th><th>Size</th><th>Storage cost</th><th>Status</th><th>Actions</th></tr></thead>
+                    <tbody>
+                        <template x-for="volume in volumes" :key="volume.id">
+                            <tr>
+                                <td x-text="volume.label || '#' + volume.id"></td>
+                                <td x-text="volume.machine_id"></td>
+                                <td x-text="volume.size_gb + ' GB'"></td>
+                                <td x-text="volumeRate(volume.usd_per_hour)"></td>
+                                <td x-text="volume.attached ? 'Attached' : volume.status"></td>
+                                <td class="d-flex flex-wrap gap-2">
+                                    <button class="btn btn-outline-info btn-sm" type="button" :disabled="loading || volumeBusy"
+                                            @click="findGpusForVolume(volume)">Find GPUs on this host</button>
+                                    <button class="btn btn-outline-danger btn-sm" type="button" :disabled="volume.attached || volumeBusy"
+                                            @click="volumeConfirmation = volume">Delete volume</button>
+                                </td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        <template x-if="volumeConfirmation">
+            <div class="alert alert-warning">
+                <p>
+                    Permanently delete volume #<span x-text="volumeConfirmation.id"></span> and its data?
+                </p>
+                <button type="button" class="btn btn-warning btn-sm" @click="confirmVolumeChange()">Confirm</button>
+                <button type="button" class="btn btn-outline-secondary btn-sm" @click="volumeConfirmation = null">Cancel</button>
+            </div>
+        </template>
+    </div>
+</section>

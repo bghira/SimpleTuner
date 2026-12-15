@@ -344,6 +344,18 @@ class CallbackServiceTestCase(unittest.TestCase):
             self.assertEqual({run["job_id"]: run["received_at"] for run in runs}, {"quiet": 100, "busy": 110})
             self.assertEqual({run["updated_at"] for run in runs}, {10})
 
+    @patch("simpletuner.simpletuner_sdk.server.services.callback_service.get_sse_manager")
+    def test_last_sampling_step_does_not_end_the_validation_stage(self, get_manager):
+        self.service.handle_incoming(
+            {
+                "type": "lifecycle.stage",
+                "job_id": "sample",
+                "stage": {"key": "validation", "status": "running", "progress": {"current": 5, "total": 5}},
+            }
+        )
+        stage = get_manager.return_value.broadcast_threadsafe.call_args.args[0]["stage"]
+        self.assertEqual((stage["status"], stage["percent"]), ("running", 100))
+
     def test_validation_can_precede_training_and_ends_on_skip_cancel_or_training(self):
         def stage(status):
             self.service.handle_incoming(
@@ -369,6 +381,11 @@ class CallbackServiceTestCase(unittest.TestCase):
         self.assertEqual(row["progress"]["step"], 12)
         self.service.handle_incoming({"type": "training.progress", "job_id": "sample", "progress": {"step": 13}})
         self.assertIsNone(self.service.training_runs_since(-1)[1][0]["validation"])
+        for status in ("completed", "cancelled"):
+            stage("running")
+            stage(status)
+            (row,) = self.service.training_runs_since(-1)[1]
+            self.assertEqual(row["validation_status"], status)
 
     def test_local_startup_is_visible_before_the_first_step(self):
         stage = {"type": "lifecycle.stage", "stage": {"key": "loading_model", "status": "running"}}
@@ -380,7 +397,52 @@ class CallbackServiceTestCase(unittest.TestCase):
         )
         local, remote = self.service.training_runs_since(-1)[1]
         self.assertEqual((local["worker"], local["status"], local["is_local"]), ("Local", "starting", True))
+        self.assertEqual(local["stage"]["key"], "loading_model")
+        self.assertIsNone(local["stage"]["percent"])
+        self.assertIsNone(remote["stage"])
         self.assertEqual((remote["worker"], remote["is_local"]), ("Local", False))
+
+    def test_startup_row_stays_visible_between_loading_and_training(self):
+        for status in ("running", "completed"):
+            self.service.handle_incoming(
+                {"type": "lifecycle.stage", "job_id": "remote", "stage": {"key": "init_vae", "status": status}},
+                assigned_worker={"assigned_worker": True, "worker": "GPU"},
+            )
+        (row,) = self.service.training_runs_since(-1)[1]
+        self.assertEqual((row["job_id"], row["status"], row["stage"]), ("remote", "starting", None))
+
+    def test_cache_progress_is_separate_from_steps_and_ignores_late_updates(self):
+        def send(timestamp, **payload):
+            self.service.handle_incoming(
+                {"type": "lifecycle.stage", "job_id": "remote", "timestamp": timestamp, **payload},
+                assigned_worker={"assigned_worker": True, "worker": "H200"},
+            )
+
+        def snapshot():
+            return self.service.training_runs_since(-1)[1][0]
+
+        cache = {
+            "key": "init_vae_cache",
+            "label": "Caching latents",
+            "status": "running",
+            "progress": {"current": 3, "total": 12},
+        }
+        send(10, stage=cache)
+        self.assertEqual(
+            snapshot()["stage"],
+            {"key": "init_vae_cache", "label": "Caching latents", "current": 3, "total": 12, "percent": 25},
+        )
+        self.assertEqual(snapshot()["progress"]["step"], 0)
+        send(11, stage={"key": "init_vae", "status": "completed"})
+        self.assertEqual(snapshot()["stage"]["key"], "init_vae_cache")
+        send(12, type="training.progress", progress={"step": 1, "total": 50})
+        send(10, stage=cache)
+        self.assertIsNone(snapshot()["stage"])
+        self.assertEqual(snapshot()["progress"]["step"], 1)
+        send(13, stage={**cache, "progress": {"current": 999, "total": 1000}})
+        self.assertEqual(snapshot()["stage"]["percent"], 99.9)
+        send(14, stage={**cache, "status": "completed"})
+        self.assertIsNone(snapshot()["stage"])
 
     def test_active_snapshots_outlive_event_history_and_respect_ownership(self):
         owner = Mock(id=9)

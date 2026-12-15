@@ -102,6 +102,46 @@ describe('checkpoint inference manager', () => {
         expect(manager.inference.session.session_id).toBe('session-one');
     });
 
+    test('blocks dispatch after a failed check or a lost worker without switching to local', async () => {
+        manager.inferenceSelection = ['checkpoint-100'];
+        manager.inference.form.custom_prompts = 'test';
+        manager.inference.workers = [{ worker_id: 'gpu' }];
+        window.ApiClient.fetch
+            .mockResolvedValueOnce({ ok: false, json: async () => ({ detail: 'Base model unavailable' }) })
+            .mockResolvedValueOnce({ ok: true, json: async () => ({ repo: 'org/model', access: 'cached', gbps: 1 }) })
+            .mockResolvedValueOnce({ ok: true, json: async () => ({ session: null, workers: [] }) });
+
+        await manager.checkInferenceWorker('gpu');
+        expect(manager.inference.error).toBe('Base model unavailable');
+        expect(manager.canStartInference()).toBe(false);
+        await manager.checkInferenceWorker('gpu');
+        expect(manager.canStartInference()).toBe(true);
+        await manager.refreshInferenceTargets();
+        expect(manager.inference.workerId).toBe('gpu');
+        expect(manager.inferenceBlocker()).toMatch(/unavailable/);
+        await manager.startInference();
+        expect(window.ApiClient.fetch).toHaveBeenCalledTimes(3);
+    });
+
+    test('resumes worker transfer progress and polls until the outputs are returned', async () => {
+        const session = {
+            session_id: 'one', worker_id: 'gpu', status: 'transferring',
+            transferred: 120, transfer_total: 400, completed_prompts: 0, total_prompts: 2,
+        };
+        const poll = jest.spyOn(manager, 'scheduleInferenceStatusPoll').mockImplementation(() => {});
+        window.ApiClient.fetch
+            .mockResolvedValueOnce({ ok: true, json: async () => ({ session, workers: [] }) })
+            .mockResolvedValueOnce({ ok: true, json: async () => ({ ...session, status: 'returning', completed_prompts: 2 }) });
+        await manager.loadActiveInferenceSession();
+        expect(manager.inference.workerId).toBe('gpu');
+        expect(manager.inferenceProgressPercent()).toBe(30);
+        expect(manager.inferenceBlocker()).toBe('');
+        await manager.pollInferenceStatus();
+        expect(manager.inferenceProgressPercent()).toBe(100);
+        expect(manager.inferenceIsActive()).toBe(true);
+        expect(poll).toHaveBeenCalledTimes(2);
+    });
+
     test('shows the newest streaming or completed output in setup', () => {
         manager.inference.session = {
             streaming_preview: true,
@@ -203,6 +243,24 @@ describe('checkpoint inference manager', () => {
                 }),
             })
         );
+    });
+
+    test('keeps polling a queued prompt until the inference worker finishes', async () => {
+        manager.inference.session = { session_id: 'one', status: 'loaded' };
+        manager.inference.interactivePrompt = 'new prompt';
+        const poll = jest.spyOn(manager, 'scheduleInferenceStatusPoll').mockImplementation(() => {});
+        for (const status of ['queued', 'queued', 'running', 'completed']) {
+            window.ApiClient.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ session_id: 'one', status }) });
+        }
+        const history = jest.spyOn(manager, 'loadInferenceHistory').mockResolvedValue();
+        await manager.queueInteractivePrompt();
+        expect(manager.inference.session.status).toBe('queued');
+        await manager.pollInferenceStatus();
+        await manager.pollInferenceStatus();
+        expect(poll).toHaveBeenCalledTimes(3);
+        expect(history).not.toHaveBeenCalled();
+        await manager.pollInferenceStatus();
+        expect(history).toHaveBeenCalledWith(1);
     });
 
     test('recovers active loaded inference session for current environment', async () => {

@@ -102,20 +102,6 @@ class FSDPModelMetadataTests(unittest.TestCase):
                     self.assertFalse(plugin.cpu_ram_efficient_loading)
                     self.assertFalse(trainer.config.fsdp_cpu_ram_efficient_loading)
 
-    def test_training_target_uses_selected_class(self):
-        for target, expected in (
-            ("transformer", "MiniMaxMusic3TransformerBlock"),
-            ("language_model", "Qwen3DecoderLayer"),
-        ):
-            with self.subTest(target=target):
-                trainer, plugin = self.make_trainer("minimaxmusic", minimax_music_train_component=target)
-                trainer._configure_fsdp_model_metadata(plugin)
-                self.assertIn(expected, plugin.transformer_cls_names_to_wrap)
-                self.assertEqual(
-                    plugin.transformer_cls_names_to_wrap,
-                    list(trainer.model.MODEL_CLASS._no_split_modules),
-                )
-
     def test_execution_policies_survive_metadata_refresh(self):
         for version in (1, 2):
             for policy in ("transformer_based_wrap", "size_based_wrap", "no_wrap"):

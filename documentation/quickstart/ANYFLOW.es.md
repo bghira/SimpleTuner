@@ -105,3 +105,35 @@ Es una aproximación dependiente del rank. El target por defecto coincide con lo
 - La licencia pública de los modelos NVIDIA AnyFlow es no comercial; revisa la model card antes de publicar adaptadores derivados.
 - La validación AnyFlow está conectada mediante el hook de scheduler del distiller para pipelines registrados con soporte FlowMap. Las rutas de validación custom o externas aún deben pasar `r_timestep` o `timestep_r` al componente del modelo.
 - La etapa on-policy actualmente requiere un LoRA PEFT estándar para que su discriminador pueda compartir el transformer base congelado.
+
+## AnyFlow 2 · Destilación de trayectorias
+
+Parte de una configuración de imagen, vídeo o audio que funcione con tu modelo y variante. Selecciona `distillation_method=anyflow2` y elimina las opciones `stage` y `deltatime_type` de v1. Conserva el cargador de datos nativo con sus referencias, máscaras de edición, fotogramas clave y condiciones de voz o música. Omite `data_free_latent_shape` para estos modelos.
+
+```json
+{
+  "distillation_method": "anyflow2",
+  "validation_guidance": 1.0,
+  "validation_num_inference_steps": 4,
+  "distillation_config": {
+    "anyflow2": {"rollout_step_choices": [4], "guidance_scale": 1.0}
+  }
+}
+```
+
+La validación de SimpleTuner activa automáticamente el cabezal de intervalo. Si llamas directamente a un pipeline nativo con el cabezal entrenado y el planificador instalados, ejecuta la llamada dentro de `with pipe.scheduler.prediction_context():`.
+
+### Wan T2V / Anima
+
+La receta de Wan usa un lote global de 16, guía del profesor 5 y cuatro pasos de inferencia con guía 1. Convierte el checkpoint EMA publicado y usa el archivo resultante como `init_lora` con la base 14B original. Anima comienza con sus propios pesos.
+
+```bash
+python scripts/convert_anyflow2_wan.py AnyFlow2-Wan2.1-T2V-14B-4step.pt wan-anyflow2.safetensors
+```
+
+Usa el ejemplo de tu familia de modelos. Los adaptadores exportados guardan el número de bases, el desplazamiento y la escala del último paso.
+
+- `wan/t2v-480p-14b-2.1/default/anyflow2.peft-lora`
+- `anima/base-v1.0/default/anyflow2.peft-lora`
+
+Apunta `data_backend_config` al archivo `dataloader.json` copiado y configura `instance_data_dir` con la ruta de tus subtítulos. Los cuatro textos JSONL incluidos sirven para probar la configuración. El ejemplo de Wan usa una muestra por rol y por proceso. Para el lote global de referencia de 16, usa 16 procesos de paralelismo de datos o ajusta el lote local y la acumulación. Cada optimizador consume su propio lote.

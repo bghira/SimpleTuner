@@ -11,6 +11,7 @@ from pydantic import BaseModel, SecretStr
 
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.middleware import AuthContext, get_auth_context, get_current_user
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.models import User
+from simpletuner.simpletuner_sdk.server.services.local_gpu_allocator import terminate_local_jobs_for_shutdown
 from simpletuner.simpletuner_sdk.server.services.maintenance_service import MAINTENANCE_SERVICE, MaintenanceServiceError
 from simpletuner.simpletuner_sdk.server.services.system_status_service import SystemStatusService
 
@@ -175,32 +176,6 @@ def _coerce_pid(value: Optional[str]) -> Optional[int]:
     return pid
 
 
-async def _terminate_training_processes() -> int:
-    """Attempt to terminate all tracked training processes."""
-    try:
-        from simpletuner.simpletuner_sdk import process_keeper  # Imported lazily to avoid circular deps
-    except Exception as exc:  # pragma: no cover - defensive in case module import fails
-        logger.debug("process_keeper import failed during shutdown: %s", exc)
-        return 0
-
-    try:
-        processes = process_keeper.list_processes() or {}
-    except Exception as exc:  # pragma: no cover - best effort logging
-        logger.warning("Unable to list training processes while shutting down: %s", exc)
-        return 0
-
-    terminated = 0
-    for job_id, process in processes.items():
-        if not process["alive"]:
-            continue
-        try:
-            if await asyncio.to_thread(process_keeper.terminate_process, job_id):
-                terminated += 1
-        except Exception as exc:  # pragma: no cover - terminating should not crash shutdown
-            logger.warning("Failed to terminate training job %s: %s", job_id, exc)
-    return terminated
-
-
 def _signal_process_exit() -> None:
     """Signal running processes (including reload supervisors) to exit, then hard-exit."""
     pid = os.getpid()
@@ -264,9 +239,7 @@ async def _initiate_shutdown_sequence(options: ShutdownOptions, delay_seconds: f
     """Background task that handles graceful shutdown."""
     logger.info("Shutdown requested via API; beginning graceful termination.")
     if options.stop_local_jobs:
-        terminated = await _terminate_training_processes()
-        if terminated:
-            logger.info("Requested termination for %s training process(es) before shutdown.", terminated)
+        await terminate_local_jobs_for_shutdown()
 
     await asyncio.sleep(max(delay_seconds, 0.1))
     _signal_process_exit()

@@ -10,7 +10,7 @@
 
     NVIDIA CUDA 13.2, AMD ROCm 10.0 या Apple Silicon के लिए SimpleTuner इंस्टॉल करें और अपना पहला मॉडल ट्रेन करें
 
-    [:octicons-arrow-right-24: इंस्टॉलेशन](INSTALL.md)
+    [:octicons-arrow-right-24: इंस्टॉलेशन](INSTALL.md) · [:octicons-arrow-right-24: Docker इमेज](DOCKER.hi.md)
 
 -   :material-cog:{ .lg .middle } __वेब UI__
 
@@ -60,9 +60,9 @@
 
     ---
 
-    Replicate या वितरित वर्कर्स पर प्रशिक्षण चलाएँ
+    GPU ऑफ़र की तुलना करें, वर्कर पूल के लिए कीमत की प्राथमिकताएँ तय करें और Replicate या वितरित वर्कर्स पर प्रशिक्षण चलाएँ
 
-    [:octicons-arrow-right-24: क्लाउड प्रशिक्षण](experimental/cloud/README.md) · [:octicons-arrow-right-24: Webshart कैश और स्टार्टअप](DISTRIBUTED.hi.md#webshart-cache-and-startup)
+    [:octicons-arrow-right-24: क्लाउड प्रशिक्षण और GPU ऑफ़र](experimental/cloud/README.md) · [:octicons-arrow-right-24: Webshart कैश और स्टार्टअप](DISTRIBUTED.hi.md#webshart-cache-and-startup)
 
 -   :material-account-group:{ .lg .middle } __मल्टी‑यूज़र__
 
@@ -86,7 +86,7 @@
 
     AnyFlow, MixFlow, Explorative Modeling, NextLat, DiffusionBlocks, ConvRot-style SDNQ Hadamard quantization, segmented checkpointing, Unsloth-style checkpointing, Prompt2Effect, Self-Flow, Self-Transcendence, Flow-DPO, Internal Guidance, iREPA, LayerSync, Diff2Flow, Metal Flash Attention, Video CREPA और Voice Cloning जैसी research features
 
-    [:octicons-arrow-right-24: AnyFlow](experimental/ANYFLOW.md) · [:octicons-arrow-right-24: MixFlow](experimental/MIXFLOW.md) · [:octicons-arrow-right-24: XM](experimental/EXPLORATION_MODELING.hi.md) · [:octicons-arrow-right-24: NextLat](experimental/NEXTLAT.hi.md) · [:octicons-arrow-right-24: Voice Cloning](experimental/VOICE_CLONING.hi.md) · [:octicons-arrow-right-24: DiffusionBlocks](experimental/DIFFUSION_BLOCKS.md) · [:octicons-arrow-right-24: Self-Transcendence](experimental/SELF_TRANSCENDENCE.md) · [:octicons-arrow-right-24: iREPA](experimental/IREPA.hi.md) · [:octicons-arrow-right-24: ConvRot / Hadamard SDNQ](experimental/CONVROT.md) · [:octicons-arrow-right-24: Segmented Checkpointing](experimental/SEGMENTED_CHECKPOINTING.md) · [:octicons-arrow-right-24: Unsloth Checkpointing](experimental/UNSLOTH_CHECKPOINTING.md) · [:octicons-arrow-right-24: Metal Flash Attention](experimental/METAL_FLASH_ATTENTION.md)
+    [:octicons-arrow-right-24: AnyFlow / AnyFlow 2](experimental/ANYFLOW.md) · [:octicons-arrow-right-24: MixFlow](experimental/MIXFLOW.md) · [:octicons-arrow-right-24: XM](experimental/EXPLORATION_MODELING.hi.md) · [:octicons-arrow-right-24: NextLat](experimental/NEXTLAT.hi.md) · [:octicons-arrow-right-24: Voice Cloning](experimental/VOICE_CLONING.hi.md) · [:octicons-arrow-right-24: DiffusionBlocks](experimental/DIFFUSION_BLOCKS.md) · [:octicons-arrow-right-24: Self-Transcendence](experimental/SELF_TRANSCENDENCE.md) · [:octicons-arrow-right-24: iREPA](experimental/IREPA.hi.md) · [:octicons-arrow-right-24: ConvRot / Hadamard SDNQ](experimental/CONVROT.md) · [:octicons-arrow-right-24: Segmented Checkpointing](experimental/SEGMENTED_CHECKPOINTING.md) · [:octicons-arrow-right-24: Unsloth Checkpointing](experimental/UNSLOTH_CHECKPOINTING.md) · [:octicons-arrow-right-24: Metal Flash Attention](experimental/METAL_FLASH_ATTENTION.md)
 
 -   :material-database:{ .lg .middle } __डेटासेट प्रीसेट्स__
 

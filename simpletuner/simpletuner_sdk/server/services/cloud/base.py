@@ -54,6 +54,7 @@ class CloudJobStatus(str, Enum):
             # American vs British spelling
             "canceled": cls.CANCELLED,
             # Replicate-specific
+            "aborted": cls.CANCELLED,
             "starting": cls.QUEUED,
             "processing": cls.RUNNING,
             "succeeded": cls.COMPLETED,
@@ -203,7 +204,7 @@ class UnifiedJob:
         try:
             start = datetime.fromisoformat(self.started_at.replace("Z", "+00:00"))
             end = datetime.fromisoformat(end_time_str.replace("Z", "+00:00"))
-            return (end - start).total_seconds()
+            return (end - start).total_seconds() if end >= start else None
         except (ValueError, TypeError):
             return None
 
@@ -423,6 +424,8 @@ class DashboardMetrics:
     estimated_jobs_remaining: Optional[int] = None
     total_cost_30d: float = 0.0
     job_count_30d: int = 0
+    total_runtime_hours: float = 0.0
+    lifetime_runtime_hours: float = 0.0
     avg_job_duration_seconds: Optional[float] = None
     jobs_by_status: Dict[str, int] = field(default_factory=dict)
     cost_by_day: List[Dict[str, Any]] = field(default_factory=list)

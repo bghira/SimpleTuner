@@ -2,6 +2,8 @@
 
 SimpleTuner Agents ejecuta un asistente de programación en el servidor de SimpleTuner. Usa **Interact** para hacer preguntas, preparar configuraciones o resolver un problema en el chat. Usa **Runs** para aplicar una plantilla a un trabajo de entrenamiento, manualmente o en respuesta a un evento. Los ID de conversación y de ejecución autónoma son distintos.
 
+En **Interact** o en el chat de la terminal, puedes pedir al agente que suba una rama y abra una solicitud de incorporación de cambios (pull request). Usa una copia local del repositorio e inicia sesión en Git y en la CLI de GitHub (`gh`) con la cuenta que ejecuta SimpleTuner. El chat usa esas credenciales guardadas y no hereda las variables `GH_TOKEN` ni `GITHUB_TOKEN` del servidor.
+
 En **Agents → Interact**, pide que se despliegue y registre un worker con GPU. Indica el script de aprovisionamiento en un directorio de instrucciones configurado. El chat necesita permiso para administrar workers. El agente transfiere al host un archivo de registro válido durante diez minutos. El worker lo canjea directamente por su credencial y el chat informa de la conexión y de las GPU detectadas. [Registro desde el chat del agente](../experimental/server/WORKERS.es.md#chat-enrollment).
 
 ## Configurar la CLI { #setup }
@@ -114,5 +116,6 @@ Para configurar el agente y chatear, consulta [Agents en el tutorial de la WebUI
 
 - **Imágenes de validación.** Usa un modelo que admita imágenes. Tras las primeras cuatro, pide la página siguiente. Para explorar un checkpoint remoto, mantén conectado el worker principal.
 - **Espera de eventos.** Pide al agente que espere un checkpoint o la validación de un trabajo concreto. Vuelve al chat para ver el resultado. Si cancelas la espera, el entrenamiento continúa.
-- **Historial.** Abre **Runs → View log** para ver la salida de la herramienta. Al abrir los detalles de una ejecución fallida, esa actualización queda marcada como vista para todos los administradores.
+- **Historial.** Abre **Runs → View log** para ver la salida de la herramienta. Al abrir los detalles de una ejecución fallida, esa actualización queda marcada como vista para todos los administradores. El historial y el archivo muestran hasta 10 ejecuciones por página, de la más reciente a la más antigua. **Clear history** elimina las ejecuciones completadas y fallidas del historial actual y borra permanentemente sus registros de sesión y la salida guardada.
 - **Tiempo de espera del chat.** Cada actualización de la herramienta reinicia el plazo de 90 segundos de inactividad.
+- **Fallos sin leer.** En **Runs**, selecciona **Mark all read** para marcar todos los fallos pendientes como leídos para todos los administradores.

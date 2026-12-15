@@ -33,6 +33,7 @@ class CredentialStore(BaseAuthStore):
                 provider TEXT NOT NULL,
                 credential_name TEXT NOT NULL,
                 credential_value TEXT NOT NULL,
+                description TEXT,
                 created_at TEXT NOT NULL,
                 updated_at TEXT,
                 last_used_at TEXT,
@@ -51,6 +52,7 @@ class CredentialStore(BaseAuthStore):
         provider: str,
         credential_name: str,
         credential_value: str,
+        description: Optional[str] = None,
     ) -> int:
         """Set or update a provider credential for a user.
 
@@ -59,6 +61,7 @@ class CredentialStore(BaseAuthStore):
             provider: Provider name (e.g., "replicate", "huggingface")
             credential_name: Credential name (e.g., "api_token")
             credential_value: The credential value
+            description: Optional user-provided description
 
         Returns:
             Credential ID
@@ -73,16 +76,18 @@ class CredentialStore(BaseAuthStore):
                 cursor.execute(
                     """
                     INSERT INTO provider_credentials
-                    (user_id, provider, credential_name, credential_value, created_at, is_active)
-                    VALUES (?, ?, ?, ?, ?, 1)
+                    (user_id, provider, credential_name, credential_value, description, created_at, updated_at, is_active)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 1)
                     ON CONFLICT(user_id, provider, credential_name) DO UPDATE SET
                         credential_value = excluded.credential_value,
-                        updated_at = ?,
+                        description = excluded.description,
+                        updated_at = excluded.updated_at,
                         is_active = 1
+                    RETURNING id
                     """,
-                    (user_id, provider, credential_name, credential_value, now, now),
+                    (user_id, provider, credential_name, credential_value, description, now, now),
                 )
-                cred_id = cursor.lastrowid
+                cred_id = cursor.fetchone()["id"]
                 conn.commit()
                 return cred_id
             finally:
@@ -189,7 +194,8 @@ class CredentialStore(BaseAuthStore):
                 if provider:
                     cursor.execute(
                         """
-                        SELECT id, provider, credential_name, created_at, updated_at, last_used_at, is_active
+                        SELECT id, provider, credential_name, description, created_at,
+                               COALESCE(updated_at, created_at) AS updated_at, last_used_at, is_active
                         FROM provider_credentials
                         WHERE user_id = ? AND provider = ?
                         ORDER BY provider, credential_name
@@ -199,7 +205,8 @@ class CredentialStore(BaseAuthStore):
                 else:
                     cursor.execute(
                         """
-                        SELECT id, provider, credential_name, created_at, updated_at, last_used_at, is_active
+                        SELECT id, provider, credential_name, description, created_at,
+                               COALESCE(updated_at, created_at) AS updated_at, last_used_at, is_active
                         FROM provider_credentials
                         WHERE user_id = ?
                         ORDER BY provider, credential_name
@@ -212,6 +219,7 @@ class CredentialStore(BaseAuthStore):
                         "id": row["id"],
                         "provider": row["provider"],
                         "credential_name": row["credential_name"],
+                        "description": row["description"],
                         "created_at": row["created_at"],
                         "updated_at": row["updated_at"],
                         "last_used_at": row["last_used_at"],

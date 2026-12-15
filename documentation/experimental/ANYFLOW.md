@@ -174,3 +174,31 @@ Forward training adds `anyflow_forward_loss`, `anyflow_fuse_guidance_scale`, tim
 branch fractions. On-policy
 training also adds `anyflow_dmd_loss`, `anyflow_dmd_gradient_norm`, `anyflow_dmd_sigma`, and
 `anyflow_rollout_steps` and `anyflow_rollout_grad_timestep`.
+
+## AnyFlow 2 · Trajectory distillation
+
+AnyFlow 2 trains a standard PEFT LoRA on flow-matching models with AnyFlow v1 interval support. Bidirectional Wan text-to-video and Anima also accept caption-only datasets.
+
+Start with the working image, video or audio config for your model and flavour. Set `distillation_method` to `anyflow2` and remove the v1 `stage` and `deltatime_type` options. Keep the native dataloader, including reference images, edit masks, keyframes, speech or music conditioning. Omit `data_free_latent_shape` for these models.
+
+The native path takes the latent shape and conditioning from each batch. The two optimizers share that conditioning and draw independent trajectories. Each horizon query runs a model forward during training. Validation uses one forward per Euler step at guidance 1. Use a single target modality per batch.
+
+### Wan T2V / Anima
+
+Each sampler batch supplies separate prompts for the generator and fake-score adapter. Set the batch size per optimizer. Supply prompt records in the caption backend and bind a text embedding cache. Preserve the dataset, topology, accumulation and rollout settings when resuming a full checkpoint.
+
+```json
+{
+  "distillation_method": "anyflow2",
+  "distillation_config": {
+    "anyflow2": {
+      "num_horizon_basis": 128, "shift": 10.0, "final_step_size_scale": 0.3,
+      "rollout_step_choices": [4], "data_free_latent_shape": [16, 21, 60, 104],
+      "regression_mirror_raw": true, "guidance_scale": 5.0, "teacher_guidance_skip_layers": [12],
+      "trajectory_loss_weight": 1.0, "distribution_loss_weight": 1.0, "dm_warmup_iters": 200
+    }
+  }
+}
+```
+
+Training supports one device, data-parallel replicas, and FSDP2 with a complete patch sequence on each rank. For a local mirror, set `model_card_base_model` to the public Hub ID to record the base in exported adapter metadata.

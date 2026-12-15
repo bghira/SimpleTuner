@@ -15,6 +15,7 @@ from simpletuner.helpers.assistant_lora import load_assistant_adapter
 from simpletuner.helpers.models.common import ModelTypes, PipelineTypes, PredictionTypes, VideoModelFoundation
 from simpletuner.helpers.models.kandinsky_lora_loader import KandinskyLoraLoaderMixin
 from simpletuner.helpers.models.registry import ModelRegistry
+from simpletuner.helpers.scheduled_sampling.reflexflow import apply_reflexflow
 from simpletuner.helpers.training.crepa import CrepaFeatureSource
 from simpletuner.helpers.training.state_tracker import StateTracker
 from simpletuner.helpers.training.tread import TREADRouter
@@ -86,9 +87,6 @@ class Kandinsky6Video(VideoModelFoundation):
     vocoder = None
     PIPELINE_CLASSES = {PipelineTypes.TEXT2IMG: Kandinsky6Pipeline, PipelineTypes.IMG2VIDEO: Kandinsky6Pipeline}
     DEFAULT_NOISE_SCHEDULER = "flow_matching"
-    SCHEDULED_SAMPLING_FLOW_TIMESTEP_SCALE = 1000.0
-    SCHEDULED_SAMPLING_JOINT_AUDIO = True
-    SCHEDULED_SAMPLING_BATCHED_REFERENCES = True
     DEFAULT_MODEL_FLAVOUR = "pro-distill-5s-int8-convrot"
     HUGGINGFACE_PATHS = {
         DEFAULT_MODEL_FLAVOUR: "kandinskylab/Kandinsky-6.0-Pro-distill-5s-INT8-ConvRot",
@@ -374,7 +372,10 @@ class Kandinsky6Video(VideoModelFoundation):
         loss = super().loss(prepared_batch, model_output, apply_conditioning_mask=apply_conditioning_mask)
         prediction = model_output.get("audio_prediction")
         if prediction is not None:
-            audio_loss = torch.nn.functional.mse_loss(prediction.float(), prepared_batch["audio_target"].float())
+            audio_loss = torch.nn.functional.mse_loss(
+                prediction.float(), prepared_batch["audio_target"].float(), reduction="none"
+            )
+            audio_loss = apply_reflexflow(self, prepared_batch, prediction, audio_loss, audio=True).mean()
             loss = loss + float(getattr(self.config, "audio_loss_weight", 1.0)) * audio_loss
         return loss
 

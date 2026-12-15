@@ -8,295 +8,259 @@
 <div class="tab-fragment"
      id="job-queue-tab-content"
      data-tab-name="job_queue"
-     x-data="jobQueueManager()"
-     x-init="init()">
+     x-data="jobQueueManager()">
 
-    <!-- Hero CTA for first-time users -->
     {{ hero_cta(
-        theme='indigo',
-        icon_class='fa-tasks',
-        icon_shape='circle',
-        title='Training Job Queue',
-        description='Monitor all your training jobs in one place. Track local and cloud jobs, view real-time progress, and manage your training pipeline.',
-        features=[
-            {'icon': 'fa-desktop', 'color': 'text-info', 'label': 'Local jobs'},
-            {'icon': 'fa-cloud', 'color': 'text-primary', 'label': 'Cloud jobs'},
-            {'icon': 'fa-chart-line', 'color': 'text-success', 'label': 'Real-time status'},
-        ],
-        show_condition='showHeroCTA',
-        dismiss_method='dismissHeroCTA()',
-        tip_text='Local training can be started from the Training, Environments, or Basic tab. Cloud jobs are submitted from the Cloud tab. All jobs appear here automatically with live status updates.'
+        icon_class='fa-circle-info',
+        description='Select a job to inspect progress, logs and outputs. Use the filter to find a run by name, ID or provider.'
     ) }}
 
-    <!-- Header with filters -->
-    <div class="job-queue-header" x-show="!showHeroCTA || loaded" x-cloak>
-        <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3">
-            <h5 class="mb-0">
-                <i class="fas fa-tasks me-2"></i>Job Queue
-                <span class="badge bg-secondary ms-2" x-show="jobs.length > 0" x-text="jobs.length"></span>
-            </h5>
-            <div class="d-flex gap-2">
-                <button type="button" class="btn btn-sm btn-outline-danger"
-                        :disabled="loading || preparingClear || clearing || !canClearHistory" @click="openClearDialog()">
-                    Clear visible jobs
+    <div class="card queue-surface" x-show="!showHeroCTA || loaded" x-cloak
+         :class="{'inspecting': mobileDetails && (selectedJob || showQueuePanel)}"
+         @keydown.escape="if ((showQueuePanel || mobileDetails) && !$el.querySelector('dialog[open], .modal.show, :popover-open')) closeDetails()">
+        <header class="queue-heading">
+            <i class="fas fa-list-check queue-mark" aria-hidden="true"></i>
+            <h1>Job Queue</h1>
+            <template x-if="canManage && queueStats && !showQueuePanel">
+                <div class="queue-capacity">
+                    <meter min="0" :max="queueStats.max_concurrent" :value="queueStats.running" aria-label="Active slots"></meter>
+                    <span x-text="queueStats.running + ' of ' + queueStats.max_concurrent + ' slots in use'"></span>
+                </div>
+            </template>
+            <button type="button" class="btn btn-sm btn-outline-secondary" x-ref="queueToggle" x-show="canManage"
+                    aria-controls="queue-controls" :aria-expanded="showQueuePanel" @click="toggleQueuePanel()">
+                <i class="fas fa-sliders me-1" aria-hidden="true"></i>Scheduler
+            </button>
+            <button type="button" class="queue-icon" aria-label="Refresh jobs" title="Refresh jobs"
+                    @click="refreshJobs()" :disabled="loading || loadingQueueStats">
+                <i class="fas fa-rotate" :class="{'fa-spin': loading}" aria-hidden="true"></i>
+            </button>
+            <div class="queue-popup">
+                <button type="button" class="queue-icon" aria-label="More actions" x-ref="more"
+                        popovertarget="queue-more">
+                    <i class="fas fa-ellipsis" aria-hidden="true"></i>
                 </button>
-                <button type="button"
-                        class="btn btn-sm btn-outline-secondary"
-                        x-show="!showHeroCTA"
-                        @click="restoreHeroCTA()"
-                        title="Show getting started guide">
-                    <i class="fas fa-question-circle me-1"></i>Help
-                </button>
-                <button type="button"
-                        class="btn btn-sm btn-outline-secondary"
-                        @click="loadJobs()"
-                        :disabled="loading">
-                    <i class="fas" :class="loading ? 'fa-spinner fa-spin' : 'fa-sync-alt'"></i>
-                    <span class="d-none d-sm-inline ms-1">Refresh</span>
-                </button>
-            </div>
-        </div>
-
-        <!-- Filter Bar -->
-        <div class="job-queue-filters">
-            <!-- Type Filter Pills -->
-            <div class="filter-group">
-                <label class="filter-label">Source</label>
-                <div class="filter-pills">
-                    <button type="button"
-                            class="filter-pill"
-                            :class="{ 'active': typeFilter === 'all' }"
-                            @click="setTypeFilter('all')">
-                        All
-                    </button>
-                    <button type="button"
-                            class="filter-pill"
-                            :class="{ 'active': typeFilter === 'local' }"
-                            @click="setTypeFilter('local')">
-                        <i class="fas fa-server me-1"></i>Self-hosted
-                    </button>
-                    <button type="button"
-                            class="filter-pill"
-                            :class="{ 'active': typeFilter === 'cloud' }"
-                            @click="setTypeFilter('cloud')">
-                        <i class="fas fa-cloud me-1"></i>Cloud
-                    </button>
+                <div class="queue-menu" id="queue-more" popover>
+                    <button type="button" popovertarget="queue-more" popovertargetaction="hide"
+                            @click="restoreHeroCTA()" x-show="!showHeroCTA" title="Show getting started guide">Help</button>
+                    <button type="button" popovertarget="queue-more" popovertargetaction="hide"
+                            @click="syncJobs()" :disabled="syncing">Sync Replicate</button>
+                    <button type="button" popovertarget="queue-more" popovertargetaction="hide"
+                            @click="openClearDialog()" :disabled="loading || preparingClear || clearing || !canClearHistory">Clear visible jobs</button>
                 </div>
             </div>
-
-            <div class="filter-group" x-show="typeFilter === 'local'" x-transition>
-                <label class="filter-label" for="queue-execution-filter">Execution</label>
-                <select id="queue-execution-filter" class="form-select form-select-sm" x-model="providerFilter" @change="loadJobs()">
-                    <option value="">All self-hosted jobs</option>
-                    <option value="local">Local</option>
-                    <option value="worker">GPU worker</option>
-                    <option value="kubeflow">Kubeflow</option>
-                </select>
-            </div>
-
-            <!-- Provider Filter (shown when cloud is selected) -->
-            <div class="filter-group" x-show="typeFilter === 'cloud'" x-transition>
-                <label class="filter-label">Provider</label>
-                <select class="form-select form-select-sm"
-                        x-model="providerFilter"
-                        @change="loadJobs()">
-                    <option value="">All Providers</option>
-                    <option value="replicate">Replicate</option>
-                </select>
-            </div>
-
-            <!-- Status Filter -->
-            <div class="filter-group">
-                <label class="filter-label">Status</label>
-                <div class="filter-pills">
-                    <button type="button"
-                            class="filter-pill"
-                            :class="{ 'active': statusFilter === '' }"
-                            @click="statusFilter = ''; loadJobs()">
-                        All
-                    </button>
-                    <button type="button"
-                            class="filter-pill filter-running"
-                            :class="{ 'active': statusFilter === 'running' }"
-                            @click="statusFilter = 'running'; loadJobs()">
-                        <i class="fas fa-play me-1"></i>Running
-                    </button>
-                    <button type="button"
-                            class="filter-pill filter-pending"
-                            :class="{ 'active': statusFilter === 'pending' }"
-                            @click="statusFilter = 'pending'; loadJobs()">
-                        <i class="fas fa-clock me-1"></i>Pending
-                    </button>
-                    <button type="button"
-                            class="filter-pill filter-completed"
-                            :class="{ 'active': statusFilter === 'completed' }"
-                            @click="statusFilter = 'completed'; loadJobs()">
-                        <i class="fas fa-check me-1"></i>Completed
-                    </button>
-                    <button type="button"
-                            class="filter-pill filter-failed"
-                            :class="{ 'active': statusFilter === 'failed' }"
-                            @click="statusFilter = 'failed'; loadJobs()">
-                        <i class="fas fa-exclamation-circle me-1"></i>Failed
-                    </button>
-                </div>
-            </div>
-
-            <!-- Admin User Filter -->
-            <div class="filter-group" x-show="isAdmin" x-transition>
-                <label class="filter-label"><i class="fas fa-shield-alt text-warning me-1"></i>User ID</label>
-                <div class="d-flex gap-2 align-items-center">
-                    <input type="text"
-                           class="form-control form-control-sm"
-                           style="max-width: 120px;"
-                           x-model="adminUserFilter"
-                           placeholder="User ID"
-                           @input.debounce.500ms="loadJobs()">
-                    <button type="button"
-                            class="btn btn-sm btn-outline-secondary"
-                            x-show="adminUserFilter"
-                            @click="adminUserFilter = ''; loadJobs()"
-                            title="Clear filter">
-                        <i class="fas fa-times"></i>
-                    </button>
-                </div>
-            </div>
+        </header>
+        <div role="alert" class="queue-warning" x-show="jobsError || queueErrors.pending || queueErrors.blocked">
+            Some jobs could not be refreshed. Refresh to try again.
         </div>
-    </div>
-
-    <dialog x-ref="clearDialog" class="training-launch-dialog border border-secondary rounded bg-dark text-light p-3"
-            aria-labelledby="clear-jobs-title" aria-describedby="clear-jobs-description"
-            @cancel="if (clearing) $event.preventDefault()" @close="clearIds = []">
-        <h2 id="clear-jobs-title" class="h5">Clear visible jobs?</h2>
-        <p id="clear-jobs-description">Permanently delete the queue records and job-specific logs for
-            <strong x-text="clearIds.length"></strong> finished <span x-text="clearIds.length === 1 ? 'job' : 'jobs'"></span>
-            matching the current filters across all pages? Shared training logs, provider-hosted logs, and checkpoints are kept.</p>
-        <div class="d-flex justify-content-end gap-2">
-            <button type="button" class="btn btn-sm btn-secondary" autofocus :disabled="clearing"
-                    @click="$refs.clearDialog.close()">Cancel</button>
-            <button type="button" class="btn btn-sm btn-danger" :disabled="clearing" @click="clearVisibleJobs()"
-                    x-text="clearing ? 'Clearing…' : 'Clear records and logs'"></button>
-        </div>
-    </dialog>
-
-    <!-- Main Content: Job List + Details -->
-    <div class="job-queue-content" x-show="!showHeroCTA || loaded" x-cloak>
-        <div class="row g-3">
-            <!-- Job List (larger) -->
-            <div class="col-lg-7 col-xl-8">
-                <!-- Loading State -->
-                <template x-if="loading && jobs.length === 0">
-                    <div class="job-queue-card">
-                        <div class="text-center py-5">
-                            <i class="fas fa-spinner fa-spin fa-2x mb-3 text-muted"></i>
-                            <p class="text-muted mb-0">Loading jobs...</p>
-                        </div>
-                    </div>
-                </template>
-
-                <!-- Empty State -->
-                <template x-if="!loading && jobs.length === 0">
-                    <div class="job-queue-card">
-                        <div class="text-center py-5">
-                            <div class="empty-icon mb-3">
-                                <i class="fas fa-inbox fa-3x text-muted"></i>
+        <div class="job-queue-layout">
+            <section class="queue-master" aria-label="Jobs">
+                <nav class="job-queue-filters" aria-label="Job views">
+                    {% for key, label in [('all', 'All jobs'), ('running', 'Running'), ('queued', 'Queued'), ('approval', 'Approvals')] %}
+                    <button type="button" class="queue-tab filter-{{ key }}" @click="showJobs('{{ key }}')"
+                            :aria-pressed="queueView === '{{ key }}'">
+                        {% if key == 'approval' %}
+                        <span x-text="canApprove ? 'Approvals' : 'Waiting'"></span>
+                        {% else %}
+                        {{ label }}
+                        {% endif %}
+                        <span class="queue-count" x-show="!statusFilter{% if key == 'approval' %} && jobsForView('approval').length{% endif %}"
+                              x-text="jobsForView('{{ key }}').length"></span>
+                    </button>
+                    {% endfor %}
+                    <div class="queue-popup">
+                        <button type="button" class="queue-icon" x-ref="filters" aria-label="Filter jobs" title="Filter jobs"
+                                popovertarget="queue-filters"
+                                :class="{active: typeFilter !== 'all' || adminUserFilter || jobSearchQuery || statusFilter}">
+                            <i class="fas fa-filter" aria-hidden="true"></i>
+                        </button>
+                        <div class="queue-menu" id="queue-filters" popover @input.stop @change.stop
+                             @keydown.escape.stop.prevent="$el.hidePopover()">
+                            <label for="queue-search">Search loaded jobs</label>
+                            <div class="input-group input-group-sm">
+                                <input id="queue-search" type="search" class="form-control" placeholder="Name, ID or provider" x-model="jobSearchQuery">
+                                <button type="button" class="btn btn-outline-secondary" @click="oldestFirst = !oldestFirst"
+                                        :aria-label="oldestFirst ? 'Show newest first' : 'Show oldest first'">
+                                    <i class="fas" :class="oldestFirst ? 'fa-sort-amount-up' : 'fa-sort-amount-down'" aria-hidden="true"></i>
+                                </button>
                             </div>
-                            <h6 class="text-muted">No Jobs Found</h6>
-                            <p class="small text-muted mb-0">
-                                <template x-if="typeFilter !== 'all' || statusFilter !== ''">
-                                    <span>Try adjusting your filters or</span>
-                                </template>
-                                Start a training job from the Training tab
-                            </p>
+                            <label for="queue-source">Source</label>
+                            <select class="form-select form-select-sm" id="queue-source" :value="typeFilter" @change="setTypeFilter($event.target.value)">
+                                <option value="all">All sources</option>
+                                <option value="local">Self-hosted</option>
+                                <option value="cloud">Cloud</option>
+                            </select>
+                            <template x-if="typeFilter === 'local'">
+                                <div>
+                                    <label for="queue-execution-filter">Execution</label>
+                                    <select id="queue-execution-filter" class="form-select form-select-sm" x-model="providerFilter" @change="loadJobs()">
+                                        <option value="">All self-hosted jobs</option>
+                                        <option value="local">Local</option>
+                                        <option value="worker">GPU worker</option>
+                                        <option value="kubeflow">Kubeflow</option>
+                                    </select>
+                                </div>
+                            </template>
+                            <template x-if="typeFilter === 'cloud'">
+                                <div>
+                                    <label for="queue-provider">Provider</label>
+                                    <select id="queue-provider" class="form-select form-select-sm" x-model="providerFilter" @change="loadJobs()">
+                                        <option value="">All providers</option>
+                                        <option value="replicate">Replicate</option>
+                                    </select>
+                                </div>
+                            </template>
+                            <label for="queue-status">Status</label>
+                            <select id="queue-status" class="form-select form-select-sm" x-model="statusFilter"
+                                    @change="queueView = 'all'; loadJobs()">
+                                <option value="">All statuses</option>
+                                {% for status in ['running', 'pending', 'uploading', 'completed', 'failed', 'cancelled'] %}
+                                <option value="{{ status }}">{{ status | title }}</option>
+                                {% endfor %}
+                            </select>
+                            <label x-show="isAdmin">User ID
+                                <input type="text" class="form-control form-control-sm" x-model="adminUserFilter" placeholder="User ID"
+                                       inputmode="numeric" @input.debounce.400ms="loadJobs()">
+                            </label>
+                            <div class="d-flex justify-content-between mt-2">
+                                <button type="button" class="btn btn-sm btn-outline-secondary" @click="resetFilters()">Reset</button>
+                                <button type="button" class="btn btn-sm btn-primary" popovertarget="queue-filters" popovertargetaction="hide">Done</button>
+                            </div>
                         </div>
                     </div>
-                </template>
-
-                <!-- Job List -->
-                <div class="job-queue-card" x-show="jobs.length > 0">
-                    <div class="job-queue-list">
-                        <template x-for="job in jobs" :key="job.job_id">
-                            <div class="job-queue-item"
-                                 :class="{
-                                     'selected': selectedJob && selectedJob.job_id === job.job_id,
-                                     'job-running': job.status === 'running',
-                                     'job-failed': job.status === 'failed'
-                                 }"
-                                 @click="selectJob(job)">
-                                <div class="job-item-main">
-                                    <!-- Type Icon -->
-                                    <div class="job-type-icon" :class="'job-type-' + job.job_type" :title="executionTarget(job).label">
-                                        <i class="fas" :class="executionTarget(job).icon"></i>
-                                    </div>
-
-                                    <!-- Job Info -->
-                                    <div class="job-info">
-                                        <div class="job-name" x-text="job.config_name || job.job_id.substring(0, 8)"></div>
-                                        <div class="job-meta">
-                                            <span class="job-id" x-text="job.job_id.substring(0, 8)"></span>
-                                            <span class="job-separator">•</span>
-                                            <span class="job-time" x-text="formatDate(job.created_at)"></span>
-                                            <template x-if="job.provider">
-                                                <span>
-                                                    <span class="job-separator">•</span>
-                                                    <span class="job-provider" x-text="job.provider"></span>
-                                                </span>
-                                            </template>
-                                        </div>
-                                    </div>
+                </nav>
+                <div class="job-queue-list" x-ref="list" :aria-busy="loading"
+                     x-effect="if (selectedId && !filteredJobs.some(job => job.job_id === selectedId)) selectJob(null)">
+                    <p class="queue-empty" role="status" x-show="!filteredJobs.length"
+                       x-text="loading ? 'Loading jobs…' : queueView === 'approval' ? 'No approvals waiting' : 'No matching jobs'"></p>
+                    <template x-for="(job, index) in filteredJobs" :key="job.job_id">
+                        <div class="job-queue-item"
+                             :class="{
+                                 'selected': !showQueuePanel && (selectedId ? selectedId === job.job_id : index === 0),
+                                 'job-running': job.status === 'running',
+                                 'job-failed': job.status === 'failed'
+                             }"
+                             @click="openJob(job)" @keydown.enter.self="openJob(job)"
+                             @keydown.space.self.prevent="openJob(job)" role="button" tabindex="0">
+                            <div class="job-item-main">
+                                <!-- Type Icon -->
+                                <div class="job-type-icon" :class="'job-type-' + (job.provider === 'worker' ? 'worker' : job.job_type || 'cloud')" :title="executionTarget(job).label">
+                                    <i class="fas" :class="executionTarget(job).icon"></i>
                                 </div>
 
-                                <!-- Status & Actions -->
-                                <div class="job-item-right">
-                                    <span class="status-badge" :class="'status-' + displayStatus(job.status)">
-                                        <i class="fas me-1" :class="statusIcon(job.status)"></i>
-                                        <span x-text="displayStatus(job.status)"></span>
-                                    </span>
-                                    <template x-if="['worker', 'kubeflow'].includes(job.provider) && ['starting', 'running'].includes(job.status)">
-                                        <button type="button" class="btn btn-sm btn-outline-danger"
-                                                aria-label="Stop training run" title="Stop training run"
+                                <!-- Job Info -->
+                                <div class="job-info">
+                                    <div class="job-name" :title="jobDisplayName(job)" x-text="jobDisplayName(job)"></div>
+                                    <div class="job-meta">
+                                        <span class="job-id" x-text="job.job_id.substring(0, 8)"></span>
+                                        <span class="job-separator">•</span>
+                                        <span class="job-time" x-text="job.entry ? (job.status === 'queued' ? 'Position ' + job.entry.position : 'Waiting ' + getJobWaitTime(job.entry)) : formatDate(job.created_at)"></span>
+                                        <template x-if="job.provider">
+                                            <span>
+                                                <span class="job-separator">•</span>
+                                                <span class="job-provider" x-text="providerLabel(job)"></span>
+                                            </span>
+                                        </template>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Status & Actions -->
+                            <div class="job-item-right">
+                                <template x-if="job.status === 'failed' && job.job_type === 'local'
+                                                && (job.metadata?.env_name || job.config_name)">
+                                    <button type="button" class="btn btn-sm btn-outline-success job-continue-btn"
+                                            :disabled="$store.trainer.continuingJob" @click.stop="continueJob(job)">
+                                        <i class="fas fa-play me-1" aria-hidden="true"></i>Continue
+                                    </button>
+                                </template>
+                                <span class="status-badge" :class="'status-' + displayStatus(job.status)"
+                                      x-text="job.status === 'approval' ? (canApprove ? 'Needs review' : 'Waiting') : displayStatus(job.status)"></span>
+                                <div class="job-indicator" x-data="{
+                                    get interrupted() { return ['failed', 'cancelled'].includes(job.status); },
+                                    get percent() { return trainingPercent(job); }
+                                }">
+                                    <template x-if="interrupted">
+                                        <i class="job-circle job-interrupted fas fa-exclamation" aria-hidden="true"></i>
+                                    </template>
+                                    <template x-if="!interrupted">
+                                        <span class="job-circle" role="progressbar"
+                                              :aria-label="'Training progress for ' + (job.config_name || job.job_id)"
+                                              :aria-valuenow="percent" :title="percent + '% complete'"
+                                              :style="{'--progress': percent + '%'}">
+                                            <span x-show="job.status === 'running'" x-text="Math.round(percent) + '%'"></span>
+                                            <i class="fas" x-show="job.status !== 'running'" aria-hidden="true"
+                                               :class="job.status === 'approval' ? 'fa-user-clock' : statusIcon(job.status)"></i>
+                                        </span>
+                                    </template>
+                                    <template x-if="job.job_type === 'local'
+                                                    && [null, 'local', 'worker', 'kubeflow'].includes(job.provider)
+                                                    && ['starting', 'running'].includes(job.status)">
+                                        <button type="button" class="job-stop" aria-label="Stop training run"
+                                                :title="'Stop training run (' + percent + '% complete)'"
                                                 @click.stop="cancelJob(job.job_id)">
                                             <i class="fas fa-stop" aria-hidden="true"></i>
                                         </button>
                                     </template>
-                                    <template x-if="job.cost_usd">
-                                        <span class="job-cost">$<span x-text="job.cost_usd.toFixed(2)"></span></span>
-                                    </template>
                                 </div>
                             </div>
-                        </template>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Job Details Panel -->
-            <div class="col-lg-5 col-xl-4">
-                <!-- Empty State -->
-                <div class="job-queue-card" x-show="!selectedJob">
-                    <div class="text-center py-5">
-                        <div class="empty-icon mb-3">
-                            <i class="fas fa-hand-pointer fa-2x text-muted"></i>
                         </div>
-                        <p class="text-muted small mb-0">Select a job to view details</p>
-                    </div>
+                    </template>
                 </div>
-
-                <!-- Selected Job Details -->
-                <template x-if="selectedJob">
-                    <div class="job-queue-card job-details-card">
+            </section>
+            <aside class="queue-inspector" x-ref="details" aria-label="Job details and scheduling">
+                <button type="button" class="queue-back" x-ref="back" @click="closeDetails()">
+                    <i class="fas fa-arrow-left me-1" aria-hidden="true"></i> Job Queue
+                </button>
+                {% include 'partials/job_queue_controls.html' %}
+                <template x-if="selectedJob && !showQueuePanel">
+                    <div class="job-details-card">
                         <div class="job-details-header">
-                            <h6 class="mb-0">
-                                <i class="fas fa-info-circle me-2"></i>Job Details
-                            </h6>
-                            <button type="button" class="btn-close btn-close-white btn-sm" @click="selectJob(null)"></button>
+                            <span class="status-badge" :class="'status-' + displayStatus(selectedJob.status)"
+                                  x-text="selectedJob.status === 'approval' ? 'Awaiting approval' : displayStatus(selectedJob.status)"></span>
+                            <code :title="selectedJob.job_id" x-text="selectedJob.job_id"></code>
                         </div>
-
-                        <div class="job-details-body">
-                            <!-- Basic Info -->
-                            <div class="detail-row">
-                                <span class="detail-label">Job ID</span>
-                                <code class="detail-value" x-text="selectedJob.job_id"></code>
+                        <h2 x-text="jobDisplayName(selectedJob)"></h2>
+                        <template x-if="selectedJob.status === 'running'">
+                            <div class="queue-dial" role="img" :aria-label="trainingPercent(selectedJob) + '% complete'">
+                                <svg viewBox="0 0 100 100" fill="none" aria-hidden="true">
+                                    <circle r="48" cx="50" cy="50" stroke="var(--text-secondary)" stroke-width="2" pathLength="60" stroke-dasharray=".15 .85"/>
+                                    <circle r="41" cx="50" cy="50" stroke="var(--panel-border)" stroke-width="4"/>
+                                    <circle r="41" cx="50" cy="50" stroke="currentColor" stroke-width="4" stroke-linecap="round"
+                                            pathLength="100" :stroke-dasharray="trainingPercent(selectedJob) + ' 100'" transform="rotate(-90 50 50)"/>
+                                </svg>
+                                <strong x-text="Math.round(trainingPercent(selectedJob)) + '%'"></strong>
+                                <small x-show="selectedProgress?.total_steps"
+                                       x-text="selectedProgress?.step?.toLocaleString() + ' of ' + selectedProgress?.total_steps?.toLocaleString()"></small>
                             </div>
+                        </template>
+                        <div class="job-details-body">
+                            <template x-if="selectedJob.entry">
+                                <div>
+                                    <div class="queue-highlights">
+                                        <div>
+                                            <small x-text="selectedJob.status === 'approval' ? 'Estimated cost' : 'Queue position'"></small>
+                                            <strong x-text="selectedJob.status === 'approval' ? '$' + selectedJob.entry.estimated_cost.toFixed(2) : '#' + selectedJob.entry.position"></strong>
+                                        </div>
+                                        <div>
+                                            <small>Waiting</small>
+                                            <strong x-text="getJobWaitTime(selectedJob.entry)"></strong>
+                                        </div>
+                                    </div>
+                                    <div class="detail-row" x-show="selectedJob.entry.user_id != null">
+                                        <span class="detail-label">Requested by</span>
+                                        <span x-text="'User #' + selectedJob.entry.user_id"></span>
+                                    </div>
+                                    <div class="detail-row">
+                                        <span class="detail-label">Priority</span>
+                                        <span x-text="selectedJob.entry.priority_name"></span>
+                                    </div>
+                                    <div class="detail-row" x-show="selectedJob.entry.position && queueStats?.avg_wait_seconds">
+                                        <span class="detail-label">Estimated wait</span>
+                                        <span x-text="formatWaitTime(selectedJob.entry.position * queueStats?.avg_wait_seconds)"></span>
+                                    </div>
+                                </div>
+                            </template>
                             <div class="detail-row">
                                 <span class="detail-label">Execution</span>
                                 <span class="detail-value">
@@ -304,17 +268,43 @@
                                     <span x-text="executionTarget(selectedJob).label"></span>
                                 </span>
                             </div>
-                            <div class="detail-row">
-                                <span class="detail-label">Status</span>
-                                <span class="status-badge" :class="'status-' + displayStatus(selectedJob.status)">
-                                    <i class="fas me-1" :class="statusIcon(selectedJob.status)"></i>
-                                    <span x-text="displayStatus(selectedJob.status)"></span>
-                                </span>
-                            </div>
+                            <template x-if="selectedJob.config_name && selectedJob.config_name !== jobDisplayName(selectedJob)">
+                                <div class="detail-row">
+                                    <span class="detail-label">Configuration</span>
+                                    <span class="detail-value" x-text="selectedJob.config_name"></span>
+                                </div>
+                            </template>
+                            <template x-if="selectedJob.metadata?.snapshot?.commit">
+                                <div class="detail-row">
+                                    <span class="detail-label">
+                                        Snapshot
+                                        <span x-text="selectedJob.metadata.snapshot.name || selectedJob.metadata.snapshot.branch"></span>
+                                    </span>
+                                    <button type="button" class="btn btn-link btn-sm text-break" title="Copy commit hash"
+                                            @click="copySnapshot(selectedJob.metadata.snapshot.commit)"
+                                            x-text="selectedJob.metadata.snapshot.abbrev || selectedJob.metadata.snapshot.commit"></button>
+                                </div>
+                            </template>
+                            <template x-if="!selectedJob.entry && ['queued', 'pending'].includes(selectedJob.status) && selectedJob.queue_position != null">
+                                <div class="detail-row">
+                                    <span class="detail-label">Queue position</span>
+                                    <span class="detail-value">
+                                        <span x-text="selectedJob.queue_position"></span>
+                                        <span x-show="selectedJob.estimated_wait_seconds"
+                                              x-text="formatWaitTime(selectedJob.estimated_wait_seconds)"></span>
+                                    </span>
+                                </div>
+                            </template>
+                            <template x-if="selectedJob.inlineProgress">
+                                <div class="small text-break">
+                                    <strong x-text="selectedJob.inlineProgress.stage"></strong>
+                                    <div x-text="selectedJob.inlineProgress.last_log"></div>
+                                </div>
+                            </template>
                             <template x-if="selectedJob.provider">
                                 <div class="detail-row">
                                     <span class="detail-label">Provider</span>
-                                    <span class="detail-value" x-text="selectedJob.provider"></span>
+                                    <span class="detail-value" x-text="providerLabel(selectedJob)"></span>
                                 </div>
                             </template>
                             <template x-if="selectedJob.hardware_type">
@@ -323,7 +313,7 @@
                                     <span class="detail-value" x-text="selectedJob.hardware_type"></span>
                                 </div>
                             </template>
-                            <div class="detail-row">
+                            <div class="detail-row" x-show="selectedJob.created_at">
                                 <span class="detail-label">Created</span>
                                 <span class="detail-value" x-text="formatDateTime(selectedJob.created_at)"></span>
                             </div>
@@ -339,10 +329,16 @@
                                     <span class="detail-value" x-text="formatDateTime(selectedJob.completed_at)"></span>
                                 </div>
                             </template>
-                            <template x-if="selectedJob.duration_seconds">
+                            <template x-if="selectedJob.duration_seconds != null">
                                 <div class="detail-row">
                                     <span class="detail-label">Duration</span>
                                     <span class="detail-value" x-text="formatDuration(selectedJob.duration_seconds)"></span>
+                                </div>
+                            </template>
+                            <template x-if="elapsedBeforeStart != null">
+                                <div class="detail-row">
+                                    <span class="detail-label">Elapsed since creation</span>
+                                    <span class="detail-value" x-text="formatDuration(elapsedBeforeStart)"></span>
                                 </div>
                             </template>
                             <template x-if="selectedJob.cost_usd !== null && selectedJob.cost_usd !== undefined">
@@ -353,12 +349,23 @@
                             </template>
 
                             <!-- Output Location -->
-                            <template x-if="selectedJob.output_url">
+                            <template x-if="selectedJob.output_url || selectedJob.metadata?.worker_output_archive || selectedJob.metadata?.output_destination">
                                 <div class="detail-section">
                                     <div class="detail-section-header">
                                         <i class="fas fa-folder-open me-1"></i>Output Location
                                     </div>
-                                    <code class="output-path" x-text="selectedJob.output_url"></code>
+                                    {% include 'partials/worker_output_download.html' %}
+                                    <template x-if="selectedJob.output_url?.startsWith('https://')">
+                                        <a class="text-break" :href="selectedJob.output_url" target="_blank"
+                                           rel="noopener noreferrer" x-text="selectedJob.output_url"></a>
+                                    </template>
+                                    <template x-if="selectedJob.output_url && !selectedJob.output_url.startsWith('https://')">
+                                        <code class="output-path" x-text="selectedJob.output_url"></code>
+                                    </template>
+                                    <template x-if="selectedJob.metadata?.output_destination">
+                                        <span class="text-break" x-text="selectedJob.metadata.output_destination.uri
+                                            || selectedJob.metadata.output_destination.repo || selectedJob.metadata.output_destination.name"></span>
+                                    </template>
                                 </div>
                             </template>
 
@@ -401,7 +408,27 @@
                                 </div>
                             </template>
 
-                            <!-- Actions -->
+                            <p class="small text-secondary mt-3" x-show="selectedJob.status === 'approval'"
+                               x-text="canApprove ? 'Approved jobs can start as soon as a slot is free.' : 'Waiting for administrator approval.'"></p>
+                        </div>
+                        <template x-if="selectedJob.status === 'approval' && canApprove">
+                            <div class="job-actions">
+                                <button type="button" class="btn btn-sm btn-outline-danger" title="Reject this job"
+                                        @click="openApprovalModal('reject', selectedJob)">Reject</button>
+                                <button type="button" class="btn btn-sm btn-primary" title="Approve this job"
+                                        @click="openApprovalModal('approve', selectedJob)">
+                                    <i class="fas fa-check me-1" aria-hidden="true"></i>Approve
+                                </button>
+                            </div>
+                        </template>
+                        <template x-if="selectedJob.status === 'queued' && selectedJob.entry && canCancelEntry(selectedJob.entry)">
+                            <div class="job-actions">
+                                <button type="button" class="btn btn-sm btn-outline-danger" @click="cancelQueuedJob(selectedJob.job_id)">
+                                    Cancel queued job
+                                </button>
+                            </div>
+                        </template>
+                        <template x-if="!selectedJob.entry">
                             <div class="job-actions">
                                 <button type="button"
                                         class="btn btn-sm btn-outline-secondary flex-grow-1"
@@ -432,41 +459,135 @@
                                     </button>
                                 </template>
                             </div>
-                        </div>
+                        </template>
                     </div>
                 </template>
-            </div>
+                <p class="queue-empty" x-show="!showQueuePanel && !selectedJob">Select a job to see its details.</p>
+            </aside>
         </div>
+        {% set sources = [('local', 'Local', 'var(--colors-indigo-400)'), ('worker', 'GPU workers', 'var(--success-text)'),
+                          ('kubeflow', 'Kubeflow', 'var(--warning-text)'), ('cloud', 'Cloud', 'var(--info-text)')] %}
+        <template x-if="totalRuntimeHours != null && !['approval', 'queued'].includes(queueView)">
+            <section class="queue-runtime" aria-label="Job runtime">
+                <div class="queue-runtime-total"
+                     title="Runtime includes active runs and cleared jobs that match these filters. Each job counts once regardless of GPU count.">
+                    <span class="filter-label"><i class="fas fa-stopwatch me-1" aria-hidden="true"></i>Job runtime</span>
+                    <strong x-text="UIHelpers.formatRuntimeHours(totalRuntimeHours)"></strong>
+                </div>
+                <div class="queue-runtime-breakdown" x-show="totalRuntimeHours > 0">
+                    <div class="d-flex flex-wrap column-gap-3 row-gap-1">
+                        {% for source, label, color in sources %}
+                        <span class="queue-runtime-source" data-source="{{ source }}" style="--source-color: {{ color }}"
+                              x-show="runtimeBySource.{{ source }}">
+                            {{ label }}
+                            <strong x-text="runtimeBySource.{{ source }} && UIHelpers.formatRuntimeHours(runtimeBySource.{{ source }})"></strong>
+                        </span>
+                        {% endfor %}
+                    </div>
+                    <div class="queue-runtime-track" aria-hidden="true">
+                        {% for source, label, color in sources %}
+                        <template x-if="runtimeBySource.{{ source }}">
+                            <span style="background: {{ color }}"
+                                  :style="{ flexGrow: runtimeBySource.{{ source }} / totalRuntimeHours }"></span>
+                        </template>
+                        {% endfor %}
+                    </div>
+                </div>
+                <select class="form-select form-select-sm" aria-label="Runtime period" x-model.number="runtimeDays" @change.stop="loadJobs()" @input.stop>
+                    {% for days in [7, 30, 90, 0] %}
+                    <option value="{{ days }}">{{ days ~ ' days' if days else 'All time' }}</option>
+                    {% endfor %}
+                </select>
+            </section>
+        </template>
     </div>
 
-    <!-- Logs Modal -->
-    <div class="modal fade" id="jobLogsModal" tabindex="-1" x-ref="logsModal">
-        <div class="modal-dialog modal-lg modal-dialog-scrollable">
-            <div class="modal-content bg-dark">
-                <div class="modal-header border-secondary">
-                    <h5 class="modal-title">
-                        <i class="fas fa-file-alt me-2"></i>Job Logs
-                        <small class="text-muted ms-2" x-text="logsJobId"></small>
-                    </h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
-                </div>
-                <div class="modal-body">
-                    <template x-if="logsLoading">
-                        <div class="text-center py-4">
-                            <i class="fas fa-spinner fa-spin fa-lg"></i>
-                        </div>
-                    </template>
-                    <template x-if="!logsLoading && logs">
-                        <pre class="logs-content" x-text="logs"></pre>
-                    </template>
-                    <template x-if="!logsLoading && !logs">
-                        <div class="text-center py-4 text-muted">
-                            <i class="fas fa-file-alt fa-2x mb-3"></i>
-                            <p>No logs available</p>
-                        </div>
-                    </template>
-                </div>
-            </div>
+    <dialog x-ref="approvalDialog" class="training-launch-dialog p-3" aria-labelledby="queue-review-title"
+            @cancel="if (approvalModal.processing) $event.preventDefault()">
+        <h2 id="queue-review-title" class="h5" x-text="approvalModal.action === 'approve' ? 'Approve job?' : 'Reject job?'"></h2>
+        <p class="text-break mb-1" x-text="approvalModal.job?.config_name"></p>
+        <code class="text-break" x-text="approvalModal.job?.job_id"></code>
+        <p class="small mt-2 mb-1" x-show="approvalModal.job?.priority_name"
+           x-text="'Priority ' + approvalModal.job?.priority_name"></p>
+        <p class="small" x-show="approvalModal.job?.estimated_cost > 0"
+           x-text="'Estimated cost $' + approvalModal.job?.estimated_cost?.toFixed(2)"></p>
+        <div x-show="approvalModal.action === 'reject'">
+            <label for="queue-reason" class="form-label mt-2">Rejection reason</label>
+            <textarea id="queue-reason" class="form-control" x-model="approvalModal.reason" rows="3" @input.stop @change.stop></textarea>
         </div>
-    </div>
+        <div class="d-flex justify-content-end gap-2 mt-3">
+            <button type="button" class="btn btn-sm btn-secondary" autofocus :disabled="approvalModal.processing"
+                    @click="$refs.approvalDialog.close()">Cancel</button>
+            <button type="button" class="btn btn-sm" :class="approvalModal.action === 'approve' ? 'btn-success' : 'btn-danger'"
+                    :disabled="approvalModal.processing || (approvalModal.action === 'reject' && !approvalModal.reason.trim())"
+                    @click="submitApprovalAction()" x-text="approvalModal.action === 'approve' ? 'Approve' : 'Reject'"></button>
+        </div>
+    </dialog>
+
+    <dialog x-ref="clearDialog" class="training-launch-dialog p-3"
+            aria-labelledby="clear-jobs-title" aria-describedby="clear-jobs-description"
+            @cancel="if (clearing) $event.preventDefault()" @close="clearIds = []">
+        <h2 id="clear-jobs-title" class="h5">Clear visible jobs?</h2>
+        <p id="clear-jobs-description">Permanently delete the queue records and job-specific logs for
+            <strong x-text="clearIds.length"></strong> finished <span x-text="clearIds.length === 1 ? 'job' : 'jobs'"></span>
+            matching <span x-text="jobSearchQuery.trim() ? 'the search in the loaded jobs' : 'the current filters across all pages'"></span>? Runtime totals, shared training logs, provider-hosted logs, and checkpoints are kept.</p>
+        <div class="d-flex justify-content-end gap-2">
+            <button type="button" class="btn btn-sm btn-secondary" autofocus :disabled="clearing"
+                    @click="$refs.clearDialog.close()">Cancel</button>
+            <button type="button" class="btn btn-sm btn-danger" :disabled="clearing" @click="clearVisibleJobs()"
+                    x-text="clearing ? 'Clearing…' : 'Clear records and logs'"></button>
+        </div>
+    </dialog>
+
+    <dialog id="jobLogsModal" class="training-launch-dialog" x-ref="logsModal" aria-labelledby="queue-logs-title">
+        <div class="modal-header border-secondary">
+            <h5 id="queue-logs-title" class="modal-title me-auto text-break">
+                <i class="fas fa-file-alt me-2"></i>Job Logs
+                <small class="text-muted ms-2" x-text="logsJobId"></small>
+            </h5>
+            <button type="button" class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1 ms-2"
+                    aria-label="Copy job logs" title="Copy job logs to clipboard"
+                    :disabled="logsLoading || !logs" @click="copyLogs()">
+                <i class="fas fa-copy" aria-hidden="true"></i>
+                <span class="copy-button-label">Copy</span>
+            </button>
+            <button type="button" class="btn btn-sm btn-outline-secondary ms-2" @click="$refs.logsModal.close()" aria-label="Close">
+                <i class="fas fa-times" aria-hidden="true"></i>
+            </button>
+        </div>
+        <div class="modal-body">
+            <template x-if="logsLoading">
+                <div class="text-center py-4">
+                    <i class="fas fa-spinner fa-spin fa-lg"></i>
+                </div>
+            </template>
+            <template x-if="!logsLoading && logs">
+                <div>
+                    <div class="d-flex flex-wrap gap-2 mb-2">
+                        <input type="search" class="form-control form-control-sm w-auto" x-model.debounce="logSearch"
+                               placeholder="Search logs" aria-label="Search logs" @input.stop @change.stop>
+                        <select class="form-select form-select-sm w-auto" x-model="logLevel" aria-label="Log level" @change.stop>
+                            <option value="">All levels</option>
+                            {% for level in ['DEBUG', 'INFO', 'WARN', 'ERROR'] %}
+                            <option>{{ level }}</option>
+                            {% endfor %}
+                        </select>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" @click="refreshLogs()">Refresh</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" @click="downloadLogs()">Download</button>
+                    </div>
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2 small">
+                        <span x-text="filteredLogs ? filteredLogs.split('\n').length + (filteredLogs.includes('\n') ? ' lines' : ' line') : 'No matching lines'"></span>
+                        <label><input type="checkbox" x-model="logAutoScroll" @change.stop> Scroll to latest</label>
+                    </div>
+                    <pre class="logs-content" x-ref="logViewer" aria-label="Job logs" x-text="filteredLogs"></pre>
+                </div>
+            </template>
+            <template x-if="!logsLoading && !logs">
+                <div class="text-center py-4 text-muted">
+                    <i class="fas fa-file-alt fa-2x mb-3"></i>
+                    <p x-text="logsError || 'No logs available'"></p>
+                </div>
+            </template>
+        </div>
+    </dialog>
 </div>

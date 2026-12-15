@@ -1,99 +1,133 @@
 <!-- Add Worker Modal -->
-<div class="modal fade" :class="{ 'show d-block': workerFormOpen }" tabindex="-1"
-     x-show="workerFormOpen" @keydown.escape="workerFormOpen = false">
-    <div class="modal-dialog modal-dialog-centered">
-        <div class="modal-content bg-dark">
-            <div class="modal-header border-secondary py-2">
-                <h6 class="modal-title">Add GPU Worker</h6>
-                <button type="button" class="btn-close btn-close-white" @click="workerFormOpen = false"></button>
-            </div>
-            <div class="modal-body">
-                <form @submit.prevent="createWorker()">
-                    <div class="mb-3">
-                        <label class="form-label small">Worker Name</label>
-                        <input type="text" class="form-control form-control-sm bg-dark text-light border-secondary"
-                               x-model="workerForm.name" required placeholder="e.g., gpu-server-1">
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label small">Worker Type</label>
-                        <select x-model="workerForm.worker_type" class="form-select form-select-sm bg-dark text-light border-secondary">
-                            <option value="persistent">Persistent (always-on)</option>
-                            <option value="ephemeral">Ephemeral (shutdown after job)</option>
-                        </select>
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label small">Labels (optional)</label>
-                        <input type="text" class="form-control form-control-sm bg-dark text-light border-secondary"
-                               x-model="workerForm.labels_str" placeholder="e.g., region=us-east,tier=premium">
-                        <div class="form-text small text-muted">Comma-separated key=value pairs</div>
-                    </div>
-                </form>
-            </div>
-            <div class="modal-footer border-secondary py-2">
-                <button type="button" class="btn btn-secondary btn-sm" @click="workerFormOpen = false">Cancel</button>
-                <button type="button" class="btn btn-primary btn-sm" @click="createWorker()" :disabled="saving || !workerForm.name">
-                    <i class="fas fa-spinner fa-spin me-1" x-show="saving"></i>Create Worker
-                </button>
-            </div>
-        </div>
+<dialog class="admin-editor" aria-labelledby="worker-form-title"
+        x-effect="workerFormOpen ? $el.showModal() : $el.close()" @close="workerFormOpen = false">
+    <div class="modal-header border-secondary py-2 px-3">
+        <h6 class="modal-title" id="worker-form-title">Add GPU Worker</h6>
+        <button type="button" class="btn-close btn-close-white" aria-label="Close" @click="workerFormOpen = false"></button>
     </div>
-</div>
-<div class="modal-backdrop fade show" x-show="workerFormOpen" @click="workerFormOpen = false"></div>
+    <div class="modal-body p-3">
+        <form @submit.prevent="createWorker()">
+            <div class="mb-3">
+                <label class="form-label small" for="worker-name">Worker Name</label>
+                <input type="text" class="form-control form-control-sm bg-dark text-light border-secondary"
+                       id="worker-name" autofocus x-model="workerForm.name" required placeholder="e.g., gpu-server-1">
+            </div>
+            <div class="mb-3">
+                <label class="form-label small" for="worker-type">Worker Type</label>
+                <select id="worker-type" x-model="workerForm.worker_type" class="form-select form-select-sm bg-dark text-light border-secondary">
+                    <option value="persistent">Persistent (always-on)</option>
+                    <option value="ephemeral">Ephemeral (shutdown after job)</option>
+                </select>
+            </div>
+            <div class="mb-3">
+                <label class="form-label small" for="worker-labels">Labels (optional)</label>
+                <input type="text" class="form-control form-control-sm bg-dark text-light border-secondary"
+                       id="worker-labels" x-model="workerForm.labels_str" placeholder="e.g., region=us-east,tier=premium">
+                <div class="form-text small text-muted">Comma-separated key=value pairs</div>
+            </div>
+            <template x-if="workerFormOpen">
+                {% from 'components/worker_storage_picker.html' import worker_storage_picker %}
+                {{ worker_storage_picker('worker', 'workerForm.output') }}
+            </template>
+        </form>
+    </div>
+    <div class="modal-footer border-secondary p-2 gap-2">
+        <button type="button" class="btn btn-secondary btn-sm" @click="workerFormOpen = false">Cancel</button>
+        <button type="button" class="btn btn-primary btn-sm" @click="createWorker()" :disabled="saving || !workerForm.name">
+            <i class="fas fa-spinner fa-spin me-1" x-show="saving"></i>Create Worker
+        </button>
+    </div>
+</dialog>
 
-<dialog x-ref="workerConfigDialog" aria-label="Configure Worker" class="worker-config-dialog border border-secondary rounded bg-dark text-light p-3"
+{% macro worker_panel(name) -%}
+<section role="tabpanel" data-tab="{{ name }}" :hidden="workerConfig.tab !== '{{ name }}'"
+         :id="$id('worker-panel', '{{ name }}')" :aria-labelledby="$id('worker-tab', '{{ name }}')">
+    {{ caller() }}
+</section>
+{%- endmacro %}
+
+<dialog x-ref="workerConfigDialog" aria-label="Configure Worker" class="worker-settings"
         @cancel="if (workerConfig?.saving) $event.preventDefault()" @close="workerConfig = null">
     <template x-if="workerConfig">
-        <form @submit.prevent="saveWorkerConfiguration()" x-id="['worker-address-help']">
-            <h2 class="h5">Configure Worker</h2>
-            <p class="fw-semibold" x-text="workerConfig.worker.name"></p>
-            <p class="small">Agent-reported address:
-                <code x-text="workerConfig.worker.gpu_info?.distributed_address || 'Unavailable'"></code>
-            </p>
-            <label class="form-label w-100">
-                Rendezvous address override
-                <input type="text" name="distributed_address_override" x-model="workerConfig.address"
-                       class="form-control form-control-sm" placeholder="Hostname or IP address"
-                       spellcheck="false" autocomplete="off" :aria-describedby="$id('worker-address-help')" autofocus>
-            </label>
-            <p class="small text-muted" :id="$id('worker-address-help')">Choose an address the other workers can reach when this worker is rank 0.
-                Leave it blank to use the agent-reported address. Changes apply to future launches.</p>
-            <fieldset class="mb-3" x-data="{
-                get devices() { return this.workerConfig.worker.gpu_info?.devices || []; },
-                get visibleIds() { return this.workerConfig.ids; },
-                selectDevice(id, checked) {
-                    this.workerConfig.ids = checked ? [...this.visibleIds, id] : this.visibleIds.filter(value => value !== id);
-                }
-            }">
-                <legend class="form-label float-none">Training GPU IDs</legend>
-                {% include 'components/gpu_id_options.html' %}
-                <div class="form-text" x-show="devices.length">Select the GPUs for future launches. Clear the selection to use the worker defaults.</div>
-                <div class="form-text" x-show="!devices.length">GPU selection requires a CUDA worker reporting individual devices. Update and reconnect its agent to refresh the list.</div>
-            </fieldset>
-            <fieldset class="mb-3">
-                <legend class="form-label float-none">GPU circuit breaker</legend>
-                <label class="form-check form-switch mb-2">
-                    <input type="checkbox" name="gpu_circuit_breaker_enabled" class="form-check-input"
-                           x-model="workerConfig.breakerEnabled">
-                    <span class="form-check-label">Stop training on GPU health faults</span>
-                </label>
-                <label class="form-label w-100">
-                    Consecutive hardware slowdown polls
-                    <input type="number" name="gpu_slowdown_polls" class="form-control form-control-sm"
-                           x-model.number="workerConfig.slowdownPolls" :disabled="!workerConfig.breakerEnabled"
-                           min="1" max="9007199254740991" step="1" required>
-                </label>
-                <div class="form-text">The breaker polls every 5 seconds. The threshold applies to consecutive
-                    <code>hw_slowdown</code> readings on the same GPU. Changes apply on the next launch with an updated agent.</div>
-            </fieldset>
-            <p role="alert" class="text-danger small" x-show="workerConfig.error" x-text="workerConfig.error"></p>
-            <div class="d-flex gap-2 justify-content-end">
-                <button type="button" class="btn btn-sm btn-secondary" :disabled="workerConfig.saving"
-                        @click="$refs.workerConfigDialog.close()">Cancel</button>
-                <button type="submit" class="btn btn-sm btn-primary"
-                        :disabled="workerConfig.saving || !Object.keys(workerConfigChanges()).length">
-                    Save
-                </button>
+        <form @submit.prevent="saveWorkerConfiguration($el)" novalidate
+              x-id="['worker-tab', 'worker-panel', 'worker-address-help']">
+            <header>
+                <h2 class="h5 mb-1">Configure Worker</h2>
+                <p class="mb-0 text-break" x-text="workerConfig.worker.name"></p>
+            </header>
+            <div class="settings-tabs" role="tablist" aria-label="Worker settings" @keydown="navigateSettingsTabs($event)">
+                <template x-for="tab in workerConfig.tabs" :key="tab">
+                    <button type="button" role="tab" :id="$id('worker-tab', tab)"
+                            :aria-controls="$id('worker-panel', tab)" :aria-selected="workerConfig.tab === tab"
+                            :tabindex="workerConfig.tab === tab ? 0 : -1"
+                            @click="selectWorkerTab(tab)" x-text="tab"></button>
+                </template>
             </div>
+            {% call worker_panel('Network') %}
+                <label class="w-100">
+                    Rendezvous address override
+                    <input type="text" name="distributed_address_override" x-model="workerConfig.address"
+                           class="form-control mt-2" placeholder="Hostname or IP address"
+                           spellcheck="false" autocomplete="off" :aria-describedby="$id('worker-address-help')">
+                </label>
+                <p class="worker-hint" :id="$id('worker-address-help')">
+                    When this worker is rank 0, other workers connect to this address.
+                    Leave it blank to use the address reported by the agent.
+                </p>
+                <div class="worker-address">
+                    <span>Agent-reported address</span>
+                    <strong x-text="workerConfig.worker.gpu_info?.distributed_address || 'Unavailable'"></strong>
+                </div>
+            {% endcall %}
+            {% call worker_panel('GPUs') %}
+                <fieldset x-data="{
+                    get devices() { return this.workerConfig.worker.gpu_info?.devices || []; },
+                    get visibleIds() { return this.workerConfig.ids; },
+                    selectDevice(id, checked) {
+                        this.workerConfig.ids = checked ? [...this.visibleIds, id] : this.visibleIds.filter(value => value !== id);
+                    }
+                }">
+                    <legend>Training GPU IDs</legend>
+                    {% include 'components/gpu_id_options.html' %}
+                    <p class="worker-hint" x-show="devices.length">Clear the selection to use the worker defaults on the next launch.</p>
+                    <p class="worker-hint" x-show="!devices.length">The agent has not reported individual CUDA devices. Reconnect an updated CUDA worker to choose GPUs.</p>
+                </fieldset>
+            {% endcall %}
+            {% call worker_panel('Monitoring') %}
+                <fieldset>
+                    <legend>GPU circuit breaker</legend>
+                    <label class="worker-check">
+                        <input type="checkbox" name="gpu_circuit_breaker_enabled" x-model="workerConfig.breakerEnabled">
+                        Stop training on GPU health faults
+                    </label>
+                    <label class="w-100 mt-3">
+                        Consecutive hardware slowdown polls
+                        <input type="number" name="gpu_slowdown_polls" class="form-control mt-2"
+                               x-model.number="workerConfig.slowdownPolls" :disabled="!workerConfig.breakerEnabled"
+                               min="1" max="9007199254740991" step="1" required>
+                    </label>
+                    <p class="worker-hint">The agent checks every 5 seconds. Only consecutive slowdown readings on the same GPU count toward the threshold. Changes apply on the next launch.</p>
+                </fieldset>
+            {% endcall %}
+            {% call worker_panel('Storage') %}
+                <template x-if="workerConfig.storage">
+                    <fieldset :disabled="workerConfig.saving">
+                        <legend>Training outputs</legend>
+                        {% from 'components/worker_storage_picker.html' import output_select %}
+                        {{ output_select('workerConfig.storage.output', 'workerConfig.storage.') }}
+                    </fieldset>
+                </template>
+                {% include 'partials/admin/worker_vast_storage.html' %}
+            {% endcall %}
+            <footer>
+                <p role="alert" class="text-danger small mb-2" x-show="workerConfig.error" x-text="workerConfig.error"></p>
+                <div class="d-flex gap-2 justify-content-end">
+                    <button type="button" class="btn btn-sm btn-secondary" :disabled="workerConfig.saving"
+                            @click="$refs.workerConfigDialog.close()">Cancel</button>
+                    <button type="submit" class="btn btn-sm btn-primary"
+                            :disabled="workerConfig.saving || (!workerConfig.storage?.changed && !Object.keys(workerConfigChanges()).length)">Save</button>
+                </div>
+            </footer>
         </form>
     </template>
 </dialog>
@@ -184,13 +218,13 @@
                     <template x-if="requiresDeleteText()">
                         <label class="form-label w-100">
                             Type <strong>DELETE</strong> to confirm removal.
-                            <input type="text" name="worker_removal_text" class="form-control form-control-sm"
+                            <input type="text" class="form-control form-control-sm"
                                    x-model="workerRemoval.text" autocomplete="off" spellcheck="false">
                         </label>
                     </template>
                     <template x-if="!requiresDeleteText()">
                         <label class="form-check">
-                            <input type="checkbox" name="worker_removal_acknowledged" class="form-check-input"
+                            <input type="checkbox" class="form-check-input"
                                    x-model="workerRemoval.acknowledged">
                             <span class="form-check-label">I want to remove this worker.</span>
                         </label>

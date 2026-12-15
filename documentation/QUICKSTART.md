@@ -41,7 +41,6 @@ In the WebUI environment creator and setup wizard, select the model family first
 | Lumina2 | 2B | [LUMINA2.md](quickstart/LUMINA2.md) |
 | Mage-Flow | 4B | [MAGEFLOW.md](quickstart/MAGEFLOW.md) |
 | MiniMax H3 | 33B | [MINIMAX_H3.md](quickstart/MINIMAX_H3.md) |
-| MiniMax Music 3 | 2.4B transformer + 8B AR | [MINIMAX_MUSIC.md](quickstart/MINIMAX_MUSIC.md) |
 | MOSS-Image | 5B | [MOSS_IMAGE.md](quickstart/MOSS_IMAGE.md) |
 | OmniGen | 3.8B | [OMNIGEN.md](quickstart/OMNIGEN.md) |
 | PixArt Sigma | 0.6B-0.9B | [SIGMA.md](quickstart/SIGMA.md) |
@@ -95,7 +94,6 @@ The complete compatibility matrix is split by feature area so each table stays r
 | Lumina2 | ✓ | ✓ | ✓ | ✗ | ✗ |
 | Mage-Flow | ✓ | ✓ | ✓* | ✗ | ✓ edit |
 | MiniMax H3 | ✓ | ✓ | ✓* | ✗ | ✓ opt (FL2VA/Ref2VA) |
-| MiniMax Music 3 | ✓ | ✓ | ✓* | ✗ | lyrics |
 | MOSS-Image | ✓ | ✓ | ✓ | ✗ | ✗ |
 | OmniGen | ✓ | ✓ | ✓ | ✗ | ✗ |
 | PixArt Sigma | ✗ | ✓ | ✓ | ✓ | ✗ |
@@ -147,7 +145,6 @@ The complete compatibility matrix is split by feature area so each table stays r
 | Lumina2 | int8 optional | bf16 |
 | Mage-Flow | fp8 optional | bf16 |
 | MiniMax H3 | int8/fp8 optional; convrot-int8 | bf16 |
-| MiniMax Music 3 | int8 optional | bf16 |
 | MOSS-Image | int8 / fp8 | bf16 |
 | OmniGen | int8/fp8 optional | bf16 |
 | PixArt Sigma | int8 optional | bf16 |
@@ -199,7 +196,6 @@ The complete compatibility matrix is split by feature area so each table stays r
 | Lumina2 | ✓ | ✓ | ✓ | ✗ |
 | Mage-Flow | ✓ | ✓ | ✓ | ✓ |
 | MiniMax H3 | ✓ | ✓ | ✓ | ✓ |
-| MiniMax Music 3 | ✓ | ✓ | ✓ | ✗ |
 | MOSS-Image | ✓ | ✓ | ✓ | ✓ |
 | OmniGen | ✓ | ✗ | ✗ | ✗ |
 | PixArt Sigma | ✓ | ✓ | ✓ | ✗ |
@@ -253,7 +249,6 @@ MixFlow post-training is available for every `flow matching` row below. See the 
 | Lumina2 | flow matching | ✓ | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Mage-Flow | flow matching | ✓ | ✓ | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | MiniMax H3 | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| MiniMax Music 3 | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | MOSS-Image | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | OmniGen | flow matching | ✓ | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | PixArt Sigma | epsilon | ✗ | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -305,7 +300,6 @@ MixFlow post-training is available for every `flow matching` row below. See the 
 | Lumina2 | Gemma2 | 2B | AutoencoderKL |
 | Mage-Flow | Qwen3-VL | not specified | Mage-VAE |
 | MiniMax H3 | Qwen3-VL | not specified | MiniMax H3 Video VAE + Audio VAE |
-| MiniMax Music 3 | Qwen3 AR | 8B | DAV audio autoencoder + vocoder decoder |
 | MOSS-Image | Qwen3.5-9B | 9B | FLUX.2 VAE |
 | OmniGen | Integrated OmniGen encoder | not specified | AutoencoderKL |
 | PixArt Sigma | T5 XXL v1.1 | 11B | AutoencoderKL |

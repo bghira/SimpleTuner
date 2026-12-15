@@ -49,6 +49,7 @@ class TabType(str, Enum):
     NOTIFICATIONS = "notifications"
     AGENTS = "agents"
     QUOTAS = "quotas"
+    STORAGE = "storage"
     WORKERS = "workers"
 
 
@@ -169,10 +170,10 @@ class TabService:
             ),
             TabType.UI_SETTINGS: TabConfig(
                 id="ui-settings",
-                title="UI Settings",
+                title="Settings",
                 icon="fas fa-sliders",
                 template="ui_settings_tab.html",
-                description="Adjust WebUI preferences and behaviour",
+                description="Configuration, appearance, backups, GPU workers and cloud training",
                 extra_context_handler=self._ui_settings_tab_context,
             ),
             TabType.CLOUD: TabConfig(
@@ -238,6 +239,14 @@ class TabService:
                 description="Spending limits and job quotas",
                 extra_context_handler=None,
             ),
+            TabType.STORAGE: TabConfig(
+                id="storage-panel",
+                title="Storage",
+                icon="fas fa-hard-drive",
+                template="storage_tab.html",
+                description="Training output destinations",
+                extra_context_handler=None,
+            ),
             TabType.WORKERS: TabConfig(
                 id="workers-panel",
                 title="GPU Workers",
@@ -277,7 +286,15 @@ class TabService:
         # These tabs follow the same access rules as admin tab
         if (
             tab_type
-            in (TabType.USERS, TabType.AUDIT, TabType.NOTIFICATIONS, TabType.AGENTS, TabType.QUOTAS, TabType.WORKERS)
+            in (
+                TabType.USERS,
+                TabType.AUDIT,
+                TabType.NOTIFICATIONS,
+                TabType.AGENTS,
+                TabType.QUOTAS,
+                TabType.WORKERS,
+                TabType.STORAGE,
+            )
             and not self._admin_tab_enabled()
         ):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Tab '{tab_name}' not found")
@@ -353,8 +370,27 @@ class TabService:
         if tab_config.extra_context_handler:
             context = tab_config.extra_context_handler(context, fields, config_values)
 
+        if tab_name in ("hardware", "publishing"):
+            self._configure_easy_sections(context)
+
         # Render template
         return self.templates.TemplateResponse(request=context["request"], name=tab_config.template, context=context)
+
+    @staticmethod
+    def _configure_easy_sections(context: Dict[str, Any]) -> None:
+        """Keep the short and full views in the same reading and keyboard order."""
+        titles = {
+            "accelerate": "Local training",
+            "multi_node_setup": "GPU workers",
+            "publishing_controls": "Output destinations",
+            "authentication": "Hugging Face Hub",
+            "repository": "Repository",
+        }
+        sections = context["sections"]
+        for section in sections:
+            section["easy_title"] = titles.get(section["id"])
+        order = {key: index for index, key in enumerate(titles)}
+        sections.sort(key=lambda section: order.get(section["id"], len(order)))
 
     # Tab-specific context handlers
     def _validation_tab_context(
@@ -408,8 +444,6 @@ class TabService:
 
         context["ui_settings"] = {
             "defaults": bundle["resolved"],
-            "raw_defaults": bundle["raw"],
-            "fallbacks": bundle["fallbacks"],
             "themes": theme_service.list_for_ui(),
             "event_interval_options": [3, 5, 10, 15, 30, 60],
         }
@@ -449,8 +483,15 @@ class TabService:
         self, context: Dict[str, Any], fields: List[Dict[str, Any]], config_values: Dict[str, Any]
     ) -> Dict[str, Any]:
         """Customize context for datasets tab."""
-        # This tab uses a different template structure
-        # Add data backend choices if available
+        from ..data.dataset_blueprints import find_blueprint
+
+        groups = {}
+        for backend, kind in (("webshart", "image"), ("memory", "text_embeds")):
+            for field in find_blueprint(backend, kind).fields:
+                if field.editorGroup:
+                    groups.setdefault(field.editorGroup, []).append(field)
+        context["dataset_editor_fields"] = groups
+
         try:
             from .dataset_service import normalize_dataset_config_value
 

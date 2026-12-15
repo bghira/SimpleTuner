@@ -349,15 +349,6 @@
         "name": "MiniMax H3",
         "prediction_type": "flow_matching"
     },
-    "minimaxmusic": {
-        "class_name": "MiniMaxMusic",
-        "flavour_choices": [
-            "music3"
-        ],
-        "module_path": "simpletuner.helpers.models.minimaxmusic.model",
-        "name": "MiniMax Music 3",
-        "prediction_type": "flow_matching"
-    },
     "moss_image": {
         "class_name": "MOSSImage",
         "flavour_choices": [

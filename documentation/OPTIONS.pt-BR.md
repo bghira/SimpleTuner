@@ -4,6 +4,10 @@
 
 Este guia fornece uma explicacao amigavel das opcoes de linha de comando disponiveis no script `train.py` do SimpleTuner. Essas opcoes oferecem alto grau de customizacao, permitindo treinar seu modelo conforme suas necessidades.
 
+### Gastos na nuvem
+
+Defina o limite compartilhado com `simpletuner cloud cost-limit set --provider vast --amount 50 --period monthly --action block`. Para o Replicate, use `--provider replicate`. Adicione `--stop-running` com `--action block` somente se aceitar interromper o treinamento. Consulte os [limites de gastos](experimental/cloud/README.md#spending-limits).
+
 ### Opções do servidor Kubeflow para GPU única
 
 A integração opcional com o Kubeflow delega a admissão de GPU ao Kueue e cria Workers de uso único por meio do Kubeflow Trainer. Instale com `pip install 'simpletuner[kubernetes]'` e execute o Servidor dentro do cluster:
@@ -92,104 +96,6 @@ Define a probabilidade de sortear um passo de tempo com CosMap para cada exemplo
 - **Notas**:
   - `diffusers` e o layout padrao PEFT/Diffusers.
   - `comfyui` converte para/de chaves estilo ComfyUI (`diffusion_model.*` com tensores `lora_A/lora_B` e `.alpha`). Flux, Flux2, Lumina2 e Z-Image auto-detectam entradas ComfyUI mesmo se isso ficar em `diffusers`, mas defina `comfyui` para forcar saida ComfyUI ao salvar.
-
-### `--minimax_music_train_component`
-
-- **O quê**: Seleciona qual componente do MiniMax Music 3 recebe o treinamento.
-- **Opções**: `transformer` (padrão), `language_model`
-- **Notas**:
-  - `transformer` treina o DiT musical de flow matching sobre latentes Flow-VAE em cache (o caminho padrão).
-  - `language_model` treina o estágio autorregressivo Qwen3 com entropia cruzada de próximo token sobre códigos semânticos RVQ. Para `dataset_type=audio`, o SimpleTuner codifica as ondas brutas pelo DAV do MiniMax Music e pelo codificador RVQ v4 padrão durante o cache VAE. Os datasets ainda podem fornecer tokens de áudio brutos por codebook pré-computados (`audio_tokens` ou `audio_tokens_path`, com formato `[frames, codebooks]`) junto com `prompt` (ou `tags`) e `lyrics`. Apenas LoRA PEFT padrão é suportado, `--lora_format comfyui` é rejeitado e o áudio de validação no treinador fica desabilitado — renderize a partir dos checkpoints salvos.
-
-### `--minimax_music_lm_max_frames`
-
-- **O quê**: Para `--minimax_music_train_component=language_model`, limita janelas `prefix` e `random` isoladas em frames de áudio de 25Hz.
-- **Padrão**: `0` (treinar com faixas completas)
-- **Notas**:
-  - Um frame são 40ms; 7500 frames são cinco minutos.
-  - `continuation` usa suas próprias configurações de frames-alvo e duração descritas abaixo.
-  - Amostras truncadas não recebem alvo de fim de áudio, então o modelo não aprende a parar cedo demais.
-
-### `--minimax_music_lm_window_mode`
-
-- **O quê**: Escolhe como a sequência de treinamento do modelo de linguagem é construída.
-- **Opções**: `prefix` (padrão), `random`, `continuation`
-- **Notas**:
-  - `prefix` usa o início da faixa. Isso mantém letras completas mais plausíveis, mas limites curtos ensinam principalmente introduções.
-  - `random` amostra uma janela RVQ contígua durante o collate, adiciona texto de início/fim/duração ao prompt e omite letras completas em janelas cortadas, a menos que a amostra forneça `lyrics_window`.
-  - `continuation` amostra um trecho visível limitado e aplica perda apenas aos frames-alvo finais.
-  - `random` isolado exige `--minimax_music_lm_max_frames` positivo; `continuation` não usa essa opção.
-
-### `--minimax_music_lm_target_frames`
-
-- **O quê**: Em `continuation`, define quantos frames finais de 25Hz recebem perda de próximo token.
-- **Padrão**: `128` (um segmento RVQ nativo, 5,12 segundos)
-- **Notas**: Frames visíveis anteriores permanecem como contexto causal e são mascarados da entropia cruzada.
-
-### `--minimax_music_lm_continuation_crop_mode`
-
-- **O quê**: Escolhe onde começa o trecho visível de `continuation`.
-- **Opções**: `full` (padrão), `random`
-- **Notas**:
-  - `full` sempre começa no frame zero da música e amostra um fim entre os limites de duração.
-  - `random` pode omitir o início, mas mantém pelo menos um segmento nativo de 128 frames antes do alvo e adiciona a posição ao prompt.
-  - Trechos posicionados omitem letras completas salvo se houver `lyrics_window`. Faixas muito curtas usam um prefixo completo.
-
-### `--minimax_music_lm_min_duration_seconds`
-
-- **O quê**: Duração mínima visível pelo modelo em `continuation`.
-- **Padrão**: `5.12`
-- **Notas**: Arredondada para cima em intervalos nativos de 128 frames (5,12 segundos). Trechos `random` podem ser maiores para reservar contexto.
-
-### `--minimax_music_lm_max_duration_seconds`
-
-- **O quê**: Limita a duração visível em `continuation` sem alterar a faixa RVQ em cache.
-- **Padrão**: `0` (usar o tamanho disponível)
-- **Notas**:
-  - Limites positivos são arredondados para baixo em intervalos de 128 frames.
-  - Em `random`, o limite deve comportar o alvo e pelo menos um segmento de contexto.
-  - O alvo de fim de áudio só é adicionado quando o trecho chega ao fim real da faixa.
-  - Quando trechos terminais e não terminais são possíveis, 25% das amostras de continuation selecionam explicitamente o fim real. Os outros 75% permanecem uniformes entre finais ou offsets não terminais válidos, evitando que a supervisão EOS diminua em faixas longas.
-
-### `--minimax_music_rvq_encoder_model_name_or_path`
-
-- **O quê**: Apenas para treinamento `language_model` do MiniMax Music: repositório Hub ou diretório local com o codificador RVQ que converte latentes DAV em cache em códigos de áudio por codebook.
-- **Padrão**: `SimpleTuner/open-rvq-encoder-minimax-music3-169m-v4`
-- **Relacionado**: `--minimax_music_rvq_encoder_subfolder` usa `final` por padrão; `--minimax_music_rvq_encoder_revision` pode fixar uma revisão do Hub.
-- **Notas**: O pacote padrão inclui `rvq_encoder_config.json`, `rvq_encoder.safetensors` e metadados muP de formas base. Altere apenas ao usar um codificador RVQ compatível treinado para os codebooks do MiniMax Music 3.
-
-### `--minimax_music_rvq_encoder_subfolder`
-
-- **O quê**: Subpasta dentro do repositório ou diretório local do codificador RVQ.
-- **Padrão**: `final`
-- **Notas**: A pasta selecionada deve conter `rvq_encoder_config.json`, `rvq_encoder.safetensors` e qualquer metadado muP de formas base necessário.
-
-### `--minimax_music_rvq_encoder_revision`
-
-- **O quê**: Revisão Hub opcional para `--minimax_music_rvq_encoder_model_name_or_path`.
-- **Padrão**: não definido; o valor principal de `--revision` é usado quando fornecido.
-- **Notas**: Use quando o codificador RVQ precisar ser fixado separadamente do checkpoint base do MiniMax Music 3.
-
-### `--minimax_music_rvq_vae_model_name_or_path`
-
-- **O quê**: Apenas para treinamento `language_model` do MiniMax Music: repositório, diretório local ou arquivo `dav.pth` do DAV/audio VAE usado antes do codificador RVQ durante o cache VAE.
-- **Padrão**: não definido; `--pretrained_vae_model_name_or_path` é usado primeiro, depois `SimpleTuner/MiniMax-Music-3-Encoder`.
-- **Notas**: Esta é a etapa que converte waveform em latentes DAV. Depois, o codificador RVQ converte esses latentes DAV no tensor de códigos que o LM global aprende a prever.
-
-### `--minimax_music_lm_adapter`
-
-- **O quê**: Caminho para um LoRA do modelo de linguagem (`pytorch_lora_weights.safetensors` com chaves prefixadas `language_model.`, produzido por `--minimax_music_train_component=language_model`) aplicado ao planejador Qwen3 durante o pré-cache do condicionamento do DiT.
-- **Relacionado**: `--minimax_music_lm_adapter_strength` (padrão `1.0`) escala o delta do adaptador.
-- **Notas**: Use um diretório de cache de text-embeds novo ao trocar o adaptador ou a força; o cache não é invalidado automaticamente.
-
-### `--minimax_music_lm_precache_mode`
-
-- **O quê**: Como o planejador Qwen3 produz o condicionamento em cache para o treinamento do DiT.
-- **Opções**: `text-only` (padrão), `audio-only`, `audio+text`
-- **Notas**:
-  - `text-only` amostra um rollout autorregressivo a partir do caption e da letra (comportamento original). Os estados ocultos descrevem a faixa imaginada pelo planejador, não o áudio de treinamento.
-  - `audio-only` força os códigos RVQ reais da amostra (metadado `audio_tokens_path`, índices brutos por codebook) através do planejador sem prefixo de texto; `audio+text` antepõe o caption e a letra. Ambos alinham os estados ocultos por frame um a um com os latentes DAV e truncam os códigos à janela de áudio coberta pelo cache do VAE.
-  - Use um diretório de cache de text-embeds novo ao trocar de modo.
 
 ### `--minimax_h3_target_mode`
 
@@ -726,6 +632,12 @@ Quando `--push_to_hub` e `--push_checkpoints_to_hub` estiverem ativados, habilit
   python train.py
   ```
 Isso e util para ferramentas de monitoramento que recebem webhooks de varios treinos para identificar qual config enviou cada evento. Se SIMPLETUNER_JOB_ID nao estiver definido, job_id sera null nos payloads.
+
+### `--return_worker_outputs`
+
+Ative **Return Remote Worker Outputs** em Publishing para um job enviado a um worker GPU. Ao concluir o treinamento, o worker envia os arquivos de saída em partes ao orquestrador pela URL autenticada que já usa. Baixe o arquivo completo nos detalhes do job. A opção não precisa de armazenamento de objetos nem copia checkpoints durante o treino. Não afeta o treinamento local.
+
+Antes de iniciar um worker GPU, a interface web verifica o destino dos resultados. Para Vast.ai, escolha o retorno ao orquestrador, um repositório do Hub com token de escrita ou um bucket S3/R2 com chaves de acesso. Em workers autogerenciados, também é possível optar por manter os arquivos no worker. O orquestrador extrai os arquivos em `output_dir/<job-id>` para que Checkpoints possa acessá-los após a desconexão. Reserve espaço para o arquivo e o conteúdo extraído.
 
 ### `--publishing_config`
 
@@ -1494,6 +1406,10 @@ Veja o guia [DATALOADER.md](DATALOADER.md#automatic-dataset-oversubscription) pa
 - **Por que**: Habilita Scheduled Sampling (Rollout), onde o modelo gera suas proprias entradas por alguns passos. Isso ajuda o modelo a corrigir seus erros e reduz exposure bias.
 - **Padrao**: 0 (desabilitado). Defina um inteiro positivo (ex.: 5 ou 10) para habilitar.
 
+### `--scheduled_sampling_step_stride`
+
+Inteiro positivo, padrão `1`. Define os intervalos de treino por passo de rollout independentemente da validação. Com 1000 intervalos de fluxo, um salto de 32 e um máximo de 1 passo, uma única passagem leva a fração de ruído de 0,512 a 0,480. A difusão discreta usa índices do agendador. Se a origem ultrapassar o limite de ruído, o primeiro passo fica mais curto.
+
 ### `--scheduled_sampling_strategy`
 
 - **O que**: Estrategia para escolher o offset do rollout.
@@ -1535,7 +1451,7 @@ Veja o guia [DATALOADER.md](DATALOADER.md#automatic-dataset-oversubscription) pa
 
 ### `--scheduled_sampling_sampler`
 
-- **O que**: Solver usado para os passos de rollout.
+DDPM usa o método selecionado. Fluxo e EDM usam Euler na fração de ruído.
 - **Opcoes**: `unipc`, `euler`, `dpm`.
 - **Padrao**: `unipc`.
 
@@ -1546,8 +1462,9 @@ Veja o guia [DATALOADER.md](DATALOADER.md#automatic-dataset-oversubscription) pa
 
 ### `--scheduled_sampling_reflexflow`
 
-- **O que**: Habilita melhorias estilo ReflexFlow (anti-drift + ponderacao compensada por frequencia) durante scheduled sampling para modelos flow-matching.
-- **Por que**: Reduz exposure bias ao fazer rollout em modelos flow-matching ao adicionar regularizacao direcional e perda ponderada por viés.
+ReflexFlow só se aplica aos exemplos com rollout. É ativado por padrão para fluxo. Para predição de epsilon, v ou amostra limpa, use `scheduled_sampling_reflexflow=true`.
+
+O SimpleTuner converte previsões em velocidades em direção ao ruído para alinhar as direções. O peso da perda nativa no estado gerado é o quadrado de 1 mais alfa vezes a diferença absoluta normalizada entre velocidades. A referência não recebe gradientes. Essa adaptação do [ReflexFlow](https://arxiv.org/abs/2512.04904) usa uma única passagem com gradientes.
 - **Padrao**: Habilita automaticamente para modelos flow-matching quando `--scheduled_sampling_max_step_offset` > 0; sobrescreva com `--scheduled_sampling_reflexflow=false`.
 
 ### `--scheduled_sampling_reflexflow_alpha`
@@ -2061,9 +1978,13 @@ Mapeamento de opcoes upstream (LayerSync → SimpleTuner):
 
 - **O que**: Especifica se e de onde retomar o treinamento. Aceita `latest`, um nome/caminho local de checkpoint ou um URI S3/R2.
 - **Por que**: Permite continuar de um estado salvo, manualmente ou do mais recente.
-- **Retomada remota**: Forneca um URI completo (`s3://bucket/jobs/.../checkpoint-100`) ou uma chave relativa ao bucket (`jobs/.../checkpoint-100`). `latest` so funciona com `output_dir` local.
-- **Requisitos**: A retomada remota precisa de uma entrada S3 em publishing_config (bucket + credenciais) que consiga ler o checkpoint.
+- **Retomada remota**: Forneca um URI completo (`s3://bucket/jobs/.../checkpoint-100`) ou uma chave relativa ao bucket (`jobs/.../checkpoint-100`).
+- **Requisitos**: A retomada a partir de um URI S3/R2 precisa de uma entrada S3 em publishing_config (bucket + credenciais) que consiga ler o checkpoint.
 - **Notas**: Checkpoints remotos devem incluir `checkpoint_manifest.json` (gerado por execucoes recentes do SimpleTuner). Um checkpoint e composto de um subdiretorio `unet` e opcionalmente `unet_ema`. O `unet` pode ser colocado em qualquer layout Diffusers SDXL para usar como modelo normal.
+
+Com armazenamento gerenciado, `latest` escolhe o maior passo da sua última execução no mesmo ambiente e destino. A primeira execução começa do zero. Se o checkpoint solicitado faltar ou o da execução correspondente estiver inutilizável, a inicialização para. Escolha None para começar do zero. O orquestrador transmite o estado recebido ao worker atribuído. Um diretório local exige o mesmo worker principal. Para Hub ou S3/R2, ative a publicação de checkpoints em um destino confiável com acesso de leitura e escrita. O Hub salva o estado completo em `simpletuner-checkpoints/<job-id>/`. Use um repositório privado, atualize o worker e mantenha a topologia e as configurações do conjunto de dados.
+
+Na interface web, escolha os workers e confira a execução de origem, o passo do checkpoint e o destino dos resultados. Se o checkpoint estiver indisponível, escolha uma execução anterior ou comece do zero. Alterar o destino mantém a origem selecionada. O destino vale apenas para esta execução, a menos que você peça para lembrá-lo. Os resultados retornam ao orquestrador após a conclusão bem-sucedida. Para retomar um treinamento interrompido, publique checkpoints durante o treinamento no S3/R2 ou ative explicitamente o estado completo em um destino privado do Hub. Publicar apenas checkpoints do modelo não ativa o envio do estado completo.
 
 > ℹ️ Modelos transformer como PixArt, SD3 ou Hunyuan usam os subdiretorios `transformer` e `transformer_ema`.
 
@@ -2150,7 +2071,7 @@ JPEG XL requer o extra `simpletuner[jxl]` e um navegador compatível com `image/
 As opcoes acima se aplicam em grande parte ao `config.json` — mas algumas entradas devem ser definidas no `config.env`.
 
 - `TRAINING_NUM_PROCESSES` deve ser definido para o numero de GPUs no sistema. Para a maioria dos casos, isso basta para habilitar treino DDP. Use `num_processes` no `config.json` se preferir nao usar `config.env`.
-- Na WebUI, **Hardware → Training GPUs (process count)** controla quantas GPUs um host usa. Ative **Use global defaults** para herdar a seleção local de UI Settings. Desative essa opção para definir a contagem do ambiente ou selecionar GPUs locais por ID. Grupos de workers determinam sua própria topologia. Um arquivo de configuração explícito do Accelerate tem prioridade. Para usar modelos diferentes de GPU CUDA no mesmo grupo, ative [Allow mixed GPU models](experimental/server/WORKERS.pt-BR.md).
+- Na WebUI, **Hardware → Training GPUs (process count)** controla quantas GPUs um host usa. Ative **Use global defaults** para herdar a seleção local de **Settings → GPU Workers**. Desative essa opção para definir a contagem do ambiente ou selecionar GPUs locais por ID. Grupos de workers determinam sua própria topologia. Um arquivo de configuração explícito do Accelerate tem prioridade. Para usar modelos diferentes de GPU CUDA no mesmo grupo, ative [Allow mixed GPU models](experimental/server/WORKERS.pt-BR.md).
 - `TRAINING_DYNAMO_BACKEND` padrao e `no`, mas pode ser definido para qualquer backend suportado do torch.compile (ex.: `inductor`, `aot_eager`, `cudagraphs`) e combinado com `--dynamo_mode`, `--dynamo_fullgraph` ou `--dynamo_use_regional_compilation` para ajuste fino.
 - Defina `SIMPLETUNER_RANK_LOCAL_INDUCTOR_CACHE_ROOT` em cada host para dar a cada rank local seu próprio cache do TorchInductor em `rank-<LOCAL_RANK>`.
 - `SIMPLETUNER_LOG_LEVEL` padrao e `INFO`, mas pode ser definido para `DEBUG` para adicionar mais informacoes de issues no `debug.log`.
@@ -2179,6 +2100,10 @@ python -m simpletuner.train --help
 
 </details>
 
+### `--distillation_method=anyflow2`
+
+O AnyFlow 2 treina uma LoRA PEFT padrão em modelos de fluxo compatíveis com os intervalos do AnyFlow v1. O Wan bidirecional de texto para vídeo e o Anima também aceitam conjuntos de dados apenas com legendas. [AnyFlow 2](experimental/ANYFLOW.pt-BR.md).
+
 ### `--distillation_method=assistant_lora`
 
 `--distillation_method=assistant_lora` treina um adaptador auxiliar positivo com novas gerações do modelo base, desativando o adaptador e usando datasets de legendas. O suporte inicial é Qwen Image 2.1. `distillation_config.assistant_lora` aceita `num_inference_steps` (40), `resolutions` (`[[1024, 1024]]`, largura e altura, múltiplos de 32) e `seed` (42). Exige embeddings de texto pré-calculados; não armazena latentes finais. Consulte o [guia do Qwen](quickstart/QWEN_IMAGE_2-1.pt-BR.md).
@@ -2196,6 +2121,12 @@ Opcionalmente, defina `minimax_h3_prompt_expander_url` para um servidor compatí
 Ao atualizar um worker de GPU supervisionado, selecione o branch de origin com `--branch` e fixe o SHA completo com `--expected-revision`. Na nova tentativa, exija esse SHA com `--require-revision`. Reutilize a mesma `--idempotency-key` para recuperar o ID da tentativa e use `--format json` em scripts.
 
 [`simpletuner workers update`](experimental/server/WORKERS.md#update-a-workers-source) · [`simpletuner jobs retry`](JOB_QUEUE.md)
+
+### `simpletuner worker --max-lifetime`
+
+Define o prazo do checkpoint a partir do início do processo do worker. Por exemplo, use `--max-lifetime 5.9h` se um supervisor externo reinicia o worker a cada seis horas. A opção implica `--persistent` e a retomada automática exige um destino compartilhado compatível com S3.
+
+[Reinícios programados de workers](experimental/server/WORKERS.pt-BR.md#scheduled-worker-restarts)
 
 ### `simpletuner worker --worker-token-file`
 

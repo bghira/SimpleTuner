@@ -5,6 +5,44 @@
  */
 
 window.cloudSubmissionMethods = {
+    hardwarePromptKey() {
+        return 'cloud_replicate_skip_hardware.' + (this.currentUser?.id ?? 'local');
+    },
+
+    setSkipHardwarePrompt(skip) {
+        this.skipHardwarePrompt = skip;
+        localStorage.setItem(this.hardwarePromptKey(), String(skip));
+    },
+
+    async startReplicateRun() {
+        const trainer = this.$store.trainer;
+        const environment = trainer.replicateRun;
+        trainer.replicateRun = null;
+        if (this.submitting || this.preSubmitModal.open) return;
+        if (environment !== (trainer.activeEnvironment || 'default') || trainer.activeEnvironmentIsTraining) {
+            window.showToast('The active environment changed. Choose Run again.', 'warning');
+            return;
+        }
+        this.selectProviderTab('replicate', false);
+        if (this.activeProvider !== 'replicate' || !this.isActiveProviderConfigured() || !this.onboardingComplete) {
+            window.showToast('Complete Replicate setup, then choose Run again.', 'warning');
+            return;
+        }
+        this.selectedConfigName = null;
+        this.submitError = null;
+        const profile = this.getDefaultReplicateHardwareProfile();
+        if (this.skipHardwarePrompt) return this.openPreSubmitModal(profile);
+        this.hardwarePrompt = { profile, skip: false };
+        await this.$nextTick();
+        this.$refs.replicateHardware.showModal();
+    },
+
+    confirmReplicateHardware() {
+        this.$refs.replicateHardware.close();
+        this.setSkipHardwarePrompt(this.hardwarePrompt.skip);
+        return this.openPreSubmitModal(this.hardwarePrompt.profile);
+    },
+
     /**
      * Reset pre-submit modal to initial state
      */
@@ -39,12 +77,9 @@ window.cloudSubmissionMethods = {
         this.preSubmitModal.trackerRunName = data.tracker_run_name || '';
         this.preSubmitModal.configName = data.config_name || '';
         this.preSubmitModal.snapshotName = '';
-        if (!this.preSubmitModal.hardwareProfile) {
-            this.preSubmitModal.hardwareProfile = this.getDefaultReplicateHardwareProfile();
-        }
     },
 
-    async openPreSubmitModal() {
+    async openPreSubmitModal(profile = this.getDefaultReplicateHardwareProfile()) {
         if (!this.isActiveProviderConfigured()) {
             const provider = this.getActiveProvider();
             if (window.showToast) {
@@ -53,6 +88,7 @@ window.cloudSubmissionMethods = {
             return;
         }
 
+        this.preSubmitModal.hardwareProfile = profile;
         this.resetPreSubmitModal();
 
         try {
@@ -120,18 +156,24 @@ window.cloudSubmissionMethods = {
     },
 
     async loadCostEstimate() {
+        const profile = this.preSubmitModal.hardwareProfile;
+        const request = (this.preSubmitModal.estimateRequest || 0) + 1;
+        this.preSubmitModal.estimateRequest = request;
+        this.preSubmitModal.costEstimate = null;
+        this.preSubmitModal.quotaImpact = null;
         try {
             const dataloader = window.Alpine?.store('trainer')?.datasets || [];
-            const response = await fetch('/api/cloud/cost-estimate', {
+            const response = await fetch(`/api/cloud/cost-estimate?hardware_profile=${encodeURIComponent(profile)}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(dataloader),
             });
             if (response.ok) {
-                this.preSubmitModal.costEstimate = await response.json();
-                // Also load quota impact if we have a cost estimate
-                if (this.preSubmitModal.costEstimate?.estimated_cost) {
-                    await this.loadQuotaImpact(this.preSubmitModal.costEstimate.estimated_cost);
+                const estimate = await response.json();
+                if (request !== this.preSubmitModal.estimateRequest) return;
+                this.preSubmitModal.costEstimate = estimate;
+                if (estimate.estimated_cost_usd != null) {
+                    await this.loadQuotaImpact(estimate.estimated_cost_usd, request);
                 }
             }
         } catch (error) {
@@ -139,13 +181,14 @@ window.cloudSubmissionMethods = {
         }
     },
 
-    async loadQuotaImpact(estimatedCost) {
+    async loadQuotaImpact(estimatedCost, request) {
         try {
             const response = await fetch(`/api/quotas/cost-estimate?estimated_cost=${estimatedCost}`, {
                 method: 'POST',
             });
             if (response.ok) {
-                this.preSubmitModal.quotaImpact = await response.json();
+                const impact = await response.json();
+                if (request === this.preSubmitModal.estimateRequest) this.preSubmitModal.quotaImpact = impact;
             }
         } catch (error) {
             // Non-critical - just log and continue
@@ -245,12 +288,12 @@ window.cloudSubmissionMethods = {
     },
 
     getSelectedReplicateBaseHardware() {
-        const selected = this.preSubmitModal?.hardwareProfile || this.getDefaultReplicateHardwareProfile();
+        const selected = this.getDefaultReplicateHardwareProfile();
         return String(selected || '').startsWith('l40s') ? 'l40s' : 'h100';
     },
 
     getSelectedReplicateHardwareProfile() {
-        const selected = this.preSubmitModal?.hardwareProfile || this.getDefaultReplicateHardwareProfile();
+        const selected = this.getDefaultReplicateHardwareProfile();
         const profiles = this.getReplicateHardwareProfiles();
         return profiles.find((profile) => profile.id === selected) ||
                profiles.find((profile) => profile.id === this.getSelectedReplicateBaseHardware()) ||
@@ -261,47 +304,38 @@ window.cloudSubmissionMethods = {
         if (!profileId) {
             return;
         }
-        const currentProfile = this.preSubmitModal?.hardwareProfile || this.getDefaultReplicateHardwareProfile();
+        const currentProfile = this.getDefaultReplicateHardwareProfile();
         const multiplier = String(currentProfile || '').match(/-x\d+$/)?.[0] || '';
         const candidateProfile = `${profileId}${multiplier}`;
         const profiles = this.getReplicateHardwareProfiles();
         const nextProfile = profiles.some((profile) => profile.id === candidateProfile)
             ? candidateProfile
             : profileId;
-        this.preSubmitModal.hardwareProfile = nextProfile;
         this.saveHardwareProfile(nextProfile);
     },
 
     getReplicateBaseHardwareCostDisplay() {
-        const selected = this.getSelectedReplicateBaseHardware();
-        const profile = this.getSelectedReplicateHardwareProfile() ||
-                        this.getReplicateBaseHardwareOptions().find((option) => option.id === selected);
-        if (typeof profile?.cost_per_hour === 'number') {
-            return '$' + profile.cost_per_hour.toFixed(2) + '/hr';
-        }
-        if (selected === 'h100') {
-            return '$5.49/hr';
-        }
-        return '$3.50/hr';
+        const cost = this.getSelectedReplicateHardwareProfile()?.cost_per_hour;
+        return typeof cost === 'number' ? '$' + cost.toFixed(2) + '/hr' : 'Price unavailable';
     },
 
     getReplicateBaseHardwareCostDetail() {
-        const selected = this.getSelectedReplicateBaseHardware();
-        const profile = this.getSelectedReplicateHardwareProfile() ||
-                        this.getReplicateBaseHardwareOptions().find((option) => option.id === selected);
-        if (typeof profile?.cost_per_second === 'number') {
-            return '$' + profile.cost_per_second.toFixed(6) + '/sec';
+        const cost = this.getSelectedReplicateHardwareProfile()?.cost_per_second;
+        return typeof cost === 'number' ? '$' + cost.toFixed(6) + '/sec' : '';
+    },
+
+    async copyReplicateEndpoint() {
+        try {
+            await window.UIHelpers.writeToClipboard(this.replicateProfile.model);
+            window.showToast('Training endpoint copied', 'success');
+        } catch {
+            window.showToast('Could not copy the training endpoint', 'error');
         }
-        if (selected === 'h100') {
-            return '$0.001525/sec';
-        }
-        return '$0.000972/sec';
     },
 
     getDefaultReplicateHardwareProfile() {
-        const storedProfile = localStorage.getItem('cloud_replicate_hardware_profile');
-        if (storedProfile) {
-            return storedProfile;
+        if (this.replicateHardwareDefault) {
+            return this.replicateHardwareDefault;
         }
 
         const provider = (this.providers || []).find((p) => p.id === 'replicate');
@@ -321,6 +355,7 @@ window.cloudSubmissionMethods = {
 
     saveHardwareProfile(profile) {
         if (profile) {
+            this.replicateHardwareDefault = profile;
             localStorage.setItem('cloud_replicate_hardware_profile', profile);
         }
     },
@@ -388,12 +423,9 @@ window.cloudSubmissionMethods = {
     },
 
     async retryUpload() {
-        // Clear the error and re-open the pre-submit modal
         this.uploadProgress.error = null;
         this.uploadProgress.active = false;
-
-        // Re-open the modal so user can retry submission
-        await this.openPreSubmitModal();
+        await this.openPreSubmitModal(this.preSubmitModal.hardwareProfile);
     },
 
     generateUploadId() {
@@ -404,6 +436,7 @@ window.cloudSubmissionMethods = {
         const hardwareProfile = this.preSubmitModal.hardwareProfile ||
                                 this.getDefaultReplicateHardwareProfile();
         return {
+            validate_config: true,
             webhook_url: this.savedWebhookUrl || null,
             snapshot_name: this.preSubmitModal.snapshotName || null,
             snapshot_message: this.preSubmitModal.snapshotMessage || null,
@@ -478,7 +511,10 @@ window.cloudSubmissionMethods = {
             let msg;
             let toastType;
 
-            if (data.idempotent_hit) {
+            if (data.status === 'pending_approval') {
+                msg = 'Waiting for approval. Training has not started.';
+                toastType = 'info';
+            } else if (data.idempotent_hit) {
                 // Duplicate request detected via idempotency key
                 msg = `Duplicate detected: Job ${data.job_id} was already submitted`;
                 toastType = 'info';
@@ -492,12 +528,12 @@ window.cloudSubmissionMethods = {
 
             window.showToast(msg, toastType);
 
+            for (const warning of data.config_warnings || []) window.showToast(warning, 'warning');
+            for (const warning of data.quota_warnings || []) window.showToast(warning, 'warning');
             if (data.cost_limit_warning) {
                 window.showToast(data.cost_limit_warning, 'warning');
             }
         }
-
-        this.loadJobs();
 
         if (this.providerConfig.cost_limit_enabled) {
             this.loadCostLimitStatus();

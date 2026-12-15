@@ -41,8 +41,11 @@ Agrega lo siguiente a tu `config.json`:
 
 #### `scheduled_sampling_max_step_offset` (Integer)
 **Default:** `0` (Desactivado)
-El número máximo de pasos a desplegar. Si se establece en `10`, el trainer elegirá una longitud de rollout aleatoria entre 0 y 10 para cada muestra.
-> 🟢 **Recomendación:** Empieza pequeño (p. ej., `5` a `10`). Incluso rollouts cortos ayudan al modelo a aprender corrección de errores sin ralentizar drásticamente el entrenamiento.
+Cada ejemplo seleccionado usa entre 1 y `scheduled_sampling_max_step_offset` pasos de rollout. El límite de ruido puede acortar el recorrido.
+
+#### `scheduled_sampling_step_stride`
+
+Entero positivo, valor predeterminado `1`. Define los intervalos de entrenamiento por paso de rollout independientemente de la validación. Con 1000 intervalos de flujo, un salto de 32 y un máximo de 1 paso, una sola pasada lleva la fracción de ruido de 0,512 a 0,480. La difusión discreta usa índices del planificador. Si el origen superaría el límite de ruido, se acorta el primer paso.
 
 #### `scheduled_sampling_probability` (Float)
 **Default:** `0.0`
@@ -57,23 +60,21 @@ Si se configura, la probabilidad subirá linealmente desde `scheduled_sampling_p
 
 #### `scheduled_sampling_sampler` (String)
 **Default:** `unipc`
-El solver usado para los pasos de generación del rollout.
+DDPM usa el método seleccionado. Flujo y EDM usan Euler en la fracción de ruido.
 *   **Opciones:** `unipc` (recomendado, rápido y preciso), `euler`, `dpm`.
-*   `unipc` suele ser el mejor equilibrio entre velocidad y precisión para estas ráfagas cortas de sampling.
 
-### Flow Matching + ReflexFlow
+### ReflexFlow
 
-Para modelos de flow-matching (`--prediction_type flow_matching`), scheduled sampling ahora soporta mitigación de sesgo de exposición estilo ReflexFlow:
+ReflexFlow solo se aplica a ejemplos con rollout. Se activa por defecto para flujo. Para predecir epsilon, v o la muestra limpia, usa `scheduled_sampling_reflexflow=true`.
 
-*   `scheduled_sampling_reflexflow`: Habilita mejoras de ReflexFlow durante el rollout (se habilita automáticamente para modelos flow-matching cuando scheduled sampling está activo; pasa `--scheduled_sampling_reflexflow=false` para desactivarlo).
 *   `scheduled_sampling_reflexflow_alpha`: Escala el peso de pérdida basado en sesgo de exposición (compensación de frecuencia).
 *   `scheduled_sampling_reflexflow_beta1`: Escala el regularizador direccional anti-deriva (por defecto 10.0 para igualar el paper).
 *   `scheduled_sampling_reflexflow_beta2`: Escala la pérdida compensada por frecuencia (por defecto 1.0).
 
-Estos reutilizan las predicciones/latentes de rollout que ya calculas, evitando una pasada adicional de gradiente, y ayudan a mantener rollouts sesgados alineados con la trayectoria limpia mientras enfatizan componentes faltantes de baja frecuencia al inicio del denoising.
+SimpleTuner convierte las predicciones en velocidades hacia el ruido para alinear direcciones. Pondera la pérdida nativa del estado generado por el cuadrado de 1 más alfa por la diferencia absoluta normalizada entre velocidades. La referencia no recibe gradientes. Esta adaptación de [ReflexFlow](https://arxiv.org/abs/2512.04904) requiere una sola pasada con gradientes.
 
 ### Impacto en el rendimiento
 
-> ⚠️ **Advertencia:** Habilitar rollout requiere ejecutar el modelo en modo de inferencia *dentro* del bucle de entrenamiento.
->
-> Si configuras `max_step_offset=10`, el modelo puede ejecutar hasta 10 pasadas forward extra por paso de entrenamiento. Esto reducirá tu `it/s` (iteraciones por segundo). Ajusta `scheduled_sampling_probability` para equilibrar la velocidad de entrenamiento vs. ganancias de calidad.
+Cada paso procesa el lote completo, incluidas las filas terminadas. La mayor profundidad entre procesos determina el coste. La compensación de frecuencia añade una pasada de referencia si alfa es distinto de cero. Sin filas activas en ningún proceso no hay pasadas adicionales.
+
+HDiT+ permite combinar el muestreo programado con candidatos de ruido XM. Los candidatos de una imagen comparten la profundidad. La salida final selecciona el ruido ganador tras aplicar los pesos de ReflexFlow. Las salidas anteriores usan el mismo ruido y su pérdida nativa. Dos candidatos duplican el tamaño del lote de rollout.

@@ -12,6 +12,8 @@ if TYPE_CHECKING:
 
 import torch
 
+from simpletuner.helpers.distillation.anyflow2.scheduler import AnyFlow2EulerScheduler
+
 from .constants import ANIMA_SAMPLING_MULTIPLIER
 from .image_processing import _ensure_finite
 
@@ -76,6 +78,7 @@ def _predict_noise_cfg(
     guidance_scale: float,
     cfg_batch_mode: str,
     model_dtype: torch.dtype,
+    interval: torch.Tensor | None = None,
 ) -> torch.Tensor:
     model_input = latents.to(dtype=model_dtype)
     timestep = model_timestep.to(device=model_input.device, dtype=torch.float32)
@@ -85,6 +88,8 @@ def _predict_noise_cfg(
     if cfg_batch_mode == "concat":
         model_input = torch.cat([model_input, model_input], dim=0)
         timestep = torch.cat([timestep, timestep], dim=0)
+        if interval is not None:
+            interval = torch.cat([interval, interval])
         encoder_hidden_states = torch.cat(
             [
                 pos_cond.to(device=model_input.device, dtype=model_dtype),
@@ -98,6 +103,7 @@ def _predict_noise_cfg(
                 timestep,
                 encoder_hidden_states=encoder_hidden_states,
                 return_dict=False,
+                **({"anyflow2_intervals": interval} if interval is not None else {}),
             )[0]
         noise_pred_text, noise_pred_uncond = noise_pred.chunk(2, dim=0)
     elif cfg_batch_mode == "split":
@@ -107,12 +113,14 @@ def _predict_noise_cfg(
                 timestep,
                 encoder_hidden_states=neg_cond.to(device=model_input.device, dtype=model_dtype),
                 return_dict=False,
+                **({"anyflow2_intervals": interval} if interval is not None else {}),
             )[0]
             noise_pred_text = transformer(
                 model_input,
                 timestep,
                 encoder_hidden_states=pos_cond.to(device=model_input.device, dtype=model_dtype),
                 return_dict=False,
+                **({"anyflow2_intervals": interval} if interval is not None else {}),
             )[0]
     else:
         raise ValueError("cfg_batch_mode must be one of: split, concat.")
@@ -348,11 +356,15 @@ def sample_flowmatch_euler(
     for i, timestep in enumerate(_iterable):
         scheduler_timestep = timestep.expand(latents.shape[0]).float()
         model_timestep = (scheduler_timestep / float(scheduler.config.num_train_timesteps)) * ANIMA_SAMPLING_MULTIPLIER
+        interval = None
+        if isinstance(scheduler, AnyFlow2EulerScheduler):
+            interval = scheduler.model_interval(i + (scheduler.begin_index or 0), latents.shape[0])
 
         noise_pred = _predict_noise_cfg(
             transformer,
             latents,
             model_timestep=model_timestep,
+            interval=interval,
             pos_cond=pos_cond,
             neg_cond=neg_cond,
             guidance_scale=guidance_scale,

@@ -1,7 +1,7 @@
 # Queue System
 
 > **Status:** Experimental
-> **Available in:** Web UI (Cloud tab)
+> **Available in:** Web UI (Job Queue tab)
 
 Queue system cloud training jobs के लिए job scheduling, concurrency limits, और fair-share allocation को प्रबंधित करता है। यह हमेशा active रहता है, single-user mode में भी, जिससे overnight job scheduling और नियंत्रित resource usage जैसे फीचर्स मिलते हैं।
 
@@ -15,7 +15,7 @@ Queue system cloud training jobs के लिए job scheduling, concurrency li
 
 ## Queue Status
 
-Cloud tab action bar में **queue icon** पर क्लिक करके queue panel खोलें। panel यह दिखाता है:
+**Job Queue** में लंबित जॉब देखने के लिए **Queued** और अनुरोधों की समीक्षा के लिए **Approvals** चुनें। एडमिन **Scheduler → Limits** में एक साथ चलने वाली जॉब की सीमा तय कर सकते हैं और **Scheduler → Operations** में पोलिंग, डिस्पैच और सफ़ाई का प्रबंधन कर सकते हैं। **Job Queue** में रनटाइम का चार्ट चुने गए स्रोत, स्थिति और अवधि के अनुसार बदलता है।
 
 | Metric | Description |
 |--------|-------------|
@@ -158,7 +158,7 @@ POST /api/queue/{job_id}/cancel
 POST /api/queue/{job_id}/approve
 ```
 
-Admin‑only. ऐसे job को approve करता है जिसे approval चाहिए (जैसे cost threshold से अधिक)।
+यह एंडपॉइंट शेड्यूलर की `blocked` प्रविष्टि को आगे बढ़ाता है। Replicate कार्य के लिए `pending_approval` मिलने पर `GET /api/approvals/requests?pending_only=true` से **अनुरोध की आईडी** लेकर `POST /api/approvals/requests/{id}/approve` का उपयोग करें। कतार में कार्य की आईडी इस खरीद की अनुमति नहीं देती।
 
 ### Blocked Job Reject करें
 
@@ -487,7 +487,7 @@ curl -X POST http://localhost:8000/api/queue/concurrency \
   }'
 ```
 
-**Web UI के जरिए:** Cloud tab → Queue Panel → Settings
+**Web UI के जरिए:** Job Queue → Scheduler → Limits
 
 | Setting | Default | Description |
 |---------|---------|-------------|
@@ -521,7 +521,7 @@ Fair-share एक तीसरा concurrency नियंत्रण जोड
 
 #### Fair-Share सक्षम करना
 
-**UI के जरिए:** Cloud tab → Queue Panel → "Fair-Share Scheduling" टॉगल करें
+**UI के जरिए:** Job Queue → Scheduler → Limits → "Fair-Share Scheduling" टॉगल करें
 
 **API के जरिए:**
 
@@ -562,14 +562,23 @@ Teams admin panel में users को असाइन किए जाते 
 
 ## Approval Workflow
 
-Jobs को approval की आवश्यकता वाला mark किया जा सकता है (जैसे अनुमानित लागत threshold से ऊपर होने पर):
+प्रमाणित उपयोगकर्ता के `POST /api/cloud/jobs/submit` से भेजे गए Replicate कार्य पर कोई नियम या `require_approval` कोटा लागू होने पर उत्तर में `status: "pending_approval"` मिलता है। SimpleTuner इनपुट को एन्क्रिप्ट करके अधिकतम 24 घंटे तक स्वीकृति की प्रतीक्षा करता है। इस दौरान कोई प्रेडिक्शन शुरू नहीं होता और कोई स्लॉट आरक्षित नहीं रहता।
 
-1. Job `requires_approval: true` के साथ submit होता है
-2. Job `blocked` status में जाता है
-3. Admin queue panel या API से समीक्षा करता है
-4. Admin approve या reject करता है
-5. यदि approved, job `pending` में जाता है और सामान्य रूप से schedule होता है
+अनुरोध भेजने वाले से अलग कोई अधिकृत समीक्षक Administration → Approvals या नीचे दिए गए API का उपयोग कर सकता है। कोटा में छूट के लिए व्यवस्थापक की स्वीकृति ज़रूरी है। स्वीकृति के समय उपयोगकर्ता की अनुमतियाँ, कीमत, हार्डवेयर, कोटा और साझा बजट दोबारा जाँचे जाते हैं। अनुमान बढ़ने पर नई समीक्षा चाहिए। अनुरोध अस्वीकृत होने या समय समाप्त होने पर कार्य शुरू नहीं होता।
 
+```http
+GET /api/approvals/requests?pending_only=true
+
+POST /api/approvals/requests/{id}/approve
+Content-Type: application/json
+
+{}
+
+POST /api/approvals/requests/{id}/reject
+Content-Type: application/json
+
+{"reason": "Over budget"}
+```
 Approval rule कॉन्फ़िगरेशन के लिए [Enterprise Guide](../server/ENTERPRISE.md) देखें।
 
 ## Troubleshooting

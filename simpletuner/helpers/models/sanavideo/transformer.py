@@ -664,6 +664,8 @@ class SanaVideoTransformer3DModel(ModelMixin, ConfigMixin, PeftAdapterMixin, Fro
             The normalization to use for the query and key.
     """
 
+    ANYFLOW2_OUTPUT_PROJECTIONS = ("proj_out",)
+
     _supports_gradient_checkpointing = True
     _no_split_modules = ["SanaVideoTransformerBlock", "SanaModulatedNorm"]
     _skip_layerwise_casting_patterns = ["patch_embedding", "norm"]

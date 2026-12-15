@@ -1,7 +1,7 @@
 # Sistema de fila
 
 > **Status:** Experimental
-> **Disponivel em:** Web UI (aba Cloud)
+> **Disponivel em:** Web UI (aba Job Queue)
 
 O sistema de fila gerencia o agendamento de jobs, limites de concorrencia e alocacao justa para jobs de treinamento em nuvem. Ele esta sempre ativo, mesmo em modo de usuario unico, permitindo recursos como agendamento noturno e uso controlado de recursos.
 
@@ -15,7 +15,7 @@ Quando voce envia um job de treinamento em nuvem, ele e adicionado a fila e proc
 
 ## Status da fila
 
-Acesse o painel de fila clicando no **icone de fila** na barra de acoes da aba Cloud. O painel mostra:
+Em **Job Queue**, selecione **Queued** para ver os jobs pendentes ou **Approvals** para analisar as solicitações. Os administradores podem ajustar a simultaneidade em **Scheduler → Limits** e gerenciar consultas, execução e limpeza em **Scheduler → Operations**. O gráfico de tempo de execução em **Job Queue** reflete a origem, o status e o período selecionados.
 
 | Metrica | Descricao |
 |--------|-------------|
@@ -158,7 +158,7 @@ Cancela um job que ainda nao comecou.
 POST /api/queue/{job_id}/approve
 ```
 
-Apenas admin. Aprova um job que requer aprovacao (ex.: excede limite de custo).
+Este endpoint libera uma entrada `blocked` do agendador. Para uma resposta `pending_approval` do Replicate, consulte `GET /api/approvals/requests?pending_only=true` e use o **ID da solicitação** com `POST /api/approvals/requests/{id}/approve`. O ID do trabalho na fila não autoriza essa compra.
 
 ### Rejeitar job bloqueado
 

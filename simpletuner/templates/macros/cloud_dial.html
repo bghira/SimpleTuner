@@ -1,0 +1,29 @@
+{% macro cloud_dial(key, field, icon, discrete, stops='stops', busy='loading') %}
+<div class="cloud-dial-face" :style="{'--level': dialLevel({{ field }}, {{ stops }})}">
+    <svg viewBox="-72 -72 144 144" fill="none" aria-hidden="true"
+         @pointerdown="if (!({{ busy }}) && $event.button === 0) {
+             $el.setPointerCapture($event.pointerId);
+             {{ field }} = dialValue($event, {{ stops }}, {{ discrete|tojson }});
+         }"
+         @pointermove="if (!({{ busy }}) && $el.hasPointerCapture($event.pointerId))
+             {{ field }} = dialValue($event, {{ stops }}, {{ discrete|tojson }})">
+        <g transform="rotate(135)">
+            <circle r="67" pathLength="200" stroke="currentColor" stroke-width="4"
+                    stroke-dasharray="0.5 2.5" opacity=".55" clip-path="url(#cloud-ticks-{{ key }})"/>
+            <clipPath id="cloud-ticks-{{ key }}"><path d="M0 0H72V72H-72V-72H0Z"/></clipPath>
+            <circle r="57" pathLength="100" stroke="var(--border-soft)" stroke-width="8"
+                    stroke-linecap="round" stroke-dasharray="75 100"/>
+            <circle class="cloud-dial-fill" r="57" pathLength="100" stroke="currentColor"
+                    stroke-width="8" stroke-linecap="round"/>
+            <g class="cloud-dial-handle">
+                <circle cx="57" r="7" fill="currentColor"/>
+                <circle cx="57" r="3.5" fill="white"/>
+            </g>
+            <circle r="57" pathLength="100" stroke="transparent" stroke-width="28"
+                    stroke-linecap="round" stroke-dasharray="75 100" pointer-events="stroke"/>
+        </g>
+    </svg>
+    <i class="fas fa-{{ icon }}" aria-hidden="true"></i>
+    {{ caller() }}
+</div>
+{% endmacro %}

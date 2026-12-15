@@ -15,6 +15,8 @@ import numpy as np
 import torch
 from PIL import Image
 
+from simpletuner.cog_config import needs_default_vit_processor
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_NSFW_SCORE_THRESHOLD = 0.5
@@ -188,6 +190,14 @@ def extract_classifier_frames(sample: Any, frame_count: int = 3, selection: str 
     return [_array_to_pil(array)]
 
 
+def _load_image_processor(model_id: str):
+    from transformers import AutoImageProcessor, ViTImageProcessor
+
+    if needs_default_vit_processor(model_id):
+        return ViTImageProcessor()
+    return AutoImageProcessor.from_pretrained(model_id, trust_remote_code=False)
+
+
 class NsfwClassifierModelStore:
     """Load and reuse Hugging Face Transformers image classifiers."""
 
@@ -237,10 +247,10 @@ class NsfwClassifierModelStore:
             if model_id in self._models:
                 return self._models[model_id]
 
-            from transformers import AutoImageProcessor, AutoModelForImageClassification
+            from transformers import AutoModelForImageClassification
 
             try:
-                processor = AutoImageProcessor.from_pretrained(model_id, trust_remote_code=False)
+                processor = _load_image_processor(model_id)
                 model = AutoModelForImageClassification.from_pretrained(model_id, trust_remote_code=False)
             except Exception as exc:
                 raise RuntimeError(

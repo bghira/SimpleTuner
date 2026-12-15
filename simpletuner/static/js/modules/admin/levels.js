@@ -10,8 +10,7 @@ window.adminLevelMethods = {
         try {
             const response = await fetch('/api/users/meta/levels');
             if (response.ok) {
-                const data = await response.json();
-                this.levels = data.levels || [];
+                this.levels = await response.json();
             }
         } catch (error) {
             console.error('Failed to load levels:', error);
@@ -24,8 +23,7 @@ window.adminLevelMethods = {
         try {
             const response = await fetch('/api/users/meta/permissions');
             if (response.ok) {
-                const data = await response.json();
-                this.allPermissions = data.permissions || [];
+                this.allPermissions = await response.json();
             }
         } catch (error) {
             console.error('Failed to load permissions:', error);
@@ -38,7 +36,6 @@ window.adminLevelMethods = {
             name: '',
             description: '',
             priority: 0,
-            permission_names: [],
         };
         this.levelFormOpen = true;
     },
@@ -49,7 +46,6 @@ window.adminLevelMethods = {
             name: level.name,
             description: level.description || '',
             priority: level.priority,
-            permission_names: (level.permission_names || []).slice(),
         };
         this.levelFormOpen = true;
     },
@@ -77,7 +73,7 @@ window.adminLevelMethods = {
                     window.showToast(this.editingLevel ? 'Level updated' : 'Level created', 'success');
                 }
                 this.levelFormOpen = false;
-                await this.loadLevels();
+                await Promise.all([this.loadLevels(), this.loadUsers()]);
             } else {
                 const data = await response.json();
                 if (window.showToast) window.showToast(data.detail || 'Failed to save level', 'error');
@@ -99,7 +95,7 @@ window.adminLevelMethods = {
             });
             if (response.ok) {
                 if (window.showToast) window.showToast('Level deleted', 'success');
-                await this.loadLevels();
+                await Promise.all([this.loadLevels(), this.loadUsers(), this.loadResourceRules()]);
             } else {
                 const data = await response.json();
                 if (window.showToast) window.showToast(data.detail || 'Failed to delete level', 'error');
@@ -110,34 +106,20 @@ window.adminLevelMethods = {
         }
     },
 
+    levelRuleIds(level) {
+        return this.rules.filter(rule => rule.levels.some(item => item.id === level.id)).map(rule => rule.id);
+    },
+
     openLevelRules(level) {
         this.editingLevel = level;
-        this.selectedLevelRules = (level.rule_ids || []).slice();
+        this.selectedLevelRules = this.levelRuleIds(level);
         this.levelRulesOpen = true;
     },
 
     openLevelPermissions(level) {
         this.editingLevel = level;
-        this.selectedPermissions = (level.permission_names || []).slice();
+        this.selectedPermissions = level.permissions.slice();
         this.levelPermissionsOpen = true;
-    },
-
-    toggleLevelRule(ruleId) {
-        const idx = this.selectedLevelRules.indexOf(ruleId);
-        if (idx >= 0) {
-            this.selectedLevelRules.splice(idx, 1);
-        } else {
-            this.selectedLevelRules.push(ruleId);
-        }
-    },
-
-    togglePermission(permName) {
-        const idx = this.selectedPermissions.indexOf(permName);
-        if (idx >= 0) {
-            this.selectedPermissions.splice(idx, 1);
-        } else {
-            this.selectedPermissions.push(permName);
-        }
     },
 
     async saveLevelRules() {
@@ -152,7 +134,7 @@ window.adminLevelMethods = {
             if (response.ok) {
                 if (window.showToast) window.showToast('Level rules updated', 'success');
                 this.levelRulesOpen = false;
-                await this.loadLevels();
+                await this.loadResourceRules();
             } else {
                 if (window.showToast) window.showToast('Failed to update rules', 'error');
             }

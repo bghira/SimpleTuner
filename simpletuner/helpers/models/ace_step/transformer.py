@@ -234,6 +234,8 @@ class Transformer2DModelOutput(BaseOutput):
 
 
 class ACEStepTransformer2DModel(ModelMixin, ConfigMixin, PeftAdapterMixin, FromOriginalModelMixin):
+    ANYFLOW2_OUTPUT_PROJECTIONS = ("final_layer.linear",)
+
     _supports_gradient_checkpointing = True
     _cp_plan = {
         "": {

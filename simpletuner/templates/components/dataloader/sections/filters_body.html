@@ -1,0 +1,30 @@
+<div class="modal-section-body">
+    <div class="section-group">
+        <h6 class="modal-section-title">Image filters</h6>
+        <div class="row g-2 mt-1">
+            {% for color in ['white', 'black'] %}
+            <label class="col-md-6 form-label small">
+                Maximum {{ color }} pixel fraction
+                <input type="number" min="0" max="1" step="any" class="form-control form-control-sm webshart-max-{{ color }}" data-setting="filter_func.max_{{ color }}_fraction"
+                       :value="editingDataset.filter_func?.max_{{ color }}_fraction ?? ''"
+                       @change="setWebshartFilter(editingDataset, 'max_{{ color }}_fraction', $event.target.valueAsNumber)"
+                       @input="markAsUnsaved()">
+            </label>
+            {% endfor %}
+            <div class="col-12 form-text small">Leave blank to disable a limit. A limit skips images above it and images missing that measurement in the index.</div>
+        </div>
+        <div x-show="editingDataset.webshart.format === 'parquet'" data-format="parquet" class="mt-2">
+            <label class="form-label small">Maximum watermark probability
+                <input type="number" min="0" max="1" step="any" class="form-control form-control-sm webshart-max-watermark" data-setting="filter_func.max_p_watermark"
+                       :value="editingDataset.filter_func?.max_p_watermark ?? ''"
+                       @change="setWebshartFilter(editingDataset, 'max_p_watermark', $event.target.valueAsNumber)">
+            </label>
+            <div class="form-text small">Setting a limit excludes rows with a missing or invalid p_watermark score.</div>
+            <label class="form-label small mt-2">Exclude captions containing (one phrase per line)
+                <textarea class="form-control form-control-sm webshart-caption-exclusions" data-setting="filter_func.caption_exclude_substrings"
+                          :value="(editingDataset.filter_func?.caption_exclude_substrings || []).join('\n')"
+                          @change="setWebshartFilter(editingDataset, 'caption_exclude_substrings', $event.target.value.split('\n').map(s => s.trim()).filter(Boolean))"></textarea>
+            </label>
+        </div>
+    </div>
+</div>
