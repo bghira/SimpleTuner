@@ -156,6 +156,9 @@ if (!window.uiSettingsTabComponent) {
                 this.ensureGpuInventory();
                 this.checkAuthStatus();
             },
+            destroy() {
+                this.restoreSavedTheme();
+            },
             async checkAuthStatus() {
                 try {
                     const response = await fetch('/api/users/meta/auth-status');
@@ -493,6 +496,11 @@ if (!window.uiSettingsTabComponent) {
                     window.applyTheme(theme);
                 }
             },
+            restoreSavedTheme() {
+                if (this.settings.theme !== this.original.theme && typeof window.applyTheme === 'function') {
+                    window.applyTheme(this.original.theme);
+                }
+            },
             async refreshThemes() {
                 try {
                     const response = await fetch('/api/themes/refresh', { method: 'POST' });
@@ -733,6 +741,7 @@ if (!window.uiSettingsTabComponent) {
                 }
             },
             discardChanges() {
+                this.restoreSavedTheme();
                 this.resetFromDefaults();
             },
         };
@@ -754,7 +763,7 @@ if (!window.uiSettingsTabComponent) {
                         <div class="d-flex justify-content-between align-items-center mb-3">
                             <div>
                                 <h6 class="mb-1">Theme</h6>
-                                <p class="text-muted small mb-0">Switch between available UI themes. Changes apply instantly.</p>
+                                <p class="text-muted small mb-0">Preview a theme, then save preferences to keep it.</p>
                             </div>
                             <div class="d-flex align-items-center gap-2">
                                 <button type="button"
