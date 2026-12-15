@@ -1574,6 +1574,12 @@ class FieldService:
                     else:
                         normalized_options.append({"value": choice, "label": str(choice)})
 
+                if (
+                    field.name == "report_to"
+                    and field_value
+                    and not any(option["value"] == field_value for option in normalized_options)
+                ):
+                    normalized_options.append({"value": field_value, "label": f"Current: {field_value}"})
                 field_dict["options"] = normalized_options
 
         # Add placeholder

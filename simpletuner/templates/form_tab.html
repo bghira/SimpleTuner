@@ -87,22 +87,11 @@ if (!window.hardwareHeroCTA) {
 
     function modelEzModeComponent() {
         return {
-            loading: true,
-            modelFlavours: [],
             model_family: '',
-            model_flavour: '',
             model_type: 'lora',
-            lora_rank: 16,
-            vae_enable_tiling: false,
-            vae_enable_slicing: false,
-            vae_batch_size: 4,
-            gradient_checkpointing: true,
             ramtorch: false,
-            ramtorch_preset: 'off',
+            ramtorch_target_modules: '',
             musubi_blocks_to_swap: 0,
-            use_ema: false,
-            base_model_precision: 'no_change',
-            text_encoder_1_precision: 'no_change',
 
             // Memory presets data
             maxSwappableBlocks: null,
@@ -110,7 +99,6 @@ if (!window.hardwareHeroCTA) {
             ramtorchPresets: [],
 
             hints: { ez_mode: true },
-            _cleanupFns: [],
 
             showEzMode() {
                 // Use reactive property for Alpine to track changes
@@ -135,113 +123,37 @@ if (!window.hardwareHeroCTA) {
                 } catch (e) { }
             },
 
-            async init() {
-                // Load persisted state
+            init() {
                 try {
                     const stored = JSON.parse(localStorage.getItem('st_model_hints') || '{}');
                     this.hints.ez_mode = stored.ez_mode !== false;
                 } catch (e) { }
-
-                // Initial sync attempt
-                await this.syncFromForm();
-                this.setupFormWatchers();
-                this.watchEnvironmentChanges();
-                this.watchTrainerStore();
-                this.loading = false;
-            },
-
-            watchTrainerStore() {
-                // Poll for trainer store config since it may load after us
-                let attempts = 0;
-                const maxAttempts = 50; // 5 seconds total
-                const checkStore = () => {
-                    const store = window.Alpine?.store?.('trainer');
-                    const config = store?.activeEnvironmentConfig;
-
-                    if (config && Object.keys(config).length > 0) {
-                        // Config is ready, sync and stop polling
-                        this.syncFromForm();
-                        return;
-                    }
-
-                    attempts++;
-                    if (attempts < maxAttempts) {
-                        setTimeout(checkStore, 100);
-                    }
-                };
-
-                // Start polling after a brief delay
-                setTimeout(checkStore, 100);
-            },
-
-            destroy() {
-                this._cleanupFns.forEach(fn => fn());
-                this._cleanupFns = [];
-            },
-
-            // Re-sync when environment changes
-            watchEnvironmentChanges() {
-                // Listen for environment load/switch events
-                const handler = () => {
-                    setTimeout(() => this.syncFromForm(), 100);
-                };
-                document.addEventListener('environment-loaded', handler);
-                document.addEventListener('environment-switched', handler);
-
-                // Also watch for HTMX config loads
-                const htmxHandler = (evt) => {
-                    if (evt.detail?.target?.id === 'model-tab-content') {
-                        setTimeout(() => this.syncFromForm(), 100);
-                    }
-                };
-                document.body.addEventListener('htmx:afterSettle', htmxHandler);
-
-                this._cleanupFns.push(() => {
-                    document.removeEventListener('environment-loaded', handler);
-                    document.removeEventListener('environment-switched', handler);
-                    document.body.removeEventListener('htmx:afterSettle', htmxHandler);
-                });
-            },
-
-            async loadModelFlavours(family) {
-                if (!family) { this.modelFlavours = []; return; }
-                try {
-                    const response = await fetch(`/api/models/${encodeURIComponent(family)}/flavours`);
-                    if (response.ok) {
-                        const data = await response.json();
-                        this.modelFlavours = data.flavours || [];
-                    } else { this.modelFlavours = []; }
-                } catch (err) {
-                    console.error('[EZ MODE] Failed to load flavours:', err);
-                    this.modelFlavours = [];
-                }
+                this.syncFromForm();
             },
 
             async loadMemoryPresets(family) {
-                if (!family) {
-                    this.maxSwappableBlocks = null;
-                    this.ramtorchPresets = [];
-                    return;
-                }
-                this.memoryPresetsLoading = true;
+                this.maxSwappableBlocks = null;
+                this.ramtorchPresets = [];
+                this.memoryPresetsLoading = Boolean(family);
+                if (!family) return;
                 try {
                     const response = await fetch(`/api/models/${encodeURIComponent(family)}/acceleration-presets`);
-                    if (response.ok) {
-                        const data = await response.json();
-                        this.maxSwappableBlocks = data.max_swappable_blocks;
-                        // Extract RamTorch presets
-                        this.ramtorchPresets = (data.presets || []).filter(p => p.backend === 'RAMTORCH');
-                    } else {
-                        this.maxSwappableBlocks = null;
-                        this.ramtorchPresets = [];
-                    }
+                    if (!response.ok) throw new Error('Failed to load memory presets');
+                    const data = await response.json();
+                    if (this.model_family !== family) return;
+                    this.maxSwappableBlocks = data.max_swappable_blocks;
+                    this.ramtorchPresets = data.presets.filter(p => p.backend === 'RAMTORCH');
                 } catch (err) {
                     console.error('[EZ MODE] Failed to load memory presets:', err);
-                    this.maxSwappableBlocks = null;
-                    this.ramtorchPresets = [];
                 } finally {
-                    this.memoryPresetsLoading = false;
+                    if (this.model_family === family) this.memoryPresetsLoading = false;
                 }
+            },
+
+            get ramtorch_preset() {
+                if (!this.ramtorch) return 'off';
+                const targets = this.ramtorch_target_modules || '*';
+                return this.ramtorchPresets.find(p => p.config.ramtorch_target_modules === targets)?.level || 'custom';
             },
 
             get supportsBlockSwap() {
@@ -264,222 +176,44 @@ if (!window.hardwareHeroCTA) {
                 this.musubi_blocks_to_swap = blocks;
                 this.updateFormField('musubi_blocks_to_swap', blocks);
                 if (blocks > 0 && this.ramtorch) {
-                    this.ramtorch = false;
-                    this.ramtorch_preset = 'off';
-                    this.updateFormField('ramtorch', false);
+                    this.onRamtorchPresetChange('off');
                 }
             },
 
-            onRamtorchPresetChange(preset) {
-                this.ramtorch_preset = preset;
-                if (preset === 'off') {
-                    this.ramtorch = false;
-                    this.updateFormField('ramtorch', false);
-                    this.updateFormField('ramtorch_target_modules', '');
-                } else {
-                    // Find the preset config
-                    const presetData = this.ramtorchPresets.find(p => p.level === preset);
-                    if (presetData?.config) {
-                        this.ramtorch = true;
-                        this.updateFormField('ramtorch', true);
-                        if (presetData.config.ramtorch_target_modules) {
-                            this.updateFormField('ramtorch_target_modules', presetData.config.ramtorch_target_modules);
-                        }
-                    }
-                    // Clear block swap when using RamTorch
-                    if (this.musubi_blocks_to_swap > 0) {
-                        this.musubi_blocks_to_swap = 0;
-                        this.updateFormField('musubi_blocks_to_swap', 0);
-                    }
-                }
+            onRamtorchPresetChange(level) {
+                const preset = this.ramtorchPresets.find(p => p.level === level);
+                this.updateFormField('ramtorch', Boolean(preset));
+                this.updateFormField('ramtorch_target_modules', preset?.config.ramtorch_target_modules || '');
+                if (preset && this.musubi_blocks_to_swap > 0) this.onBlockSwapSlider(0);
             },
 
-            async syncFromForm() {
-                const fields = [
-                    'model_family', 'model_flavour', 'model_type', 'lora_rank',
-                    'vae_enable_tiling', 'vae_enable_slicing', 'vae_batch_size',
-                    'gradient_checkpointing', 'ramtorch', 'musubi_blocks_to_swap', 'use_ema',
-                    'base_model_precision', 'text_encoder_1_precision'
-                ];
-
-                // Track which fields were set from config and save model_flavour for later
-                const setFromConfig = new Set();
-                let savedModelFlavour = null;
-
-                const trainerStore = window.Alpine?.store?.('trainer');
-                if (trainerStore?.activeEnvironmentConfig) {
-                    const config = trainerStore.activeEnvironmentConfig;
-                    for (const fieldName of fields) {
-                        const prefixedKey = `--${fieldName}`;
-                        const value = config[prefixedKey] ?? config[fieldName];
-                        if (value !== undefined && value !== null) {
-                            setFromConfig.add(fieldName);
-                            // Save model_flavour to apply after options load
-                            if (fieldName === 'model_flavour') {
-                                savedModelFlavour = value;
-                                continue;
-                            }
-                            if (typeof value === 'boolean') {
-                                this[fieldName] = value;
-                            } else if (typeof value === 'number') {
-                                this[fieldName] = value;
-                            } else if (typeof value === 'string') {
-                                if (value === 'true' || value === 'false') {
-                                    this[fieldName] = value === 'true';
-                                } else {
-                                    this[fieldName] = value;
-                                }
-                            }
-                        }
-                    }
+            syncFromForm() {
+                const family = document.getElementById('model_family').value;
+                if (family !== this.model_family) {
+                    this.model_family = family;
+                    this.loadMemoryPresets(family);
                 }
-
-                // Only read from DOM for fields not already set from config
-                for (const fieldName of fields) {
-                    if (setFromConfig.has(fieldName)) continue;
-                    const el = document.getElementById(fieldName) || document.querySelector(`[name="${fieldName}"]`);
-                    if (el) {
-                        if (el.type === 'checkbox') {
-                            this[fieldName] = el.checked;
-                        } else if (el.type === 'number' || el.type === 'range') {
-                            this[fieldName] = parseFloat(el.value) || 0;
-                        } else {
-                            this[fieldName] = el.value || '';
-                        }
-                    }
-                }
-
-                // Load flavours/presets first, then apply saved model_flavour
-                if (this.model_family) {
-                    await this.loadModelFlavours(this.model_family);
-                    this.loadMemoryPresets(this.model_family);
-                }
-
-                // Now apply model_flavour after options are available
-                if (savedModelFlavour !== null) {
-                    this.model_flavour = savedModelFlavour;
-                }
+                this.model_type = document.getElementById('model_type').value;
+                this.ramtorch = document.getElementById('ramtorch')?.checked;
+                this.ramtorch_target_modules = document.getElementById('ramtorch_target_modules')?.value;
+                this.musubi_blocks_to_swap = Number(document.getElementById('musubi_blocks_to_swap')?.value || 0);
             },
 
-            setupFormWatchers() {
-                const fields = [
-                    'model_family', 'model_flavour', 'model_type', 'lora_rank',
-                    'vae_enable_tiling', 'vae_enable_slicing', 'vae_batch_size',
-                    'gradient_checkpointing', 'ramtorch', 'musubi_blocks_to_swap', 'use_ema',
-                    'base_model_precision', 'text_encoder_1_precision'
-                ];
-
-                for (const fieldName of fields) {
-                    const el = document.getElementById(fieldName) || document.querySelector(`[name="${fieldName}"]`);
-                    if (el) {
-                        const handler = () => {
-                            if (el.type === 'checkbox') {
-                                this[fieldName] = el.checked;
-                            } else if (el.type === 'number' || el.type === 'range') {
-                                this[fieldName] = parseFloat(el.value) || 0;
-                            } else {
-                                this[fieldName] = el.value || '';
-                            }
-                            if (fieldName === 'model_family') this.loadModelFlavours(el.value);
-                        };
-                        el.addEventListener('change', handler);
-                        el.addEventListener('input', handler);
-                        this._cleanupFns.push(() => {
-                            el.removeEventListener('change', handler);
-                            el.removeEventListener('input', handler);
-                        });
-                    }
-                }
+            updateFormField(name, value) {
+                const field = document.getElementById(name);
+                if (field.type === 'checkbox') field.checked = value;
+                else field.value = value;
+                field.dispatchEvent(new Event('change', { bubbles: true }));
             },
-
-            updateFormField(fieldName, value) {
-                const trainerStore = window.Alpine?.store?.('trainer');
-
-                // Update config and mark dirty (directly set formDirty to bypass _suppressDirtyTracking)
-                if (trainerStore) {
-                    const canonicalKey = `--${fieldName}`;
-                    if (typeof trainerStore.updateConfigValue === 'function') {
-                        trainerStore.updateConfigValue(canonicalKey, value);
-                    } else if (trainerStore.activeEnvironmentConfig) {
-                        trainerStore.activeEnvironmentConfig[canonicalKey] = value;
-                    }
-                    // Use markFormDirty to respect _suppressDirtyTracking
-                    if (typeof trainerStore.markFormDirty === 'function') {
-                        trainerStore.markFormDirty();
-                    } else if (!trainerStore._suppressDirtyTracking) {
-                        trainerStore.formDirty = true;
-                        trainerStore._skipNextClean = true;
-                    }
-                }
-
-                // Update DOM element value (no events - they interfere with dirty tracking)
-                const el = document.getElementById(fieldName) || document.querySelector(`[name="${fieldName}"]`);
-                if (el) {
-                    if (el.type === 'checkbox') { el.checked = Boolean(value); }
-                    else { el.value = value; }
-                    trainerStore?.updateStoredValue(el);
-                }
-            },
-
-            onModelFamilyChange(value) {
-                this.model_family = value;
-                this.model_flavour = '';
-                this.updateFormField('model_family', value);
-                this.loadModelFlavours(value);
-                this.loadMemoryPresets(value);
-            },
-            onModelFlavourChange(value) { this.model_flavour = value; this.updateFormField('model_flavour', value); },
-            onModelTypeChange(value) { this.model_type = value; this.updateFormField('model_type', value); },
-            // LoRA rank uses powers of 2: [2, 4, 8, 16, 32, 64, 128, 256]
-            loraRankValues: [2, 4, 8, 16, 32, 64, 128, 256],
-
-            loraRankToSlider(rank) {
-                const idx = this.loraRankValues.indexOf(rank);
-                return idx >= 0 ? idx : 3; // Default to 16 (index 3)
-            },
-
-            onLoraRankSlider(sliderValue) {
-                const rank = this.loraRankValues[parseInt(sliderValue)] || 16;
-                this.lora_rank = rank;
-                this.updateFormField('lora_rank', rank);
-            },
-
-            onLoraRankChange(value) { const v = parseInt(value) || 16; this.lora_rank = v; this.updateFormField('lora_rank', v); },
-            onVaeTilingChange(c) { this.vae_enable_tiling = c; this.updateFormField('vae_enable_tiling', c); },
-            onVaeSlicingChange(c) { this.vae_enable_slicing = c; this.updateFormField('vae_enable_slicing', c); },
-            onVaeBatchSizeChange(v) { const n = parseInt(v) || 4; this.vae_batch_size = n; this.updateFormField('vae_batch_size', n); },
-            onGradientCheckpointingChange(c) { this.gradient_checkpointing = c; this.updateFormField('gradient_checkpointing', c); },
-            onUseEmaChange(c) { this.use_ema = c; this.updateFormField('use_ema', c); },
-            onBaseModelPrecisionChange(v) { this.base_model_precision = v; this.updateFormField('base_model_precision', v); },
-            onTextEncoderPrecisionChange(v) { this.text_encoder_1_precision = v; this.updateFormField('text_encoder_1_precision', v); },
 
             openMemoryPresets() { window.openMemoryPresetsModal?.(); },
 
             resetToDefaults() {
-                // Default values for EZ mode fields
-                const defaults = {
-                    model_type: 'lora',
-                    lora_rank: 16,
-                    vae_enable_tiling: false,
-                    vae_enable_slicing: false,
-                    vae_batch_size: 4,
-                    gradient_checkpointing: true,
-                    ramtorch: false,
-                    musubi_blocks_to_swap: 0,
-                    use_ema: false,
-                    base_model_precision: 'no_change',
-                    text_encoder_1_precision: 'no_change'
-                };
-
-                // Apply defaults (keep model_family and model_flavour as they are)
-                for (const [key, value] of Object.entries(defaults)) {
-                    this[key] = value;
-                    this.updateFormField(key, value);
-                }
-                // Reset local-only state
-                this.ramtorch_preset = 'off';
-                this.updateFormField('ramtorch_target_modules', '');
-
+                this.$store.trainer.resetEasyModeFields(this.$root);
+                this.updateFormField('model_type', 'lora');
+                this.onRamtorchPresetChange('off');
+                this.onBlockSwapSlider(0);
+                this.syncFromForm();
                 window.showToast?.('Settings reset to defaults', 'success');
             },
 
@@ -506,40 +240,8 @@ if (!window.hardwareHeroCTA) {
 
     function basicEzModeComponent() {
         return {
-            loading: true,
-            error: null,
-
-            // Project settings
-            report_to: 'wandb',
-            tracker_project_name: 'simpletuner',
-            tracker_run_name: 'simpletuner-testing',
-            output_dir: 'simpletuner-results',
-
-            // Checkpoint
-            resume_from_checkpoint: 'latest',
-            checkpointListError: null,
-            checkpointChoices: [
-                { value: 'latest', label: 'Latest checkpoint (automatic)' },
-                { value: '', label: 'None (start from scratch)' }
-            ],
-
-            // Dataset configuration
-            data_backend_config: '',
-            dataBackendChoices: [],
-            override_dataset_config: false,
-            disable_bucket_pruning: false,
-            allow_dataset_oversubscription: false,
-            train_batch_size: 4,
-
-            // Dataset defaults
-            minimum_image_size: null,
-            maximum_image_size: null,
-            target_downsample_size: null,
-            resolution: 1024,
-            caption_strategy: 'textfile',
-
+            report_to: '',
             hints: { ez_mode: true },
-            _cleanupFns: [],
 
             showEzMode() {
                 return this.hints.ez_mode;
@@ -563,305 +265,26 @@ if (!window.hardwareHeroCTA) {
                 } catch (e) { }
             },
 
-            async init() {
-                // Load persisted state
+            init() {
                 try {
                     const stored = JSON.parse(localStorage.getItem('st_basic_hints') || '{}');
                     this.hints.ez_mode = stored.ez_mode !== false;
                 } catch (e) { }
-
-                await this.loadDataBackendChoices();
-                await this.loadCheckpointChoices();
-
-                // Initial sync attempt
                 this.syncFromForm();
-                this.setupFormWatchers();
-                this.watchEnvironmentChanges();
-                this.watchTrainerStore();
-                this.loading = false;
-            },
-
-            watchTrainerStore() {
-                let attempts = 0;
-                const maxAttempts = 50;
-                let timeoutId = null;
-                let stopped = false;
-
-                const checkStore = () => {
-                    if (stopped) return;
-
-                    const store = window.Alpine?.store?.('trainer');
-                    const config = store?.activeEnvironmentConfig;
-
-                    if (config && Object.keys(config).length > 0) {
-                        this.syncFromForm();
-                        this.loadCheckpointChoices();
-                        return;
-                    }
-
-                    attempts++;
-                    if (attempts < maxAttempts) {
-                        timeoutId = setTimeout(checkStore, 100);
-                    }
-                };
-
-                // Register cleanup before starting the timeout
-                this._cleanupFns.push(() => {
-                    stopped = true;
-                    if (timeoutId) clearTimeout(timeoutId);
-                });
-
-                timeoutId = setTimeout(checkStore, 100);
-            },
-
-            destroy() {
-                this._cleanupFns.forEach(fn => fn());
-                this._cleanupFns = [];
-            },
-
-            watchEnvironmentChanges() {
-                const handler = () => {
-                    setTimeout(() => {
-                        this.syncFromForm();
-                        this.loadCheckpointChoices();
-                    }, 100);
-                };
-                document.addEventListener('environment-loaded', handler);
-                document.addEventListener('environment-switched', handler);
-                document.addEventListener('environment-changed', handler);
-
-                const htmxHandler = (evt) => {
-                    if (evt.detail?.target?.id === 'basic-tab-content') {
-                        setTimeout(() => this.syncFromForm(), 100);
-                    }
-                };
-                document.body.addEventListener('htmx:afterSettle', htmxHandler);
-
-                this._cleanupFns.push(() => {
-                    document.removeEventListener('environment-loaded', handler);
-                    document.removeEventListener('environment-switched', handler);
-                    document.removeEventListener('environment-changed', handler);
-                    document.body.removeEventListener('htmx:afterSettle', htmxHandler);
-                });
-            },
-
-            getActiveEnvironment() {
-                const store = window.Alpine?.store?.('trainer');
-                return store?.activeEnvironment || null;
-            },
-
-            async loadDataBackendChoices() {
-                try {
-                    // Use the field metadata endpoint to get dynamic choices for data_backend_config
-                    const response = await fetch('/api/fields/field/data_backend_config');
-                    if (response.ok) {
-                        const data = await response.json();
-                        this.dataBackendChoices = data.choices || [];
-                    }
-                } catch (err) {
-                    console.error('[BASIC EZ MODE] Failed to load data backend choices:', err);
-                }
-            },
-
-            async loadCheckpointChoices() {
-                const environment = this.getActiveEnvironment();
-                if (!environment) return;
-                const choices = [
-                    { value: 'latest', label: 'Latest checkpoint (automatic)' },
-                    { value: '', label: 'None (start from scratch)' }
-                ];
-                const trainer = window.Alpine.store('trainer');
-                this.checkpointListError = null;
-                try {
-                    const checkpoints = await trainer.fetchResumeCheckpoints(environment);
-                    choices.push(...checkpoints.map(({ name, label, job }) => ({ value: name, label, job })));
-                } catch (error) {
-                    if (this.getActiveEnvironment() === environment) this.checkpointListError = error.message;
-                }
-                if (this.getActiveEnvironment() !== environment) return;
-                const current = this.resume_from_checkpoint;
-                if (current && !choices.some(choice => choice.value === current)) {
-                    choices.push({ value: current, label: `Current: ${current}` });
-                }
-                this.checkpointChoices = choices;
             },
 
             syncFromForm() {
-                const fields = [
-                    'report_to', 'tracker_project_name', 'tracker_run_name', 'output_dir',
-                    'resume_from_checkpoint', 'data_backend_config', 'override_dataset_config',
-                    'disable_bucket_pruning', 'allow_dataset_oversubscription', 'train_batch_size',
-                    'minimum_image_size', 'maximum_image_size', 'target_downsample_size',
-                    'resolution', 'caption_strategy'
-                ];
-
-                // Track which fields were set from config
-                const setFromConfig = new Set();
-
-                const trainerStore = window.Alpine?.store?.('trainer');
-                if (trainerStore?.activeEnvironmentConfig) {
-                    const config = trainerStore.activeEnvironmentConfig;
-                    for (const fieldName of fields) {
-                        const prefixedKey = `--${fieldName}`;
-                        const value = fieldName === 'train_batch_size'
-                            ? window.SimpleTunerOptimizerPresets.readConfigValue(fieldName)
-                            : config[prefixedKey] ?? config[fieldName];
-                        if (value !== undefined && value !== null) {
-                            setFromConfig.add(fieldName);
-                            if (typeof value === 'boolean') {
-                                this[fieldName] = value;
-                            } else if (typeof value === 'number') {
-                                this[fieldName] = value;
-                            } else if (typeof value === 'string') {
-                                if (value === 'true' || value === 'false') {
-                                    this[fieldName] = value === 'true';
-                                } else {
-                                    this[fieldName] = value;
-                                }
-                            }
-                        }
-                    }
+                const select = document.getElementById('report_to');
+                const current = this.$store.trainer.formValueStore['--report_to']?.value;
+                if (current && select.selectedIndex === -1) {
+                    select.add(new Option(`Current: ${current}`, current, false, true));
                 }
-
-                // Only read from DOM for fields not already set from config
-                for (const fieldName of fields) {
-                    if (setFromConfig.has(fieldName)) continue;
-                    const el = document.getElementById(fieldName) || document.querySelector(`[name="${fieldName}"]`);
-                    if (el) {
-                        if (el.type === 'checkbox') {
-                            this[fieldName] = el.checked;
-                        } else if (el.type === 'number' || el.type === 'range') {
-                            const val = parseFloat(el.value);
-                            this[fieldName] = isNaN(val) ? null : val;
-                        } else {
-                            if (fieldName === 'resume_from_checkpoint' && el.tagName === 'SELECT') {
-                                const selected = el.selectedOptions && el.selectedOptions[0];
-                                const label = selected ? (selected.textContent || '').trim() : '';
-                                if (el.value === '' && label.startsWith('-- Select')) {
-                                    continue;
-                                }
-                            }
-                            this[fieldName] = el.value || '';
-                        }
-                    }
-                }
+                this.report_to = select.value;
             },
-
-            setupFormWatchers() {
-                const fields = [
-                    'report_to', 'tracker_project_name', 'tracker_run_name', 'output_dir',
-                    'resume_from_checkpoint', 'data_backend_config', 'override_dataset_config',
-                    'disable_bucket_pruning', 'allow_dataset_oversubscription', 'train_batch_size',
-                    'minimum_image_size', 'maximum_image_size', 'target_downsample_size',
-                    'resolution', 'caption_strategy'
-                ];
-
-                for (const fieldName of fields) {
-                    const el = document.getElementById(fieldName) || document.querySelector(`[name="${fieldName}"]`);
-                    if (el) {
-                        const handler = () => {
-                            if (el.type === 'checkbox') {
-                                this[fieldName] = el.checked;
-                            } else if (el.type === 'number' || el.type === 'range') {
-                                const val = parseFloat(el.value);
-                                this[fieldName] = isNaN(val) ? null : val;
-                            } else {
-                                this[fieldName] = el.value || '';
-                            }
-                            if (fieldName === 'output_dir') {
-                                this.loadCheckpointChoices();
-                            }
-                        };
-                        el.addEventListener('change', handler);
-                        el.addEventListener('input', handler);
-                        this._cleanupFns.push(() => {
-                            el.removeEventListener('change', handler);
-                            el.removeEventListener('input', handler);
-                        });
-                    }
-                }
-            },
-
-            updateFormField(fieldName, value) {
-                const trainerStore = window.Alpine?.store?.('trainer');
-
-                // Update config and mark dirty
-                if (trainerStore) {
-                    const canonicalKey = `--${fieldName}`;
-                    if (typeof trainerStore.updateConfigValue === 'function') {
-                        trainerStore.updateConfigValue(canonicalKey, value);
-                    } else if (trainerStore.activeEnvironmentConfig) {
-                        trainerStore.activeEnvironmentConfig[canonicalKey] = value;
-                    }
-
-                    // Track this field as modified by Easy Mode so save uses config value, not stale DOM
-                    if (!trainerStore._easyModeModifiedFields) {
-                        trainerStore._easyModeModifiedFields = new Set();
-                    }
-                    trainerStore._easyModeModifiedFields.add(fieldName);
-                    trainerStore._easyModeModifiedFields.add(canonicalKey);
-
-                    // Use markFormDirty to respect _suppressDirtyTracking
-                    if (typeof trainerStore.markFormDirty === 'function') {
-                        trainerStore.markFormDirty();
-                    } else if (!trainerStore._suppressDirtyTracking) {
-                        trainerStore.formDirty = true;
-                        trainerStore._skipNextClean = true;
-                    }
-                }
-
-                // Update DOM element value (no events - they interfere with dirty tracking)
-                const el = document.getElementById(fieldName) || document.querySelector(`[name="${fieldName}"]`);
-                if (el) {
-                    if (el.type === 'checkbox') { el.checked = Boolean(value); }
-                    else { el.value = value ?? ''; }
-                }
-            },
-
-            // Field change handlers
-            onReportToChange(value) { this.report_to = value; this.updateFormField('report_to', value); },
-            onProjectNameChange(value) { this.tracker_project_name = value; this.updateFormField('tracker_project_name', value); },
-            onRunNameChange(value) { this.tracker_run_name = value; this.updateFormField('tracker_run_name', value); },
-            onOutputDirChange(value) {
-                this.output_dir = value;
-                this.updateFormField('output_dir', value);
-                this.loadCheckpointChoices();
-            },
-            onResumeFromCheckpointChange(value) { this.resume_from_checkpoint = value; this.updateFormField('resume_from_checkpoint', value); },
-            onDataBackendConfigChange(value) { this.data_backend_config = value; this.updateFormField('data_backend_config', value); },
-            onOverrideDatasetConfigChange(checked) { this.override_dataset_config = checked; this.updateFormField('override_dataset_config', checked); },
-            onDisableBucketPruningChange(checked) { this.disable_bucket_pruning = checked; this.updateFormField('disable_bucket_pruning', checked); },
-            onAllowOversubscriptionChange(checked) { this.allow_dataset_oversubscription = checked; this.updateFormField('allow_dataset_oversubscription', checked); },
-            onBatchSizeChange(value) { const v = parseInt(value) || 1; this.train_batch_size = v; this.updateFormField('train_batch_size', v); },
-            onMinImageSizeChange(value) { const v = value ? parseInt(value) : null; this.minimum_image_size = v; this.updateFormField('minimum_image_size', v); },
-            onMaxImageSizeChange(value) { const v = value ? parseInt(value) : null; this.maximum_image_size = v; this.updateFormField('maximum_image_size', v); },
-            onTargetDownsampleChange(value) { const v = value ? parseInt(value) : null; this.target_downsample_size = v; this.updateFormField('target_downsample_size', v); },
-            onResolutionChange(value) { const v = parseInt(value) || 1024; this.resolution = v; this.updateFormField('resolution', v); },
-            onCaptionStrategyChange(value) { this.caption_strategy = value; this.updateFormField('caption_strategy', value); },
 
             resetToDefaults() {
-                const defaults = {
-                    report_to: 'wandb',
-                    tracker_project_name: 'simpletuner',
-                    tracker_run_name: 'simpletuner-testing',
-                    output_dir: 'simpletuner-results',
-                    resume_from_checkpoint: 'latest',
-                    override_dataset_config: false,
-                    disable_bucket_pruning: false,
-                    allow_dataset_oversubscription: false,
-                    train_batch_size: 4,
-                    minimum_image_size: null,
-                    maximum_image_size: null,
-                    target_downsample_size: null,
-                    resolution: 1024,
-                    caption_strategy: 'textfile'
-                };
-
-                for (const [key, value] of Object.entries(defaults)) {
-                    this[key] = value;
-                    this.updateFormField(key, value);
-                }
-
+                this.$store.trainer.resetEasyModeFields(this.$root);
+                this.syncFromForm();
                 window.showToast?.('Settings reset to defaults', 'success');
             }
         };
@@ -965,38 +388,10 @@ if (!window.hardwareHeroCTA) {
 
     function validationEzModeComponent() {
         return {
-            loading: true,
-            error: null,
-
-            // Validation schedule
-            validation_step_interval: 100,
-            validation_epoch_interval: null,
-            validation_num_inference_steps: 30,
-
-            // Prompts
-            validation_prompt: '',
-            validation_negative_prompt: 'blurry, cropped, ugly',
-
-            // Guidance
-            validation_guidance: 7.5,
-
-            // Seeds
+            validation_disable: false,
+            validation_using_datasets: false,
             validation_randomize: false,
-            validation_seed: null,
-
-            // Prompt library
-            validation_prompt_library: false,
-            user_prompt_library: '',
-            promptLibraries: [],
-            promptLibraryEntries: [],
-            selectedLibrary: null,
-            libraryLoading: false,
-            showLibraryEditor: false,
-            newLibraryName: '',
-            editingEntries: [],
-
             hints: { ez_mode: true },
-            _cleanupFns: [],
 
             showEzMode() {
                 return this.hints.ez_mode;
@@ -1020,380 +415,28 @@ if (!window.hardwareHeroCTA) {
                 } catch (e) { }
             },
 
-            async init() {
+            init() {
                 try {
                     const stored = JSON.parse(localStorage.getItem('st_validation_hints') || '{}');
                     this.hints.ez_mode = stored.ez_mode !== false;
                 } catch (e) { }
-
-                // Wait for auth before making any API calls
-                const canProceed = await window.waitForAuthReady();
-                if (!canProceed) {
-                    // User needs to login - skip API-dependent initialization
-                    return;
-                }
-
-                await this.loadPromptLibraries();
-
                 this.syncFromForm();
-                this.setupFormWatchers();
-                this.watchEnvironmentChanges();
-                this.watchTrainerStore();
-                this.loading = false;
-            },
-
-            watchTrainerStore() {
-                let attempts = 0;
-                const maxAttempts = 50;
-                let timeoutId = null;
-                let stopped = false;
-
-                const checkStore = () => {
-                    if (stopped) return;
-
-                    const store = window.Alpine?.store?.('trainer');
-                    const config = store?.activeEnvironmentConfig;
-
-                    if (config && Object.keys(config).length > 0) {
-                        this.syncFromForm();
-                        return;
-                    }
-
-                    attempts++;
-                    if (attempts < maxAttempts) {
-                        timeoutId = setTimeout(checkStore, 100);
-                    }
-                };
-
-                // Register cleanup before starting the timeout
-                this._cleanupFns.push(() => {
-                    stopped = true;
-                    if (timeoutId) clearTimeout(timeoutId);
-                });
-
-                timeoutId = setTimeout(checkStore, 100);
-            },
-
-            destroy() {
-                this._cleanupFns.forEach(fn => fn());
-                this._cleanupFns = [];
-            },
-
-            watchEnvironmentChanges() {
-                const handler = () => {
-                    setTimeout(() => this.syncFromForm(), 100);
-                };
-                document.addEventListener('environment-loaded', handler);
-                document.addEventListener('environment-switched', handler);
-
-                const htmxHandler = (evt) => {
-                    if (evt.detail?.target?.id === 'validation-tab-content') {
-                        setTimeout(() => this.syncFromForm(), 100);
-                    }
-                };
-                document.body.addEventListener('htmx:afterSettle', htmxHandler);
-
-                this._cleanupFns.push(() => {
-                    document.removeEventListener('environment-loaded', handler);
-                    document.removeEventListener('environment-switched', handler);
-                    document.body.removeEventListener('htmx:afterSettle', htmxHandler);
-                });
-            },
-
-            async loadPromptLibraries() {
-                try {
-                    const response = await fetch('/api/prompt-libraries');
-                    if (response.ok) {
-                        const data = await response.json();
-                        this.promptLibraries = data.libraries || [];
-                    }
-                } catch (err) {
-                    console.error('[VALIDATION EZ MODE] Failed to load prompt libraries:', err);
-                }
-            },
-
-            async loadLibraryEntries(filename) {
-                if (!filename) {
-                    this.promptLibraryEntries = [];
-                    this.selectedLibrary = null;
-                    return;
-                }
-                this.libraryLoading = true;
-                try {
-                    const response = await fetch(`/api/prompt-libraries/${encodeURIComponent(filename)}`);
-                    if (response.ok) {
-                        const data = await response.json();
-                        const entries = data.entries || {};
-                        this.promptLibraryEntries = Object.entries(entries).map(([shortname, value]) => ({
-                            shortname,
-                            prompt: typeof value === 'string' ? value : value.prompt || ''
-                        }));
-                        this.selectedLibrary = data.library;
-                    }
-                } catch (err) {
-                    console.error('[VALIDATION EZ MODE] Failed to load library entries:', err);
-                } finally {
-                    this.libraryLoading = false;
-                }
             },
 
             syncFromForm() {
-                const fields = [
-                    'validation_step_interval', 'validation_epoch_interval', 'validation_num_inference_steps',
-                    'validation_prompt', 'validation_negative_prompt',
-                    'validation_guidance', 'validation_randomize', 'validation_seed',
-                    'validation_prompt_library', 'user_prompt_library'
-                ];
-
-                // Track which fields were set from config
-                const setFromConfig = new Set();
-
-                const trainerStore = window.Alpine?.store?.('trainer');
-                if (trainerStore?.activeEnvironmentConfig) {
-                    const config = trainerStore.activeEnvironmentConfig;
-                    for (const fieldName of fields) {
-                        const prefixedKey = `--${fieldName}`;
-                        const value = config[prefixedKey] ?? config[fieldName];
-                        if (value !== undefined && value !== null) {
-                            setFromConfig.add(fieldName);
-                            if (typeof value === 'boolean') {
-                                this[fieldName] = value;
-                            } else if (typeof value === 'number') {
-                                this[fieldName] = value;
-                            } else if (typeof value === 'string') {
-                                if (value === 'true' || value === 'false') {
-                                    this[fieldName] = value === 'true';
-                                } else {
-                                    this[fieldName] = value;
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Only read from DOM for fields not already set from config
-                for (const fieldName of fields) {
-                    if (setFromConfig.has(fieldName)) continue;
-                    const el = document.getElementById(fieldName) || document.querySelector(`[name="${fieldName}"]`);
-                    if (el) {
-                        if (el.type === 'checkbox') {
-                            this[fieldName] = el.checked;
-                        } else if (el.type === 'number' || el.type === 'range') {
-                            const val = parseFloat(el.value);
-                            this[fieldName] = isNaN(val) ? null : val;
-                        } else {
-                            this[fieldName] = el.value || '';
-                        }
-                    }
-                }
-
-                // Load library entries if a library is selected
-                if (this.user_prompt_library) {
-                    const segments = this.user_prompt_library.split(/[/\\]+/);
-                    const filename = segments[segments.length - 1];
-                    if (filename) {
-                        this.loadLibraryEntries(filename);
-                    }
-                }
+                this.validation_disable = document.getElementById('validation_disable').checked;
+                this.validation_using_datasets = document.getElementById('validation_using_datasets')?.checked;
+                this.validation_randomize = document.getElementById('validation_randomize').checked;
             },
 
-            setupFormWatchers() {
-                const fields = [
-                    'validation_step_interval', 'validation_epoch_interval', 'validation_num_inference_steps',
-                    'validation_prompt', 'validation_negative_prompt',
-                    'validation_guidance', 'validation_randomize', 'validation_seed',
-                    'validation_prompt_library', 'user_prompt_library'
-                ];
-
-                for (const fieldName of fields) {
-                    const el = document.getElementById(fieldName) || document.querySelector(`[name="${fieldName}"]`);
-                    if (el) {
-                        const handler = () => {
-                            if (el.type === 'checkbox') {
-                                this[fieldName] = el.checked;
-                            } else if (el.type === 'number' || el.type === 'range') {
-                                const val = parseFloat(el.value);
-                                this[fieldName] = isNaN(val) ? null : val;
-                            } else {
-                                this[fieldName] = el.value || '';
-                            }
-                        };
-                        el.addEventListener('change', handler);
-                        el.addEventListener('input', handler);
-                        this._cleanupFns.push(() => {
-                            el.removeEventListener('change', handler);
-                            el.removeEventListener('input', handler);
-                        });
-                    }
-                }
-            },
-
-            updateFormField(fieldName, value) {
-                const trainerStore = window.Alpine?.store?.('trainer');
-
-                // Update config and mark dirty
-                if (trainerStore) {
-                    const canonicalKey = `--${fieldName}`;
-                    if (typeof trainerStore.updateConfigValue === 'function') {
-                        trainerStore.updateConfigValue(canonicalKey, value);
-                    } else if (trainerStore.activeEnvironmentConfig) {
-                        trainerStore.activeEnvironmentConfig[canonicalKey] = value;
-                    }
-
-                    // Track this field as modified by Easy Mode so save uses config value, not stale DOM
-                    if (!trainerStore._easyModeModifiedFields) {
-                        trainerStore._easyModeModifiedFields = new Set();
-                    }
-                    trainerStore._easyModeModifiedFields.add(fieldName);
-                    trainerStore._easyModeModifiedFields.add(canonicalKey);
-
-                    // Use markFormDirty to respect _suppressDirtyTracking
-                    if (typeof trainerStore.markFormDirty === 'function') {
-                        trainerStore.markFormDirty();
-                    } else if (!trainerStore._suppressDirtyTracking) {
-                        trainerStore.formDirty = true;
-                        trainerStore._skipNextClean = true;
-                    }
-                }
-
-                // Update DOM element value (no events - they interfere with dirty tracking)
-                const el = document.getElementById(fieldName) || document.querySelector(`[name="${fieldName}"]`);
-                if (el) {
-                    if (el.type === 'checkbox') { el.checked = Boolean(value); }
-                    else { el.value = value ?? ''; }
-                }
-            },
-
-            // Field change handlers
-            onValidationStepIntervalChange(value) { const v = parseInt(value) || 100; this.validation_step_interval = v; this.updateFormField('validation_step_interval', v); },
-            onValidationEpochIntervalChange(value) { const v = value ? parseInt(value) : null; this.validation_epoch_interval = v; this.updateFormField('validation_epoch_interval', v); },
-            onValidationInferenceStepsChange(value) { const v = parseInt(value) || 30; this.validation_num_inference_steps = v; this.updateFormField('validation_num_inference_steps', v); },
-            onValidationPromptChange(value) { this.validation_prompt = value; this.updateFormField('validation_prompt', value); },
-            onValidationNegativePromptChange(value) { this.validation_negative_prompt = value; this.updateFormField('validation_negative_prompt', value); },
-            onValidationGuidanceChange(value) { const v = parseFloat(value) || 7.5; this.validation_guidance = v; this.updateFormField('validation_guidance', v); },
-            onValidationRandomizeChange(checked) { this.validation_randomize = checked; this.updateFormField('validation_randomize', checked); },
-            onValidationSeedChange(value) { const v = value ? parseInt(value) : null; this.validation_seed = v; this.updateFormField('validation_seed', v); },
-            onValidationPromptLibraryChange(checked) { this.validation_prompt_library = checked; this.updateFormField('validation_prompt_library', checked); },
-
-            async onUserPromptLibraryChange(value) {
-                this.user_prompt_library = value;
-                this.updateFormField('user_prompt_library', value);
-                if (value) {
-                    const segments = value.split(/[/\\]+/);
-                    const filename = segments[segments.length - 1];
-                    if (filename) {
-                        await this.loadLibraryEntries(filename);
-                    }
-                } else {
-                    this.promptLibraryEntries = [];
-                    this.selectedLibrary = null;
-                }
-            },
-
-            // Prompt library editor
-            openLibraryEditor(createNew = false) {
-                if (createNew) {
-                    this.newLibraryName = '';
-                    this.editingEntries = [{ shortname: '', prompt: '' }];
-                    this.selectedLibrary = null;
-                } else if (this.promptLibraryEntries.length > 0) {
-                    this.editingEntries = this.promptLibraryEntries.map(e => ({ ...e }));
-                    this.editingEntries.push({ shortname: '', prompt: '' });
-                    this.newLibraryName = this.selectedLibrary?.library_name || '';
-                } else {
-                    this.newLibraryName = '';
-                    this.editingEntries = [{ shortname: '', prompt: '' }];
-                }
-                this.showLibraryEditor = true;
-            },
-
-            closeLibraryEditor() {
-                this.showLibraryEditor = false;
-                this.editingEntries = [];
-                this.newLibraryName = '';
-            },
-
-            addPromptEntry() {
-                this.editingEntries.push({ shortname: '', prompt: '' });
-            },
-
-            removePromptEntry(index) {
-                this.editingEntries.splice(index, 1);
-                if (this.editingEntries.length === 0) {
-                    this.editingEntries.push({ shortname: '', prompt: '' });
-                }
-            },
-
-            async savePromptLibrary() {
-                // Validate entries
-                const validEntries = this.editingEntries.filter(e => e.shortname.trim() && e.prompt.trim());
-                if (validEntries.length === 0) {
-                    window.showToast?.('Add at least one prompt entry', 'error');
-                    return;
-                }
-
-                const libraryName = this.newLibraryName.trim();
-                if (libraryName && !/^[A-Za-z0-9._-]+$/.test(libraryName)) {
-                    window.showToast?.('Library name can only contain letters, numbers, ".", "_", or "-"', 'error');
-                    return;
-                }
-
-                const filename = libraryName ? `user_prompt_library-${libraryName}.json` : 'user_prompt_library.json';
-                const entries = validEntries.reduce((acc, e) => ({ ...acc, [e.shortname]: e.prompt }), {});
-
-                try {
-                    const response = await fetch(`/api/prompt-libraries/${encodeURIComponent(filename)}`, {
-                        method: 'PUT',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            entries,
-                            previous_filename: this.selectedLibrary?.filename
-                        })
-                    });
-
-                    if (!response.ok) {
-                        const data = await response.json().catch(() => ({}));
-                        throw new Error(data.detail || 'Failed to save');
-                    }
-
-                    const data = await response.json();
-                    window.showToast?.('Prompt library saved', 'success');
-
-                    // Update form field with new path
-                    const targetPath = data.library?.absolute_path || data.library?.relative_path;
-                    if (targetPath) {
-                        await this.onUserPromptLibraryChange(targetPath);
-                    }
-
-                    // Refresh libraries list
-                    await this.loadPromptLibraries();
-                    this.closeLibraryEditor();
-                } catch (err) {
-                    window.showToast?.(err.message || 'Failed to save prompt library', 'error');
-                }
+            get datasetCaptionsRequired() {
+                const context = this.$store.trainer.modelContext;
+                return context.requiresValidationI2VSamples || context.strictI2VActive;
             },
 
             resetToDefaults() {
-                const defaults = {
-                    validation_step_interval: 100,
-                    validation_epoch_interval: null,
-                    validation_num_inference_steps: 30,
-                    validation_prompt: '',
-                    validation_negative_prompt: 'blurry, cropped, ugly',
-                    validation_guidance: 7.5,
-                    validation_randomize: false,
-                    validation_seed: null,
-                    validation_prompt_library: false,
-                    user_prompt_library: ''
-                };
-
-                for (const [key, value] of Object.entries(defaults)) {
-                    this[key] = value;
-                    this.updateFormField(key, value);
-                }
-
-                this.promptLibraryEntries = [];
-                this.selectedLibrary = null;
+                this.$store.trainer.resetEasyModeFields(this.$root);
+                this.syncFromForm();
                 window.showToast?.('Settings reset to defaults', 'success');
             }
         };
@@ -1415,7 +458,7 @@ if (!window.hardwareHeroCTA) {
      id="{{ tab_name }}-tab-content"
      data-tab-name="{{ tab_name }}"
      data-danger-mode="{{ 'true' if danger_mode_enabled | default(false) else 'false' }}"
-     {% if tab_name == 'publishing' %}x-data="publishingHeroCTA()" x-init="init()"{% elif tab_name == 'hardware' %}x-data="hardwareHeroCTA()" x-init="init()"{% elif tab_name == 'model' %}x-data="modelEzModeComponent()"{% elif tab_name == 'basic' %}x-data="basicEzModeComponent()" x-init="init()"{% elif tab_name == 'training' %}x-data="trainingEzModeComponent()" x-init="init()"{% elif tab_name == 'validation' %}x-data="validationEzModeComponent()" x-init="init()"{% endif %}>
+     {% if tab_name == 'publishing' %}x-data="publishingHeroCTA()"{% elif tab_name == 'hardware' %}x-data="hardwareHeroCTA()"{% elif tab_name == 'model' %}x-data="modelEzModeComponent()"{% elif tab_name == 'basic' %}x-data="basicEzModeComponent()"{% elif tab_name == 'training' %}x-data="trainingEzModeComponent()"{% elif tab_name == 'validation' %}x-data="validationEzModeComponent()"{% endif %}>
 
     {% if tab_name == 'publishing' %}
     <!-- Hero CTA - Introduction to publishing -->
@@ -1545,236 +588,66 @@ if (!window.hardwareHeroCTA) {
                     </div>
                 </div>
 
-            <!-- Loading state -->
-            <div x-show="loading" class="text-center py-4">
-                <div class="spinner-border text-light spinner-border-sm" role="status">
-                    <span class="visually-hidden">Loading...</span>
-                </div>
-            </div>
+            <div class="ez-mode-form mt-4" @trainer-form-values-applied.window="syncFromForm()"
+                 @change.window="if ($root.contains($event.target)) syncFromForm()">
 
-            <!-- EZ Mode Form -->
-            <div x-show="!loading" class="ez-mode-form mt-4">
-
-                <!-- Step 1: Project Identity -->
                 <div class="ez-step">
                     <div class="ez-step-header">
                         <span class="ez-step-number">1</span>
-                        <span class="ez-step-title">Project Identity</span>
+                        <span class="ez-step-title">Dataset and checkpoints</span>
                     </div>
                     <div class="ez-step-content">
-                        <p class="ez-step-description">
-                            Give your training run a name so you can track it in logging platforms and find your checkpoints later.
-                        </p>
-                        <div class="row g-3">
-                            <div class="col-md-6">
-                                <label class="form-label">Project Name</label>
-                                <input type="text" class="form-control"
-                                       x-model="tracker_project_name"
-                                       @input.stop="onProjectNameChange($event.target.value)"
-                                       placeholder="simpletuner">
-                                <div class="form-text">Groups related training runs together in WandB or TensorBoard. Think of it as a folder name.</div>
-                            </div>
-                            <div class="col-md-6">
-                                <label class="form-label">Run Name</label>
-                                <input type="text" class="form-control"
-                                       x-model="tracker_run_name"
-                                       @input.stop="onRunNameChange($event.target.value)"
-                                       placeholder="my-first-lora">
-                                <div class="form-text">Identifies this specific training attempt. Use something descriptive like "flux-style-v2" or "character-lora-attempt3".</div>
-                            </div>
+                        <div class="row">
+                            {{ easy_mode_field('data_backend_config', reset=false) }}
+                            {{ easy_mode_field('train_batch_size') }}
                         </div>
-
-                        <div class="row g-3 mt-2">
-                            <div class="col-md-6">
-                                <label class="form-label">Logging Platform</label>
-                                <select class="form-select"
-                                        x-model="report_to"
-                                        @change.stop="onReportToChange($event.target.value)">
-                                    <option value="wandb">Weights & Biases (Recommended)</option>
-                                    <option value="tensorboard">TensorBoard (Local)</option>
-                                    <option value="none">None</option>
-                                </select>
-                                <div class="form-text">
-                                    <strong>WandB</strong> provides cloud-based dashboards with loss graphs, sample images, and easy sharing.
-                                    <strong>TensorBoard</strong> runs locally.
-                                    <strong>None</strong> disables logging entirely.
-                                </div>
-                            </div>
-                            <div class="col-md-6">
-                                <label class="form-label">Output Directory</label>
-                                <input type="text" class="form-control"
-                                       x-model="output_dir"
-                                       @input.stop="onOutputDirChange($event.target.value)"
-                                       placeholder="simpletuner-results">
-                                <div class="form-text">Where checkpoints and trained weights will be saved. Use absolute paths such as /mnt/training/outputs, or relative paths from the SimpleTuner directory.</div>
-                            </div>
+                        <div class="row" @input="if ($event.target.id === 'output_dir') {
+                            $store.trainer.updateResumeCheckpointField(document.getElementById('resume_from_checkpoint'), $store.trainer.activeEnvironment)
+                        }">
+                            {{ easy_mode_field('output_dir') }}
+                            {{ easy_mode_field('resume_from_checkpoint') }}
                         </div>
-
-                        <div class="row g-3 mt-2">
-                            <div class="col-md-6">
-                                <label class="form-label">Resume from Checkpoint</label>
-                                <select class="form-select" data-testid="easy-resume-checkpoint"
-                                        x-model="resume_from_checkpoint"
-                                        @change.stop="onResumeFromCheckpointChange($event.target.value); $store.trainer.rememberResumeChoice($event.target)">
-                                    <template x-for="choice in checkpointChoices" :key="choice.value">
-                                        <option :value="choice.value" :data-source-job="choice.job" x-text="choice.label"></option>
-                                    </template>
-                                </select>
-                                <div class="form-text" role="status" x-show="checkpointListError" x-text="checkpointListError"></div>
-                                <div class="form-text">Local training uses the output directory. For GPU workers, review the source run and checkpoint at launch.</div>
-                            </div>
-                        </div>
+                        <p class="form-text mb-0">Local training reads checkpoints from the output directory. For workers, review the source run and checkpoint at launch.</p>
                     </div>
                 </div>
 
-                <!-- Step 2: Dataset Configuration -->
                 <div class="ez-step">
                     <div class="ez-step-header">
                         <span class="ez-step-number">2</span>
-                        <span class="ez-step-title">Dataset Configuration</span>
+                        <span class="ez-step-title">Run tracking</span>
                     </div>
                     <div class="ez-step-content">
-                        <p class="ez-step-description">
-                            Connect your training images. Create dataset configurations in the <strong>Datasets</strong> tab first, then select them here.
-                        </p>
-                        <div class="row g-3">
-                            <div class="col-md-8">
-                                <label class="form-label">Data Backend Config</label>
-                                <select class="form-select"
-                                        x-model="data_backend_config"
-                                        @change.stop="onDataBackendConfigChange($event.target.value)">
-                                    <option value="">Select a dataset configuration...</option>
-                                    <template x-for="choice in dataBackendChoices" :key="choice.value || choice">
-                                        <option :value="choice.value || choice" x-text="choice.label || choice"></option>
-                                    </template>
-                                </select>
-                                <div class="form-text">The dataset plan that defines where your images are located and how they should be processed. Create new ones in the Datasets tab.</div>
-                            </div>
-                            <div class="col-md-4">
-                                <label class="form-label">Batch Size</label>
-                                <input type="number" class="form-control"
-                                       x-model.number="train_batch_size"
-                                       @input.stop="onBatchSizeChange($event.target.value)"
-                                       min="1" max="64">
-                                <div class="form-text">Images processed per training step (per GPU). Higher = faster but needs more VRAM. Start with 1-4.</div>
-                            </div>
+                        <div class="row">
+                            {{ easy_mode_field('report_to') }}
+                            {{ easy_mode_field('custom_tracker', reset=false) }}
                         </div>
-
-                        <div class="ez-section-divider mt-4">
-                            <span>Advanced Dataset Options</span>
-                        </div>
-
-                        <div class="ez-option-list mt-3">
-                            <div class="ez-option-row">
-                                <div class="ez-option-toggle">
-                                    <input type="checkbox" class="form-check-input" id="ez_override_dataset_config"
-                                           x-model="override_dataset_config"
-                                           @change.stop="onOverrideDatasetConfigChange($event.target.checked)">
-                                </div>
-                                <label class="ez-option-info" for="ez_override_dataset_config">
-                                    <div class="ez-option-name">Override Dataset Config</div>
-                                    <div class="ez-option-desc">Skip validation that ensures your dataset config matches the cached data. Enable only when intentionally modifying dataset behavior after caching has started. <strong>Warning:</strong> Changing dataset settings after caching can cause unexpected behavior.</div>
-                                </label>
-                            </div>
-
-                            <div class="ez-option-row">
-                                <div class="ez-option-toggle">
-                                    <input type="checkbox" class="form-check-input" id="ez_disable_bucket_pruning"
-                                           x-model="disable_bucket_pruning"
-                                           @change.stop="onDisableBucketPruningChange($event.target.checked)">
-                                </div>
-                                <label class="ez-option-info" for="ez_disable_bucket_pruning">
-                                    <div class="ez-option-name">Disable Bucket Pruning</div>
-                                    <div class="ez-option-desc">Normally, aspect ratio buckets with too few images are removed to prevent oversampling. Enable this for tiny datasets where you want to use every image regardless of batch size requirements. May affect training statistics.</div>
-                                </label>
-                            </div>
-
-                            <div class="ez-option-row">
-                                <div class="ez-option-toggle">
-                                    <input type="checkbox" class="form-check-input" id="ez_allow_oversubscription"
-                                           x-model="allow_dataset_oversubscription"
-                                           @change.stop="onAllowOversubscriptionChange($event.target.checked)">
-                                </div>
-                                <label class="ez-option-info" for="ez_allow_oversubscription">
-                                    <div class="ez-option-name">Allow Dataset Oversubscription</div>
-                                    <div class="ez-option-desc">Automatically increase dataset repeats when your image count is smaller than the effective batch size (batch × GPUs × gradient accumulation). Useful for very small datasets or multi-GPU training. The trainer will calculate the minimum repeats needed.</div>
-                                </label>
-                            </div>
+                        <p class="form-text" x-show="report_to === 'simpletuner'">Open Metrics to view training charts on this server.</p>
+                        <div class="row" x-show="report_to && report_to !== 'none'">
+                            {{ easy_mode_field('tracker_project_name') }}
+                            {{ easy_mode_field('tracker_run_name') }}
                         </div>
                     </div>
                 </div>
 
-                <!-- Step 3: Dataset Defaults -->
-                <div class="ez-step">
-                    <div class="ez-step-header">
-                        <span class="ez-step-number">3</span>
-                        <span class="ez-step-title">Dataset Defaults</span>
+                <details class="ez-step ez-step-content">
+                    <summary class="fw-semibold">Dataset defaults and overrides</summary>
+                    <p class="form-text mt-2">
+                        Individual dataset settings take precedence over these defaults.
+                        <button type="button" class="btn btn-link btn-sm p-0 align-baseline" @click="$store.trainer.activateTab('datasets')">Edit datasets</button>
+                    </p>
+                    <div class="row">
+                        {{ easy_mode_field('resolution') }}
+                        {{ easy_mode_field('caption_strategy') }}
+                        {{ easy_mode_field('minimum_image_size') }}
+                        {{ easy_mode_field('maximum_image_size') }}
+                        {{ easy_mode_field('target_downsample_size') }}
                     </div>
-                    <div class="ez-step-content">
-                        <div class="alert alert-info py-2 mb-3">
-                            <i class="fas fa-info-circle me-2"></i>
-                            <strong>These are fallback values.</strong> They apply to new datasets or datasets where you haven't specified these options. Individual dataset entries can override these settings.
-                        </div>
-
-                        <div class="row g-3">
-                            <div class="col-md-4">
-                                <label class="form-label">Training Resolution</label>
-                                <input type="number" class="form-control"
-                                       x-model.number="resolution"
-                                       @input.stop="onResolutionChange($event.target.value)"
-                                       min="256" max="4096" step="64">
-                                <div class="form-text">Default target resolution in pixels. Must be divisible by 64. SDXL/Flux typically use 1024, SD1.5 uses 512. Higher = better quality but more VRAM.</div>
-                            </div>
-                            <div class="col-md-4">
-                                <label class="form-label">Minimum Image Size</label>
-                                <input type="number" class="form-control"
-                                       x-model.number="minimum_image_size"
-                                       @input.stop="onMinImageSizeChange($event.target.value)"
-                                       min="128" step="64"
-                                       placeholder="None">
-                                <div class="form-text">Images smaller than this (on any side) may be upscaled, which can harm quality. Leave empty for no minimum. Recommended: set near your training resolution.</div>
-                            </div>
-                            <div class="col-md-4">
-                                <label class="form-label">Maximum Image Size</label>
-                                <input type="number" class="form-control"
-                                       x-model.number="maximum_image_size"
-                                       @input.stop="onMaxImageSizeChange($event.target.value)"
-                                       min="256" step="64"
-                                       placeholder="None">
-                                <div class="form-text">Without this limit, very large images (e.g., 4000×3000) get randomly cropped to training resolution, often cutting out the subject entirely and training on meaningless background patches. Set this to downsample oversized images first, preserving the full scene before cropping.</div>
-                            </div>
-                        </div>
-
-                        <div class="row g-3 mt-2">
-                            <div class="col-md-4">
-                                <label class="form-label">Downsample Target</label>
-                                <input type="number" class="form-control"
-                                       x-model.number="target_downsample_size"
-                                       @input.stop="onTargetDownsampleChange($event.target.value)"
-                                       min="256" step="64"
-                                       placeholder="None">
-                                <div class="form-text">When downsampling oversized images, resize them to this target before cropping. Works with Maximum Image Size. Leave empty to disable.</div>
-                            </div>
-                            <div class="col-md-4">
-                                <label class="form-label">Caption Strategy</label>
-                                <select class="form-select"
-                                        x-model="caption_strategy"
-                                        @change.stop="onCaptionStrategyChange($event.target.value)">
-                                    <option value="textfile">Text Files (.txt)</option>
-                                    <option value="filename">Filename</option>
-                                    <option value="instance_prompt">Instance Prompt</option>
-                                    <option value="parquet">Parquet Dataset</option>
-                                </select>
-                                <div class="form-text">
-                                    <strong>Text Files:</strong> Look for photo.txt alongside photo.jpg (matching filename, different extension).<br>
-                                    <strong>Filename:</strong> Use the image filename as the caption.<br>
-                                    <strong>Instance Prompt:</strong> Same caption for all images (set below).<br>
-                                    <strong>Parquet:</strong> Load from structured dataset files.
-                                </div>
-                            </div>
-                        </div>
+                    <div class="row">
+                        {{ easy_mode_field('override_dataset_config') }}
+                        {{ easy_mode_field('disable_bucket_pruning') }}
+                        {{ easy_mode_field('allow_dataset_oversubscription') }}
                     </div>
-                </div>
+                </details>
 
                 {{ easy_mode_footer() }}
             </div>
@@ -1902,229 +775,70 @@ if (!window.hardwareHeroCTA) {
                     </div>
                 </div>
 
-            <!-- Loading state -->
-            <div x-show="loading" class="text-center py-4">
-                <div class="spinner-border text-light spinner-border-sm" role="status">
-                    <span class="visually-hidden">Loading...</span>
-                </div>
-            </div>
+            <div class="ez-mode-form mt-4" @trainer-form-values-applied.window="syncFromForm()"
+                 @change.window="if ($root.contains($event.target)) syncFromForm()">
 
-            <!-- Easy Mode Form -->
-            <div x-show="!loading" class="ez-mode-form mt-4">
-
-                <!-- Step 1: Validation Schedule -->
                 <div class="ez-step">
                     <div class="ez-step-header">
                         <span class="ez-step-number">1</span>
-                        <span class="ez-step-title">Validation Schedule</span>
+                        <span class="ez-step-title">Validation schedule</span>
+                        <span class="badge bg-secondary" role="status" x-text="validation_disable ? 'Off' : 'On'"></span>
                     </div>
                     <div class="ez-step-content">
-                        <p class="ez-step-description">
-                            Control how often validation images are generated. More frequent validation gives you better visibility into training progress but adds overhead. Balance between insight and training speed.
-                        </p>
-                        <div class="row g-3">
-                            <div class="col-md-4">
-                                <label class="form-label">Validate Every N Steps</label>
-                                <input type="number" class="form-control"
-                                       x-model.number="validation_step_interval"
-                                       @input.stop="onValidationStepIntervalChange($event.target.value)"
-                                       min="1">
-                                <div class="form-text">Generate validation images every N training steps. Lower values (50-100) catch problems faster but slow training. Higher values (250-500) are less intrusive. For quick 500-step runs, try 100. For longer runs, 250-500 works well.</div>
+                        <div class="row">
+                            {{ easy_mode_field('validation_disable') }}
+                            <div class="col-md-6 form-text" x-show="validation_disable">
+                                Samples are off. You can edit the schedule and prompts now and turn validation on later.
                             </div>
-                            <div class="col-md-4">
-                                <label class="form-label">Validate Every N Epochs</label>
-                                <input type="number" class="form-control"
-                                       x-model.number="validation_epoch_interval"
-                                       @input.stop="onValidationEpochIntervalChange($event.target.value)"
-                                       min="1"
-                                       placeholder="Disabled">
-                                <div class="form-text">Additionally validate at the end of every N epochs. Complements step-based validation. Leave empty to only use step interval.</div>
-                            </div>
-                            <div class="col-md-4">
-                                <label class="form-label">Inference Steps</label>
-                                <input type="number" class="form-control"
-                                       x-model.number="validation_num_inference_steps"
-                                       @input.stop="onValidationInferenceStepsChange($event.target.value)"
-                                       min="1" max="100">
-                                <div class="form-text">Denoising steps for validation images. More steps = better quality but slower. 20-30 is typical. Use fewer (10-15) for speed during training; you're checking concepts, not final quality.</div>
-                            </div>
+                        </div>
+                        <div class="row">
+                            {{ easy_mode_field('validation_step_interval') }}
+                            {{ easy_mode_field('validation_epoch_interval') }}
+                        </div>
+                        <div class="row" :class="{ 'audio-validation': $store.trainer.modelDetails?.capabilities?.is_audio_model }">
+                            {{ easy_mode_field('validation_num_inference_steps') }}
+                            {{ easy_mode_field('validation_resolution') }}
                         </div>
                     </div>
                 </div>
 
-                <!-- Step 2: Validation Prompts -->
                 <div class="ez-step">
                     <div class="ez-step-header">
                         <span class="ez-step-number">2</span>
-                        <span class="ez-step-title">Validation Prompts</span>
+                        <span class="ez-step-title">Prompt source</span>
                     </div>
                     <div class="ez-step-content">
-                        <p class="ez-step-description">
-                            These prompts will be used to generate preview images during training. Choose prompts that test what you're training—if you're training a character, use prompts featuring that character. If training a style, use prompts that should show that style.
+                        <div class="row" x-show="!datasetCaptionsRequired && (validation_using_datasets || $store.trainer.modelDetails?.pipelines?.types.includes('img2img'))">
+                            {{ easy_mode_field('validation_using_datasets') }}
+                        </div>
+                        <p class="form-text" x-show="datasetCaptionsRequired || validation_using_datasets">
+                            Validation uses samples and captions from your datasets. Check them before sharing previews.
                         </p>
-                        <div class="row g-3">
-                            <div class="col-12">
-                                <label class="form-label">Validation Prompt</label>
-                                <textarea class="form-control" rows="3"
-                                          x-model="validation_prompt"
-                                          @input.stop="onValidationPromptChange($event.target.value)"
-                                          placeholder="e.g., a portrait photo of [trigger word], professional lighting, 4k"></textarea>
-                                <div class="form-text">The prompt used to generate validation images. Include your trigger word if training a concept. This tests whether your training is working—if the generated images don't match what you expect, something's wrong.</div>
+                        <div x-show="!datasetCaptionsRequired">
+                            <div class="row">
+                                {{ easy_mode_field('validation_prompt') }}
+                                {{ easy_mode_field('validation_negative_prompt') }}
                             </div>
-                            <div class="col-12">
-                                <label class="form-label">Negative Prompt</label>
-                                <textarea class="form-control" rows="2"
-                                          x-model="validation_negative_prompt"
-                                          @input.stop="onValidationNegativePromptChange($event.target.value)"
-                                          placeholder="blurry, cropped, ugly"></textarea>
-                                <div class="form-text">What to avoid in generated images. Common values: "blurry, cropped, ugly, deformed". Leave empty to disable negative prompting.</div>
+                            <div class="row">
+                                {{ easy_mode_field('validation_prompt_library') }}
+                                {{ easy_mode_field('user_prompt_library') }}
                             </div>
                         </div>
                     </div>
                 </div>
 
-                <!-- Step 3: Prompt Library -->
                 <div class="ez-step">
                     <div class="ez-step-header">
                         <span class="ez-step-number">3</span>
-                        <span class="ez-step-title">Prompt Library</span>
-                        <span class="badge bg-secondary ms-2">Optional</span>
+                        <span class="ez-step-title">Generation settings</span>
                     </div>
                     <div class="ez-step-content">
-                        <p class="ez-step-description">
-                            Instead of a single prompt, use a library of prompts to test your model from multiple angles. Each validation run cycles through your library, giving you diverse samples to evaluate training progress.
-                        </p>
-
-                        <div class="row g-3 mb-3">
-                            <div class="col-md-6">
-                                <label class="form-label">Select Prompt Library</label>
-                                <select class="form-select"
-                                        @change.stop="onUserPromptLibraryChange($event.target.value)">
-                                    <option value="">None (use single prompt above)</option>
-                                    <template x-for="lib in promptLibraries" :key="lib.filename">
-                                        <option :value="lib.absolute_path" x-text="lib.display_name + ' (' + lib.prompt_count + ' prompts)'"
-                                                :selected="user_prompt_library && user_prompt_library.endsWith(lib.filename)"></option>
-                                    </template>
-                                </select>
-                                <div class="form-text">Choose an existing prompt library or create a new one below.</div>
-                            </div>
-                            <div class="col-md-6 d-flex align-items-end">
-                                <button type="button" class="btn btn-sm btn-outline-primary me-2" @click="openLibraryEditor(true)">
-                                    <i class="fas fa-plus me-1"></i> New Library
-                                </button>
-                                <button type="button" class="btn btn-sm btn-outline-secondary"
-                                        x-show="promptLibraryEntries.length > 0"
-                                        @click="openLibraryEditor(false)">
-                                    <i class="fas fa-edit me-1"></i> Edit Current
-                                </button>
-                            </div>
+                        <div class="row">
+                            {{ easy_mode_field('validation_guidance') }}
+                            {{ easy_mode_field('validation_randomize') }}
                         </div>
-
-                        <!-- Current library preview -->
-                        <div x-show="promptLibraryEntries.length > 0 && !showLibraryEditor" class="mt-3">
-                            <div class="small text-muted mb-2">
-                                <i class="fas fa-list me-1"></i>
-                                <span x-text="promptLibraryEntries.length"></span> prompts in library:
-                            </div>
-                            <div class="prompt-library-preview" style="max-height: 150px; overflow-y: auto;">
-                                <template x-for="(entry, idx) in promptLibraryEntries" :key="idx">
-                                    <div class="d-flex gap-2 mb-1 small">
-                                        <span class="badge bg-secondary" x-text="entry.shortname" style="min-width: 80px;"></span>
-                                        <span class="text-truncate" x-text="entry.prompt" style="opacity: 0.9;"></span>
-                                    </div>
-                                </template>
-                            </div>
-                        </div>
-
-                        <!-- Inline library editor -->
-                        <div x-show="showLibraryEditor" class="mt-3 p-3 border rounded" style="background: rgba(0,0,0,0.2);">
-                            <div class="d-flex justify-content-between align-items-center mb-3">
-                                <h6 class="mb-0"><i class="fas fa-edit me-2"></i>Edit Prompt Library</h6>
-                                <button type="button" class="btn btn-sm btn-outline-secondary" @click="closeLibraryEditor()">
-                                    <i class="fas fa-times"></i>
-                                </button>
-                            </div>
-
-                            <div class="mb-3">
-                                <label class="form-label small">Library Name</label>
-                                <input type="text" class="form-control form-control-sm"
-                                       x-model="newLibraryName"
-                                       placeholder="my-prompts (optional, creates user_prompt_library-name.json)">
-                            </div>
-
-                            <div class="mb-2 small text-muted">Prompt Entries:</div>
-                            <template x-for="(entry, idx) in editingEntries" :key="idx">
-                                <div class="row g-2 mb-2">
-                                    <div class="col-3">
-                                        <input type="text" class="form-control form-control-sm"
-                                               x-model="editingEntries[idx].shortname"
-                                               placeholder="ID">
-                                    </div>
-                                    <div class="col-8">
-                                        <textarea class="form-control form-control-sm" rows="1"
-                                                  x-model="editingEntries[idx].prompt"
-                                                  placeholder="Prompt text"></textarea>
-                                    </div>
-                                    <div class="col-1">
-                                        <button type="button" class="btn btn-sm btn-link text-danger p-0"
-                                                @click="removePromptEntry(idx)" title="Remove">
-                                            <i class="fas fa-times"></i>
-                                        </button>
-                                    </div>
-                                </div>
-                            </template>
-
-                            <div class="d-flex gap-2 mt-3">
-                                <button type="button" class="btn btn-sm btn-outline-secondary" @click="addPromptEntry()">
-                                    <i class="fas fa-plus me-1"></i> Add Entry
-                                </button>
-                                <button type="button" class="btn btn-sm btn-primary" @click="savePromptLibrary()">
-                                    <i class="fas fa-save me-1"></i> Save Library
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Step 4: Generation Settings -->
-                <div class="ez-step">
-                    <div class="ez-step-header">
-                        <span class="ez-step-number">4</span>
-                        <span class="ez-step-title">Generation Settings</span>
-                    </div>
-                    <div class="ez-step-content">
-                        <p class="ez-step-description">
-                            Control how validation images are generated. Consistent seeds help you compare training progress across checkpoints; random seeds give variety but make comparison harder.
-                        </p>
-                        <div class="row g-3">
-                            <div class="col-md-4">
-                                <label class="form-label">Guidance Scale (CFG)</label>
-                                <input type="number" class="form-control"
-                                       x-model.number="validation_guidance"
-                                       @input.stop="onValidationGuidanceChange($event.target.value)"
-                                       step="0.5" min="1" max="30">
-                                <div class="form-text">How closely to follow the prompt. 7-8 is standard. Higher (10-15) = more literal. For distilled models (Flux schnell), use 1.0.</div>
-                            </div>
-                            <div class="col-md-4">
-                                <div class="form-check form-switch mt-4">
-                                    <input type="checkbox" class="form-check-input" id="ez_validation_randomize"
-                                           x-model="validation_randomize"
-                                           @change.stop="onValidationRandomizeChange($event.target.checked)">
-                                    <label class="form-check-label" for="ez_validation_randomize">
-                                        <strong>Randomize Seeds</strong>
-                                    </label>
-                                </div>
-                                <div class="form-text">When enabled, each validation uses a random seed for variety. Disable to use a fixed seed for consistent comparison.</div>
-                            </div>
-                            <div class="col-md-4" x-show="!validation_randomize">
-                                <label class="form-label">Fixed Seed</label>
-                                <input type="number" class="form-control"
-                                       x-model.number="validation_seed"
-                                       @input.stop="onValidationSeedChange($event.target.value)"
-                                       min="0"
-                                       placeholder="Random">
-                                <div class="form-text">Using the same seed produces the same "random" noise, making it easier to compare outputs across training steps.</div>
-                            </div>
+                        <div class="row" x-show="!validation_randomize">
+                            {{ easy_mode_field('validation_seed') }}
                         </div>
                     </div>
                 </div>
@@ -2160,15 +874,8 @@ if (!window.hardwareHeroCTA) {
                     </div>
                 </div>
 
-            <!-- Loading state -->
-            <div x-show="loading" class="text-center py-4">
-                <div class="spinner-border text-light spinner-border-sm" role="status">
-                    <span class="visually-hidden">Loading...</span>
-                </div>
-            </div>
-
-            <!-- EZ Mode Form -->
-            <div x-show="!loading" class="ez-mode-form mt-4">
+            <div class="ez-mode-form mt-4" @trainer-form-values-applied.window="syncFromForm()"
+                 @change.window="if ($root.contains($event.target)) syncFromForm()">
 
                 <!-- Step 1: Choose Your Model -->
                 <div class="ez-step">
@@ -2177,32 +884,12 @@ if (!window.hardwareHeroCTA) {
                         <span class="ez-step-title">Choose Your Model</span>
                     </div>
                     <div class="ez-step-content">
-                        <div class="row g-3">
-                            <div class="col-md-6">
-                                <label class="form-label">Model Family</label>
-                                <select class="form-select"
-                                        x-model="model_family"
-                                        @change.stop="onModelFamilyChange($event.target.value)">
-                                    <option value="">Select a model family...</option>
-                                    {% for field in fields if field.name == 'model_family' %}
-                                        {% for option in field.options %}
-                                        <option value="{{ option.value }}">{{ option.label }}</option>
-                                        {% endfor %}
-                                    {% endfor %}
-                                </select>
-                            </div>
-                            <div class="col-md-6">
-                                <label class="form-label">Variant</label>
-                                <select class="form-select"
-                                        x-model="model_flavour"
-                                        @change.stop="onModelFlavourChange($event.target.value)"
-                                        :disabled="modelFlavours.length === 0">
-                                    <option value="">Select a variant...</option>
-                                    <template x-for="flav in modelFlavours" :key="flav">
-                                        <option :value="flav" x-text="flav"></option>
-                                    </template>
-                                </select>
-                            </div>
+                        <div class="row">
+                            {{ easy_mode_field('model_family', reset=false) }}
+                            {{ easy_mode_field('model_flavour', reset=false) }}
+                        </div>
+                        <div class="row">
+                            {{ easy_mode_field('pretrained_model_name_or_path', reset=false) }}
                         </div>
                     </div>
                 </div>
@@ -2216,20 +903,22 @@ if (!window.hardwareHeroCTA) {
                     <div class="ez-step-content">
                         <!-- Compact choice cards -->
                         <div class="ez-compact-choice-grid">
-                            <label class="ez-compact-choice" :class="{ 'selected': model_type === 'lora' }">
-                                <input type="radio" value="lora"
-                                       x-model="model_type" @change.stop="onModelTypeChange('lora')" class="d-none">
+                            <button type="button" class="ez-compact-choice"
+                                    :class="{ 'selected': model_type === 'lora' }"
+                                    :aria-pressed="model_type === 'lora'"
+                                    @click="updateFormField('model_type', 'lora')">
                                 <i class="fas fa-feather ez-compact-icon"></i>
                                 <span class="ez-compact-label">LoRA</span>
                                 <span class="ez-compact-badge">Recommended</span>
-                            </label>
-                            <label class="ez-compact-choice" :class="{ 'selected': model_type === 'full' }">
-                                <input type="radio" value="full"
-                                       x-model="model_type" @change.stop="onModelTypeChange('full')" class="d-none">
+                            </button>
+                            <button type="button" class="ez-compact-choice"
+                                    :class="{ 'selected': model_type === 'full' }"
+                                    :aria-pressed="model_type === 'full'"
+                                    @click="updateFormField('model_type', 'full')">
                                 <i class="fas fa-cube ez-compact-icon"></i>
                                 <span class="ez-compact-label">Full Model</span>
                                 <span class="ez-compact-badge warning">Advanced</span>
-                            </label>
+                            </button>
                         </div>
                         <div class="ez-choice-explanation" x-show="model_type === 'lora'" x-cloak>
                             <i class="fas fa-info-circle text-info me-1"></i>
@@ -2240,25 +929,9 @@ if (!window.hardwareHeroCTA) {
                             Train all model weights. Requires significant VRAM and aggressive memory optimization. Very costly on cloud.
                         </div>
 
-                        <!-- LoRA Rank (only for LoRA) -->
-                        <div class="ez-lora-rank-section mt-3" x-show="isLoraMode" x-cloak>
-                            <div class="ez-inline-option">
-                                <div class="ez-inline-label">
-                                    <strong>LoRA Rank</strong>
-                                </div>
-                                <div class="ez-rank-slider">
-                                    <input type="range" class="form-range"
-                                           :value="loraRankToSlider(lora_rank)"
-                                           @input.stop="onLoraRankSlider($event.target.value)"
-                                           min="0" max="7" step="1">
-                                    <span class="ez-rank-value" x-text="lora_rank"></span>
-                                </div>
-                            </div>
-                            <div class="ez-rank-explanation">
-                                <p><strong>Lower ranks (4-32)</strong> are best for style transfer and simple concepts. Train faster with less data.</p>
-                                <p><strong>Higher ranks (64-128)</strong> can learn more complex concepts but require more training steps, more data, and higher batch sizes to converge properly.</p>
-                                <p class="mb-0 text-muted"><i class="fas fa-lightbulb me-1"></i>If changing rank without adjusting other settings: lower the learning rate for higher ranks, raise it for lower ranks.</p>
-                            </div>
+                        <div class="row mt-3" x-show="isLoraMode">
+                            {{ easy_mode_field('lora_rank') }}
+                            <div class="col-md-6 form-text">Higher ranks increase adapter capacity and file size. Try 4–32 for style and 64–128 for more complex concepts.</div>
                         </div>
                     </div>
                 </div>
@@ -2271,51 +944,45 @@ if (!window.hardwareHeroCTA) {
                     </div>
                     <div class="ez-step-content">
                         <!-- Prominent Use Presets CTA -->
-                        <div class="ez-presets-cta" @click="openMemoryPresets()">
-                            <div class="ez-presets-cta-icon">
+                        <button type="button" class="ez-presets-cta text-start w-100" @click="openMemoryPresets()">
+                            <span class="ez-presets-cta-icon">
                                 <i class="fas fa-magic"></i>
-                            </div>
-                            <div class="ez-presets-cta-content">
-                                <div class="ez-presets-cta-title">Use Memory Presets</div>
-                                <div class="ez-presets-cta-desc">
-                                    Not sure where to start? Presets automatically configure optimal settings based on your model and available hardware.
-                                </div>
-                            </div>
+                            </span>
+                            <span class="ez-presets-cta-content">
+                                <span class="ez-presets-cta-title d-block">Use Memory Presets</span>
+                                <span class="ez-presets-cta-desc">
+                                    Review memory savings and speed trade-offs before applying a preset.
+                                </span>
+                            </span>
                             <i class="fas fa-chevron-right ez-presets-cta-arrow"></i>
+                        </button>
+
+                        <div class="row mt-3">
+                            {{ easy_mode_field('gradient_checkpointing') }}
+                            {{ easy_mode_field('use_ema') }}
                         </div>
 
-                        <div class="ez-section-divider">
-                            <span>Or configure manually</span>
+                        <div class="form-text text-break mb-2">
+                            <span x-show="ramtorch" x-text="'RamTorch on · ' + (ramtorch_target_modules || 'All linear layers')"></span>
+                            <span x-show="musubi_blocks_to_swap > 0" x-text="musubi_blocks_to_swap + ' blocks swapped'"></span>
                         </div>
-
-                        <div class="ez-option-list">
-                            <!-- Gradient Checkpointing -->
-                            <div class="ez-option-row">
-                                <div class="ez-option-toggle">
-                                    <input type="checkbox" class="form-check-input" id="ez_grad_ckpt"
-                                           x-model="gradient_checkpointing"
-                                           @change.stop="onGradientCheckpointingChange($event.target.checked)">
-                                </div>
-                                <label class="ez-option-info" for="ez_grad_ckpt">
-                                    <div class="ez-option-name">Gradient Checkpointing</div>
-                                    <div class="ez-option-desc">Recomputes activations during backward pass. Saves VRAM at the cost of ~20% slower training. <strong>Recommended for most setups.</strong></div>
-                                </label>
-                            </div>
-
+                        <details>
+                            <summary class="fw-semibold">Manual offloading, VAE and precision</summary>
                             <!-- RamTorch with presets -->
                             <div class="ez-option-row ez-option-expandable">
                                 <div class="ez-option-info flex-grow-1">
-                                    <div class="ez-option-name">RamTorch</div>
+                                    <label class="ez-option-name" for="ez_ramtorch">RamTorch</label>
                                     <div class="ez-option-desc"><strong>Streams</strong> model weights from system RAM during forward/backward pass. Fast but requires substantial system memory (64GB+ recommended).</div>
                                 </div>
                                 <div class="ez-option-select">
-                                    <select class="form-select form-select-sm" style="width: 130px;"
-                                            x-model="ramtorch_preset"
+                                    <select id="ez_ramtorch" class="form-select form-select-sm"
+                                            :value="ramtorch_preset"
                                             @change.stop="onRamtorchPresetChange($event.target.value)"
                                             :disabled="!hasModelFamily">
                                         <option value="off">Off</option>
+                                        <option value="custom" x-show="ramtorch_preset === 'custom'" disabled>On (custom)</option>
                                         <template x-for="preset in ramtorchPresets" :key="preset.level">
-                                            <option :value="preset.level" x-text="preset.name"></option>
+                                            <option :value="preset.level" :selected="ramtorch_preset === preset.level" x-text="preset.name"></option>
                                         </template>
                                         <template x-if="ramtorchPresets.length === 0 && hasModelFamily && !memoryPresetsLoading">
                                             <option value="basic" disabled>No presets available</option>
@@ -2323,7 +990,7 @@ if (!window.hardwareHeroCTA) {
                                     </select>
                                 </div>
                             </div>
-                            <div class="ez-ramtorch-hint" x-show="ramtorch_preset !== 'off'" x-cloak>
+                            <div class="ez-ramtorch-hint" x-show="ramtorch && ramtorch_preset !== 'custom'" x-cloak>
                                 <template x-if="ramtorchPresets.find(p => p.level === ramtorch_preset)">
                                     <div>
                                         <i class="fas fa-info-circle text-info me-1"></i>
@@ -2341,13 +1008,13 @@ if (!window.hardwareHeroCTA) {
                             </div>
                             <div class="ez-block-swap-slider" x-show="supportsBlockSwap" x-cloak>
                                 <div class="ez-block-swap-header">
-                                    <span class="ez-block-swap-label">Offload Amount</span>
+                                    <label class="ez-block-swap-label" for="ez_block_swap">Offload Amount</label>
                                     <span class="ez-block-swap-value">
                                         <span x-text="musubi_blocks_to_swap"></span>/<span x-text="maxSwappableBlocks"></span> blocks
                                         (<span x-text="getBlockSwapPercentage(musubi_blocks_to_swap)"></span>%)
                                     </span>
                                 </div>
-                                <input type="range" class="form-range ez-block-swap-range"
+                                <input type="range" id="ez_block_swap" class="form-range ez-block-swap-range"
                                        :value="getBlockSwapPercentage(musubi_blocks_to_swap)"
                                        @input.stop="onBlockSwapSlider($event.target.value)"
                                        min="0" max="100" step="5">
@@ -2375,124 +1042,16 @@ if (!window.hardwareHeroCTA) {
                                 </div>
                             </div>
 
-                            <!-- VAE Options -->
-                            <div class="ez-vae-section">
-                                <div class="ez-option-name mb-2">VAE Options</div>
-                                <div class="ez-vae-grid">
-                                    <div class="ez-vae-item">
-                                        <div class="d-flex gap-3 mb-1">
-                                            <div class="form-check">
-                                                <input type="checkbox" class="form-check-input" id="ez_vae_tiling"
-                                                       x-model="vae_enable_tiling"
-                                                       @change.stop="onVaeTilingChange($event.target.checked)">
-                                                <label class="form-check-label" for="ez_vae_tiling">Tiling</label>
-                                            </div>
-                                            <div class="form-check">
-                                                <input type="checkbox" class="form-check-input" id="ez_vae_slicing"
-                                                       x-model="vae_enable_slicing"
-                                                       @change.stop="onVaeSlicingChange($event.target.checked)">
-                                                <label class="form-check-label" for="ez_vae_slicing">Slicing</label>
-                                            </div>
-                                        </div>
-                                        <div class="ez-option-desc">Only enable if you get OOM errors during pre-caching. Mostly needed for high resolutions or video models.</div>
-                                    </div>
-                                    <div class="ez-vae-item">
-                                        <div class="d-flex align-items-center gap-2 mb-1">
-                                            <label class="form-check-label" for="ez_vae_batch">Batch Size</label>
-                                            <input type="number" class="form-control form-control-sm" id="ez_vae_batch"
-                                                   x-model.number="vae_batch_size"
-                                                   @change.stop="onVaeBatchSizeChange($event.target.value)"
-                                                   min="1" max="32" style="width: 60px;">
-                                        </div>
-                                        <div class="ez-option-desc">How many images to process at once during VAE caching. Higher = faster but uses more VRAM. Reducing this has no impact on quality. For most datasets, 1 is fine.</div>
-                                    </div>
-                                </div>
+                            <div class="row mt-3">
+                                {{ easy_mode_field('vae_enable_tiling') }}
+                                {{ easy_mode_field('vae_enable_slicing') }}
+                                {{ easy_mode_field('vae_batch_size') }}
                             </div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Step 4: Quantization (LoRA only) -->
-                <div class="ez-step" x-show="isLoraMode" x-cloak>
-                    <div class="ez-step-header">
-                        <span class="ez-step-number">4</span>
-                        <span class="ez-step-title">Quantization</span>
-                        <span class="ez-step-subtitle">Reduce precision to save VRAM</span>
-                    </div>
-                    <div class="ez-step-content">
-                        <div class="row g-4">
-                            <div class="col-md-6">
-                                <label class="form-label">Base Model</label>
-                                <select class="form-select"
-                                        x-model="base_model_precision"
-                                        @change.stop="onBaseModelPrecisionChange($event.target.value)">
-                                    <option value="no_change">No Change</option>
-                                    <option value="int8-quanto">INT8 (Quanto)</option>
-                                    <option value="int4-quanto">INT4 (Quanto)</option>
-                                    <option value="int8-torchao">INT8 (TorchAO)</option>
-                                    <option value="int8dq-torchao">INT8 dynamic activations (TorchAO)</option>
-                                    <option value="int8dq-int4-torchao">INT8 dynamic activations + INT4 weights (TorchAO)</option>
-                                    <option value="fp8-native">FP8 native scaled matmul</option>
-                                    <option value="fp8-torchao">FP8 dynamic activations (TorchAO)</option>
-                                    <option value="fp8wo-torchao">FP8 weight-only (TorchAO)</option>
-                                    <option value="fp8-int4-torchao">FP8 dynamic activations + INT4 weights (TorchAO)</option>
-                                    <option value="nf4-bnb">NF4 (BitsAndBytes)</option>
-                                    <option value="fp8-sdnq">FP8 native matmul (SDNQ)</option>
-                                    <option value="int8-sdnq">INT8 (SDNQ)</option>
-                                    <option value="uint8-sdnq">UINT8 (SDNQ)</option>
-                                </select>
-                                <div class="ez-field-hint">Quantizing the base model has moderate quality impact but saves significant VRAM.</div>
+                            <div class="row" x-show="isLoraMode">
+                                {{ easy_mode_field('base_model_precision') }}
+                                {{ easy_mode_field('text_encoder_1_precision') }}
                             </div>
-                            <div class="col-md-6">
-                                <label class="form-label">Text Encoder</label>
-                                <select class="form-select" :class="{ 'border-warning': text_encoder_1_precision !== 'no_change' }"
-                                        x-model="text_encoder_1_precision"
-                                        @change.stop="onTextEncoderPrecisionChange($event.target.value)">
-                                    <option value="no_change">No Change</option>
-                                    <option value="int8-quanto">INT8 (Quanto)</option>
-                                    <option value="int4-quanto">INT4 (Quanto)</option>
-                                    <option value="int8-torchao">INT8 (TorchAO)</option>
-                                    <option value="int8dq-torchao">INT8 dynamic activations (TorchAO)</option>
-                                    <option value="int8dq-int4-torchao">INT8 dynamic activations + INT4 weights (TorchAO)</option>
-                                    <option value="fp8-native">FP8 native scaled matmul</option>
-                                    <option value="fp8-torchao">FP8 dynamic activations (TorchAO)</option>
-                                    <option value="fp8wo-torchao">FP8 weight-only (TorchAO)</option>
-                                    <option value="fp8-int4-torchao">FP8 dynamic activations + INT4 weights (TorchAO)</option>
-                                    <option value="nf4-bnb">NF4 (BitsAndBytes)</option>
-                                    <option value="fp8-sdnq">FP8 native matmul (SDNQ)</option>
-                                    <option value="int8-sdnq">INT8 (SDNQ)</option>
-                                </select>
-                                <div class="ez-field-hint" x-show="text_encoder_1_precision === 'no_change'">
-                                    <i class="fas fa-shield-alt text-success me-1"></i>Text encoder quantization has the <strong>highest quality impact</strong>. Only needed for very large encoders (Mistral, Llama).
-                                </div>
-                                <div class="ez-field-hint text-warning" x-show="text_encoder_1_precision !== 'no_change'">
-                                    <i class="fas fa-exclamation-triangle me-1"></i>Warning: Text encoder quantization significantly affects output quality. Only recommended for very large encoders.
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Step 5: Extras -->
-                <div class="ez-step">
-                    <div class="ez-step-header">
-                        <span class="ez-step-number" x-text="isLoraMode ? '5' : '4'"></span>
-                        <span class="ez-step-title">Training Enhancements</span>
-                    </div>
-                    <div class="ez-step-content">
-                        <div class="ez-option-list">
-                            <div class="ez-option-row">
-                                <div class="ez-option-toggle">
-                                    <input type="checkbox" class="form-check-input" id="ez_use_ema"
-                                           x-model="use_ema"
-                                           @change.stop="onUseEmaChange($event.target.checked)">
-                                </div>
-                                <label class="ez-option-info" for="ez_use_ema">
-                                    <div class="ez-option-name">EMA (Exponential Moving Average)</div>
-                                    <div class="ez-option-desc">Maintains a smoothed copy of weights for more stable training and often better final results. Uses additional memory.</div>
-                                </label>
-                            </div>
-                        </div>
+                        </details>
                     </div>
                 </div>
 

@@ -5482,10 +5482,11 @@ function trainerComponent() {
                     });
                 } else {
                     nodes.forEach((node) => {
-                        const oldValue = node.value;
-                        node.value = entry.value ?? '';
-                        if (oldValue !== (entry.value ?? '')) {
-                            // console.log(`Restored ${name}: "${oldValue}" -> "${entry.value ?? ''}"`);
+                        // Configuration can load before the field metadata identifies a switch.
+                        if (node.type === 'checkbox') {
+                            node.checked = this.normalizeBoolean(entry.value);
+                        } else {
+                            node.value = entry.value ?? '';
                         }
                     });
                 }
@@ -5527,8 +5528,6 @@ function trainerComponent() {
                     // The tab can accept keyboard input before HTMX finishes restoring it.
                     this.markFormDirty(true);
                 }
-                this._easyModeModifiedFields?.delete(key);
-                this._easyModeModifiedFields?.delete(this.toBareConfigKey(key));
             }
             this.checkFormDirty();
         },
@@ -5605,13 +5604,9 @@ function trainerComponent() {
             });
         },
 
-        mergeConfigFormData(formData, forceFields = []) {
+        mergeConfigFormData(formData) {
             this.normalizeCheckboxFormData(formData);
             this.ensureCompleteFormData(formData);
-            for (const field of forceFields) {
-                formData.delete(this.canonicalizeKey(field));
-                formData.delete(this.toBareConfigKey(field));
-            }
             this.appendConfigValuesToFormData(formData, this.activeEnvironmentConfig || {});
             this.normalizeCheckboxFormData(formData);
             for (const key of this.removedConfigFields) {
@@ -5971,21 +5966,10 @@ function trainerComponent() {
             const resolve = this.configSaveDialogResolve;
             this.configSaveDialogResolve = null;
 
-            // Include Easy Mode modified fields as forceFields so config values override stale DOM
-            const easyModeFields = this._easyModeModifiedFields
-                ? Array.from(this._easyModeModifiedFields)
-                : [];
-
-            // Call the actual save
             this.doSaveConfig({
                 createBackup: this.createConfigBackupOption,
-                preserveDefaults: this.preserveDefaultsOption,
-                forceFields: easyModeFields
+                preserveDefaults: this.preserveDefaultsOption
             }).then(() => {
-                // Clear the tracked fields after successful save
-                if (this._easyModeModifiedFields) {
-                    this._easyModeModifiedFields.clear();
-                }
                 if (resolve) resolve();
             });
         },
@@ -6028,7 +6012,7 @@ function trainerComponent() {
                 } else {
                     // Normal mode: Merge form DOM with config
                     formData = new FormData(formElement);
-                    this.mergeConfigFormData(formData, options.forceFields);
+                    this.mergeConfigFormData(formData);
                 }
                 if (options.preserveDefaults) {
                     formData.append('preserve_defaults', 'true');

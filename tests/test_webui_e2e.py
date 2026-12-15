@@ -4882,7 +4882,7 @@ class BasicConfigurationFlowTestCase(_TrainerPageMixin, WebUITestCase):
             self.dismiss_onboarding(driver)
             self._trainer_page(driver).wait_for_tab("model")
             for field, expected in (("model_family", "z_image"), ("model_flavour", "turbo-ostris-v2")):
-                for selector in (f"#{field}", f".ez-mode-form select[x-model='{field}']"):
+                for selector in (f"#{field}", f".ez-mode-form #{field}"):
                     WebDriverWait(driver, 10).until(
                         lambda d: d.find_element(By.CSS_SELECTOR, selector).get_property("value") == expected,
                         f"{selector} should select {expected}",
@@ -4919,7 +4919,7 @@ class BasicConfigurationFlowTestCase(_TrainerPageMixin, WebUITestCase):
             self.dismiss_onboarding(driver)
             trainer_page.wait_for_tab("basic")
 
-            select_locator = (By.CSS_SELECTOR, ".ez-mode-form select[x-model='resume_from_checkpoint']")
+            select_locator = (By.CSS_SELECTOR, ".ez-mode-form #resume_from_checkpoint")
 
             WebDriverWait(driver, 10).until(
                 EC.presence_of_element_located(select_locator),
@@ -4947,7 +4947,7 @@ class BasicConfigurationFlowTestCase(_TrainerPageMixin, WebUITestCase):
             def reload_choices():
                 driver.execute_script(
                     """
-                    const output = document.querySelector('.ez-mode-form input[x-model="output_dir"]');
+                    const output = document.querySelector('.ez-mode-form #output_dir');
                     output.dispatchEvent(new Event('input', { bubbles: true }));
                 """
                 )
@@ -4962,7 +4962,7 @@ class BasicConfigurationFlowTestCase(_TrainerPageMixin, WebUITestCase):
             output_dir.touch()
             try:
                 reload_choices()
-                status = (By.CSS_SELECTOR, '[data-testid="easy-resume-checkpoint"] + [role="status"]')
+                status = (By.CSS_SELECTOR, '.ez-mode-form #resume_from_checkpoint + [role="status"]')
                 wait.until(EC.text_to_be_present_in_element(status, "Failed to read checkpoints"))
             finally:
                 output_dir.unlink()
@@ -5180,11 +5180,12 @@ class BasicConfigurationFlowTestCase(_TrainerPageMixin, WebUITestCase):
 
             page.switch_to_model_tab()
             page.wait_for_tab("model")
-            rank = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".ez-mode-form input[type=range]")))
-            wait.until(lambda _: rank.get_property("value") == "4")  # rank 32
+            rank = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".ez-mode-form #lora_rank")))
+            wait.until(lambda _: rank.get_property("value") == "32")
             wait.until(lambda d: not d.execute_script("return Alpine.store('trainer')._suppressDirtyTracking"))
-            rank.send_keys(Keys.ARROW_RIGHT)  # rank 64
-            wait.until(lambda _: rank.get_property("value") == "5")
+            rank.clear()
+            rank.send_keys("64", Keys.TAB)
+            wait.until(lambda _: rank.get_property("value") == "64")
             save = (By.CSS_SELECTOR, 'button[aria-label="Save configuration"]')
             wait.until(EC.element_to_be_clickable(save)).click()
             wait.until(EC.element_to_be_clickable((By.ID, "confirmSaveConfigButton"))).click()
@@ -5455,7 +5456,7 @@ class RemoteWorkerCheckpointsTestCase(_TrainingWorkerFixture, WebUITestCase):
                     )
                     driver.get(f"{self.base_url}/web/trainer#basic")
                     self.dismiss_onboarding(driver)
-                    easy = (By.CSS_SELECTOR, '[data-testid="easy-resume-checkpoint"]')
+                    easy = (By.CSS_SELECTOR, ".ez-mode-form #resume_from_checkpoint")
                     full = (By.ID, "resume_from_checkpoint")
                     for locator in (easy, full):
                         wait.until(
@@ -5484,7 +5485,7 @@ class RemoteWorkerCheckpointsTestCase(_TrainingWorkerFixture, WebUITestCase):
 
             driver.refresh()
             self.dismiss_onboarding(driver)
-            status = (By.CSS_SELECTOR, '[data-testid="easy-resume-checkpoint"] + [role="status"]')
+            status = (By.CSS_SELECTOR, '.ez-mode-form #resume_from_checkpoint + [role="status"]')
             wait.until(EC.text_to_be_present_in_element(status, "disconnected"))
             full_status = (By.CSS_SELECTOR, "[data-checkpoint-list-status]")
             self.assertIn("disconnected", driver.find_element(*full_status).get_property("textContent"))
@@ -7022,14 +7023,14 @@ class FormDirtyStateFlowTestCase(_TrainerPageMixin, WebUITestCase):
 
             wait_for_save_state(False)
 
-            def edit_run_name(text):
+            def edit_batch_size(text):
                 field = WebDriverWait(driver, 10).until(
-                    EC.element_to_be_clickable((By.CSS_SELECTOR, '.ez-mode-form input[x-model="tracker_run_name"]'))
+                    EC.element_to_be_clickable((By.CSS_SELECTOR, ".ez-mode-form #train_batch_size"))
                 )
                 field.clear()
                 field.send_keys(text, Keys.TAB)
 
-            edit_run_name("first edit")
+            edit_batch_size("3")
             wait_for_save_state(True)
 
             save_via_ui()
@@ -7059,7 +7060,7 @@ class FormDirtyStateFlowTestCase(_TrainerPageMixin, WebUITestCase):
 
             # Save clears, new edits re-enable
             trainer_page.switch_to_basic_tab()
-            edit_run_name("second edit")
+            edit_batch_size("5")
             wait_for_save_state(True)
 
         self.for_each_browser("test_save_button_dirty_state", scenario)
@@ -15428,11 +15429,7 @@ class CloudWebhookDraftInputTestCase(_TrainerPageMixin, WebUITestCase):
 
 
 class EasyModeFormDirtyTestCase(_TrainerPageMixin, WebUITestCase):
-    """Test that Easy Mode field changes correctly enable the save button.
-
-    Regression test for: Easy Mode events must use .stop modifier to prevent
-    bubbling to form handlers that reset formDirty state.
-    """
+    """Test that changes in either view enable the save button."""
 
     MAX_BROWSERS = 1
 
@@ -15455,9 +15452,7 @@ class EasyModeFormDirtyTestCase(_TrainerPageMixin, WebUITestCase):
             )
             save = (By.CSS_SELECTOR, 'button[aria-label="Save configuration"]')
             self.assertFalse(driver.find_element(*save).is_enabled())
-            family = wait.until(
-                EC.element_to_be_clickable((By.CSS_SELECTOR, '.ez-mode-form select[x-model="model_family"]'))
-            )
+            family = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".ez-mode-form #model_family")))
             Select(family).select_by_value("sdxl")
             wait.until(EC.element_to_be_clickable(save))
 
@@ -15476,23 +15471,11 @@ class EasyModeFormDirtyTestCase(_TrainerPageMixin, WebUITestCase):
             trainer_page.wait_for_tab("model")
             trainer_page.wait_for_htmx()
 
-            # Wait for Easy Mode model family select
-            WebDriverWait(driver, 10).until(
-                lambda d: d.execute_script("return document.querySelector('.ez-mode-form select') !== null;")
+            driver.find_element(By.CSS_SELECTOR, ".ez-mode-form details summary").send_keys(Keys.ENTER)
+            precision = WebDriverWait(driver, 10).until(
+                EC.element_to_be_clickable((By.CSS_SELECTOR, ".ez-mode-form #base_model_precision"))
             )
-
-            # Change a select in Easy Mode (base model precision)
-            driver.execute_script(
-                """
-                const precisionSelect = document.querySelector('.ez-mode-form select[x-model="base_model_precision"]');
-                if (precisionSelect) {
-                    precisionSelect.value = 'int8-quanto';
-                    precisionSelect.dispatchEvent(new Event('change', { bubbles: false }));
-                }
-                """
-            )
-
-            time.sleep(0.2)
+            Select(precision).select_by_value("int8-quanto")
 
             # Verify formDirty is true
             dirty_state = driver.execute_script(
@@ -15668,7 +15651,7 @@ class EasyModeOptimizerSyncTestCase(_TrainerPageMixin, WebUITestCase):
             trainer_page.navigate_to_trainer()
             self.dismiss_onboarding(driver)
             wait = WebDriverWait(driver, 10)
-            easy_batch = (By.CSS_SELECTOR, '.ez-mode-form input[x-model\\.number="train_batch_size"]')
+            easy_batch = (By.CSS_SELECTOR, ".ez-mode-form #train_batch_size")
             batch = wait.until(EC.element_to_be_clickable(easy_batch))
             batch.clear()
             batch.send_keys("5", Keys.TAB)
@@ -15801,19 +15784,12 @@ class SaveAsNewConfigurationTestCase(_TrainerPageMixin, WebUITestCase):
             # Confirm the source config loaded before we edit it.
             trainer_page.switch_to_model_tab()
             trainer_page.wait_for_tab("model")
-            WebDriverWait(driver, 10).until(
-                lambda d: d.find_element(By.ID, "lora_rank").get_attribute("value") in ("32", "32.0"),
-                message="lora_rank did not populate from the loaded config",
-            )
-
-            # The user's scenario: bump rank 32 -> 64 in the form.
-            driver.execute_script(
-                "const el = document.getElementById('lora_rank');"
-                "el.value = arguments[0];"
-                "el.dispatchEvent(new Event('input', { bubbles: true }));"
-                "el.dispatchEvent(new Event('change', { bubbles: true }));",
-                "64",
-            )
+            wait = WebDriverWait(driver, 10)
+            rank = wait.until(EC.element_to_be_clickable((By.ID, "lora_rank")))
+            wait.until(lambda _: rank.get_property("value") in ("32", "32.0"))
+            rank.clear()
+            rank.send_keys("64", Keys.TAB)
+            self.assertEqual(rank.get_property("value"), "64")
 
             # Trigger Save As through the real header dropdown. window.prompt is
             # overridden because Selenium cannot interact with the native dialog. The
