@@ -259,6 +259,11 @@
                 <div class="d-flex flex-wrap gap-2 mt-2">
                     <button type="button" class="btn btn-sm btn-outline-secondary" id="cf-relay-health"
                             :disabled="cfBusy" @click="checkRelayHealth()">Test relay health</button>
+                    <button type="button" class="btn btn-sm btn-outline-warning" id="cf-relay-rotate"
+                            x-show="cfSettings?.can_manage_transport && cfSettings?.relay?.deployed_at"
+                            :disabled="cfBusy" @click="rotateRelayTokens()">
+                        Rotate tokens
+                    </button>
                     <button type="button" class="btn btn-sm btn-outline-danger" id="cf-relay-disconnect"
                             x-show="cfSettings?.can_manage_transport" :disabled="cfBusy" @click="disconnectRelay()">
                         Disconnect relay

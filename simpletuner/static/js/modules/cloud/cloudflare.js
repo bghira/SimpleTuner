@@ -368,6 +368,27 @@ window.cloudCloudflarePanel = function() {
             }
         },
 
+        async rotateRelayTokens() {
+            if (this.cfBusy) return;
+            this.cfBusy = true;
+            this.cfError = '';
+            this.cfNotice = '';
+            try {
+                const response = await fetch('/api/cloud/providers/cloudflare/relay/rotate-tokens', { method: 'POST' });
+                const data = await response.json();
+                if (!response.ok) {
+                    this.cfError = data.detail || 'Could not rotate relay tokens.';
+                    return;
+                }
+                this.cfNotice = 'Relay tokens rotated and redeployed. Reconnect workers with the updated relay secret.';
+                await this.loadCloudflareSettings();
+            } catch {
+                this.cfError = 'Unable to rotate relay tokens.';
+            } finally {
+                this.cfBusy = false;
+            }
+        },
+
         async disconnectRelay() {
             if (this.cfBusy) return;
             this.cfBusy = true;

@@ -229,6 +229,23 @@ class CloudflareRelayTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(rejected["healthy"])
         self.assertIn("rejected", rejected["detail"])
 
+        # Token rotation replaces both encrypted secrets and re-deploys without migration.
+        with patch(
+            "simpletuner.simpletuner_sdk.server.services.cloudflare_config.api_client",
+            side_effect=lambda token: client_cls(
+                base_url="https://api.cloudflare.com/client/v4/",
+                headers={"Authorization": f"Bearer {token}"},
+                transport=httpx.MockTransport(cf_api_handler),
+            ),
+        ):
+            rotated = await cf_routes.rotate_cloudflare_relay_tokens(request=self._request(), user=self.user)
+        self.assertTrue(rotated["success"])
+        new_orch, new_worker = await get_relay_tokens(self.user.id, user_store=self.user_store)
+        self.assertIsNotNone(new_orch)
+        self.assertIsNotNone(new_worker)
+        self.assertNotEqual(new_orch, orch)
+        self.assertNotEqual(new_worker, wrk)
+
         # Disconnect clears URL and secrets.
         cleared = await cf_routes.disconnect_cloudflare_relay(user=self.user)
         self.assertFalse(cleared["relay"]["configured"])
@@ -260,10 +277,23 @@ class CloudflareRelayTests(unittest.IsolatedAsyncioTestCase):
         for expected_id in (
             'id="cf-relay-deploy"',
             'id="cf-relay-health"',
+            'id="cf-relay-rotate"',
             'id="cf-relay-custom-url"',
             'id="cf-relay-save-manual"',
         ):
             self.assertIn(expected_id, html)
+
+        js = RELAY_WORKER_SCRIPT.read_text(encoding="utf-8")
+        for expected_token in (
+            "Content-Range",
+            "/internal/broadcast",
+            "job.status",
+            "job.validation",
+            "job.milestone",
+            "validations\\/",
+            "media_storage",
+        ):
+            self.assertIn(expected_token, js)
 
 
 if __name__ == "__main__":

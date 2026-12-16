@@ -293,6 +293,57 @@ async def test_cloudflare_relay_health(user: User = Depends(check_cloud_access))
     return {"url": state["url"], **health}
 
 
+@router.post("/relay/rotate-tokens")
+async def rotate_cloudflare_relay_tokens(
+    request: Request,
+    user: User = Depends(manage_cloudflare),
+) -> dict[str, Any]:
+    store = get_job_store()
+    state = await get_relay_state(store, user_id=user.id)
+    if not state.get("deployed_at"):
+        raise HTTPException(
+            status_code=409,
+            detail="Token rotation via API requires a Cloudflare-deployed relay. For wrangler-deployed relays, update secrets via wrangler and save them here.",
+        )
+    remote = getattr(request.app.state, "remote_access", None)
+    try:
+        async with resolve_cloudflare_api(user.id, remote_access=remote) as (client, account_id, _source):
+            deployed = await deploy_relay_worker(
+                client,
+                account_id,
+                script_name=state["script_name"],
+                bucket_name=state.get("bucket"),
+                orchestrator_token=None,
+                worker_secret=None,
+                first_deploy=False,
+            )
+    except CloudflareDenied as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+    except TunnelError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+
+    relay_state = await save_relay_config(
+        store,
+        user.id,
+        url=deployed["url"],
+        script_name=deployed["script_name"],
+        bucket=deployed["bucket"],
+        orchestrator_token=deployed["orchestrator_token"],
+        worker_secret=deployed["worker_secret"],
+        status="active",
+        deployed_at=deployed["deployed_at"],
+    )
+    await store.log_audit_event(
+        action="cloudflare.relay.tokens_rotated",
+        provider="cloudflare",
+        details={"script_name": relay_state["script_name"], "url": relay_state["url"]},
+        user_id=str(user.id),
+    )
+    return {"success": True, "relay": relay_state}
+
+
 @router.delete("/relay")
 async def disconnect_cloudflare_relay(user: User = Depends(manage_cloudflare)) -> dict[str, Any]:
     store = get_job_store()

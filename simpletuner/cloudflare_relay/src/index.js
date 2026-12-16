@@ -8,7 +8,8 @@
  */
 
 const RELAY_VERSION = "1";
-const ALLOWED_MEDIA_PREFIX = /^jobs\/[A-Za-z0-9_-]+\/(?:validations|checkpoints|artifacts)\/[A-Za-z0-9._/-]+$/;
+const ALLOWED_MEDIA_PREFIX =
+  /^(?:validations\/[A-Za-z0-9_-]+\/[A-Za-z0-9._/-]+|jobs\/[A-Za-z0-9_-]+\/(?:validations|checkpoints|artifacts)\/[A-Za-z0-9._/-]+)$/;
 
 async function timingSafeEqual(a, b) {
   if (!a || !b || typeof a !== "string" || typeof b !== "string") return false;
@@ -184,6 +185,14 @@ export class WorkerPoolDO {
       return jsonResponse({ delivered: false, queued: true }, 202);
     }
 
+    if (url.pathname === "/internal/broadcast" && request.method === "POST") {
+      const event = await request.json();
+      if (event && typeof event === "object") {
+        this._broadcastToOrchestrators(event);
+      }
+      return jsonResponse({ ok: true });
+    }
+
     return jsonResponse({ error: "Not found" }, 404);
   }
 
@@ -309,20 +318,41 @@ export class JobDO {
     }));
   }
 
+  async _notifyOrchestrators(event) {
+    if (!this.env.WORKER_POOL) return;
+    try {
+      const stub = this.env.WORKER_POOL.get(this.env.WORKER_POOL.idFromName("default"));
+      await stub.fetch("https://relay.internal/internal/broadcast", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(event),
+      });
+    } catch {
+      // Best-effort live notification; state is already persisted in DO SQLite.
+    }
+  }
+
+  _extractJobId(url) {
+    const match = url.pathname.match(/^\/api\/jobs\/([A-Za-z0-9_-]+)/);
+    return match ? match[1] : "";
+  }
+
   async fetch(request) {
     const url = new URL(request.url);
+    const jobId = this._extractJobId(url);
     const suffix = url.pathname.replace(/^\/api\/jobs\/[A-Za-z0-9_-]+/, "") || "/";
 
     if (suffix === "/status" && request.method === "POST") {
       const report = await request.json();
       this._setState("latest_status", report);
       const directives = this._consumeDirectives();
+      await this._notifyOrchestrators({ type: "job.status", job_id: jobId, payload: report, timestamp: Date.now() });
       return jsonResponse({ ok: true, directives });
     }
 
     if (suffix === "/directive" && request.method === "POST") {
       const body = await request.json();
-      const action = body.action;
+      const action = body.action || body.kind;
       if (!["cancel", "checkpoint", "validation", "runtime_config"].includes(action)) {
         return jsonResponse({ error: "Unsupported directive action" }, 400);
       }
@@ -344,6 +374,7 @@ export class JobDO {
         JSON.stringify(body),
         Date.now(),
       );
+      await this._notifyOrchestrators({ type: "job.milestone", job_id: jobId, payload: body, timestamp: Date.now() });
       return jsonResponse({ ok: true });
     }
 
@@ -353,7 +384,23 @@ export class JobDO {
       if (!deliveryId) {
         return jsonResponse({ error: "delivery_id is required" }, 400);
       }
-      const media = Array.isArray(body.media) ? body.media : [];
+      const images = Array.isArray(body.images) ? body.images : [];
+      const videos = Array.isArray(body.videos) ? body.videos : [];
+      const audios = Array.isArray(body.audios) ? body.audios : [];
+      const flatMedia = Array.isArray(body.media)
+        ? body.media
+        : [
+            ...images.map((item) => ({ kind: "image", ...(typeof item === "object" ? item : { data: item }) })),
+            ...videos.map((item) => ({ kind: "video", ...(typeof item === "object" ? item : { data: item }) })),
+            ...audios.map((item) => ({ kind: "audio", ...(typeof item === "object" ? item : { data: item }) })),
+          ];
+      const storedManifest = {
+        media_storage: body.media_storage || "inline",
+        images,
+        videos,
+        audios,
+        media: flatMedia,
+      };
       this.sql.exec(
         `INSERT OR IGNORE INTO validations (delivery_id, step, timestamp, message, media_json, created_at)
          VALUES (?, ?, ?, ?, ?, ?)`,
@@ -361,9 +408,17 @@ export class JobDO {
         typeof body.step === "number" ? body.step : null,
         String(body.timestamp || new Date().toISOString()),
         String(body.message || ""),
-        JSON.stringify(media),
+        JSON.stringify(storedManifest),
         Date.now(),
       );
+      await this._notifyOrchestrators({
+        type: "job.validation",
+        job_id: jobId,
+        delivery_id: deliveryId,
+        step: typeof body.step === "number" ? body.step : null,
+        payload: { ...body, ...storedManifest },
+        timestamp: Date.now(),
+      });
       return jsonResponse({ ok: true, delivery_id: deliveryId });
     }
 
@@ -371,18 +426,26 @@ export class JobDO {
       const rows = this.sql
         .exec("SELECT delivery_id, step, timestamp, message, media_json, created_at FROM validations ORDER BY created_at DESC")
         .toArray()
-        .map((row) => ({
-          delivery_id: row.delivery_id,
-          step: row.step,
-          timestamp: row.timestamp,
-          message: row.message,
-          media: JSON.parse(row.media_json || "[]"),
-          created_at: row.created_at,
-        }));
+        .map((row) => {
+          const parsed = JSON.parse(row.media_json || "{}");
+          const isLegacyList = Array.isArray(parsed);
+          return {
+            delivery_id: row.delivery_id,
+            step: row.step,
+            timestamp: row.timestamp,
+            message: row.message,
+            media_storage: isLegacyList ? "cloudflare_r2" : parsed.media_storage || "inline",
+            images: isLegacyList ? [] : parsed.images || [],
+            videos: isLegacyList ? [] : parsed.videos || [],
+            audios: isLegacyList ? [] : parsed.audios || [],
+            media: isLegacyList ? parsed : parsed.media || [],
+            created_at: row.created_at,
+          };
+        });
       return jsonResponse({ validations: rows });
     }
 
-    if (suffix === "/" && request.method === "GET") {
+    if ((suffix === "/" || suffix === "/state") && request.method === "GET") {
       const state = {};
       for (const row of this.sql.exec("SELECT key, value_json, updated_at FROM job_state").toArray()) {
         state[row.key] = { value: JSON.parse(row.value_json), updated_at: row.updated_at };
@@ -392,15 +455,24 @@ export class JobDO {
         .toArray()
         .map((row) => ({ event: row.event, timestamp: row.timestamp, payload: JSON.parse(row.payload_json) }));
       const validations = this.sql
-        .exec("SELECT delivery_id, step, timestamp, message, media_json FROM validations ORDER BY created_at DESC")
+        .exec("SELECT delivery_id, step, timestamp, message, media_json, created_at FROM validations ORDER BY created_at DESC")
         .toArray()
-        .map((row) => ({
-          delivery_id: row.delivery_id,
-          step: row.step,
-          timestamp: row.timestamp,
-          message: row.message,
-          media: JSON.parse(row.media_json || "[]"),
-        }));
+        .map((row) => {
+          const parsed = JSON.parse(row.media_json || "{}");
+          const isLegacyList = Array.isArray(parsed);
+          return {
+            delivery_id: row.delivery_id,
+            step: row.step,
+            timestamp: row.timestamp,
+            message: row.message,
+            media_storage: isLegacyList ? "cloudflare_r2" : parsed.media_storage || "inline",
+            images: isLegacyList ? [] : parsed.images || [],
+            videos: isLegacyList ? [] : parsed.videos || [],
+            audios: isLegacyList ? [] : parsed.audios || [],
+            media: isLegacyList ? parsed : parsed.media || [],
+            created_at: row.created_at,
+          };
+        });
       return jsonResponse({ state, milestones, validations });
     }
 
@@ -440,14 +512,33 @@ export default {
         return jsonResponse({ ok: true, key, size: object.size, etag: object.httpEtag }, 201);
       }
       if (request.method === "GET" || request.method === "HEAD") {
-        if (!(await isWorkerAuthorized(request, env))) return jsonResponse({ error: "Unauthorized" }, 401);
+        if (!(await isOrchestratorAuthorized(request, env)) && !(await isWorkerAuthorized(request, env))) {
+          return jsonResponse({ error: "Unauthorized" }, 401);
+        }
         const object = await env.ARTIFACTS.get(key, { range: request.headers });
         if (!object) return jsonResponse({ error: "Not found" }, 404);
         const headers = new Headers();
         object.writeHttpMetadata(headers);
         headers.set("etag", object.httpEtag);
         headers.set("Accept-Ranges", "bytes");
-        const status = request.headers.has("Range") && object.range ? 206 : 200;
+        let status = 200;
+        if (request.headers.has("Range") && object.range) {
+          const totalSize = object.size;
+          const start =
+            typeof object.range.suffix === "number"
+              ? Math.max(0, totalSize - object.range.suffix)
+              : object.range.offset || 0;
+          const length =
+            typeof object.range.length === "number" ? object.range.length : Math.max(0, totalSize - start);
+          const end = Math.min(totalSize - 1, start + length - 1);
+          if (totalSize > 0 && end >= start) {
+            headers.set("Content-Range", `bytes ${start}-${end}/${totalSize}`);
+            headers.set("Content-Length", String(end - start + 1));
+            status = 206;
+          }
+        } else if (typeof object.size === "number") {
+          headers.set("Content-Length", String(object.size));
+        }
         return new Response(request.method === "HEAD" ? null : object.body, { status, headers });
       }
       return jsonResponse({ error: "Method not allowed" }, 405);
