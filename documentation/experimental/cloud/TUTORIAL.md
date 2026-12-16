@@ -58,8 +58,10 @@ Models land in `~/.simpletuner/cloud_outputs/`
 
 Upload to any S3-compatible endpoint (AWS S3, MinIO, Backblaze B2, Cloudflare R2):
 
-1. In the **Publishing** tab, configure S3 settings
+1. In the **Publishing** tab (or **Cloud → Cloudflare → Storage (R2)** for managed Cloudflare R2 buckets and lifecycle retention), configure S3 settings
 2. Provide endpoint, bucket, access key, secret key
+
+For remote GPU workers without exposing your orchestrator via a tunnel, see [Cloudflare Workers Relay & R2](CLOUDFLARE.md).
 
 ## Web UI Workflow
 

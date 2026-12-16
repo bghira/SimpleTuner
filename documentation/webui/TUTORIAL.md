@@ -265,7 +265,7 @@ Choose the dataset type and where the data is stored. **Audio Dataset** appears 
 
 [![Dataset type and storage choices including webshart](screenshots/dataset-type.png)](screenshots/dataset-type.png)
 
-For Cloudflare R2, signed-in administrators can open **Browse Cloudflare R2 buckets** in the dataset’s storage settings to choose a bucket in its jurisdiction.
+For Cloudflare R2, signed-in administrators can open **Browse Cloudflare R2 buckets** in the dataset’s storage settings to choose a bucket in its jurisdiction, or manage shared Cloudflare credentials, R2 targets, validation retention, and the Durable Objects worker relay under **Cloud → Cloudflare** (see [Cloudflare Integration](../experimental/cloud/CLOUDFLARE.md)).
 
 For local data, open **Browse directories**. Choose **Use Current** for the open folder, or click a child folder and confirm with **Select: folder-name**. **New Folder** and **Upload** are available here too.
 

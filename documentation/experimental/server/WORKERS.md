@@ -8,8 +8,8 @@ The orchestrator/worker architecture enables:
 
 - **Distributed training** - Run jobs on any machine with GPUs, anywhere
 - **Auto-discovery** - Workers self-register with GPU capabilities
-- **Real-time dispatch** - Jobs dispatched via SSE (Server-Sent Events)
-- **Mixed fleet** - Combine cloud-launched ephemeral workers with persistent on-prem machines
+- **Real-time dispatch** - Jobs dispatched via SSE (Server-Sent Events) or an optional outbound-only [Cloudflare Durable Objects relay](../cloud/CLOUDFLARE.md)
+- **Mixed fleet** - Combine cloud-launched ephemeral workers with persistent on-prem machines (direct SSE and Cloudflare-relay workers can run concurrently)
 - **Fault tolerance** - Orphaned jobs are automatically requeued
 
 ## Worker Types
@@ -43,6 +43,8 @@ The **Create a scoped token** link also preselects optional permissions to list 
 Once connected, open the public WebUI from your phone or copy a new worker enrollment command. The URL carries the WebUI and worker API traffic, including the event stream. Distributed training still uses the network between the GPU hosts. Disconnecting stops the local connector and preserves the tunnel and DNS record for reuse.
 
 Under **Check remote access**, **Check Access and routes** shows Cloudflare Access coverage for the browser login and worker stream. **Run connector diagnostics** checks the tunnel and the local origin.
+
+**Optional outbound-only Cloudflare Relay (no tunnel required).** If you prefer not to run `cloudflared` or expose an inbound hostname for GPU workers, open **Cloud → Cloudflare → Relay (Durable Objects)** to deploy the packaged Cloudflare Worker + SQLite Durable Objects relay and bind an optional R2 bucket for validation media. Set the platform default worker transport under **Cloud → Cloudflare → Overview** or override transport per worker (`inherit`, `direct`, or `cloudflare`) in **GPU Workers → Add Worker** and **Configure Worker → Network**. Changing transport never interrupts an active job; workers adopt the new transport on their next idle boundary. See the [Cloudflare Integration Guide](../cloud/CLOUDFLARE.md).
 
 ### 2. Create a Worker Token
 
@@ -101,6 +103,20 @@ export SIMPLETUNER_WORKER_PERSISTENT=true
 
 simpletuner worker
 ```
+
+To connect via a deployed Cloudflare Relay instead of direct HTTP/SSE:
+
+```bash
+simpletuner worker \
+  --transport cloudflare \
+  --relay-url https://simpletuner-relay.example.workers.dev \
+  --relay-token YOUR_RELAY_WORKER_SECRET \
+  --worker-token wt_xxxxxxxxxxxx \
+  --name gpu-worker-1 \
+  --persistent
+```
+
+Or set `SIMPLETUNER_WORKER_TRANSPORT=cloudflare`, `SIMPLETUNER_CF_RELAY_URL`, and `SIMPLETUNER_CF_RELAY_TOKEN`.
 
 The worker will:
 
@@ -478,7 +494,8 @@ See [Audit Guide](AUDIT.md) for log access.
 |----------|--------|-------------|
 | `/api/admin/workers` | GET | List all workers |
 | `/api/admin/workers` | POST | Create worker token |
-| `/api/admin/workers/{id}` | PATCH | Set `gpu_ids` or `distributed_address_override` |
+| `/api/admin/workers/{id}` | PATCH | Set `gpu_ids`, `distributed_address_override`, or `transport` (`inherit`/`direct`/`cloudflare`) |
+| `/api/admin/workers/{id}/migrate-transport` | POST | Ask a connected worker to switch to its effective transport when idle |
 | `/api/admin/workers/{id}` | DELETE | Remove worker |
 | `/api/admin/workers/{id}/drain` | POST | Drain worker |
 | `/api/admin/workers/{id}/resume` | POST | Resume worker scheduling |
@@ -489,4 +506,5 @@ See [Audit Guide](AUDIT.md) for log access.
 - [Enterprise Guide](ENTERPRISE.md) - SSO, quotas, approval workflows
 - [Job Queue](../../JOB_QUEUE.md) - Queue scheduling and priorities
 - [Cloud Training](../cloud/README.md) - Cloud provider integration
+- [Cloudflare Relay & R2](../cloud/CLOUDFLARE.md) - Outbound Durable Objects worker relay and R2 validation media
 - [API Tutorial](../../api/TUTORIAL.md) - Local training via REST API

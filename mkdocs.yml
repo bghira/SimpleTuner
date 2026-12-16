@@ -361,6 +361,7 @@ nav:
   - Cloud Training:
     - experimental/cloud/README.md
     - Tutorial: experimental/cloud/TUTORIAL.md
+    - Cloudflare (Relay & R2): experimental/cloud/CLOUDFLARE.md
     - Replicate: experimental/cloud/REPLICATE.md
     - Operations Guide: experimental/cloud/OPERATIONS_TUTORIAL.md
     - Queue System: experimental/cloud/QUEUE.md
