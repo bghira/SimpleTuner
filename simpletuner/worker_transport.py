@@ -227,7 +227,7 @@ class DirectTransport(WorkerTransport):
                 f"{self.orchestrator_url}/api/workers/job/{job_id}/status",
                 headers=headers,
                 json=payload,
-                timeout=30,
+                timeout=10,
             )
             response.raise_for_status()
 

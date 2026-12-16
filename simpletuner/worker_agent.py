@@ -419,7 +419,7 @@ class WorkerAgent:
             logger.warning("Invalid SSE data from orchestrator")
             return
 
-        await self._handle_event(event)
+        await WorkerAgent._handle_event(self, event)
 
     async def _handle_event(self, event: dict[str, Any]):
         """Process a decoded control event from either direct SSE or Cloudflare relay."""
