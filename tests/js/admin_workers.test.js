@@ -348,6 +348,7 @@ describe('adminWorkerMethods', () => {
                 body: JSON.stringify({
                     name: 'gpu-worker-1',
                     worker_type: 'persistent',
+                    transport: 'inherit',
                     labels: { gpu: 'nvidia', region: 'us-west' },
                 }),
             });
@@ -970,6 +971,7 @@ describe('adminWorkerMethods', () => {
                 output: '',
                 name: '',
                 worker_type: 'persistent',
+                transport: 'inherit',
                 labels_str: '',
             });
         });
@@ -987,6 +989,7 @@ describe('adminWorkerMethods', () => {
                 output: '',
                 name: '',
                 worker_type: 'persistent',
+                transport: 'inherit',
                 labels_str: '',
             });
         });
@@ -1101,7 +1104,7 @@ describe('workersPageComponent', () => {
         const component = window.workersPageComponent();
 
         expect(component.workerFormOpen).toBe(false);
-        expect(component.workerForm).toEqual({ output: '', name: '', worker_type: 'persistent', labels_str: '' });
+        expect(component.workerForm).toEqual({ output: '', name: '', worker_type: 'persistent', transport: 'inherit', labels_str: '' });
         expect(component.workerTokenModalOpen).toBe(false);
         expect(component.workerToken).toBe('');
         expect(component.workerConnectionCommand).toBe('');
