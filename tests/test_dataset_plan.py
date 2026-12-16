@@ -76,6 +76,16 @@ class StrictI2VDatasetValidationTest(unittest.TestCase):
             {"id": "text-embeds", "dataset_type": "text_embeds", "type": "local", "default": True},
         ]
 
+    def test_batch_sizes_must_match_the_authored_resolutions(self):
+        datasets = self._base_datasets()
+        datasets[0].update(instance_data_dir="images", resolution=[512, 768], train_batch_size=[8])
+        datasets[1]["cache_dir"] = "cache/text"
+        errors = [issue.message for issue in compute_validations(datasets) if issue.level == "error"]
+        self.assertEqual(len(errors), 1)
+        self.assertRegex(errors[0], "image-dataset.*train_batch_size.*resolution.*same length")
+        datasets[0]["train_batch_size"] = [8, 4]
+        self.assertFalse([issue for issue in compute_validations(datasets) if issue.level == "error"])
+
     def test_dataset_plan_rejects_disabled_audio_and_conditioning_targets(self):
         for field, role in (("conditioning_data", "conditioning"), ("s2v_datasets", "audio")):
             with self.subTest(field=field):

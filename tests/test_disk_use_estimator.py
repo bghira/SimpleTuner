@@ -128,6 +128,13 @@ class WorkerMediaCacheTest(unittest.TestCase):
         self.assertEqual(without["text_cache_bytes"], 2 * prompt_bytes)
         self.assertEqual(without["vae_cache_bytes"], result["vae_cache_bytes"])
 
+    def test_resolution_variants_share_source_and_text_but_cache_separate_latents(self):
+        self.dataset.update(dataset_type="image", resolution=[512, 1024], train_batch_size=[8, 2])
+        self.add_files("png")
+        result = self.estimate(model_family="hidream")
+        self.assertEqual(result["vae_cache_bytes"], 2 * (131072 + 524288))
+        self.assertEqual(result["text_cache_prompts"], 1)
+
     def test_edit_conditioning_is_per_file_but_dropout_can_be_shared(self):
         self.dataset.update(dataset_type="image", resolution=512)
         self.add_files("png")

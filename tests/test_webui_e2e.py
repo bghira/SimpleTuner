@@ -10352,10 +10352,11 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             tab = DatasetsTab(driver, base_url=self.base_url)
             wait = WebDriverWait(driver, 12)
             trainer.navigate_to_trainer()
+            self.dismiss_onboarding(driver)
+            trainer.switch_to_datasets_tab()
             for before, after, expected in (("768", "512, 1024", [512, 1024]), ("512, 1024", "896", 896)):
-                self.dismiss_onboarding(driver)
-                trainer.switch_to_datasets_tab()
                 trainer.wait_for_tab("datasets")
+                self.dismiss_onboarding(driver)
                 toggle = wait.until(
                     EC.presence_of_element_located((By.CSS_SELECTOR, '[data-dataset-id="sizes"] .list-item-toggle'))
                 )
@@ -10371,12 +10372,35 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
                 self.assertEqual(field.get_attribute("value"), before)
                 field.clear()
                 field.send_keys(after, Keys.TAB)
+                search = driver.find_element(By.CSS_SELECTOR, '.dataset-editor input[aria-label="Find a setting"]')
+                search.send_keys("train_batch_size", Keys.ENTER)
+                batch = wait.until(
+                    EC.visibility_of_element_located((By.CSS_SELECTOR, 'input[data-setting="train_batch_size"]'))
+                )
+                wait.until(lambda d: d.switch_to.active_element == batch)
+                if isinstance(expected, list):
+                    batch.send_keys("8, 4, 2", Keys.TAB)
+                    tab.save_datasets()
+                    self.assertEqual(batch.get_attribute("aria-invalid"), "true")
+                    self.assertEqual(json.loads(path.read_text()), [dataset])
+                    batch.clear()
+                    batch.send_keys("8, 2", Keys.TAB)
+                    wait.until(lambda d: not d.find_elements(By.CSS_SELECTOR, ".dataset-editor .alert-danger"))
+                else:
+                    self.assertEqual(batch.get_attribute("value"), "8, 2")
+                    self.assertEqual(batch.get_attribute("aria-invalid"), "true")
+                    batch.clear()
+                    batch.send_keys(Keys.TAB)
                 wait.until(lambda d: d.execute_script("return Alpine.store('trainer').hasUnsavedChanges"))
                 tab.save_datasets()
                 wait.until(lambda d: d.execute_script("return !Alpine.store('trainer').hasUnsavedChanges"))
                 saved = [entry for entry in json.loads(path.read_text()) if entry.get("dataset_type") == "image"]
                 self.assertEqual([(item["id"], item["resolution"]) for item in saved], [("sizes", expected)])
                 self.assertEqual(saved[0]["cache_dir_vae"], "cache/{resolution}")
+                if isinstance(expected, list):
+                    self.assertEqual(saved[0]["train_batch_size"], [8, 2])
+                else:
+                    self.assertNotIn("train_batch_size", saved[0])
                 summaries = driver.execute_script(
                     "return fetch('/api/datasets/viewer/summaries').then(response => response.json())"
                 )
@@ -10410,12 +10434,12 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             datasets_tab.switch_modal_tab("sampling")
             WebDriverWait(driver, 10).until(
                 lambda d: d.execute_script(
-                    "return !!document.querySelector('.dataset-modal input[x-model\\\\.number\\\\.lazy=\"editingDataset.train_batch_size\"]');"
+                    "return !!document.querySelector('.dataset-modal input[data-setting=train_batch_size]');"
                 )
             )
             driver.execute_script(
                 """
-                const input = document.querySelector('.dataset-modal input[x-model\\\\.number\\\\.lazy="editingDataset.train_batch_size"]');
+                const input = document.querySelector('.dataset-modal input[data-setting=train_batch_size]');
                 input.scrollIntoView({ block: 'center' });
                 input.value = '3';
                 input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -10476,7 +10500,7 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             hidden_for_conditioning = WebDriverWait(driver, 5).until(
                 lambda d: d.execute_script(
                     """
-                    const input = document.querySelector('.dataset-modal input[x-model\\\\.number\\\\.lazy="editingDataset.train_batch_size"]');
+                    const input = document.querySelector('.dataset-modal input[data-setting=train_batch_size]');
                     const field = input ? input.closest('.col-md-4') : null;
                     return field ? window.getComputedStyle(field).display === 'none' : false;
                     """
@@ -10991,7 +11015,13 @@ class DatasetLayoutTestCase(WebUITestCase):
             self.assertEqual(editor.get_attribute("value"), "[")
             self.assertEqual(self.plan.read_text(), original)
             rows = json.loads(original)
-            rows[0].update(repeats=7, compress_cache=False, custom={"_tag": "preserved"})
+            rows[0].update(resolution_type="area", resolution=[0.5, 1.0], train_batch_size=[4])
+            editor.clear()
+            editor.send_keys(json.dumps(rows))
+            save.click()
+            wait.until(EC.text_to_be_present_in_element((By.ID, "dataset-json-error"), "same length"))
+            self.assertEqual(self.plan.read_text(), original)
+            rows[0].update(train_batch_size=[4, 2], repeats=7, compress_cache=False, custom={"_tag": "preserved"})
             editor.clear()
             editor.send_keys(json.dumps(rows))
             save.click()
@@ -11002,6 +11032,11 @@ class DatasetLayoutTestCase(WebUITestCase):
             self.assertEqual(saved["custom"], {"_tag": "preserved"})
             driver.find_element(By.CSS_SELECTOR, ".mode-switcher button:first-child").click()
             self.assertEqual(driver.execute_script("return Alpine.store('trainer').datasets[0].repeats"), 7)
+            save.click()
+            wait.until(lambda d: d.execute_script("return !Alpine.store('trainer').datasetSaving"))
+            saved = json.loads(self.plan.read_text())[0]
+            self.assertEqual(saved["resolution_type"], "area")
+            self.assertEqual(saved["train_batch_size"], [4, 2])
 
         self.for_each_browser("dataset-json-draft", scenario)
 

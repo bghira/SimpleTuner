@@ -16,6 +16,8 @@ class TestWebshartEditor(unittest.TestCase):
             "metadata",
             "filter_func.max_white_fraction",
             "filter_func.max_black_fraction",
+            "resolution",
+            "resolution_type",
             "train_batch_size",
             "disable_validation",
             "compress_cache",

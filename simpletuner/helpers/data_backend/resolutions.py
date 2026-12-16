@@ -3,8 +3,14 @@
 import math
 import os
 from copy import deepcopy
+from typing import NamedTuple
 
-from simpletuner.helpers.data_backend.dataset_types import DatasetType, ensure_dataset_type
+from simpletuner.helpers.data_backend.dataset_types import DatasetType, ensure_dataset_type, parse_positive_train_batch_size
+
+
+class _Variant(NamedTuple):
+    resolution: int | float | str
+    batch_size: int | None
 
 
 def validate_unique_dataset_ids(configs):
@@ -20,30 +26,43 @@ def validate_unique_dataset_ids(configs):
 
 def _resolutions(dataset):
     values = dataset.get("resolution")
-    if not isinstance(values, list) or dataset.get("disabled") or dataset.get("disable"):
+    batches = dataset.get("train_batch_size")
+    per_size = isinstance(batches, list)
+    if dataset.get("disabled") or dataset.get("disable") or not (isinstance(values, list) or per_size):
         return None
-    if ensure_dataset_type(dataset.get("dataset_type"), default=DatasetType.IMAGE) not in (
+    dataset_type = ensure_dataset_type(dataset.get("dataset_type"), default=DatasetType.IMAGE)
+    if not isinstance(values, list) or dataset_type not in (
         DatasetType.IMAGE,
         DatasetType.VIDEO,
         DatasetType.CONDITIONING,
         DatasetType.EVAL,
     ):
+        if per_size:
+            raise ValueError(f"(id={dataset.get('id')}) A train_batch_size list requires a dataset with a resolution list.")
         return None
     if not dataset.get("id"):
         raise ValueError("Each dataset needs a unique 'id' field.")
     if not values:
         raise ValueError(f"(id={dataset['id']}) resolution must be a non-empty list.")
+    if per_size and len(batches) != len(values):
+        raise ValueError(
+            f"(id={dataset['id']}) train_batch_size and resolution lists must have the same length "
+            f"(expected {len(values)} batch sizes, got {len(batches)})."
+        )
 
     # Compare numeric values, retaining the first spelling for IDs and cache paths.
     unique = {}
-    for value in values:
+    for index, value in enumerate(values):
         try:
             number = float(value)
         except (TypeError, ValueError, OverflowError) as exc:
             raise ValueError(f"(id={dataset['id']}) Invalid resolution {value!r}.") from exc
         if isinstance(value, bool) or not math.isfinite(number) or number <= 0:
             raise ValueError(f"(id={dataset['id']}) Invalid resolution {value!r}.")
-        unique.setdefault(number, value)
+        batch = parse_positive_train_batch_size(batches[index], dataset["id"]) if per_size else None
+        first = unique.setdefault(number, _Variant(value, batch))
+        if first.batch_size != batch:
+            raise ValueError(f"(id={dataset['id']}) Repeated resolution {value} has conflicting train_batch_size values.")
     return unique
 
 
@@ -60,7 +79,7 @@ def expand_dataset_resolutions(datasets: list[dict]) -> list[dict]:
 
     def linked_id(target, size):
         if isinstance(target, str) and target in sizes and size in sizes[target]:
-            return f"{target}-{sizes[target][size]}"
+            return f"{target}-{sizes[target][size].resolution}"
         return target
 
     expanded = []
@@ -69,10 +88,12 @@ def expand_dataset_resolutions(datasets: list[dict]) -> list[dict]:
         if dataset_id not in sizes or dataset.get("disabled") or dataset.get("disable"):
             expanded.append(dataset)
             continue
-        for size, value in sizes[dataset_id].items():
+        for size, (value, batch) in sizes[dataset_id].items():
             entry = deepcopy(dataset)
             entry["id"] = f"{dataset_id}-{value}"
             entry["resolution"] = value
+            if batch is not None:
+                entry["train_batch_size"] = batch
             if suffix := entry.pop("cache_file_suffix", None):
                 suffix = str(suffix)
                 entry["cache_file_suffix"] = (

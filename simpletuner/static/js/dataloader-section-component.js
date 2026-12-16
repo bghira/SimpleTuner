@@ -87,6 +87,58 @@ const SKIP_DISCOVERY_OPTIONS = [
 
 const TRAIN_BATCH_SIZE_DATASET_TYPES = new Set(['image', 'video', 'audio', 'caption']);
 
+const batchSize = {
+    supported(dataset) {
+        return typeof dataset?.dataset_type === 'string' && TRAIN_BATCH_SIZE_DATASET_TYPES.has(dataset.dataset_type.toLowerCase());
+    },
+    perResolution(dataset) {
+        return ['image', 'video'].includes(dataset.dataset_type) && Array.isArray(dataset.resolution);
+    },
+    normalize(dataset) {
+        const raw = dataset.train_batch_size;
+        if (!this.supported(dataset) || raw == null || raw === '') {
+            delete dataset.train_batch_size;
+            return;
+        }
+        const integer = value => typeof value === 'string' && /^[1-9]\d*$/.test(value) ? Number(value) : value;
+        dataset.train_batch_size = Array.isArray(raw) ? raw.map(integer) : integer(raw);
+    },
+    edit(dataset, text) {
+        const values = text.split(',').map(value => value.trim());
+        dataset.train_batch_size = values.length === 1 ? values[0] : values;
+        this.normalize(dataset);
+    },
+    error(dataset) {
+        const sizes = dataset.train_batch_size;
+        if (sizes == null || dataset.disabled || dataset.disable) return '';
+        const values = Array.isArray(sizes) ? sizes : [sizes];
+        if (!values.length || values.some(n => !Number.isSafeInteger(n) || n < 1)) {
+            return 'Enter positive whole numbers for batch size.';
+        }
+        if (!Array.isArray(sizes)) return '';
+        if (!this.perResolution(dataset)) return 'Use one batch size for this dataset or clear the field.';
+        if (sizes.length !== dataset.resolution.length) {
+            return `Enter one shared batch size or ${dataset.resolution.length} sizes for ${dataset.resolution.join(', ')}.`;
+        }
+        const seen = new Map();
+        for (const [i, resolution] of dataset.resolution.entries()) {
+            const key = Number(resolution);
+            if (seen.has(key) && seen.get(key) !== sizes[i]) return `Use the same batch size for each occurrence of ${resolution}.`;
+            seen.set(key, sizes[i]);
+        }
+        return '';
+    },
+    hint(dataset) {
+        if (!this.perResolution(dataset)) return 'Leave blank to use the global batch size.';
+        const sizes = dataset.train_batch_size;
+        if (Array.isArray(sizes) && sizes.length === dataset.resolution.length) {
+            return dataset.resolution.map((resolution, i) => resolution + ' → ' + sizes[i]).join(' · ');
+        }
+        return 'Use one size for all or enter comma-separated sizes for ' + dataset.resolution.join(', ') + ' in order.';
+    },
+};
+window.datasetBatchSize = batchSize;
+
 window.CONDITIONING_GENERATOR_TYPES = window.CONDITIONING_GENERATOR_TYPES || CONDITIONING_GENERATOR_TYPES;
 
 const DATASET_COLLAPSE_SECTION_MAP = {
@@ -195,6 +247,12 @@ function dataloaderSectionComponent() {
     get datasets() {
         return this.trainer.datasets || [];
     },
+    resolutionSummary(dataset) {
+        const value = dataset.resolution;
+        if (Array.isArray(value) && value.length > 2) return value.length + ' resolutions';
+        const unit = dataset.resolution_type === 'area' ? 'MP' : dataset.resolution_type === 'pixel_area' ? 'area' : 'px';
+        return (Array.isArray(value) ? value.join(', ') : value || '—') + ' ' + unit;
+    },
     datasetStorage(dataset) {
         if (dataset.dataset_type === 'text_embeds' && this.normalizeBoolean(dataset.text_cache_encode_only)) {
             return {
@@ -234,8 +292,11 @@ function dataloaderSectionComponent() {
         return this.trainer.hasUnsavedChanges || false;
     },
     get loadValidationErrors() {
-        // Get validation errors that were returned when loading the dataset config
-        return this.trainer.loadValidationErrors || [];
+        return (this.trainer.loadValidationErrors || []).filter(issue => {
+            if (!issue.field.endsWith('.train_batch_size')) return true;
+            const dataset = this.datasetForIssue(issue.field);
+            return dataset && batchSize.error(dataset);
+        });
     },
     get modelContext() {
         const trainer = Alpine.store('trainer');
@@ -414,12 +475,8 @@ function dataloaderSectionComponent() {
         this.datasetSearchQuery = '';
     },
 
-    supportsTrainBatchSize(dataset) {
-        const datasetType = typeof dataset?.dataset_type === 'string'
-            ? dataset.dataset_type.toLowerCase()
-            : '';
-        return TRAIN_BATCH_SIZE_DATASET_TYPES.has(datasetType);
-    },
+    batchSize,
+    supportsTrainBatchSize: batchSize.supported,
     isEmbed(dataset) {
         return ['text_embeds', 'image_embeds'].includes(dataset.dataset_type);
     },

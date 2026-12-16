@@ -65,6 +65,15 @@ class TrainingDiskUseTest(unittest.TestCase):
         self.assertFalse(result["cache_partial"])
         self.assertIsNone(result["copy"])
 
+    def test_multi_resolution_hub_source_without_a_shared_key_is_measured_once(self):
+        datasets = [{"id": "hub", "type": "huggingface", "resolution": [512, 1024], "train_batch_size": [8, 2]}]
+        result = TrainingDiskUseEstimator(self.config, datasets).estimate(
+            model_bytes=GB, trainable_parameters=1, dataset_sizes={0: DatasetSize(10, GB)}
+        )
+        self.assertEqual(result["dataset_bytes"], GB)
+        self.assertEqual(result["vae_cache_samples"], 20)
+        self.assertEqual(result["text_cache_prompts"], 10)
+
     def test_unknown_model_still_accounts_for_dataset_and_transfer(self):
         result = TrainingDiskUseEstimator({}, [{"type": "huggingface"}]).estimate(
             model_bytes=None, trainable_parameters=None, dataset_sizes={0: DatasetSize(None, 100)}, transfer_bytes=1
