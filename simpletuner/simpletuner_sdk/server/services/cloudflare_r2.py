@@ -55,3 +55,55 @@ async def provision_bucket_key(client, account, jurisdiction, bucket, name):
         )
     )["result"]
     return token["id"], hashlib.sha256(token["value"].encode()).hexdigest()
+
+
+VALIDATION_LIFECYCLE_RULE_ID = "simpletuner-validation-retention"
+
+
+async def set_validation_lifecycle_rule(
+    client,
+    account: str,
+    jurisdiction: Jurisdiction,
+    bucket: str,
+    retention_days: int,
+    *,
+    prefix: str = "jobs/",
+) -> dict:
+    """Configure or remove the R2 object expiration lifecycle rule for validation media."""
+    if not isinstance(retention_days, int) or isinstance(retention_days, bool) or not 0 <= retention_days <= 3650:
+        raise ValueError("Validation retention must be between 0 (disabled) and 3650 days.")
+
+    headers = {"cf-r2-jurisdiction": jurisdiction}
+    path = f"accounts/{account}/r2/buckets/{bucket}/lifecycle"
+    existing_rules: list[dict] = []
+    try:
+        current = await api_request(client, "GET", path, headers=headers)
+        rules = (current.get("result") or {}).get("rules")
+        if isinstance(rules, list):
+            existing_rules = [r for r in rules if isinstance(r, dict) and r.get("id") != VALIDATION_LIFECYCLE_RULE_ID]
+    except TunnelError:
+        existing_rules = []
+
+    if retention_days > 0:
+        existing_rules.append(
+            {
+                "id": VALIDATION_LIFECYCLE_RULE_ID,
+                "enabled": True,
+                "conditions": {"prefix": prefix},
+                "deleteObjectsTransition": {
+                    "condition": {
+                        "type": "Age",
+                        "maxAge": retention_days * 86400,
+                    }
+                },
+            }
+        )
+
+    await api_request(client, "PUT", path, headers=headers, json={"rules": existing_rules})
+    return {
+        "bucket": bucket,
+        "jurisdiction": jurisdiction,
+        "prefix": prefix,
+        "retention_days": retention_days,
+        "enabled": retention_days > 0,
+    }

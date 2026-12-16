@@ -1862,7 +1862,26 @@ async def create_worker(
     from .output_storage import set_initial_destination
 
     await worker_repo.create_worker(worker)
-    await set_initial_destination(worker_repo, user.id, worker_id, body.output_destination)
+    initial_destination = body.output_destination
+    if not initial_destination and user is not None:
+        default_transport = await _resolve_default_worker_transport()
+        if worker.effective_transport(default_transport) == "cloudflare":
+            try:
+                from ..services.cloud.container import get_job_store
+                from ..services.cloudflare_config import get_cloudflare_config
+                from ..services.cloudflare_media import select_default_r2_output_destination
+                from ..services.cloudflare_relay import get_relay_state
+
+                store = get_job_store()
+                cf_cfg = await get_cloudflare_config(store)
+                if cf_cfg.get("default_r2_artifacts", True):
+                    relay_state = await get_relay_state(store, user_id=user.id)
+                    r2_dest = select_default_r2_output_destination(user.id, relay_bucket=relay_state.get("bucket"))
+                    if r2_dest and r2_dest.get("name"):
+                        initial_destination = str(r2_dest["name"])
+            except Exception:
+                logger.debug("Could not resolve default Cloudflare R2 destination for worker", exc_info=True)
+    await set_initial_destination(worker_repo, user.id, worker_id, initial_destination)
 
     logger.info(
         "Worker %s created by user %s from IP %s",
