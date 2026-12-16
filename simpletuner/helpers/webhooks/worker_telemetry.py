@@ -1,7 +1,12 @@
+import base64
 import logging
+import mimetypes
+import os
+import re
 from collections import deque
 from threading import Condition, Thread
 from time import monotonic, sleep
+from urllib.parse import quote
 from uuid import uuid4
 
 import requests
@@ -11,15 +16,72 @@ _DATASET_STATS_INTERVAL = 5.0
 _RETRY_INTERVAL = 5.0
 _REQUEST_TIMEOUT = 5.0
 _DELIVERY_TIMEOUT = (5.0, 20.0)
+_MEDIA_UPLOAD_TIMEOUT = (5.0, 60.0)
 _DELIVERY_SHUTDOWN_TIMEOUT = 30.0
 _DELIVERY_ATTEMPTS = 4
 _DELIVERY_QUEUE_SIZE = 128
+
+_DATA_URL_RE = re.compile(r"^data:(?P<mime>[^;]+);base64,(?P<data>.+)$", re.DOTALL)
+_DEFAULT_MEDIA_MIME = {"images": "image/png", "videos": "video/mp4", "audios": "audio/wav"}
+_DEFAULT_MEDIA_EXT = {"images": ".png", "videos": ".mp4", "audios": ".wav"}
+
+
+def _decode_media_item(item: object, kind: str, index: int) -> tuple[bytes, str, str, dict]:
+    """Extract raw bytes, MIME type, safe filename, and metadata from a validation media item."""
+    meta: dict = {}
+    raw_value: str | None = None
+    explicit_mime: str | None = None
+    explicit_name: str | None = None
+
+    if isinstance(item, str):
+        raw_value = item
+    elif isinstance(item, dict):
+        for key in ("prompt", "caption", "label", "seed", "width", "height", "duration"):
+            if key in item and item[key] is not None:
+                meta[key] = item[key]
+        explicit_mime = item.get("content_type") or item.get("mime_type")
+        explicit_name = item.get("name") or item.get("filename")
+        for data_key in ("data", "base64", "image", "video", "audio", "content"):
+            val = item.get(data_key)
+            if isinstance(val, str) and val:
+                raw_value = val
+                break
+
+    if not raw_value:
+        raise ValueError("Validation media item has no base64 payload")
+
+    match = _DATA_URL_RE.match(raw_value.strip())
+    if match:
+        mime = explicit_mime or match.group("mime").strip()
+        b64_payload = match.group("data").strip()
+    else:
+        mime = explicit_mime or _DEFAULT_MEDIA_MIME.get(kind, "application/octet-stream")
+        b64_payload = raw_value.strip()
+
+    raw_bytes = base64.b64decode(b64_payload, validate=False)
+    ext = mimetypes.guess_extension(mime) or _DEFAULT_MEDIA_EXT.get(kind, ".bin")
+    if ext == ".jpe":
+        ext = ".jpg"
+    if explicit_name:
+        safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", str(explicit_name)).strip("._") or f"{kind[:-1]}_{index:03d}{ext}"
+    else:
+        safe_name = f"{kind[:-1]}_{index:03d}{ext}"
+    return raw_bytes, mime, safe_name, meta
 
 
 class WorkerTelemetrySender:
     """Send progress snapshots, validation outputs, and training milestones in the background."""
 
-    def __init__(self, url: str, token: str, session_id: str | None = None):
+    def __init__(
+        self,
+        url: str,
+        token: str,
+        session_id: str | None = None,
+        *,
+        relay_url: str | None = None,
+        relay_token: str | None = None,
+        job_id: str | None = None,
+    ):
         self._url = url
         self._validation_url = url.removesuffix("/status") + "/validation"
         self._milestone_url = url.removesuffix("/status") + "/milestone"
@@ -27,6 +89,11 @@ class WorkerTelemetrySender:
         self._headers = {"X-Worker-Token": token}
         if session_id:
             self._headers["X-Worker-Session"] = session_id
+        resolved_relay = relay_url if relay_url is not None else os.environ.get("SIMPLETUNER_CF_RELAY_URL")
+        self._relay_url = resolved_relay.rstrip("/") if resolved_relay else None
+        self._relay_token = relay_token or os.environ.get("SIMPLETUNER_CF_RELAY_TOKEN") or token
+        self._job_id = job_id or os.environ.get("SIMPLETUNER_JOB_ID")
+        self._r2_media_disabled = False
         self._pending: dict[str, dict] = {}
         self._deliveries: deque[tuple[str, dict]] = deque(maxlen=_DELIVERY_QUEUE_SIZE)
         self._condition = Condition()
@@ -112,6 +179,80 @@ class WorkerTelemetrySender:
                 interval = self._send_batch(session, batch)
                 send_after = monotonic() + interval
 
+    def _upload_validation_media_to_r2(self, session: requests.Session, report: dict) -> dict:
+        """Upload validation binaries directly to the Cloudflare Relay R2 proxy.
+
+        Returns a compact manifest referencing R2 object keys when the relay
+        has an R2 bucket bound, or falls back to the original inline report
+        if R2 is unavailable so validation outputs are never dropped.
+        """
+        if not self._relay_url or not self._job_id or self._r2_media_disabled:
+            return report
+        if report.get("media_storage") == "cloudflare_r2":
+            return report
+        if not any(report.get(kind) for kind in ("images", "videos", "audios")):
+            return report
+
+        delivery_id = str(report.get("delivery_id") or uuid4())
+        step_raw = report.get("step")
+        step_segment = f"step-{step_raw}" if step_raw is not None else "step-latest"
+        manifest: dict = {
+            **report,
+            "delivery_id": delivery_id,
+            "media_storage": "cloudflare_r2",
+        }
+        uploaded_any = False
+        flat_media: list[dict] = []
+        kind_singular = {"images": "image", "videos": "video", "audios": "audio"}
+
+        for kind in ("images", "videos", "audios"):
+            items = report.get(kind)
+            if not items:
+                continue
+            entries: list[dict] = []
+            for idx, item in enumerate(items):
+                try:
+                    raw_bytes, mime, filename, meta = _decode_media_item(item, kind, idx)
+                except Exception:
+                    return report
+                key = f"validations/{self._job_id}/{step_segment}/{delivery_id}/{filename}"
+                upload_url = f"{self._relay_url}/api/media/{quote(key, safe='/')}"
+                try:
+                    resp = session.put(
+                        upload_url,
+                        headers={
+                            "X-Worker-Token": self._relay_token,
+                            "Content-Type": mime,
+                        },
+                        data=raw_bytes,
+                        timeout=_MEDIA_UPLOAD_TIMEOUT,
+                        allow_redirects=False,
+                    )
+                    if resp.status_code == 501:
+                        self._r2_media_disabled = True
+                        logging.info("Cloudflare relay has no R2 bucket bound; using inline validation delivery")
+                        return report
+                    resp.raise_for_status()
+                except requests.RequestException as exc:
+                    logging.warning("R2 validation media upload failed (%s); falling back to inline delivery", exc)
+                    return report
+                entry = {
+                    "key": key,
+                    "name": filename,
+                    "content_type": mime,
+                    "size": len(raw_bytes),
+                    **meta,
+                }
+                entries.append(entry)
+                flat_media.append({"kind": kind_singular[kind], **entry})
+                uploaded_any = True
+            manifest[kind] = entries
+
+        if uploaded_any:
+            manifest["media"] = flat_media
+            return manifest
+        return report
+
     def _send_deliveries(self) -> None:
         with requests.Session() as session:
             while True:
@@ -121,9 +262,11 @@ class WorkerTelemetrySender:
                         return
                     url, report = self._deliveries.popleft()
 
+                payload = self._upload_validation_media_to_r2(session, report) if url == self._validation_url else report
+
                 for attempt in range(_DELIVERY_ATTEMPTS):
                     try:
-                        self._post(session, url, report, timeout=_DELIVERY_TIMEOUT)
+                        self._post(session, url, payload, timeout=_DELIVERY_TIMEOUT)
                     except requests.RequestException as exc:
                         response = exc.response
                         retryable = isinstance(

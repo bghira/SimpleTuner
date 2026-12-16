@@ -121,6 +121,24 @@ async def validation_page(action: dict, environment: str | None, user: User) -> 
             else:
                 names = await asyncio.to_thread(CHECKPOINTS_SERVICE.list_environment_checkpoint_names, environment)
             if not names:
+                if job is not None:
+                    from ..cloudflare_media import fetch_r2_validation_gallery
+
+                    r2_page = await fetch_r2_validation_gallery(
+                        job.job_id,
+                        offset=offset,
+                        limit=GALLERY_PAGE_SIZE,
+                        images_only=True,
+                        include_inline_data=True,
+                        user_id=user.id,
+                    )
+                    if r2_page and r2_page["assets"]:
+                        description = f"Run {job.job_id}, Cloudflare R2 validation gallery"
+                        return ImagePage(
+                            description,
+                            [(item["name"], item.get("data")) for item in r2_page["assets"]],
+                            r2_page["next_offset"],
+                        )
                 return ImagePage("No retained validation images or checkpoints are available for this selection.")
             checkpoint = max(names, key=lambda entry: entry["step"])["name"]
         page = await get_checkpoint_assets(

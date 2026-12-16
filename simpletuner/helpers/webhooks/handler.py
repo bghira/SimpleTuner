@@ -777,9 +777,10 @@ class WebhookHandler:
                     "audios": [item for source in audios or [] if (item := self._convert_audio_to_base64(source))],
                 }
                 if any(media.values()):
-                    telemetry.enqueue_validation(
-                        {"message": payload.get("message"), "timestamp": payload["timestamp"], **media}
-                    )
+                    validation_report = {"message": payload.get("message"), "timestamp": payload["timestamp"], **media}
+                    if payload.get("step") is not None:
+                        validation_report["step"] = payload["step"]
+                    telemetry.enqueue_validation(validation_report)
             except Exception as exc:
                 logging.warning("Could not prepare worker validation output: %s", exc)
 

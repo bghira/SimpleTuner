@@ -80,6 +80,14 @@ class Worker:
     power_session: dict | None = None
     vast_rental: dict | None = None
     bound_job_id: str | None = None
+    transport: str = "inherit"
+
+    def effective_transport(self, default_transport: str = "direct") -> str:
+        """Resolve per-worker transport override against the platform default."""
+        mode = (self.transport or "inherit").strip().lower()
+        if mode in ("direct", "cloudflare"):
+            return mode
+        return "cloudflare" if (default_transport or "").strip().lower() == "cloudflare" else "direct"
 
     @property
     def stopping(self) -> bool:
@@ -176,6 +184,7 @@ class Worker:
             "labels": self.labels,
             "current_job_id": self.current_job_id,
             "bound_job_id": self.bound_job_id,
+            "transport": self.transport,
             "last_heartbeat": self.last_heartbeat.isoformat() if self.last_heartbeat else None,
             "connected_at": self.connected_at.isoformat() if self.connected_at else None,
             "created_at": self.created_at.isoformat(),
@@ -230,6 +239,7 @@ class Worker:
             labels=data.get("labels", {}),
             bound_job_id=data.get("bound_job_id"),
             current_job_id=data.get("current_job_id"),
+            transport=data.get("transport") or "inherit",
             last_heartbeat=last_heartbeat,
             connected_at=connected_at,
             created_at=created_at,

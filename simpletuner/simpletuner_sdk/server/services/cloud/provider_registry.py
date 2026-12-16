@@ -71,6 +71,13 @@ PROVIDER_DEFINITIONS: Dict[str, ProviderDefinition] = {
         billing_url="https://cloud.vast.ai/billing/",
         guide_path="experimental/cloud/#browse-vastai-gpus",
     ),
+    "cloudflare": ProviderDefinition(
+        id="cloudflare",
+        name="Cloudflare",
+        description="Connect Cloudflare R2 storage, Durable Objects worker relay, and Remote Access",
+        supports_job_submission=False,
+        billing_url="https://dash.cloudflare.com/",
+    ),
     "simpletuner_io": ProviderDefinition(
         id="simpletuner_io",
         name="SimpleTuner.io",
@@ -161,6 +168,19 @@ async def get_enriched_providers(user_id: int | None = None) -> List[Dict[str, A
                     "configured": await replicate_configured(user_id),
                     "hardware_profile": default_profile.id,
                     "hardware_profiles": profile_options,
+                }
+            )
+
+        if provider_id == "cloudflare":
+            from ..cloudflare_config import get_cloudflare_config, get_saved_account_credential
+
+            cf_config = await get_cloudflare_config(store)
+            saved = await get_saved_account_credential(user_id)
+            provider_data.update(
+                {
+                    "configured": saved is not None,
+                    "account_id": saved[0] if saved is not None else cf_config["account_id"],
+                    "default_worker_transport": cf_config["default_worker_transport"],
                 }
             )
 

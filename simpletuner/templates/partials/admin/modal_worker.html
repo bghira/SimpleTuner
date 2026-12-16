@@ -20,6 +20,15 @@
                 </select>
             </div>
             <div class="mb-3">
+                <label class="form-label small" for="worker-transport">Worker Transport</label>
+                <select id="worker-transport" x-model="workerForm.transport" class="form-select form-select-sm bg-dark text-light border-secondary">
+                    <option value="inherit">Inherit platform default</option>
+                    <option value="direct">Direct (HTTP / SSE)</option>
+                    <option value="cloudflare">Cloudflare Relay (Workers + Durable Objects)</option>
+                </select>
+                <div class="form-text small text-muted">Direct and Cloudflare-relay workers can run concurrently.</div>
+            </div>
+            <div class="mb-3">
                 <label class="form-label small" for="worker-labels">Labels (optional)</label>
                 <input type="text" class="form-control form-control-sm bg-dark text-light border-secondary"
                        id="worker-labels" x-model="workerForm.labels_str" placeholder="e.g., region=us-east,tier=premium">
@@ -77,6 +86,29 @@
                 <div class="worker-address">
                     <span>Agent-reported address</span>
                     <strong x-text="workerConfig.worker.gpu_info?.distributed_address || 'Unavailable'"></strong>
+                </div>
+                <hr class="my-3 border-secondary">
+                <label class="w-100">
+                    Control-plane transport
+                    <select name="transport" x-model="workerConfig.transport" class="form-select mt-2">
+                        <option value="inherit">Inherit platform default</option>
+                        <option value="direct">Direct (HTTP / SSE)</option>
+                        <option value="cloudflare">Cloudflare Relay (Workers + Durable Objects)</option>
+                    </select>
+                </label>
+                <p class="worker-hint">
+                    Effective: <strong x-text="workerConfig.worker.effective_transport || 'direct'"></strong>
+                    <span x-show="workerConfig.worker.active_transport">
+                        · Active: <strong x-text="workerConfig.worker.active_transport"></strong>
+                    </span>
+                    . Changing transport never interrupts active training; the worker switches at its next idle boundary.
+                </p>
+                <div class="d-flex align-items-center gap-2 mt-2" x-show="workerConfig.worker.connected && workerConfig.worker.active_transport !== (workerConfig.transport === 'inherit' ? workerConfig.worker.effective_transport : workerConfig.transport)">
+                    <button type="button" class="btn btn-outline-info btn-sm"
+                            @click="migrateWorkerTransport()" :disabled="workerConfig.saving">
+                        Reconnect on new transport when idle
+                    </button>
+                    <span class="small text-muted" x-show="workerConfig.transportMessage" x-text="workerConfig.transportMessage"></span>
                 </div>
             {% endcall %}
             {% call worker_panel('GPUs') %}

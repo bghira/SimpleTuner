@@ -338,6 +338,7 @@ setup(
                 "simpletuner/static",
                 "simpletuner/config",
                 "simpletuner/documentation",
+                "simpletuner/cloudflare_relay",
             ),
             "helpers/ramtorch/LICENSE",
         ],

@@ -42,6 +42,9 @@ window.cloudProviderMethods = {
             if (id === 'vast') {
                 const response = await fetch('/api/cloud/providers/vast/test-access', { method: 'POST' });
                 valid = response.ok && (await response.json()).success === true;
+            } else if (id === 'cloudflare') {
+                const response = await fetch('/api/cloud/providers/cloudflare/test-access', { method: 'POST' });
+                valid = response.ok && (await response.json()).success === true;
             } else {
                 await this.validateApiKey();
                 valid = this.apiKeyState.valid;
@@ -71,9 +74,9 @@ window.cloudProviderMethods = {
             this.settingsSection = null;
             this.replicateDetail = '';
             this.detailTrigger = null;
-            this.loadMetrics();
+            if (id !== 'cloudflare') this.loadMetrics();
         }
-        if (remember || !this.providersLoading) this.loadCostLimitStatus();
+        if ((remember || !this.providersLoading) && id !== 'cloudflare') this.loadCostLimitStatus();
         if (remember) {
             try {
                 localStorage.setItem(cloudProviderTabKey(this.currentUser), id);
