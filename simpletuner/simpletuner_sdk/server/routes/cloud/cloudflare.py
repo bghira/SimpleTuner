@@ -20,6 +20,14 @@ from ...services.cloudflare_config import (
     save_cloudflare_config,
     verify_cloudflare_account,
 )
+from ...services.cloudflare_relay import (
+    check_relay_health,
+    clear_relay_config,
+    deploy_relay_worker,
+    get_relay_state,
+    get_relay_tokens,
+    save_relay_config,
+)
 from ...services.cloudflare_tunnel import CloudflareDenied, TunnelError
 from ...services.output_storage import OutputStore
 from ...services.worker_repository import get_worker_repository
@@ -39,6 +47,20 @@ class CloudflareAccountPayload(BaseModel):
 class CloudflareTransportPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
     default_worker_transport: WorkerTransport
+
+
+class CloudflareRelayDeployPayload(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    script_name: str = Field(default="simpletuner-relay", pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
+    bucket: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
+
+
+class CloudflareRelayManualPayload(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    url: str = Field(min_length=1)
+    orchestrator_token: SecretStr = Field(min_length=1)
+    worker_secret: SecretStr = Field(min_length=1)
+    bucket: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
 
 
 def _r2_targets_for_user(user_id: int) -> list[dict[str, Any]]:
@@ -92,12 +114,14 @@ async def get_cloudflare_settings(request: Request, auth: AuthContext = Depends(
         account_id = config["account_id"]
         credential_source = None
 
+    relay_state = await get_relay_state(store, user_id=auth.user.id)
+
     return {
         "configured": credential_source is not None,
         "account_id": account_id,
         "credential_source": credential_source,
         "default_worker_transport": config["default_worker_transport"],
-        "relay": {"configured": False, "url": None, "status": "not_deployed"},
+        "relay": relay_state,
         "remote_access": remote_status,
         "r2_targets": _r2_targets_for_user(auth.user.id),
         "worker_summary": await _worker_summary(),
@@ -181,3 +205,101 @@ async def update_default_worker_transport(
             "Active workers are not interrupted."
         ),
     }
+
+
+@router.post("/relay/deploy")
+async def deploy_cloudflare_relay(
+    payload: CloudflareRelayDeployPayload,
+    request: Request,
+    user: User = Depends(manage_cloudflare),
+) -> dict[str, Any]:
+    store = get_job_store()
+    existing_state = await get_relay_state(store, user_id=user.id)
+    existing_orch, existing_worker = await get_relay_tokens(user.id)
+    remote = getattr(request.app.state, "remote_access", None)
+    try:
+        async with resolve_cloudflare_api(user.id, remote_access=remote) as (client, account_id, _source):
+            deployed = await deploy_relay_worker(
+                client,
+                account_id,
+                script_name=payload.script_name,
+                bucket_name=payload.bucket,
+                orchestrator_token=existing_orch,
+                worker_secret=existing_worker,
+                first_deploy=not bool(existing_state.get("deployed_at")),
+            )
+    except CloudflareDenied as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+    except TunnelError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+
+    relay_state = await save_relay_config(
+        store,
+        user.id,
+        url=deployed["url"],
+        script_name=deployed["script_name"],
+        bucket=deployed["bucket"],
+        orchestrator_token=deployed["orchestrator_token"],
+        worker_secret=deployed["worker_secret"],
+        status="active",
+        deployed_at=deployed["deployed_at"],
+    )
+    await store.log_audit_event(
+        action="cloudflare.relay.deployed",
+        provider="cloudflare",
+        details={"script_name": relay_state["script_name"], "url": relay_state["url"], "bucket": relay_state["bucket"]},
+        user_id=str(user.id),
+    )
+    return {"success": True, "relay": relay_state}
+
+
+@router.put("/relay")
+async def configure_cloudflare_relay(
+    payload: CloudflareRelayManualPayload,
+    user: User = Depends(manage_cloudflare),
+) -> dict[str, Any]:
+    store = get_job_store()
+    try:
+        relay_state = await save_relay_config(
+            store,
+            user.id,
+            url=payload.url,
+            bucket=payload.bucket,
+            orchestrator_token=payload.orchestrator_token.get_secret_value().strip(),
+            worker_secret=payload.worker_secret.get_secret_value().strip(),
+            status="configured",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    await store.log_audit_event(
+        action="cloudflare.relay.configured",
+        provider="cloudflare",
+        details={"url": relay_state["url"], "bucket": relay_state["bucket"]},
+        user_id=str(user.id),
+    )
+    return {"success": True, "relay": relay_state}
+
+
+@router.post("/relay/health")
+async def test_cloudflare_relay_health(user: User = Depends(check_cloud_access)) -> dict[str, Any]:
+    store = get_job_store()
+    state = await get_relay_state(store, user_id=user.id)
+    orch_token, _ = await get_relay_tokens(user.id)
+    if not state.get("url") or not orch_token:
+        raise HTTPException(status_code=409, detail="Deploy or configure a Cloudflare relay first.")
+    health = await check_relay_health(state["url"], orch_token)
+    return {"url": state["url"], **health}
+
+
+@router.delete("/relay")
+async def disconnect_cloudflare_relay(user: User = Depends(manage_cloudflare)) -> dict[str, Any]:
+    store = get_job_store()
+    relay_state = await clear_relay_config(store, user.id)
+    await store.log_audit_event(
+        action="cloudflare.relay.disconnected",
+        provider="cloudflare",
+        user_id=str(user.id),
+    )
+    return {"success": True, "relay": relay_state}

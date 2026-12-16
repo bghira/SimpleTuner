@@ -30,6 +30,14 @@ window.cloudCloudflarePanel = function() {
         r2TargetValidations: true,
         r2StorageRevision: 0,
 
+        // Relay (Durable Objects) sub-tab state
+        relayScriptName: 'simpletuner-relay',
+        relayBucket: '',
+        relayCustomUrl: '',
+        relayOrchToken: '',
+        relayWorkerSecret: '',
+        relayHealth: null,
+
         selectCfTab(tab) {
             this.cfTab = tab;
             this.cfError = '';
@@ -55,6 +63,11 @@ window.cloudCloudflarePanel = function() {
                     this.cfAccountId = data.account_id;
                 }
                 this.cfTransportDefault = data.default_worker_transport || 'direct';
+                if (data.relay) {
+                    if (data.relay.script_name) this.relayScriptName = data.relay.script_name;
+                    if (data.relay.bucket) this.relayBucket = data.relay.bucket;
+                    if (data.relay.url) this.relayCustomUrl = data.relay.url;
+                }
                 if (this.cfTab === 'storage' && data.configured && !this.r2BucketsLoaded) {
                     await this.loadR2Buckets();
                 }
@@ -265,6 +278,113 @@ window.cloudCloudflarePanel = function() {
                 await this.loadCloudflareSettings();
             } catch {
                 this.cfError = 'Unable to save R2 storage target.';
+            } finally {
+                this.cfBusy = false;
+            }
+        },
+
+        async deployRelay() {
+            if (this.cfBusy) return;
+            this.cfBusy = true;
+            this.cfError = '';
+            this.cfNotice = '';
+            try {
+                const response = await fetch('/api/cloud/providers/cloudflare/relay/deploy', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        script_name: this.relayScriptName.trim() || 'simpletuner-relay',
+                        bucket: this.relayBucket.trim() || null,
+                    }),
+                });
+                const data = await response.json();
+                if (!response.ok) {
+                    this.cfError = data.detail || 'Could not deploy Cloudflare relay worker.';
+                    return;
+                }
+                this.cfNotice = `Deployed relay worker at ${data.relay?.url}.`;
+                this.relayHealth = null;
+                await this.loadCloudflareSettings();
+            } catch {
+                this.cfError = 'Unable to deploy Cloudflare relay worker.';
+            } finally {
+                this.cfBusy = false;
+            }
+        },
+
+        async saveManualRelay() {
+            if (this.cfBusy || !this.relayCustomUrl.trim() || !this.relayOrchToken || !this.relayWorkerSecret) return;
+            this.cfBusy = true;
+            this.cfError = '';
+            this.cfNotice = '';
+            try {
+                const response = await fetch('/api/cloud/providers/cloudflare/relay', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        url: this.relayCustomUrl.trim(),
+                        orchestrator_token: this.relayOrchToken,
+                        worker_secret: this.relayWorkerSecret,
+                        bucket: this.relayBucket.trim() || null,
+                    }),
+                });
+                const data = await response.json();
+                if (!response.ok) {
+                    this.cfError = data.detail || 'Could not save Cloudflare relay configuration.';
+                    return;
+                }
+                this.relayOrchToken = '';
+                this.relayWorkerSecret = '';
+                this.relayHealth = null;
+                this.cfNotice = 'Saved Cloudflare relay configuration.';
+                await this.loadCloudflareSettings();
+            } catch {
+                this.cfError = 'Unable to save Cloudflare relay configuration.';
+            } finally {
+                this.cfBusy = false;
+            }
+        },
+
+        async checkRelayHealth() {
+            if (this.cfBusy) return;
+            this.cfBusy = true;
+            this.cfError = '';
+            this.cfNotice = '';
+            try {
+                const response = await fetch('/api/cloud/providers/cloudflare/relay/health', { method: 'POST' });
+                const data = await response.json();
+                if (!response.ok) {
+                    this.cfError = data.detail || 'Relay health check failed.';
+                    return;
+                }
+                this.relayHealth = data;
+                this.cfNotice = data.healthy
+                    ? `Relay healthy (${data.workers_connected ?? 0} connected workers).`
+                    : data.detail || 'Relay health check reported an issue.';
+            } catch {
+                this.cfError = 'Unable to reach relay health endpoint.';
+            } finally {
+                this.cfBusy = false;
+            }
+        },
+
+        async disconnectRelay() {
+            if (this.cfBusy) return;
+            this.cfBusy = true;
+            this.cfError = '';
+            this.cfNotice = '';
+            try {
+                const response = await fetch('/api/cloud/providers/cloudflare/relay', { method: 'DELETE' });
+                const data = await response.json();
+                if (!response.ok) {
+                    this.cfError = data.detail || 'Could not disconnect relay.';
+                    return;
+                }
+                this.relayHealth = null;
+                this.cfNotice = 'Cloudflare relay configuration cleared.';
+                await this.loadCloudflareSettings();
+            } catch {
+                this.cfError = 'Unable to disconnect relay.';
             } finally {
                 this.cfBusy = false;
             }

@@ -237,18 +237,88 @@
         </div>
     </section>
 
-    {# Relay (Durable Objects) sub-tab — wired in Phase 1 #}
+    {# Relay (Durable Objects) sub-tab #}
     <section class="cloud-card" id="cloud-cf-relay" x-show="cfTab === 'relay'"
              role="tabpanel" aria-labelledby="cf-tab-relay">
-        <div class="cloud-card-body p-3">
-            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
-                <h3 class="h5 mb-0">Durable Objects Worker Relay</h3>
-                <span class="badge text-bg-secondary" x-text="cfSettings?.relay?.configured ? 'Active' : 'Not deployed'"></span>
+        <div class="cloud-card-body p-3 d-grid gap-3">
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                <div>
+                    <h3 class="h5 mb-1">Durable Objects Worker Relay</h3>
+                    <p class="small text-muted mb-0">
+                        Both this orchestrator and remote GPU workers connect outbound to a SQLite-backed Durable Objects relay—no
+                        <code>cloudflared</code> tunnel or inbound ports required.
+                    </p>
+                </div>
+                <span class="badge" :class="cfSettings?.relay?.configured ? 'text-bg-success' : 'text-bg-secondary'"
+                      x-text="cfSettings?.relay?.configured ? 'Configured' : 'Not deployed'"></span>
             </div>
-            <p class="small text-muted mb-0">
-                Deploy a Cloudflare Worker with SQLite-backed Durable Objects so both this orchestrator and remote GPU workers
-                connect outbound without a tunnel or inbound ports. Relay deployment and health controls will appear here once enabled.
-            </p>
+
+            <div class="small" x-show="cfSettings?.relay?.url">
+                <div><span class="text-muted">Relay URL:</span> <code x-text="cfSettings?.relay?.url"></code></div>
+                <div x-show="cfSettings?.relay?.bucket"><span class="text-muted">R2 binding:</span> <code x-text="cfSettings?.relay?.bucket"></code></div>
+                <div class="d-flex flex-wrap gap-2 mt-2">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="cf-relay-health"
+                            :disabled="cfBusy" @click="checkRelayHealth()">Test relay health</button>
+                    <button type="button" class="btn btn-sm btn-outline-danger" id="cf-relay-disconnect"
+                            x-show="cfSettings?.can_manage_transport" :disabled="cfBusy" @click="disconnectRelay()">
+                        Disconnect relay
+                    </button>
+                </div>
+                <div class="mt-2 small" x-show="relayHealth">
+                    <span class="badge" :class="relayHealth?.healthy ? 'text-bg-success' : 'text-bg-danger'"
+                          x-text="relayHealth?.healthy ? 'Healthy' : 'Unhealthy'"></span>
+                    <span class="ms-2" x-show="relayHealth?.healthy"
+                          x-text="'Workers connected: ' + (relayHealth?.workers_connected ?? 0) + ' / ' + (relayHealth?.workers_total ?? 0) + (relayHealth?.r2_bound ? ' · R2 bound' : '')"></span>
+                    <span class="ms-2 text-danger" x-show="relayHealth && !relayHealth.healthy" x-text="relayHealth?.detail"></span>
+                </div>
+            </div>
+
+            <form class="row g-2 align-items-end" x-show="cfSettings?.configured && cfSettings?.can_manage_transport"
+                  @submit.prevent="deployRelay()">
+                <div class="col-12 col-md-4">
+                    <label class="form-label small" for="cf-relay-script-name">Worker script name</label>
+                    <input type="text" class="form-control form-control-sm" id="cf-relay-script-name"
+                           placeholder="simpletuner-relay" x-model.trim="relayScriptName" :disabled="cfBusy" required>
+                </div>
+                <div class="col-12 col-md-5">
+                    <label class="form-label small" for="cf-relay-bucket">R2 bucket binding (optional)</label>
+                    <input type="text" class="form-control form-control-sm" id="cf-relay-bucket"
+                           placeholder="simpletuner-artifacts" x-model.trim="relayBucket" :disabled="cfBusy">
+                </div>
+                <div class="col-12 col-md-3">
+                    <button type="submit" class="btn btn-sm btn-primary w-100" id="cf-relay-deploy" :disabled="cfBusy">
+                        <span x-text="cfSettings?.relay?.deployed_at ? 'Redeploy relay' : 'Deploy to Cloudflare'"></span>
+                    </button>
+                </div>
+            </form>
+
+            <details x-show="cfSettings?.can_manage_transport">
+                <summary class="small">Connect an existing wrangler-deployed relay</summary>
+                <form class="row g-2 align-items-end mt-2" @submit.prevent="saveManualRelay()">
+                    <div class="col-12 col-md-4">
+                        <label class="form-label small" for="cf-relay-custom-url">Relay HTTPS URL</label>
+                        <input type="url" class="form-control form-control-sm" id="cf-relay-custom-url"
+                               placeholder="https://simpletuner-relay.example.workers.dev" x-model.trim="relayCustomUrl"
+                               :disabled="cfBusy" required>
+                    </div>
+                    <div class="col-12 col-md-3">
+                        <label class="form-label small" for="cf-relay-orch-token">Orchestrator token</label>
+                        <input type="password" class="form-control form-control-sm" id="cf-relay-orch-token"
+                               autocomplete="off" x-model="relayOrchToken" :disabled="cfBusy" required>
+                    </div>
+                    <div class="col-12 col-md-3">
+                        <label class="form-label small" for="cf-relay-worker-secret">Worker secret</label>
+                        <input type="password" class="form-control form-control-sm" id="cf-relay-worker-secret"
+                               autocomplete="off" x-model="relayWorkerSecret" :disabled="cfBusy" required>
+                    </div>
+                    <div class="col-12 col-md-2">
+                        <button type="submit" class="btn btn-sm btn-outline-primary w-100" id="cf-relay-save-manual"
+                                :disabled="cfBusy || !relayCustomUrl || !relayOrchToken || !relayWorkerSecret">
+                            Save relay
+                        </button>
+                    </div>
+                </form>
+            </details>
         </div>
     </section>
 
