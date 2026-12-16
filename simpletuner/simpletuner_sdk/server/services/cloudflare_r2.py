@@ -67,7 +67,7 @@ async def set_validation_lifecycle_rule(
     bucket: str,
     retention_days: int,
     *,
-    prefix: str = "jobs/",
+    prefix: str = "validations/",
 ) -> dict:
     """Configure or remove the R2 object expiration lifecycle rule for validation media."""
     if not isinstance(retention_days, int) or isinstance(retention_days, bool) or not 0 <= retention_days <= 3650:

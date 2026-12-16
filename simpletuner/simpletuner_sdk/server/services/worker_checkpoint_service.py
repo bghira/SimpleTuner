@@ -219,6 +219,7 @@ async def get_checkpoint_assets(
                     offset=offset,
                     limit=limit,
                     images_only=images_only,
+                    include_inline_data=images_only,
                     user_id=user.id,
                 )
                 if r2_page is not None:
