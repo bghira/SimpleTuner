@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from ...services.cloud.auth import User, require_permission
@@ -20,6 +20,12 @@ from ...services.cloudflare_config import (
     save_cloudflare_config,
     verify_cloudflare_account,
 )
+from ...services.cloudflare_media import (
+    fetch_r2_media_object,
+    fetch_r2_validation_gallery,
+    validate_media_key,
+)
+from ...services.cloudflare_r2 import Jurisdiction, set_validation_lifecycle_rule
 from ...services.cloudflare_relay import (
     check_relay_health,
     clear_relay_config,
@@ -61,6 +67,15 @@ class CloudflareRelayManualPayload(BaseModel):
     orchestrator_token: SecretStr = Field(min_length=1)
     worker_secret: SecretStr = Field(min_length=1)
     bucket: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
+
+
+class CloudflareStorageLifecyclePayload(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    validation_retention_days: int = Field(ge=0, le=3650)
+    default_r2_artifacts: bool = True
+    bucket: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
+    jurisdiction: Jurisdiction = "default"
+    apply_to_bucket: bool = False
 
 
 def _r2_targets_for_user(user_id: int) -> list[dict[str, Any]]:
@@ -124,6 +139,8 @@ async def get_cloudflare_settings(request: Request, auth: AuthContext = Depends(
         "account_id": account_id,
         "credential_source": credential_source,
         "default_worker_transport": config["default_worker_transport"],
+        "validation_retention_days": config["validation_retention_days"],
+        "default_r2_artifacts": config["default_r2_artifacts"],
         "relay": relay_state,
         "remote_access": remote_status,
         "r2_targets": _r2_targets_for_user(auth.user.id),
@@ -369,3 +386,112 @@ async def disconnect_cloudflare_relay(user: User = Depends(manage_cloudflare)) -
 
     await stop_cloudflare_relay_bridge()
     return {"success": True, "relay": relay_state}
+
+
+@router.put("/storage/lifecycle")
+async def update_r2_storage_lifecycle(
+    payload: CloudflareStorageLifecyclePayload,
+    request: Request,
+    user: User = Depends(manage_cloudflare),
+) -> dict[str, Any]:
+    store = get_job_store()
+    updated = await save_cloudflare_config(
+        store,
+        {
+            "validation_retention_days": payload.validation_retention_days,
+            "default_r2_artifacts": payload.default_r2_artifacts,
+        },
+    )
+    lifecycle_result = None
+    if payload.apply_to_bucket:
+        bucket = payload.bucket or (await get_relay_state(store, user_id=user.id)).get("bucket")
+        if not bucket:
+            raise HTTPException(status_code=422, detail="Select an R2 bucket to apply the validation lifecycle rule.")
+        remote = getattr(request.app.state, "remote_access", None)
+        try:
+            async with resolve_cloudflare_api(user.id, remote_access=remote) as (client, account_id, _source):
+                lifecycle_result = await set_validation_lifecycle_rule(
+                    client,
+                    account_id,
+                    payload.jurisdiction,
+                    bucket,
+                    payload.validation_retention_days,
+                )
+        except CloudflareDenied as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from None
+        except TunnelError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+
+    await store.log_audit_event(
+        action="cloudflare.r2_lifecycle.updated",
+        provider="cloudflare",
+        details={
+            "validation_retention_days": updated["validation_retention_days"],
+            "default_r2_artifacts": updated["default_r2_artifacts"],
+            "applied_bucket": lifecycle_result["bucket"] if lifecycle_result else None,
+        },
+        user_id=str(user.id),
+    )
+    return {
+        "success": True,
+        "validation_retention_days": updated["validation_retention_days"],
+        "default_r2_artifacts": updated["default_r2_artifacts"],
+        "lifecycle": lifecycle_result,
+    }
+
+
+@router.get("/jobs/{job_id}/validations")
+async def list_r2_job_validations(
+    job_id: str,
+    checkpoint: str | None = Query(default=None),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=48, ge=1, le=200),
+    images_only: bool = Query(default=False),
+    user: User = Depends(check_cloud_access),
+) -> dict[str, Any]:
+    store = get_job_store()
+    page = await fetch_r2_validation_gallery(
+        job_id,
+        checkpoint_name=checkpoint,
+        offset=offset,
+        limit=limit,
+        images_only=images_only,
+        store=store,
+        user_id=user.id,
+    )
+    if page is None:
+        return {
+            "assets": [],
+            "total": 0,
+            "offset": offset,
+            "limit": limit,
+            "next_offset": None,
+            "source": "cloudflare_r2",
+        }
+    return page
+
+
+@router.get("/media/{key:path}")
+async def proxy_r2_validation_media(
+    key: str,
+    request: Request,
+    user: User = Depends(check_cloud_access),
+) -> Response:
+    try:
+        clean_key = validate_media_key(key)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    store = get_job_store()
+    status_code, body, headers = await fetch_r2_media_object(
+        clean_key,
+        range_header=request.headers.get("range"),
+        store=store,
+        user_id=user.id,
+    )
+    if status_code == 404:
+        raise HTTPException(status_code=404, detail="Validation media object not found.")
+    if status_code not in (200, 206):
+        raise HTTPException(status_code=502, detail=f"Cloudflare R2 media proxy returned HTTP {status_code}.")
+    return Response(content=body, status_code=status_code, headers=headers)

@@ -233,6 +233,37 @@
                         </tbody>
                     </table>
                 </div>
+
+                <hr class="my-1 border-secondary">
+                <form class="row g-2 align-items-end" id="cf-r2-lifecycle-form" @submit.prevent="saveR2Lifecycle(false)">
+                    <div class="col-12">
+                        <h4 class="h6 mb-1">Validation media retention &amp; artifact defaults</h4>
+                        <p class="small text-muted mb-2">
+                            Cloudflare-transport workers upload validation images, videos, and audio directly to R2 under
+                            <code>jobs/&lt;job_id&gt;/validations/</code> and keep galleries available after ephemeral workers exit.
+                        </p>
+                    </div>
+                    <div class="col-12 col-md-4">
+                        <label class="form-label small" for="cf-r2-retention-days">Validation retention (days)</label>
+                        <input type="number" class="form-control form-control-sm" id="cf-r2-retention-days"
+                               min="0" max="3650" step="1" x-model.number="r2RetentionDays" :disabled="cfBusy">
+                        <div class="form-text small text-muted">Set to 0 to keep validation media indefinitely.</div>
+                    </div>
+                    <div class="col-12 col-md-4">
+                        <label class="form-check small mt-md-4">
+                            <input type="checkbox" class="form-check-input" id="cf-r2-default-artifacts"
+                                   x-model="r2DefaultArtifacts" :disabled="cfBusy">
+                            Default Cloudflare workers to R2 checkpoint publishing
+                        </label>
+                    </div>
+                    <div class="col-12 col-md-4 d-flex gap-2 justify-content-md-end">
+                        <button type="submit" class="btn btn-sm btn-outline-primary" id="cf-r2-save-lifecycle"
+                                :disabled="cfBusy">Save defaults</button>
+                        <button type="button" class="btn btn-sm btn-primary" id="cf-r2-apply-lifecycle"
+                                :disabled="cfBusy || !(r2SelectedBucket || relayBucket)"
+                                @click="saveR2Lifecycle(true)">Apply R2 lifecycle rule</button>
+                    </div>
+                </form>
             </div>
         </div>
     </section>

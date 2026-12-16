@@ -43,6 +43,20 @@ def normalize_account_id(value: str) -> str:
     return candidate
 
 
+DEFAULT_VALIDATION_RETENTION_DAYS = 30
+MAX_VALIDATION_RETENTION_DAYS = 3650
+
+
+def normalize_validation_retention_days(value: Any) -> int:
+    if value is None:
+        return DEFAULT_VALIDATION_RETENTION_DAYS
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("Validation retention days must be an integer between 0 and 3650.")
+    if not 0 <= value <= MAX_VALIDATION_RETENTION_DAYS:
+        raise ValueError("Validation retention days must be between 0 (disabled) and 3650.")
+    return value
+
+
 async def get_cloudflare_config(store: AsyncJobStore) -> dict[str, Any]:
     raw = await store.get_provider_config(PROVIDER_ID)
     transport = raw.get("default_worker_transport")
@@ -51,9 +65,19 @@ async def get_cloudflare_config(store: AsyncJobStore) -> dict[str, Any]:
     account_id = raw.get("account_id")
     if not isinstance(account_id, str) or not ACCOUNT_ID_PATTERN.fullmatch(account_id):
         account_id = None
+    raw_retention = raw.get("validation_retention_days")
+    if isinstance(raw_retention, int) and not isinstance(raw_retention, bool) and 0 <= raw_retention <= MAX_VALIDATION_RETENTION_DAYS:
+        retention_days = raw_retention
+    else:
+        retention_days = DEFAULT_VALIDATION_RETENTION_DAYS
+    default_r2_artifacts = raw.get("default_r2_artifacts")
+    if not isinstance(default_r2_artifacts, bool):
+        default_r2_artifacts = True
     return {
         "account_id": account_id,
         "default_worker_transport": transport,
+        "validation_retention_days": retention_days,
+        "default_r2_artifacts": default_r2_artifacts,
     }
 
 
@@ -64,6 +88,10 @@ async def save_cloudflare_config(store: AsyncJobStore, updates: dict[str, Any]) 
         merged["default_worker_transport"] = normalize_worker_transport(merged["default_worker_transport"])
     if merged.get("account_id") is not None:
         merged["account_id"] = normalize_account_id(str(merged["account_id"]))
+    if "validation_retention_days" in merged:
+        merged["validation_retention_days"] = normalize_validation_retention_days(merged["validation_retention_days"])
+    if "default_r2_artifacts" in merged:
+        merged["default_r2_artifacts"] = bool(merged["default_r2_artifacts"])
     await store.save_provider_config(PROVIDER_ID, merged)
     return await get_cloudflare_config(store)
 

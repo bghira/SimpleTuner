@@ -29,6 +29,8 @@ window.cloudCloudflarePanel = function() {
         r2TargetCheckpoints: true,
         r2TargetValidations: true,
         r2StorageRevision: 0,
+        r2RetentionDays: 30,
+        r2DefaultArtifacts: true,
 
         // Relay (Durable Objects) sub-tab state
         relayScriptName: 'simpletuner-relay',
@@ -63,6 +65,12 @@ window.cloudCloudflarePanel = function() {
                     this.cfAccountId = data.account_id;
                 }
                 this.cfTransportDefault = data.default_worker_transport || 'direct';
+                if (typeof data.validation_retention_days === 'number') {
+                    this.r2RetentionDays = data.validation_retention_days;
+                }
+                if (typeof data.default_r2_artifacts === 'boolean') {
+                    this.r2DefaultArtifacts = data.default_r2_artifacts;
+                }
                 if (data.relay) {
                     if (data.relay.script_name) this.relayScriptName = data.relay.script_name;
                     if (data.relay.bucket) this.relayBucket = data.relay.bucket;
@@ -384,6 +392,41 @@ window.cloudCloudflarePanel = function() {
                 await this.loadCloudflareSettings();
             } catch {
                 this.cfError = 'Unable to rotate relay tokens.';
+            } finally {
+                this.cfBusy = false;
+            }
+        },
+
+        async saveR2Lifecycle(applyToBucket = false) {
+            if (this.cfBusy) return;
+            this.cfBusy = true;
+            this.cfError = '';
+            this.cfNotice = '';
+            try {
+                const payload = {
+                    validation_retention_days: Number(this.r2RetentionDays) || 0,
+                    default_r2_artifacts: Boolean(this.r2DefaultArtifacts),
+                    jurisdiction: this.r2Jurisdiction || 'default',
+                    apply_to_bucket: Boolean(applyToBucket),
+                };
+                const bucket = this.r2SelectedBucket || this.relayBucket;
+                if (bucket) payload.bucket = bucket;
+                const response = await fetch('/api/cloud/providers/cloudflare/storage/lifecycle', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload),
+                });
+                const data = await response.json();
+                if (!response.ok) {
+                    this.cfError = data.detail || 'Could not update R2 validation lifecycle settings.';
+                    return;
+                }
+                this.cfNotice = applyToBucket && data.lifecycle
+                    ? `Applied ${data.lifecycle.retention_days}-day validation retention rule to bucket ${data.lifecycle.bucket}.`
+                    : 'Saved R2 validation retention and artifact defaults.';
+                await this.loadCloudflareSettings();
+            } catch {
+                this.cfError = 'Unable to update R2 validation lifecycle settings.';
             } finally {
                 this.cfBusy = false;
             }
