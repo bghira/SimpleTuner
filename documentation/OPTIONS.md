@@ -2226,3 +2226,9 @@ Set a checkpoint deadline measured from the worker process start. For example, u
 ### `simpletuner worker --worker-token-file`
 
 For `simpletuner worker`, `--worker-token-file PATH` (or `SIMPLETUNER_WORKER_TOKEN_FILE`) selects a writable private credential file. On first use the worker exchanges its enrollment ticket and replaces the file. See [worker enrollment](experimental/server/WORKERS.md#chat-enrollment).
+
+### `simpletuner worker --transport`
+
+Select the control-plane transport for `simpletuner worker`: `direct` (default HTTP/SSE directly to `--orchestrator-url`) or `cloudflare` (outbound WebSocket + Durable Object telemetry through a Cloudflare Relay Worker). Can also be configured via `SIMPLETUNER_WORKER_TRANSPORT`.
+
+When `--transport cloudflare` is selected, pass `--relay-url` (or `SIMPLETUNER_CF_RELAY_URL`) and optionally `--relay-token` (`SIMPLETUNER_CF_RELAY_TOKEN`) and `--worker-id` (`SIMPLETUNER_WORKER_ID`). Validation images, videos, and audio upload directly to the relay's bound R2 bucket when available. See [Cloudflare Integration](experimental/cloud/CLOUDFLARE.md).

@@ -563,7 +563,9 @@ For cloud jobs to upload to your local server, you need:
 
 [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/) provides a secure tunnel without opening firewall ports.
 
-In **Cloud → Replicate → Job updates**, open **Cloudflare Tunnel** to connect or reuse the orchestrator’s tunnel. Click **Use tunnel for Replicate** to save its public URL. You can also enter an existing HTTPS origin in **Public URL**. Choose **Save URL** to apply a manually entered address.
+In **Cloud → Replicate → Job updates** (or **Cloud → Cloudflare → Tunnel / Access**), open **Cloudflare Tunnel** to connect or reuse the orchestrator’s tunnel. Click **Use tunnel for Replicate** to save its public URL. You can also enter an existing HTTPS origin in **Public URL**. Choose **Save URL** to apply a manually entered address.
+
+> **Tip (GPU Workers without a tunnel):** For remote GPU workers, you can alternatively deploy the outbound-only Cloudflare Workers + Durable Objects relay under **Cloud → Cloudflare → Relay (Durable Objects)** so neither the orchestrator nor GPU workers need inbound ports or `cloudflared`. See [Cloudflare Integration](CLOUDFLARE.md).
 
 <details>
 <summary>Setup instructions</summary>

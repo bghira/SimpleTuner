@@ -92,6 +92,8 @@ docker run --rm --gpus all --shm-size=16g \
   simpletuner simpletuner worker
 ```
 
+To connect the containerized worker through a Cloudflare Durable Objects relay instead of direct HTTP/SSE (no orchestrator tunnel required), set `SIMPLETUNER_WORKER_TRANSPORT=cloudflare`, `SIMPLETUNER_CF_RELAY_URL`, and `SIMPLETUNER_CF_RELAY_TOKEN` alongside `SIMPLETUNER_WORKER_TOKEN`. See [Cloudflare Integration](experimental/cloud/CLOUDFLARE.md).
+
 On Vast.ai, use Entrypoint launch mode with `simpletuner worker` as the container command. The SSH and Jupyter launch modes replace the image's entrypoint. On Runpod, use the same command in the Pod template.
 
 To rent storage for a specific machine, open **GPU Workers → Configure Worker → Storage**. Vast.ai starts billing when you confirm. For a managed worker, SimpleTuner saves the new volume for the next replacement rental on that machine. You can also select an existing detached volume. Restarting the instance or rebuilding its container keeps the current mounts. Clearing the selection leaves the volume billable. Delete unused volumes under **Vast.ai → Volumes**.
