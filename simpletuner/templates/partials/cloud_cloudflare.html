@@ -1,0 +1,264 @@
+{% from 'macros/page_tabs.html' import page_tabs %}
+
+<section id="cloud-cloudflare-panel" x-show="workerMarketplace === 'cloudflare'"
+         x-effect="if (workerMarketplace === 'cloudflare' && !cfSettings && !cfLoading) loadCloudflareSettings()"
+         x-cloak aria-label="Cloudflare integration">
+    {% call page_tabs('Cloudflare integration sections') %}
+        {% for panel, label, icon in [
+            ('overview', 'Overview', 'cloud'),
+            ('storage', 'Storage (R2)', 'database'),
+            ('relay', 'Relay (Durable Objects)', 'diagram-project'),
+            ('tunnel', 'Tunnel / Access', 'shield-halved'),
+        ] %}
+            <button type="button" role="tab" class="nav-link" id="cf-tab-{{ panel }}" aria-controls="cloud-cf-{{ panel }}"
+                    :aria-selected="cfTab === '{{ panel }}'" :class="{active: cfTab === '{{ panel }}'}"
+                    :tabindex="cfTab === '{{ panel }}' ? 0 : -1"
+                    @click="selectCfTab('{{ panel }}')">
+                <i class="fas fa-{{ icon }} me-1" aria-hidden="true"></i>{{ label }}
+            </button>
+        {% endfor %}
+    {% endcall %}
+
+    <p role="alert" class="alert alert-danger py-2 small" x-show="cfError" x-text="cfError"></p>
+    <p role="status" class="alert alert-success py-2 small" x-show="cfNotice" x-text="cfNotice"></p>
+
+    {# Overview & Account sub-tab #}
+    <section class="cloud-card" id="cloud-cf-overview" x-show="cfTab === 'overview'"
+             role="tabpanel" aria-labelledby="cf-tab-overview">
+        <div class="cloud-card-body p-3 d-grid gap-4">
+            <div>
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                    <div>
+                        <h3 class="h5 mb-1">Cloudflare Account</h3>
+                        <p class="small text-muted mb-0">
+                            One account connection powers R2 storage targets and the optional Durable Objects worker relay.
+                        </p>
+                    </div>
+                    <span class="badge" :class="cfSettings?.configured ? 'text-bg-success' : 'text-bg-secondary'"
+                          x-text="cfSettings?.configured ? 'Connected' : 'Not configured'"></span>
+                </div>
+
+                <div class="small mb-3" x-show="cfSettings?.configured">
+                    <span class="text-muted">Account ID:</span>
+                    <code x-text="cfSettings?.account_id"></code>
+                    <span class="text-muted ms-2" x-show="cfSettings?.credential_source"
+                          x-text="'(' + (cfSettings?.credential_source === 'remote_access' ? 'shared from Tunnel' : 'saved in vault') + ')'"></span>
+                </div>
+
+                <form class="row g-2 align-items-end" @submit.prevent="connectCloudflareAccount()">
+                    <div class="col-12 col-md-5">
+                        <label class="form-label small" for="cf-account-id">Cloudflare Account ID</label>
+                        <input type="text" class="form-control form-control-sm" id="cf-account-id"
+                               placeholder="32-character hex account ID" autocomplete="off"
+                               x-model.trim="cfAccountId" required>
+                    </div>
+                    <div class="col-12 col-md-5">
+                        <label class="form-label small" for="cf-account-token">Cloudflare API Token</label>
+                        <input type="password" class="form-control form-control-sm" id="cf-account-token"
+                               placeholder="Scoped R2 + Workers API token" autocomplete="off"
+                               x-model="cfAccountToken" required>
+                    </div>
+                    <div class="col-12 col-md-2 d-flex gap-2">
+                        <button type="submit" class="btn btn-sm btn-primary w-100" id="cf-account-save"
+                                :disabled="cfBusy || !cfAccountId || !cfAccountToken">
+                            <span x-text="cfSettings?.configured ? 'Update' : 'Connect'"></span>
+                        </button>
+                    </div>
+                </form>
+
+                <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+                    <a class="small" href="https://dash.cloudflare.com/?to=%2F%3Aaccount%2Fapi-tokens"
+                       target="_blank" rel="noopener noreferrer">Create an API token in Cloudflare</a>
+                    <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" id="cf-test-access"
+                            x-show="cfSettings?.configured" :disabled="cfBusy" @click="testCloudflareAccess()">
+                        Verify permissions
+                    </button>
+                    <button type="button" class="btn btn-sm btn-outline-danger" id="cf-account-disconnect"
+                            x-show="cfSettings?.credential_source === 'saved'" :disabled="cfBusy"
+                            @click="disconnectCloudflareAccount()">
+                        Remove saved token
+                    </button>
+                </div>
+
+                <div class="d-flex flex-wrap gap-2 mt-2" x-show="cfCapabilities">
+                    <template x-for="[name, state] in Object.entries(cfCapabilities || {})" :key="name">
+                        <span class="badge"
+                              :class="state === 'available' ? 'text-bg-success' : state === 'denied' ? 'text-bg-warning' : 'text-bg-secondary'"
+                              x-text="name + ': ' + state"></span>
+                    </template>
+                </div>
+            </div>
+
+            <hr class="my-0">
+
+            <div>
+                <h4 class="h6 mb-1">Default GPU Worker Transport</h4>
+                <p class="small text-muted mb-2">
+                    Choose how newly registered GPU workers (and workers set to <em>Use platform default</em>) connect to this orchestrator.
+                    Changing this setting never disconnects or modifies currently running workers.
+                </p>
+                <div class="d-flex flex-wrap align-items-center gap-3">
+                    <div class="form-check">
+                        <input class="form-check-input" type="radio" name="cf-transport-default" id="cf-transport-direct"
+                               value="direct" x-model="cfTransportDefault"
+                               :disabled="cfBusy || !cfSettings?.can_manage_transport">
+                        <label class="form-check-label small" for="cf-transport-direct">
+                            <strong>Direct / Tunnel</strong> — HTTP/SSE stream to this orchestrator
+                        </label>
+                    </div>
+                    <div class="form-check">
+                        <input class="form-check-input" type="radio" name="cf-transport-default" id="cf-transport-cloudflare"
+                               value="cloudflare" x-model="cfTransportDefault"
+                               :disabled="cfBusy || !cfSettings?.can_manage_transport">
+                        <label class="form-check-label small" for="cf-transport-cloudflare">
+                            <strong>Cloudflare</strong> — Durable Objects relay + direct R2 media/artifacts
+                        </label>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-primary ms-auto" id="cf-transport-save"
+                            x-show="cfSettings?.can_manage_transport"
+                            :disabled="cfBusy || cfTransportDefault === cfSettings?.default_worker_transport"
+                            @click="saveTransportDefault()">
+                        Save default
+                    </button>
+                </div>
+                <p class="small text-muted mt-2 mb-0" x-show="cfSettings?.worker_summary">
+                    Registered workers:
+                    <strong x-text="cfSettings?.worker_summary?.total ?? 0"></strong> total
+                    (<span x-text="cfSettings?.worker_summary?.direct ?? 0"></span> direct,
+                    <span x-text="cfSettings?.worker_summary?.cloudflare ?? 0"></span> Cloudflare,
+                    <span x-text="cfSettings?.worker_summary?.inherit ?? 0"></span> inherit).
+                </p>
+            </div>
+        </div>
+    </section>
+
+    {# Storage (R2) sub-tab #}
+    <section class="cloud-card" id="cloud-cf-storage" x-show="cfTab === 'storage'"
+             role="tabpanel" aria-labelledby="cf-tab-storage">
+        <div class="cloud-card-body p-3 d-grid gap-3">
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                <div>
+                    <h3 class="h5 mb-1">Cloudflare R2 Storage Targets</h3>
+                    <p class="small text-muted mb-0">
+                        Create buckets and provision bucket-scoped R2 credentials for checkpoints, adapters, and validation media.
+                    </p>
+                </div>
+                <a class="btn btn-sm btn-outline-secondary" href="#storage?section=targets">
+                    Manage all storage targets
+                </a>
+            </div>
+
+            <div class="alert alert-info py-2 small mb-0" x-show="!cfSettings?.configured">
+                Connect your Cloudflare account in the <strong>Overview</strong> tab to browse or create R2 buckets.
+            </div>
+
+            <div x-show="cfSettings?.configured" class="d-grid gap-3">
+                <div class="row g-2 align-items-end">
+                    <div class="col-12 col-md-3">
+                        <label class="form-label small" for="cf-r2-jurisdiction">Jurisdiction</label>
+                        <select class="form-select form-select-sm" id="cf-r2-jurisdiction" x-model="r2Jurisdiction"
+                                @change="loadR2Buckets()" :disabled="cfBusy">
+                            <option value="default">Default</option>
+                            <option value="eu">EU</option>
+                            <option value="us">US</option>
+                            <option value="fedramp">FedRAMP</option>
+                        </select>
+                    </div>
+                    <div class="col-12 col-md-5">
+                        <label class="form-label small" for="cf-r2-new-bucket">Create new R2 bucket</label>
+                        <input type="text" class="form-control form-control-sm" id="cf-r2-new-bucket"
+                               placeholder="simpletuner-artifacts" x-model.trim="r2NewBucket" :disabled="cfBusy">
+                    </div>
+                    <div class="col-12 col-md-4 d-flex gap-2">
+                        <button type="button" class="btn btn-sm btn-outline-primary" id="cf-r2-create-bucket"
+                                :disabled="cfBusy || !r2NewBucket" @click="createR2Bucket()">Create bucket</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary"
+                                :disabled="cfBusy" @click="loadR2Buckets()">Refresh</button>
+                    </div>
+                </div>
+
+                <form class="row g-2 align-items-end" @submit.prevent="saveR2Target()">
+                    <div class="col-12 col-md-4">
+                        <label class="form-label small" for="cf-r2-bucket">Bucket</label>
+                        <select class="form-select form-select-sm" id="cf-r2-bucket" x-model="r2SelectedBucket" :disabled="cfBusy">
+                            <option value="">Select a bucket</option>
+                            <template x-for="bucket in r2Buckets" :key="bucket">
+                                <option :value="bucket" x-text="bucket"></option>
+                            </template>
+                        </select>
+                    </div>
+                    <div class="col-12 col-md-3">
+                        <label class="form-label small" for="cf-r2-target-name">Target name</label>
+                        <input type="text" class="form-control form-control-sm" id="cf-r2-target-name"
+                               placeholder="Cloudflare R2" x-model.trim="r2TargetName" :disabled="cfBusy" required>
+                    </div>
+                    <div class="col-12 col-md-3">
+                        <label class="form-label small" for="cf-r2-target-path">Prefix (optional)</label>
+                        <input type="text" class="form-control form-control-sm" id="cf-r2-target-path"
+                               placeholder="simpletuner" x-model.trim="r2TargetPath" :disabled="cfBusy">
+                    </div>
+                    <div class="col-12 col-md-2">
+                        <button type="submit" class="btn btn-sm btn-primary w-100" id="cf-r2-save-target"
+                                :disabled="cfBusy || !r2SelectedBucket || !r2TargetName">Add target</button>
+                    </div>
+                    <div class="col-12 d-flex flex-wrap gap-3">
+                        <label class="form-check small mb-0">
+                            <input type="checkbox" class="form-check-input" x-model="r2TargetCheckpoints">
+                            Publish checkpoints
+                        </label>
+                        <label class="form-check small mb-0">
+                            <input type="checkbox" class="form-check-input" x-model="r2TargetValidations">
+                            Publish validation media
+                        </label>
+                    </div>
+                </form>
+
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle mb-0" aria-label="Configured R2 storage targets">
+                        <thead>
+                            <tr><th>Target</th><th>Bucket</th><th>Prefix</th><th>Jurisdiction</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr x-show="!(cfSettings?.r2_targets || []).length">
+                                <td colspan="4" class="text-muted small">No R2 storage targets configured yet.</td>
+                            </tr>
+                            <template x-for="target in cfSettings?.r2_targets || []" :key="target.name">
+                                <tr>
+                                    <th scope="row" x-text="target.name"></th>
+                                    <td><code x-text="target.bucket"></code></td>
+                                    <td class="small text-muted" x-text="target.path || '/'"></td>
+                                    <td class="small" x-text="target.jurisdiction"></td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    {# Relay (Durable Objects) sub-tab — wired in Phase 1 #}
+    <section class="cloud-card" id="cloud-cf-relay" x-show="cfTab === 'relay'"
+             role="tabpanel" aria-labelledby="cf-tab-relay">
+        <div class="cloud-card-body p-3">
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                <h3 class="h5 mb-0">Durable Objects Worker Relay</h3>
+                <span class="badge text-bg-secondary" x-text="cfSettings?.relay?.configured ? 'Active' : 'Not deployed'"></span>
+            </div>
+            <p class="small text-muted mb-0">
+                Deploy a Cloudflare Worker with SQLite-backed Durable Objects so both this orchestrator and remote GPU workers
+                connect outbound without a tunnel or inbound ports. Relay deployment and health controls will appear here once enabled.
+            </p>
+        </div>
+    </section>
+
+    {# Tunnel / Access sub-tab — reuses existing remote_access.html #}
+    <section class="cloud-card" id="cloud-cf-tunnel" x-show="cfTab === 'tunnel'"
+             role="tabpanel" aria-labelledby="cf-tab-tunnel">
+        <div class="cloud-card-body p-3" x-data="remoteAccessSettings()" x-ref="panel">
+            <h3 class="h5 mb-1">Cloudflare Tunnel &amp; Access</h3>
+            {% set remote_id = 'cloud-cf-remote-access' %}
+            {% include 'components/remote_access.html' %}
+        </div>
+    </section>
+</section>

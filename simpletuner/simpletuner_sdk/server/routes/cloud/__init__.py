@@ -31,6 +31,7 @@ from fastapi import APIRouter
 
 # Re-export commonly used items for backwards compatibility
 from ._shared import CloudJobStatus, JobStore, JobType, UnifiedJob, get_job_store
+from .cloudflare import router as cloudflare_router
 from .htmx import router as htmx_router
 from .job_utils import router as job_utils_router
 from .jobs import router as jobs_router
@@ -57,6 +58,7 @@ router.include_router(settings_router)
 router.include_router(htmx_router)
 router.include_router(storage_router)
 router.include_router(vast_router)
+router.include_router(cloudflare_router)
 router.include_router(pools_router)
 
 # Note: The following routers have been moved to top-level routes package:

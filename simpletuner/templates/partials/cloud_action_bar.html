@@ -32,7 +32,8 @@
                 aria-haspopup="dialog" @click="$dispatch('open-worker-pools')">
             <i class="fas fa-server me-1" aria-hidden="true"></i>Worker Pools
         </button>
-        <button type="button" class="btn btn-sm btn-outline-secondary" @click="settingsSection = 'provider'"
+        <button type="button" class="btn btn-sm btn-outline-secondary" x-show="workerMarketplace !== 'cloudflare'"
+                @click="settingsSection = 'provider'"
                 aria-haspopup="dialog" aria-controls="cloud-settings-panel" :aria-expanded="settingsSection === 'provider'">
             <i class="fas me-1" :class="workerMarketplace ? 'fa-cog' : 'fa-key'" aria-hidden="true"></i><span x-text="workerMarketplace ? 'Configuration' : 'Account'"></span>
         </button>

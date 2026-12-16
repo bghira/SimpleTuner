@@ -1,0 +1,183 @@
+"""Cloudflare platform configuration routes for the Cloud dashboard."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
+
+from ...services.cloud.auth import User, require_permission
+from ...services.cloud.auth.middleware import AuthContext, get_auth_context
+from ...services.cloudflare_config import (
+    WorkerTransport,
+    delete_account_credential,
+    get_cloudflare_config,
+    get_saved_account_credential,
+    probe_account_capabilities,
+    resolve_cloudflare_api,
+    save_account_credential,
+    save_cloudflare_config,
+    verify_cloudflare_account,
+)
+from ...services.cloudflare_tunnel import CloudflareDenied, TunnelError
+from ...services.output_storage import OutputStore
+from ...services.worker_repository import get_worker_repository
+from ._shared import get_job_store
+
+check_cloud_access = require_permission("api.access")
+manage_cloudflare = require_permission("admin.config")
+router = APIRouter(prefix="/providers/cloudflare", dependencies=[Depends(check_cloud_access)])
+
+
+class CloudflareAccountPayload(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    account_id: str = Field(pattern=r"^[0-9a-fA-F]{32}$")
+    token: SecretStr = Field(min_length=1)
+
+
+class CloudflareTransportPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    default_worker_transport: WorkerTransport
+
+
+def _r2_targets_for_user(user_id: int) -> list[dict[str, Any]]:
+    settings = OutputStore().read(user_id)
+    return [
+        {
+            "name": dest.name,
+            "bucket": dest.bucket,
+            "path": dest.path,
+            "jurisdiction": dest.r2_jurisdiction,
+            "checkpoints": dest.checkpoints,
+            "validations": dest.validations,
+        }
+        for dest in settings.destinations
+        if dest.r2_jurisdiction
+    ]
+
+
+async def _worker_summary() -> dict[str, int]:
+    workers = await get_worker_repository().list_workers()
+    counts = {"total": len(workers), "direct": 0, "cloudflare": 0, "inherit": 0}
+    for worker in workers:
+        transport = getattr(worker, "transport", "direct") or "direct"
+        if transport in counts:
+            counts[transport] += 1
+        else:
+            counts["direct"] += 1
+    return counts
+
+
+@router.get("/settings")
+async def get_cloudflare_settings(request: Request, auth: AuthContext = Depends(get_auth_context)) -> dict[str, Any]:
+    store = get_job_store()
+    config = await get_cloudflare_config(store)
+    saved = await get_saved_account_credential(auth.user.id)
+    remote = getattr(request.app.state, "remote_access", None)
+    remote_status = remote.status() if remote is not None else None
+    remote_account = (
+        remote.config.get("account")
+        if remote is not None and remote.config.get("owner") == auth.user.id and remote.config.get("remembered")
+        else None
+    )
+
+    if saved is not None:
+        account_id = saved[0]
+        credential_source: str | None = "saved"
+    elif remote_account:
+        account_id = remote_account
+        credential_source = "remote_access"
+    else:
+        account_id = config["account_id"]
+        credential_source = None
+
+    return {
+        "configured": credential_source is not None,
+        "account_id": account_id,
+        "credential_source": credential_source,
+        "default_worker_transport": config["default_worker_transport"],
+        "relay": {"configured": False, "url": None, "status": "not_deployed"},
+        "remote_access": remote_status,
+        "r2_targets": _r2_targets_for_user(auth.user.id),
+        "worker_summary": await _worker_summary(),
+        "can_manage_transport": auth.has_permission("admin.config"),
+    }
+
+
+@router.put("/account")
+async def connect_cloudflare_account(
+    payload: CloudflareAccountPayload,
+    user: User = Depends(check_cloud_access),
+) -> dict[str, Any]:
+    account_id = payload.account_id.lower()
+    token = payload.token.get_secret_value().strip()
+    try:
+        verified = await verify_cloudflare_account(account_id, token)
+    except CloudflareDenied as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+    except TunnelError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+
+    await save_account_credential(user.id, account_id, token)
+    store = get_job_store()
+    await save_cloudflare_config(store, {"account_id": account_id})
+    return {
+        "success": True,
+        "account_id": verified["account_id"],
+        "capabilities": verified["capabilities"],
+        "credential_source": "saved",
+    }
+
+
+@router.delete("/account")
+async def disconnect_cloudflare_account(user: User = Depends(check_cloud_access)) -> dict[str, Any]:
+    deleted = await delete_account_credential(user.id)
+    store = get_job_store()
+    await save_cloudflare_config(store, {"account_id": None})
+    return {"success": True, "deleted": deleted}
+
+
+@router.post("/test-access")
+async def test_cloudflare_access(request: Request, user: User = Depends(check_cloud_access)) -> dict[str, Any]:
+    remote = getattr(request.app.state, "remote_access", None)
+    try:
+        async with resolve_cloudflare_api(user.id, remote_access=remote) as (client, account_id, source):
+            capabilities = await probe_account_capabilities(client, account_id)
+    except CloudflareDenied as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+    except TunnelError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+
+    reachable = any(state == "available" for state in capabilities.values())
+    return {
+        "success": reachable,
+        "account_id": account_id,
+        "credential_source": source,
+        "capabilities": capabilities,
+    }
+
+
+@router.put("/transport")
+async def update_default_worker_transport(
+    payload: CloudflareTransportPayload,
+    user: User = Depends(manage_cloudflare),
+) -> dict[str, Any]:
+    store = get_job_store()
+    updated = await save_cloudflare_config(store, {"default_worker_transport": payload.default_worker_transport})
+    await store.log_audit_event(
+        action="cloudflare.transport_default.updated",
+        provider="cloudflare",
+        details={"default_worker_transport": updated["default_worker_transport"]},
+        user_id=str(user.id),
+    )
+    return {
+        "success": True,
+        "default_worker_transport": updated["default_worker_transport"],
+        "message": (
+            "New workers and workers set to inherit will use this transport on their next idle connection. "
+            "Active workers are not interrupted."
+        ),
+    }
