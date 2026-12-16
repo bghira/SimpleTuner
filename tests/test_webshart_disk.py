@@ -79,6 +79,11 @@ class WebshartDiskTest(unittest.TestCase):
                 (configured,) = self.estimate()["webshart_plans"]
                 self.assertEqual(configured["current"]["peak_bytes"], plan[mode]["peak_bytes"])
 
+    def test_resolution_variants_use_their_own_batch_sizes(self):
+        self.dataset.update(resolution=[512, 768], train_batch_size=[8, 4])
+        plans = self.estimate()["webshart_plans"]
+        self.assertEqual([(p["id"], p["batch_size"]) for p in plans], [("images-512", 8), ("images-768", 4)])
+
     def test_progressive_datasets_share_shard_budget(self):
         self.block["shard_cache_dir"] = "shared/{rank_group:2}"
         self.block["metadata_cache_dir"] = "shared/catalogues"

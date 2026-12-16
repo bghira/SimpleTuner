@@ -156,6 +156,7 @@ class TestFactoryEdgeCases(unittest.TestCase):
                 "dataset_type": "video",
                 "instance_data_dir": self.temp_dir,
                 "resolution": [768, "512", 768.0, 512],
+                "train_batch_size": [2, 4, 2, 4],
                 "resolution_type": "pixel_area",
                 "cache_dir_vae": "{output_dir}/vae/{id}/r{resolution}",
                 "text_embeds": "text",
@@ -170,6 +171,7 @@ class TestFactoryEdgeCases(unittest.TestCase):
         loaded = factory.load_configuration()
         self.assertEqual([entry["id"] for entry in loaded], ["clips-768", "clips-512", "text", "latents"])
         self.assertEqual(loaded[2:], config[1:])
+        self.assertEqual([entry["train_batch_size"] for entry in loaded[:2]], [2, 4])
         self.assertEqual(factory._declared_data_backends, 2)
         for entry, size in zip(loaded, (768, "512")):
             self.assertEqual(entry["resolution"], size)

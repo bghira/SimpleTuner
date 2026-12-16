@@ -2045,7 +2045,7 @@ function trainerComponent() {
                 dataset.crop_aspect = 'square';
             }
 
-            const allowedResolutionTypes = ['pixel', 'pixel_area'];
+            const allowedResolutionTypes = ['pixel', 'pixel_area', 'area'];
             if (!allowedResolutionTypes.includes(dataset.resolution_type)) {
                 dataset.resolution_type = 'pixel';
             }
@@ -2222,16 +2222,7 @@ function trainerComponent() {
                 delete dataset.write_batch_size;
             }
 
-            if (['image', 'video', 'audio', 'caption'].includes(dataset.dataset_type)) {
-                const trainBatch = this._coerceInt(dataset.train_batch_size);
-                if (Number.isFinite(trainBatch) && trainBatch > 0) {
-                    dataset.train_batch_size = trainBatch;
-                } else {
-                    delete dataset.train_batch_size;
-                }
-            } else {
-                delete dataset.train_batch_size;
-            }
+            window.datasetBatchSize.normalize(dataset);
 
             dataset._showAdvanced = Boolean(dataset._showAdvanced);
 
@@ -2916,7 +2907,7 @@ function trainerComponent() {
                     cleaned.crop_aspect = 'square';
                 }
 
-                const allowedResolutionTypes = ['pixel', 'pixel_area'];
+                const allowedResolutionTypes = ['pixel', 'pixel_area', 'area'];
                 if (!allowedResolutionTypes.includes(cleaned.resolution_type)) {
                     cleaned.resolution_type = 'pixel';
                 }
@@ -3095,16 +3086,9 @@ function trainerComponent() {
                     }
                 }
 
-                if (['image', 'video', 'audio', 'caption'].includes(normalizedDatasetType)) {
-                    const trainBatchSize = this._coerceInt(dataset.train_batch_size);
-                    if (Number.isFinite(trainBatchSize) && trainBatchSize > 0) {
-                        cleaned.train_batch_size = trainBatchSize;
-                    } else {
-                        delete cleaned.train_batch_size;
-                    }
-                } else {
-                    delete cleaned.train_batch_size;
-                }
+                window.datasetBatchSize.normalize(cleaned);
+                const batchError = window.datasetBatchSize.error(cleaned);
+                if (batchError) validationErrors[datasetId + '.train_batch_size'] = batchError;
 
                 if (['image', 'video'].includes(cleaned.dataset_type)) {
                     const textEmbedRef = this._coerceString(dataset.text_embeds);

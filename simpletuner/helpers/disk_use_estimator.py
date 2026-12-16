@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from simpletuner.helpers.configuration.cli_utils import _is_truthy as _enabled
+from simpletuner.helpers.data_backend.resolutions import expand_dataset_resolutions
 from simpletuner.helpers.models.disk_use_estimator import disk_use_estimator
 from simpletuner.helpers.webshart_disk import cache_locations, catalogue_key, estimate_webshart
 
@@ -77,6 +78,12 @@ class TrainingDiskUseEstimator:
         self.datasets_known = datasets is not None
         self.active = dict(active_datasets(datasets))
         self.media_datasets = {i: d for i, d in self.active.items() if d.get("dataset_type", "image") in MEDIA_TYPES}
+        # Each resolution uses the same source measurement and text inputs.
+        self.media_variants = [
+            (index, variant)
+            for index, dataset in self.media_datasets.items()
+            for variant in expand_dataset_resolutions([dataset])
+        ]
 
         texts = [d for d in self.active.values() if d.get("dataset_type") == "text_embeds"]
         self.default_text = next((d for d in texts if _enabled(d.get("default"))), texts[0] if texts else {})
@@ -94,7 +101,7 @@ class TrainingDiskUseEstimator:
         missing = set()
         if not self.datasets_known:
             notes.append("Dataset configuration is on the worker. Its contents and cache sizes are unknown.")
-        for index, dataset in self.media_datasets.items():
+        for index, dataset in self.media_variants:
             if dataset.get("type") == "huggingface":
                 hf = dataset.get("huggingface") or {}
                 if _enabled(hf.get("streaming", dataset.get("streaming"))):
@@ -102,9 +109,9 @@ class TrainingDiskUseEstimator:
                 size = sizes.get(index)
                 if size is None or size.source_bytes is None:
                     missing.add("Hugging Face dataset")
-                elif size.source_key is None or size.source_key not in shared:
+                elif (key := size.source_key or index) not in shared:
                     source += size.source_bytes
-                    shared.add(size.source_key)
+                    shared.add(key)
             elif dataset.get("type") == "webshart":
                 budget, plan = estimate_webshart(self.model, dataset, self._text_store(dataset), sizes.get(index))
                 _, directory = cache_locations(dataset, index)
@@ -148,7 +155,8 @@ class TrainingDiskUseEstimator:
         probability = config.get("caption_dropout_probability")
         dropout = probability is None or float(probability or 0) > 0
         default_prompt_bytes = 0
-        for index, dataset in self.media_datasets.items():
+        counted_text = set()
+        for index, dataset in self.media_variants:
             kind = dataset.get("dataset_type", "image")
             measurement = sizes.get(index)
             count = measurement.samples if measurement else None
@@ -166,8 +174,9 @@ class TrainingDiskUseEstimator:
                     latents += count * size
                     items += count
 
-            if kind == "conditioning":
+            if kind == "conditioning" or index in counted_text:
                 continue
+            counted_text.add(index)
             text = self._text_store(dataset)
             size = estimator.text_bytes(dataset)
             if size and not estimator.per_file_dropout and _local_text_cache(config, self.default_text):

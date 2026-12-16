@@ -111,6 +111,8 @@ For local caption discovery, the generated output directory must be outside the 
 
 ### `train_batch_size`
 
+For image and video datasets, a single positive integer applies to every resolution. To use a smaller batch at higher resolutions, pair `"resolution": [512, 1024]` with `"train_batch_size": [8, 2]`. This gives 8 samples at 512 and 2 at 1024. The lists must have the same length and order. Count repeated resolutions before deduplication and give them the same batch size. In the WebUI, enter `8, 2` under **Sampling → Batch Size**.
+
 - **Training behavior:** Independently sampled primary datasets (`image`, `video`, `audio`, `caption`) use the resolved value as their training microbatch size. `conditioning` is paired auxiliary data; its resolved value can still size metadata buckets, but it does not create an independent training microbatch or contribute separately to optimizer-update sample accounting.
 - **Description:** Overrides the global `--train_batch_size` for this dataset. For primary datasets, the resolved value controls sampler microbatch size, bucket sizing, and instantaneous sample count whenever selected. For `conditioning`, it only affects metadata and bucket preparation. Leave unset to use the global value.
 - **Gradient accumulation:** An accumulation window can select datasets with different resolved microbatch sizes. The optimizer update's global sample total is the sum of the actual local microbatch sizes across every accumulation microstep and data-parallel rank; a selected dataset without an override uses the global default on that rank.

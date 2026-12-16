@@ -111,6 +111,8 @@ Na descoberta local de legendas, a saída gerada deve ficar fora do `instance_da
 
 ### `train_batch_size`
 
+Em datasets de imagens e vídeos, um único inteiro positivo vale para todas as resoluções. Para reduzir o lote em resoluções maiores, combine `"resolution": [512, 1024]` com `"train_batch_size": [8, 2]`. Assim são usadas 8 amostras em 512 e 2 em 1024. As listas devem ter o mesmo comprimento e seguir a mesma ordem. Conte as resoluções repetidas antes de remover as duplicatas e atribua a elas o mesmo tamanho de lote. Na WebUI, digite `8, 2` em **Sampling → Batch Size**.
+
 - **Comportamento de treinamento:** Datasets primários amostrados de forma independente (`image`, `video`, `audio`, `caption`) usam o valor resolvido como tamanho do microbatch de treinamento. `conditioning` é um dado auxiliar pareado; seu valor resolvido ainda pode dimensionar buckets de metadados, mas não cria um microbatch de treinamento independente nem entra separadamente na contagem de amostras da atualização do otimizador.
 - **Descrição:** Sobrescreve o `--train_batch_size` global para este dataset. Para datasets primários, o valor resolvido controla o microbatch do sampler, os buckets e a quantidade instantânea de amostras quando selecionado. Para `conditioning`, afeta apenas a preparação de metadados e buckets. Deixe sem definir para usar o valor global.
 - **Acúmulo de gradientes:** Uma janela de acúmulo pode selecionar datasets com tamanhos de microbatch resolvidos diferentes. O total global de amostras de uma atualização do otimizador é a soma dos tamanhos reais dos microbatches locais em todos os microsteps de acúmulo e ranks data-parallel; um dataset selecionado sem override usa o padrão global naquele rank.

@@ -4,13 +4,46 @@ from simpletuner.helpers.data_backend.resolutions import expand_dataset_resoluti
 
 
 class DatasetResolutionsTest(unittest.TestCase):
+    def test_batch_sizes_pair_by_position_before_deduplication(self):
+        dataset = {"id": "art", "resolution": [1.0, "1", 0.5], "train_batch_size": [2, "2", 8]}
+        entries = expand_dataset_resolutions([dataset])
+        self.assertEqual([(d["id"], d["train_batch_size"]) for d in entries], [("art-1.0", 2), ("art-0.5", 8)])
+        self.assertEqual(dataset["train_batch_size"], [2, "2", 8])
+        self.assertEqual(expand_dataset_resolutions(entries), entries)
+
+    def test_single_and_shared_batch_sizes(self):
+        for resolutions, batch in (([512], [4]), ([512, 768], 4)):
+            with self.subTest(resolutions=resolutions):
+                entries = expand_dataset_resolutions([{"id": "art", "resolution": resolutions, "train_batch_size": batch}])
+                self.assertEqual([item["train_batch_size"] for item in entries], [4] * len(resolutions))
+
+    def test_batch_size_lists_require_matching_resolution_lists(self):
+        for resolution, batches in (
+            (None, [2]),
+            (512, [2]),
+            ([512], []),
+            ([512, 768], [2]),
+            ([512], [2, 4]),
+            ([512, 512], [2]),
+        ):
+            with (
+                self.subTest(resolution=resolution, batches=batches),
+                self.assertRaisesRegex(ValueError, "id=art.*train_batch_size.*resolution"),
+            ):
+                expand_dataset_resolutions([{"id": "art", "resolution": resolution, "train_batch_size": batches}])
+
+    def test_invalid_or_conflicting_batch_sizes_are_rejected_even_on_duplicate_resolutions(self):
+        for value in (None, False, 0, -1, 2.5, "03", "", [2], 4):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "id=art.*train_batch_size"):
+                expand_dataset_resolutions([{"id": "art", "resolution": [512, "512"], "train_batch_size": [2, value]}])
+
     def test_scalar_entries_and_shared_stores_are_unchanged(self):
         untouched = [
             {"id": "pixels", "resolution": 768, "cache_dir_vae": "cache", "cache_file_suffix": "fixed"},
             {"id": "string", "resolution": "1024"},
             {"id": "area", "resolution": 0.75},
             {"id": "default"},
-            {"id": "disabled", "resolution": [], "disabled": True},
+            {"id": "disabled", "resolution": [], "train_batch_size": [2], "disabled": True},
             {"id": "text", "dataset_type": "text_embeds", "resolution": [512, 768]},
             {"id": "store", "dataset_type": "image_embeds", "resolution": [512, 768]},
         ]

@@ -61,10 +61,7 @@
         <!-- Resolution Info -->
         <div class="grid-card-stat" x-show="dataset.dataset_type === 'image' || dataset.dataset_type === 'video' || dataset.dataset_type === 'conditioning'">
             <span class="grid-card-stat-label">Resolution</span>
-            <span class="grid-card-stat-value">
-                <span x-text="dataset.resolution || '—'"></span>
-                <span class="text-muted small" x-text="dataset.resolution_type === 'pixel_area' ? 'area' : 'px'"></span>
-            </span>
+            <span class="grid-card-stat-value" x-text="resolutionSummary(dataset)" :title="dataset.resolution"></span>
         </div>
 
         <!-- Size Range -->

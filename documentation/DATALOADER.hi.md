@@ -111,6 +111,8 @@ Datasets जोड़ने, संपादित करने या हटा
 
 ### `train_batch_size`
 
+इमेज और वीडियो डेटासेट में एक धनात्मक पूर्णांक देने पर वही बैच आकार सभी रिज़ॉल्यूशन पर लागू होता है। ज़्यादा रिज़ॉल्यूशन पर छोटा बैच इस्तेमाल करने के लिए `"resolution": [512, 1024]` के साथ `"train_batch_size": [8, 2]` दें। इससे 512 पर 8 और 1024 पर 2 सैंपल प्रति बैच मिलते हैं। दोनों सूचियों की लंबाई और क्रम समान होने चाहिए। दोहराए गए रिज़ॉल्यूशन भी गिनें और उनके लिए वही बैच आकार दें। WebUI में **Sampling → Batch Size** के तहत `8, 2` दर्ज करें।
+
 - **Training behavior:** Independently sampled primary datasets (`image`, `video`, `audio`, `caption`) resolved value को training microbatch size के रूप में उपयोग करते हैं। `conditioning` paired auxiliary data है; उसका resolved value metadata buckets का आकार तय कर सकता है, लेकिन अलग training microbatch नहीं बनाता और optimizer update की sample count में अलग से नहीं जुड़ता।
 - **Description:** इस dataset के लिए global `--train_batch_size` को override करता है। Primary datasets के लिए resolved value sampler microbatch size, bucket sizing, और selected होने पर instantaneous sample count नियंत्रित करता है। `conditioning` के लिए यह केवल metadata और bucket preparation को प्रभावित करता है। Global value उपयोग करने के लिए unset छोड़ें।
 - **Gradient accumulation:** एक accumulation window अलग resolved microbatch sizes वाले datasets चुन सकती है। एक optimizer update का global sample total सभी accumulation microsteps और data-parallel ranks के actual local microbatch sizes का योग है; बिना override वाला selected dataset उस rank पर global default उपयोग करता है।

@@ -66,8 +66,7 @@
     <!-- Resolution Info -->
     <div class="list-item-resolution" x-show="dataset.dataset_type !== 'text_embeds' && dataset.dataset_type !== 'image_embeds' && dataset.dataset_type !== 'audio'">
         <i class="fas fa-ruler-combined resolution-icon" title="Resolution"></i>
-        <span x-text="dataset.resolution || '—'"></span>
-        <span class="text-muted" x-text="dataset.resolution_type === 'pixel_area' ? 'area' : 'px'"></span>
+        <span x-text="resolutionSummary(dataset)" :title="dataset.resolution"></span>
     </div>
 
     <!-- Cropping Status -->
