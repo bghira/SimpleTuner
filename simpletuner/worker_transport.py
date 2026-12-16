@@ -377,10 +377,10 @@ class CloudflareTransport(WorkerTransport):
                                 continue
                             if not isinstance(envelope, dict):
                                 continue
+                            if envelope.get("type") in ("pong", "heartbeat.ack"):
+                                continue
                             if envelope.get("type") == "command" and isinstance(envelope.get("command"), dict):
                                 yield envelope["command"]
-                            elif envelope.get("type") == "pong":
-                                continue
                             else:
                                 yield envelope
                         elif msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):

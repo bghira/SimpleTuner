@@ -260,7 +260,7 @@ class CloudflareRelayBridge:
         ws = self._ws
         if ws is not None and not ws.closed:
             try:
-                await ws.send_json({"type": "command", "worker_id": worker_id, "command": command})
+                await ws.send_json({"type": "dispatch", "worker_id": worker_id, "event": command})
                 return True
             except Exception as exc:
                 logger.warning("Relay WS send failed for worker %s (%s); falling back to HTTP", worker_id, exc)
@@ -272,29 +272,29 @@ class CloudflareRelayBridge:
         try:
             async with httpx.AsyncClient() as client:
                 resp = await client.post(
-                    f"{self._relay_url}/api/workers/{quote(worker_id, safe='')}/command",
+                    f"{self._relay_url}/api/workers/dispatch",
                     headers={"X-Orchestrator-Token": self._orchestrator_token},
-                    json=command,
+                    json={"worker_id": worker_id, "event": command},
                     timeout=15,
                 )
-                return resp.status_code == 200
+                return resp.status_code in (200, 202)
         except Exception as exc:
             logger.warning("Relay HTTP command push failed for worker %s: %s", worker_id, exc)
             return False
 
-    async def push_job_directive(self, job_id: str, kind: str, payload: dict[str, Any] | None = None) -> bool:
+    async def push_job_directive(self, job_id: str, action: str, payload: dict[str, Any] | None = None) -> bool:
         """Store a one-shot control directive in the job's Durable Object."""
         if not self._relay_url or not self._orchestrator_token:
             return False
         try:
             async with httpx.AsyncClient() as client:
                 resp = await client.post(
-                    f"{self._relay_url}/api/jobs/{quote(job_id, safe='')}/directives",
+                    f"{self._relay_url}/api/jobs/{quote(job_id, safe='')}/directive",
                     headers={"X-Orchestrator-Token": self._orchestrator_token},
-                    json={"kind": kind, "payload": payload or {}},
+                    json={"action": action, "payload": payload or {}},
                     timeout=15,
                 )
-                return resp.status_code == 200
+                return resp.status_code in (200, 202)
         except Exception as exc:
             logger.warning("Relay job directive push failed for %s: %s", job_id, exc)
             return False
@@ -306,7 +306,7 @@ class CloudflareRelayBridge:
         try:
             async with httpx.AsyncClient() as client:
                 resp = await client.get(
-                    f"{self._relay_url}/api/jobs/{quote(job_id, safe='')}/state",
+                    f"{self._relay_url}/api/jobs/{quote(job_id, safe='')}",
                     headers={"X-Orchestrator-Token": self._orchestrator_token},
                     timeout=15,
                 )
@@ -317,28 +317,74 @@ class CloudflareRelayBridge:
             logger.warning("Relay job state fetch failed for %s: %s", job_id, exc)
             return None
 
+    async def _broadcast_sse(self, event_type: str, data: dict[str, Any]) -> None:
+        try:
+            from .sse_manager import get_sse_manager
+
+            manager = get_sse_manager()
+            if manager is not None and hasattr(manager, "broadcast"):
+                await manager.broadcast(event_type, data)
+        except Exception:
+            logger.debug("Could not broadcast %s over SSE", event_type, exc_info=True)
+
     async def handle_relay_event(self, envelope: dict[str, Any]) -> None:
-        """Process an inbound event emitted by ``WorkerPoolDO``."""
+        """Process an inbound event emitted by ``WorkerPoolDO`` or forwarded from ``JobDO``."""
         event_type = envelope.get("type")
-        if event_type == "worker_connected":
+        if event_type in ("worker.connected", "worker_connected"):
             worker_id = envelope.get("worker_id")
             if worker_id:
                 self._attach_relay_worker(worker_id)
             return
 
-        if event_type == "worker_disconnected":
+        if event_type in ("worker.disconnected", "worker_disconnected"):
             worker_id = envelope.get("worker_id")
             if worker_id:
                 self._detach_relay_worker(worker_id)
             return
 
-        if event_type == "worker_event":
+        if event_type == "worker.heartbeat":
+            payload = envelope.get("payload")
+            if isinstance(payload, dict):
+                await self._handle_worker_message(envelope.get("worker_id"), {**payload, "type": "heartbeat"})
+            return
+
+        if event_type in ("worker.event", "worker_event"):
             payload = envelope.get("payload")
             if isinstance(payload, dict):
                 await self._handle_worker_message(envelope.get("worker_id"), payload)
             return
 
-        if event_type in ("worker_register", "heartbeat", "job_status"):
+        if event_type in ("job.status", "job_status"):
+            await self._handle_worker_message(
+                envelope.get("worker_id"),
+                {"type": "job_status", "job_id": envelope.get("job_id"), "payload": envelope.get("payload") or {}},
+            )
+            return
+
+        if event_type == "job.validation":
+            job_id = envelope.get("job_id")
+            if job_id:
+                await self._broadcast_sse(
+                    "job_validation",
+                    {
+                        "job_id": job_id,
+                        "delivery_id": envelope.get("delivery_id"),
+                        "step": envelope.get("step"),
+                        "payload": envelope.get("payload") or {},
+                    },
+                )
+            return
+
+        if event_type == "job.milestone":
+            job_id = envelope.get("job_id")
+            if job_id:
+                await self._broadcast_sse(
+                    "job_milestone",
+                    {"job_id": job_id, "payload": envelope.get("payload") or {}},
+                )
+            return
+
+        if event_type in ("worker_register", "heartbeat"):
             await self._handle_worker_message(envelope.get("worker_id"), envelope)
 
     async def _handle_worker_message(self, worker_id: str | None, msg: dict[str, Any]) -> None:
@@ -411,6 +457,7 @@ class CloudflareRelayBridge:
                     updates["error"] = str(payload["error"])
                 if updates:
                     await job_repo.update(job_id, updates)
+                await self._broadcast_sse("job_status", {"job_id": job_id, "payload": payload})
             except Exception as exc:
                 logger.warning("Failed to apply relay job_status for %s: %s", job_id, exc)
 

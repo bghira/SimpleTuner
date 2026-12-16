@@ -350,6 +350,74 @@ class CloudflareWorkerTransportIntegrationTests(unittest.IsolatedAsyncioTestCase
         self.assertIn('x-model="workerConfig.transport"', template)
         self.assertIn("migrateWorkerTransport()", template)
 
+    async def test_relay_bridge_wire_protocol_matches_worker_js(self):
+        import json as _json
+
+        import httpx
+
+        from simpletuner.cloudflare_relay import RELAY_WORKER_SCRIPT
+
+        js_source = RELAY_WORKER_SCRIPT.read_text(encoding="utf-8")
+        # Verify exact route & event strings exist in packaged Worker JS.
+        for token in (
+            '"/api/workers/dispatch"',
+            'data.type === "dispatch"',
+            'suffix === "/directive"',
+            "worker.connected",
+            "worker.disconnected",
+            "worker.heartbeat",
+            "worker.event",
+            "job.status",
+            "job.validation",
+            "job.milestone",
+        ):
+            self.assertIn(token, js_source)
+
+        bridge = CloudflareRelayBridge()
+        bridge._relay_url = "https://relay.example.workers.dev"
+        bridge._orchestrator_token = "orch-tok"
+
+        requests_seen: list[tuple[str, str, dict | None]] = []
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            body = _json.loads(request.content.decode()) if request.content else None
+            requests_seen.append((request.method, request.url.path, body))
+            if request.url.path == "/api/workers/dispatch":
+                self.assertEqual(body["worker_id"], "worker-1")
+                self.assertEqual(body["event"]["type"], "job_cancel")
+                return httpx.Response(202, json={"delivered": False, "queued": True})
+            if request.url.path == "/api/jobs/job-9/directive":
+                self.assertEqual(body["action"], "checkpoint")
+                return httpx.Response(202, json={"ok": True, "queued": "checkpoint"})
+            if request.url.path == "/api/jobs/job-9":
+                return httpx.Response(200, json={"state": {}, "milestones": [], "validations": []})
+            return httpx.Response(404)
+
+        real_client = httpx.AsyncClient
+        with patch(
+            "simpletuner.simpletuner_sdk.server.services.cloudflare_relay_bridge.httpx.AsyncClient",
+            side_effect=lambda *a, **kw: real_client(transport=httpx.MockTransport(_handler)),
+        ):
+            self.assertTrue(await bridge.push_command_http("worker-1", {"type": "job_cancel", "job_id": "job-9"}))
+            self.assertTrue(await bridge.push_job_directive("job-9", "checkpoint", {"step": 100}))
+            state = await bridge.fetch_job_state("job-9")
+            self.assertEqual(state, {"state": {}, "milestones": [], "validations": []})
+
+        # Verify dotted events from WorkerPoolDO / JobDO are handled and broadcast to SSE.
+        sse_events: list[tuple[str, dict]] = []
+
+        async def _fake_broadcast(event_type: str, data: dict) -> None:
+            sse_events.append((event_type, data))
+
+        bridge._broadcast_sse = _fake_broadcast  # type: ignore[method-assign]
+        await bridge.handle_relay_event({"type": "worker.connected", "worker_id": "worker-dot"})
+        self.assertTrue(workers_route.is_worker_connected("worker-dot"))
+        await bridge.handle_relay_event({"type": "job.validation", "job_id": "job-9", "delivery_id": "d1", "step": 10})
+        await bridge.handle_relay_event({"type": "job.milestone", "job_id": "job-9", "payload": {"event": "saved"}})
+        self.assertEqual([e[0] for e in sse_events], ["job_validation", "job_milestone"])
+        await bridge.handle_relay_event({"type": "worker.disconnected", "worker_id": "worker-dot"})
+        self.assertFalse(workers_route.is_worker_connected("worker-dot"))
+
 
 if __name__ == "__main__":
     unittest.main()

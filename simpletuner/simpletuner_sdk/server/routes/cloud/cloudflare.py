@@ -350,6 +350,9 @@ async def rotate_cloudflare_relay_tokens(
         details={"script_name": relay_state["script_name"], "url": relay_state["url"]},
         user_id=str(user.id),
     )
+    from ...services.cloudflare_relay_bridge import refresh_cloudflare_relay_bridge
+
+    await refresh_cloudflare_relay_bridge()
     return {"success": True, "relay": relay_state}
 
 

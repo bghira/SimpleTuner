@@ -1109,7 +1109,7 @@ class WorkerAgent:
                 SIMPLETUNER_RUNTIME_EXECUTION=execution,
                 SIMPLETUNER_RUNTIME_RECOVERY=json.dumps(event["runtime_recovery"]),
             )
-            if not distributed or distributed["node_rank"] == 0:
+            if (not distributed or distributed["node_rank"] == 0) and self.config.orchestrator_url:
                 self._runtime_relay = RuntimeRelay(path, execution, job_id, self.config)
         env.pop("SIMPLETUNER_REPLAY_LOCAL_CHECKPOINT", None)
         env.pop("SIMPLETUNER_WORKER_RESUME_CHECKPOINT", None)
@@ -1120,10 +1120,9 @@ class WorkerAgent:
             env["SIMPLETUNER_WORKER_RESUME_CHECKPOINT"] = "1"
         if checkpoint is not None:
             env["SIMPLETUNER_REPLAY_LOCAL_CHECKPOINT"] = str(checkpoint)
+        upload_endpoint = event.get("upload_endpoint") or ""
         env.update(
             {
-                "SIMPLETUNER_UPLOAD_ENDPOINT": f"{self.config.orchestrator_url}{event['upload_endpoint']}",
-                "SIMPLETUNER_UPLOAD_TOKEN": event.get("upload_token", ""),
                 "CONFIG_PATH": str(config_path),
                 "SIMPLETUNER_JOB_ID": job_id,
                 "SIMPLETUNER_ACCELERATE_SIGNAL_FILE": str(self._signal_file),
@@ -1132,6 +1131,9 @@ class WorkerAgent:
                 "SIMPLETUNER_CONFIG_BACKEND": "json",
             }
         )
+        if self.config.orchestrator_url and upload_endpoint:
+            env["SIMPLETUNER_UPLOAD_ENDPOINT"] = f"{self.config.orchestrator_url}{upload_endpoint}"
+            env["SIMPLETUNER_UPLOAD_TOKEN"] = event.get("upload_token", "")
         env.update(self.transport.telemetry_extra_env())
         if event.get("worker_session_id"):
             env["SIMPLETUNER_WORKER_SESSION_ID"] = self.session_id
