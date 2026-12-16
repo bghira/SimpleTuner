@@ -94,9 +94,11 @@ async def get_relay_state(
 ) -> dict[str, Any]:
     raw = await store.get_provider_config(PROVIDER_ID)
     url = raw.get("relay_url")
+    owner_user_id = raw.get("relay_owner_user_id")
+    token_user_id = user_id if user_id is not None else owner_user_id
     has_tokens = False
-    if user_id is not None:
-        orch, worker = await get_relay_tokens(user_id, user_store=user_store)
+    if token_user_id is not None:
+        orch, worker = await get_relay_tokens(token_user_id, user_store=user_store)
         has_tokens = bool(orch and worker)
     return {
         "configured": bool(url and has_tokens),
@@ -106,6 +108,34 @@ async def get_relay_state(
         "status": raw.get("relay_status") or ("configured" if url else "not_deployed"),
         "deployed_at": raw.get("relay_deployed_at"),
         "has_tokens": has_tokens,
+        "owner_user_id": owner_user_id,
+    }
+
+
+async def get_relay_connection_config(
+    store: AsyncJobStore,
+    *,
+    user_id: int | None = None,
+    user_store: UserStore | None = None,
+) -> dict[str, Any] | None:
+    """Return relay URL and tokens for orchestrator bridge / worker onboarding, or None."""
+    raw = await store.get_provider_config(PROVIDER_ID)
+    url = raw.get("relay_url")
+    if not url:
+        return None
+    owner_user_id = user_id if user_id is not None else raw.get("relay_owner_user_id")
+    if owner_user_id is None:
+        return None
+    orch, worker = await get_relay_tokens(owner_user_id, user_store=user_store)
+    if not orch or not worker:
+        return None
+    return {
+        "url": url.rstrip("/"),
+        "orchestrator_token": orch,
+        "worker_secret": worker,
+        "bucket": raw.get("relay_bucket"),
+        "script_name": raw.get("relay_script_name") or DEFAULT_SCRIPT_NAME,
+        "owner_user_id": owner_user_id,
     }
 
 
@@ -210,6 +240,7 @@ async def save_relay_config(
         "relay_bucket": clean_bucket,
         "relay_status": status,
         "relay_deployed_at": deployed_at or current.get("relay_deployed_at"),
+        "relay_owner_user_id": user_id,
     }
     await store.save_provider_config(PROVIDER_ID, merged)
     return await get_relay_state(store, user_id=user_id, user_store=user_store)
@@ -218,7 +249,14 @@ async def save_relay_config(
 async def clear_relay_config(store: AsyncJobStore, user_id: int, user_store: UserStore | None = None) -> dict[str, Any]:
     await delete_relay_tokens(user_id, user_store=user_store)
     current = await store.get_provider_config(PROVIDER_ID)
-    for key in ("relay_url", "relay_script_name", "relay_bucket", "relay_status", "relay_deployed_at"):
+    for key in (
+        "relay_url",
+        "relay_script_name",
+        "relay_bucket",
+        "relay_status",
+        "relay_deployed_at",
+        "relay_owner_user_id",
+    ):
         current.pop(key, None)
     await store.save_provider_config(PROVIDER_ID, current)
     return await get_relay_state(store, user_id=user_id, user_store=user_store)

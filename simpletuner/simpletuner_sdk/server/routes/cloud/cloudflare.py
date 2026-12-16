@@ -115,6 +115,9 @@ async def get_cloudflare_settings(request: Request, auth: AuthContext = Depends(
         credential_source = None
 
     relay_state = await get_relay_state(store, user_id=auth.user.id)
+    from ...services.cloudflare_relay_bridge import get_cloudflare_relay_bridge
+
+    relay_state["bridge"] = get_cloudflare_relay_bridge().status_snapshot()
 
     return {
         "configured": credential_source is not None,
@@ -252,6 +255,9 @@ async def deploy_cloudflare_relay(
         details={"script_name": relay_state["script_name"], "url": relay_state["url"], "bucket": relay_state["bucket"]},
         user_id=str(user.id),
     )
+    from ...services.cloudflare_relay_bridge import refresh_cloudflare_relay_bridge
+
+    await refresh_cloudflare_relay_bridge()
     return {"success": True, "relay": relay_state}
 
 
@@ -279,6 +285,9 @@ async def configure_cloudflare_relay(
         details={"url": relay_state["url"], "bucket": relay_state["bucket"]},
         user_id=str(user.id),
     )
+    from ...services.cloudflare_relay_bridge import refresh_cloudflare_relay_bridge
+
+    await refresh_cloudflare_relay_bridge()
     return {"success": True, "relay": relay_state}
 
 
@@ -353,4 +362,7 @@ async def disconnect_cloudflare_relay(user: User = Depends(manage_cloudflare)) -
         provider="cloudflare",
         user_id=str(user.id),
     )
+    from ...services.cloudflare_relay_bridge import stop_cloudflare_relay_bridge
+
+    await stop_cloudflare_relay_bridge()
     return {"success": True, "relay": relay_state}

@@ -92,6 +92,8 @@ class WorkerStream(asyncio.Queue):
         model_cache: bool = False,
         checkpoint_inference: bool = False,
         model_inventory: bool = False,
+        transport: str = "direct",
+        command_dispatcher: Any | None = None,
     ):
         super().__init__()
         self.session_id = session_id
@@ -105,6 +107,22 @@ class WorkerStream(asyncio.Queue):
         self.dataset_preflight = dataset_preflight
         self.opened_at = time.monotonic()
         self.worker_uptime_at_connect = worker_uptime_seconds
+        self.transport = transport
+        self._command_dispatcher = command_dispatcher
+
+    def put_nowait(self, item: Any) -> None:
+        if self._command_dispatcher is not None:
+            if not self._command_dispatcher(item):
+                raise RuntimeError("Cloudflare relay dispatcher is unavailable")
+            return
+        super().put_nowait(item)
+
+    async def put(self, item: Any) -> None:
+        if self._command_dispatcher is not None:
+            if not self._command_dispatcher(item):
+                raise RuntimeError("Cloudflare relay dispatcher is unavailable")
+            return
+        await super().put(item)
 
 
 worker_streams: Dict[str, WorkerStream] = {}
@@ -329,6 +347,7 @@ class CreateWorkerRequest(BaseModel):
     worker_type: Literal["persistent", "ephemeral", "peer"] = "persistent"
     job_id: str | None = None
     labels: Dict[str, str] = Field(default_factory=dict)
+    transport: Literal["inherit", "direct", "cloudflare"] = "inherit"
 
 
 class CreateWorkerResponse(BaseModel):
@@ -347,6 +366,7 @@ class ConfigureWorkerRequest(BaseModel):
     gpu_circuit_breaker_enabled: Annotated[bool, Field(strict=True)] = True
     gpu_slowdown_polls: Annotated[int, Field(strict=True, ge=1, le=2**53 - 1)] = 1
     delete_stopped: Annotated[bool, Field(strict=True)] = False
+    transport: Literal["inherit", "direct", "cloudflare"] = "inherit"
 
     @field_validator("gpu_ids")
     @classmethod
@@ -388,6 +408,9 @@ class WorkerListItem(BaseModel):
     code_status: CodeStatus = "unknown"
     worker_code: str | None = None
     orchestrator_code: str | None = None
+    transport: str = "inherit"
+    effective_transport: str = "direct"
+    active_transport: str | None = None
 
 
 class WorkerListResponse(BaseModel):
@@ -408,10 +431,47 @@ class TokenRotationResponse(BaseModel):
 # Helper Functions
 
 
-def _enrollment_command(request: Request, token: str) -> str:
+async def _resolve_default_worker_transport() -> str:
+    try:
+        from ..services.cloud.container import get_job_store
+        from ..services.cloudflare_config import get_cloudflare_config
+
+        cfg = await get_cloudflare_config(get_job_store())
+        return cfg.get("default_worker_transport") or "direct"
+    except Exception:
+        return "direct"
+
+
+async def _enrollment_command(request: Request, token: str, *, worker_transport: str = "inherit") -> str:
     remote_access = getattr(request.app.state, "remote_access", None)
     public_url = remote_access.advertised_url if remote_access else None
     url = public_url or str(request.base_url).rstrip("/")
+    default_transport = await _resolve_default_worker_transport()
+    effective = default_transport if (worker_transport or "inherit") == "inherit" else worker_transport
+    if effective == "cloudflare":
+        try:
+            from ..services.cloud.container import get_job_store
+            from ..services.cloudflare_relay import get_relay_connection_config
+
+            relay_cfg = await get_relay_connection_config(get_job_store())
+            if relay_cfg and relay_cfg.get("url"):
+                cmd = [
+                    "simpletuner",
+                    "worker",
+                    "--transport",
+                    "cloudflare",
+                    "--relay-url",
+                    relay_cfg["url"],
+                    "--orchestrator-url",
+                    url,
+                    "--worker-token",
+                    token,
+                ]
+                if relay_cfg.get("worker_secret"):
+                    cmd.extend(["--relay-token", relay_cfg["worker_secret"]])
+                return shlex.join(cmd)
+        except Exception:
+            logger.debug("Could not resolve Cloudflare relay config for enrollment command", exc_info=True)
     return shlex.join(["simpletuner", "worker", "--orchestrator-url", url, "--worker-token", token])
 
 
@@ -892,7 +952,7 @@ async def worker_stream(
 
                 except asyncio.TimeoutError:
                     # Send keepalive ping
-                    yield f"event: ping\ndata: {{}}\n\n"
+                    yield "event: ping\ndata: {}\n\n"
 
         except asyncio.CancelledError:
             logger.info("SSE stream cancelled for worker %s", worker_id)
@@ -1679,6 +1739,7 @@ async def list_workers(
     worker_items = []
     now = datetime.now(timezone.utc)
     sampled_at = time.monotonic()
+    default_transport = await _resolve_default_worker_transport()
     for worker, code in zip(workers, comparisons, strict=True):
         stream = worker_streams.get(worker.worker_id)
         connected = stream is not None
@@ -1724,6 +1785,9 @@ async def list_workers(
                 ),
                 **asdict(code),
                 **worker.gpu_breaker_options(),
+                transport=worker.transport or "inherit",
+                effective_transport=worker.effective_transport(default_transport),
+                active_transport=stream.transport if stream is not None else None,
             )
         )
 
@@ -1791,6 +1855,7 @@ async def create_worker(
         user_id=user.id if user else 0,
         labels=body.labels,
         current_job_id=body.job_id,
+        transport=body.transport,
         created_at=datetime.now(timezone.utc),
     )
 
@@ -1823,7 +1888,7 @@ async def create_worker(
     return CreateWorkerResponse(
         worker_id=worker_id,
         token=token,
-        connection_command=_enrollment_command(http_request, token),
+        connection_command=await _enrollment_command(http_request, token, worker_transport=worker.transport),
     )
 
 
@@ -1930,8 +1995,83 @@ async def configure_worker(
         delete_stopped=bool((updated.vast_rental or {}).get("delete_stopped")),
         distributed_address_override=updated.distributed_address_override,
         gpu_ids=updated.gpu_ids,
+        transport=updated.transport or "inherit",
         **updated.gpu_breaker_options(),
     )
+
+
+@admin_router.post("/{worker_id}/migrate-transport")
+async def migrate_worker_transport(
+    worker_id: str,
+    http_request: Request,
+    user: Optional[User] = Depends(get_optional_user),
+):
+    """Ask a worker to adopt its effective transport at the next safe idle boundary.
+
+    Active training jobs are never interrupted: if the worker is busy, the
+    command is still queued for the worker agent (which defers switching until
+    the job finishes) and ``deferred`` is reported in the response.
+    """
+    from ..services.cloud.audit import AuditEventType, audit_log
+    from ..services.cloud.container import get_job_store
+    from ..services.cloudflare_relay import get_relay_connection_config
+
+    _, worker = await _get_admin_worker(worker_id, user)
+    default_transport = await _resolve_default_worker_transport()
+    effective = worker.effective_transport(default_transport)
+    stream = worker_streams.get(worker_id)
+    active_transport = stream.transport if stream is not None else None
+
+    relay_url = None
+    relay_token = None
+    if effective == "cloudflare":
+        relay_cfg = await get_relay_connection_config(get_job_store(), user_id=user.id if user else None)
+        if not relay_cfg or not relay_cfg.get("url"):
+            raise HTTPException(
+                status_code=400,
+                detail="Configure and deploy a Cloudflare Relay before migrating workers to Cloudflare transport.",
+            )
+        relay_url = relay_cfg["url"]
+        relay_token = relay_cfg.get("worker_secret")
+
+    pushed = False
+    deferred = worker.current_job_id is not None
+    if stream is not None and active_transport != effective:
+        pushed = await push_to_worker(
+            worker_id,
+            {
+                "type": "switch_transport",
+                "transport": effective,
+                "relay_url": relay_url,
+                "relay_token": relay_token,
+            },
+        )
+
+    await audit_log(
+        AuditEventType.CONFIG_CHANGED,
+        f"Worker '{worker_id}' transport migration requested ({effective})",
+        actor_id=user.id if user else None,
+        actor_username=user.username if user else None,
+        actor_ip=get_client_ip(http_request),
+        target_type="worker",
+        target_id=worker_id,
+        details={
+            "transport": worker.transport,
+            "effective_transport": effective,
+            "active_transport": active_transport,
+            "pushed": pushed,
+            "deferred": deferred,
+        },
+    )
+    return {
+        "worker_id": worker_id,
+        "transport": worker.transport,
+        "effective_transport": effective,
+        "active_transport": active_transport,
+        "pushed": pushed,
+        "deferred": deferred,
+        "already_matching": active_transport == effective,
+    }
 
 
 class WorkerRemovalJob(BaseModel):
@@ -2408,5 +2548,5 @@ async def rotate_worker_token(
     return TokenRotationResponse(
         worker_id=worker_id,
         token=token,
-        connection_command=_enrollment_command(http_request, token),
+        connection_command=await _enrollment_command(http_request, token, worker_transport=worker.transport),
     )

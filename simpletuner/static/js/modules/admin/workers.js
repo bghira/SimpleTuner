@@ -378,6 +378,7 @@ window.adminWorkerMethods = {
             output: '',
             name: '',
             worker_type: 'persistent',
+            transport: 'inherit',
             labels_str: '',
         };
         this.workerFormOpen = true;
@@ -396,6 +397,7 @@ window.adminWorkerMethods = {
                     name: this.workerForm.name,
                     output_destination: this.workerForm.output || undefined,
                     worker_type: this.workerForm.worker_type,
+                    transport: this.workerForm.transport || 'inherit',
                     labels: this.parseWorkerLabels(this.workerForm.labels_str),
                 }),
             });
@@ -495,6 +497,8 @@ window.adminWorkerMethods = {
         this.workerConfig = {
             tabs: ['Network', 'GPUs', 'Monitoring', 'Storage'], tab: 'Network', storage: null, volumes: null,
             worker, address: worker.distributed_address_override || '',
+            transport: worker.transport || 'inherit',
+            transportMessage: '',
             ids: [...(worker.gpu_ids || [])],
             breakerEnabled: worker.gpu_circuit_breaker_enabled ?? true,
             slowdownPolls: worker.gpu_slowdown_polls ?? 1,
@@ -578,13 +582,16 @@ window.adminWorkerMethods = {
     },
 
     workerConfigChanges() {
-        const {worker, address, ids, breakerEnabled, slowdownPolls} = this.workerConfig;
+        const {worker, address, transport, ids, breakerEnabled, slowdownPolls} = this.workerConfig;
         const changes = {};
         if (worker.delete_stopped != null && this.workerConfig.deleteStopped !== worker.delete_stopped) {
             changes.delete_stopped = this.workerConfig.deleteStopped;
         }
         if (address.trim() !== (worker.distributed_address_override || '')) {
             changes.distributed_address_override = address.trim() || null;
+        }
+        if ((transport || 'inherit') !== (worker.transport || 'inherit')) {
+            changes.transport = transport || 'inherit';
         }
         if (JSON.stringify(ids) !== JSON.stringify(worker.gpu_ids || [])) changes.gpu_ids = ids.length ? ids : null;
         if (breakerEnabled !== (worker.gpu_circuit_breaker_enabled ?? true)) {
@@ -594,6 +601,39 @@ window.adminWorkerMethods = {
             changes.gpu_slowdown_polls = slowdownPolls;
         }
         return changes;
+    },
+
+    async migrateWorkerTransport() {
+        const form = this.workerConfig;
+        if (!form || form.saving) return;
+        form.saving = true;
+        form.error = '';
+        form.transportMessage = '';
+        try {
+            const response = await fetch(
+                '/api/admin/workers/' + encodeURIComponent(form.worker.worker_id) + '/migrate-transport',
+                { method: 'POST' },
+            );
+            const data = await response.json();
+            if (!response.ok) {
+                form.error = window.UIHelpers.extractErrorMessage(data, 'Could not request transport migration.');
+                return;
+            }
+            if (data.already_matching) {
+                form.transportMessage = 'Worker is already connected on ' + data.effective_transport + '.';
+            } else if (data.deferred) {
+                form.transportMessage = 'Queued: worker will switch to ' + data.effective_transport + ' after its current job completes.';
+            } else if (data.pushed) {
+                form.transportMessage = 'Switch requested: worker is reconnecting on ' + data.effective_transport + '.';
+            } else {
+                form.transportMessage = 'Saved: worker will use ' + data.effective_transport + ' on its next connection.';
+            }
+            await this.loadWorkers();
+        } catch (error) {
+            form.error = error.message || 'Could not request transport migration.';
+        } finally {
+            form.saving = false;
+        }
     },
 
     async saveWorkerConfiguration(element) {
@@ -884,7 +924,7 @@ window.workersPageComponent = function() {
         // Modal state
         workerConfig: null,
         workerFormOpen: false,
-        workerForm: { output: '', name: '', worker_type: 'persistent', labels_str: '' },
+        workerForm: { output: '', name: '', worker_type: 'persistent', transport: 'inherit', labels_str: '' },
         workerTokenModalOpen: false,
         workerToken: '',
         workerConnectionCommand: '',
