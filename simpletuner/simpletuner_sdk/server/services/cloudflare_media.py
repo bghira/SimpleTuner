@@ -9,6 +9,7 @@ and ``simpletuner monitor`` continue working after ephemeral GPU workers exit.
 
 from __future__ import annotations
 
+import base64
 import logging
 import re
 from typing import Any
@@ -18,7 +19,7 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
-_SAFE_KEY_RE = re.compile(r"^jobs/[A-Za-z0-9._/@:+-]+(?:/[A-Za-z0-9._/@:+-]+)*$")
+_SAFE_KEY_RE = re.compile(r"^(?:validations|jobs)/[A-Za-z0-9._/@:+-]+(?:/[A-Za-z0-9._/@:+-]+)*$")
 
 
 def validate_media_key(key: str) -> str:
@@ -56,7 +57,7 @@ async def fetch_job_validation_manifests(
     http = client or httpx.AsyncClient(timeout=15.0)
     try:
         resp = await http.get(
-            f"{relay_url}/api/jobs/{quote(job_id, safe='')}/state",
+            f"{relay_url}/api/jobs/{quote(job_id, safe='')}",
             headers={"X-Orchestrator-Token": orch_token},
         )
         if resp.status_code != 200:
@@ -88,7 +89,9 @@ def flatten_validation_assets(
 
     kinds = ("images",) if images_only else ("images", "videos", "audios")
     kind_singular = {"images": "image", "videos": "video", "audios": "audio"}
+    allowed_singular = {"image"} if images_only else {"image", "video", "audio"}
     assets: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
 
     for record in manifests:
         payload = record.get("payload") if isinstance(record.get("payload"), dict) else record
@@ -102,32 +105,51 @@ def flatten_validation_assets(
         delivery_id = record.get("delivery_id") or payload.get("delivery_id")
         timestamp = payload.get("timestamp") or record.get("created_at")
 
+        def _append_entry(entry: dict[str, Any], singular_kind: str) -> None:
+            if not entry.get("key") or singular_kind not in allowed_singular:
+                return
+            try:
+                key = validate_media_key(str(entry["key"]))
+            except ValueError:
+                return
+            if key in seen_keys:
+                return
+            seen_keys.add(key)
+            assets.append(
+                {
+                    "name": entry.get("name") or key.rsplit("/", 1)[-1],
+                    "key": key,
+                    "kind": singular_kind,
+                    "content_type": entry.get("content_type") or "application/octet-stream",
+                    "size": entry.get("size"),
+                    "prompt": entry.get("prompt") or entry.get("caption"),
+                    "step": step,
+                    "delivery_id": delivery_id,
+                    "timestamp": timestamp,
+                    "url": f"/api/cloud/providers/cloudflare/media/{quote(key, safe='/')}",
+                    "storage": "cloudflare_r2",
+                }
+            )
+
         for kind in kinds:
             entries = payload.get(kind)
-            if not isinstance(entries, list):
-                continue
-            for entry in entries:
-                if not isinstance(entry, dict) or not entry.get("key"):
+            if isinstance(entries, list):
+                for entry in entries:
+                    if isinstance(entry, dict):
+                        _append_entry(entry, kind_singular[kind])
+
+        flat_media = payload.get("media") if isinstance(payload.get("media"), list) else record.get("media")
+        if isinstance(flat_media, list):
+            for entry in flat_media:
+                if not isinstance(entry, dict):
                     continue
-                try:
-                    key = validate_media_key(str(entry["key"]))
-                except ValueError:
-                    continue
-                assets.append(
-                    {
-                        "name": entry.get("name") or key.rsplit("/", 1)[-1],
-                        "key": key,
-                        "kind": kind_singular[kind],
-                        "content_type": entry.get("content_type") or "application/octet-stream",
-                        "size": entry.get("size"),
-                        "prompt": entry.get("prompt") or entry.get("caption"),
-                        "step": step,
-                        "delivery_id": delivery_id,
-                        "timestamp": timestamp,
-                        "url": f"/api/cloud/providers/cloudflare/media/{quote(key, safe='/')}",
-                        "storage": "cloudflare_r2",
-                    }
+                ct = str(entry.get("content_type") or "").lower()
+                inferred = (
+                    entry.get("kind")
+                    or ("image" if ct.startswith("image/") else "video" if ct.startswith("video/") else "audio" if ct.startswith("audio/") else "image")
                 )
+                _append_entry(entry, str(inferred))
+
     return assets
 
 
@@ -138,6 +160,7 @@ async def fetch_r2_validation_gallery(
     offset: int = 0,
     limit: int = 48,
     images_only: bool = False,
+    include_inline_data: bool = False,
     store: Any = None,
     user_id: int | None = None,
     client: httpx.AsyncClient | None = None,
@@ -149,7 +172,17 @@ async def fetch_r2_validation_gallery(
     all_assets = flatten_validation_assets(manifests, checkpoint_name=checkpoint_name, images_only=images_only)
     if not all_assets:
         return None
-    page_assets = all_assets[offset : offset + limit]
+    page_assets = [dict(item) for item in all_assets[offset : offset + limit]]
+    if include_inline_data:
+        for asset in page_assets:
+            if asset.get("kind") != "image" or asset.get("data"):
+                continue
+            status_code, raw_bytes, headers = await fetch_r2_media_object(
+                asset["key"], store=store, user_id=user_id, client=client
+            )
+            if status_code == 200 and raw_bytes:
+                ct = headers.get("Content-Type") or asset.get("content_type") or "image/png"
+                asset["data"] = f"data:{ct};base64,{base64.b64encode(raw_bytes).decode('ascii')}"
     next_offset = offset + limit if (offset + limit) < len(all_assets) else None
     return {
         "assets": page_assets,

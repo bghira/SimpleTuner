@@ -240,7 +240,7 @@
                         <h4 class="h6 mb-1">Validation media retention &amp; artifact defaults</h4>
                         <p class="small text-muted mb-2">
                             Cloudflare-transport workers upload validation images, videos, and audio directly to R2 under
-                            <code>jobs/&lt;job_id&gt;/validations/</code> and keep galleries available after ephemeral workers exit.
+                            <code>validations/&lt;job_id&gt;/</code> so retention expires validation media without touching checkpoints.
                         </p>
                     </div>
                     <div class="col-12 col-md-4">

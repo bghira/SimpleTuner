@@ -94,17 +94,18 @@ class WorkerTelemetryR2UploadTests(unittest.TestCase):
         self.assertEqual(len(puts), 3)
         self.assertEqual(puts[0][1], png_bytes)
         self.assertEqual(puts[0][2], "image/png")
-        self.assertIn("/api/media/jobs/job-77/validations/step-1000/deliv-1/", puts[0][0])
+        self.assertIn("/api/media/validations/job-77/step-1000/deliv-1/", puts[0][0])
         self.assertEqual(puts[1][1], mp4_bytes)
         self.assertTrue(puts[1][0].endswith("/clip.mp4"))
         self.assertEqual(puts[2][1], wav_bytes)
 
-        # Compact manifest contains R2 keys and metadata, no base64 payloads.
+        # Compact manifest contains R2 keys and metadata, no base64 payloads, plus flat media list for JobDO.
         self.assertNotIn("data", manifest["images"][0])
         self.assertEqual(manifest["images"][0]["prompt"], "a cat")
         self.assertEqual(manifest["images"][0]["size"], len(png_bytes))
-        self.assertTrue(manifest["images"][0]["key"].startswith("jobs/job-77/validations/step-1000/deliv-1/"))
+        self.assertTrue(manifest["images"][0]["key"].startswith("validations/job-77/step-1000/deliv-1/"))
         self.assertEqual(manifest["videos"][0]["name"], "clip.mp4")
+        self.assertEqual(len(manifest["media"]), 3)
 
     def test_falls_back_to_inline_when_relay_has_no_r2_bucket(self):
         sender = WorkerTelemetrySender(
@@ -156,10 +157,14 @@ class CloudflareR2ValidationMediaIntegrationTests(unittest.IsolatedAsyncioTestCa
 
     def test_validate_media_key_blocks_traversal(self):
         self.assertEqual(
+            validate_media_key("/validations/job-1/step-10/d1/image_000.png"),
+            "validations/job-1/step-10/d1/image_000.png",
+        )
+        self.assertEqual(
             validate_media_key("/jobs/job-1/validations/step-10/d1/image_000.png"),
             "jobs/job-1/validations/step-10/d1/image_000.png",
         )
-        for bad in ("", "../secret", "jobs/../etc/passwd", "other/bucket/file.png"):
+        for bad in ("", "../secret", "validations/../etc/passwd", "other/bucket/file.png"):
             with self.assertRaises(ValueError):
                 validate_media_key(bad)
 
@@ -174,38 +179,43 @@ class CloudflareR2ValidationMediaIntegrationTests(unittest.IsolatedAsyncioTestCa
             user_store=self.user_store,
         )
 
+        from io import BytesIO
+
+        from PIL import Image
+
+        buf = BytesIO()
+        Image.new("RGB", (16, 16), color=(20, 120, 220)).save(buf, format="PNG")
+        real_png = buf.getvalue()
+
         manifests = [
             {
                 "delivery_id": "d-1",
                 "step": 500,
-                "payload": {
-                    "step": 500,
-                    "timestamp": "2026-12-15T01:00:00Z",
-                    "images": [
-                        {
-                            "key": "jobs/job-9/validations/step-500/d-1/img_0.png",
-                            "name": "img_0.png",
-                            "content_type": "image/png",
-                            "size": 100,
-                            "prompt": "sunset",
-                        }
-                    ],
-                    "videos": [
-                        {
-                            "key": "jobs/job-9/validations/step-500/d-1/vid_0.mp4",
-                            "name": "vid_0.mp4",
-                            "content_type": "video/mp4",
-                            "size": 5000,
-                        }
-                    ],
-                },
+                "timestamp": "2026-12-15T01:00:00Z",
+                "images": [
+                    {
+                        "key": "validations/job-9/step-500/d-1/img_0.png",
+                        "name": "img_0.png",
+                        "content_type": "image/png",
+                        "size": len(real_png),
+                        "prompt": "sunset",
+                    }
+                ],
+                "videos": [
+                    {
+                        "key": "validations/job-9/step-500/d-1/vid_0.mp4",
+                        "name": "vid_0.mp4",
+                        "content_type": "video/mp4",
+                        "size": 5000,
+                    }
+                ],
             }
         ]
         all_assets = flatten_validation_assets(manifests, checkpoint_name="checkpoint-500")
         self.assertEqual(len(all_assets), 2)
         self.assertEqual(
             all_assets[0]["url"],
-            "/api/cloud/providers/cloudflare/media/jobs/job-9/validations/step-500/d-1/img_0.png",
+            "/api/cloud/providers/cloudflare/media/validations/job-9/step-500/d-1/img_0.png",
         )
         only_images = flatten_validation_assets(manifests, checkpoint_name="checkpoint-500", images_only=True)
         self.assertEqual(len(only_images), 1)
@@ -213,9 +223,9 @@ class CloudflareR2ValidationMediaIntegrationTests(unittest.IsolatedAsyncioTestCa
 
         def _handler(request: httpx.Request) -> httpx.Response:
             self.assertEqual(request.headers.get("X-Orchestrator-Token"), "orch-secret-12345678")
-            if request.url.path == "/api/jobs/job-9/state":
+            if request.url.path == "/api/jobs/job-9":
                 return httpx.Response(200, json={"validations": manifests})
-            if request.url.path.startswith("/api/media/jobs/job-9/"):
+            if request.url.path.startswith("/api/media/validations/job-9/"):
                 if request.headers.get("Range") == "bytes=0-3":
                     return httpx.Response(
                         206,
@@ -226,7 +236,7 @@ class CloudflareR2ValidationMediaIntegrationTests(unittest.IsolatedAsyncioTestCa
                             "Accept-Ranges": "bytes",
                         },
                     )
-                return httpx.Response(200, content=b"full-bytes", headers={"Content-Type": "image/png"})
+                return httpx.Response(200, content=real_png, headers={"Content-Type": "image/png"})
             return httpx.Response(404)
 
         with patch(
@@ -239,6 +249,7 @@ class CloudflareR2ValidationMediaIntegrationTests(unittest.IsolatedAsyncioTestCa
                     checkpoint_name="checkpoint-500",
                     offset=0,
                     limit=1,
+                    include_inline_data=True,
                     store=self.job_store,
                     user_id=self.user.id,
                     client=client,
@@ -247,9 +258,24 @@ class CloudflareR2ValidationMediaIntegrationTests(unittest.IsolatedAsyncioTestCa
                 self.assertEqual(page["total"], 2)
                 self.assertEqual(page["next_offset"], 1)
                 self.assertEqual(page["source"], "cloudflare_r2")
+                self.assertTrue(page["assets"][0]["data"].startswith("data:image/png;base64,"))
+
+                # Verify review_validation_images contact sheet renders from R2-fetched inline data.
+                from simpletuner.simpletuner_sdk.server.services.agents.validation_review import (
+                    ImagePage,
+                    write_review_sheet,
+                )
+
+                sheet_path = self.root / "review_sheet.jpg"
+                desc = write_review_sheet(
+                    ImagePage("Run job-9 R2", [(page["assets"][0]["name"], page["assets"][0]["data"])], None),
+                    sheet_path,
+                )
+                self.assertTrue(sheet_path.exists())
+                self.assertIn("1. img_0.png", desc)
 
                 status_code, body, headers = await fetch_r2_media_object(
-                    "jobs/job-9/validations/step-500/d-1/vid_0.mp4",
+                    "validations/job-9/step-500/d-1/vid_0.mp4",
                     range_header="bytes=0-3",
                     store=self.job_store,
                     user_id=self.user.id,
@@ -318,8 +344,10 @@ class CloudflareR2ValidationMediaIntegrationTests(unittest.IsolatedAsyncioTestCa
             )
             self.assertTrue(result["enabled"])
             self.assertEqual(result["retention_days"], 14)
+            self.assertEqual(result["prefix"], "validations/")
             rules = captured_put["body"]["rules"]
             self.assertEqual([r["id"] for r in rules], ["keep-other-rule", VALIDATION_LIFECYCLE_RULE_ID])
+            self.assertEqual(rules[1]["conditions"]["prefix"], "validations/")
             self.assertEqual(rules[1]["deleteObjectsTransition"]["condition"]["maxAge"], 14 * 86400)
 
     async def test_cloudflare_lifecycle_and_media_routes_and_template(self):

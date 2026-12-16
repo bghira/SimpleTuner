@@ -202,6 +202,8 @@ class WorkerTelemetrySender:
             "media_storage": "cloudflare_r2",
         }
         uploaded_any = False
+        flat_media: list[dict] = []
+        kind_singular = {"images": "image", "videos": "video", "audios": "audio"}
 
         for kind in ("images", "videos", "audios"):
             items = report.get(kind)
@@ -213,7 +215,7 @@ class WorkerTelemetrySender:
                     raw_bytes, mime, filename, meta = _decode_media_item(item, kind, idx)
                 except Exception:
                     return report
-                key = f"jobs/{self._job_id}/validations/{step_segment}/{delivery_id}/{filename}"
+                key = f"validations/{self._job_id}/{step_segment}/{delivery_id}/{filename}"
                 upload_url = f"{self._relay_url}/api/media/{quote(key, safe='/')}"
                 try:
                     resp = session.put(
@@ -234,19 +236,22 @@ class WorkerTelemetrySender:
                 except requests.RequestException as exc:
                     logging.warning("R2 validation media upload failed (%s); falling back to inline delivery", exc)
                     return report
-                entries.append(
-                    {
-                        "key": key,
-                        "name": filename,
-                        "content_type": mime,
-                        "size": len(raw_bytes),
-                        **meta,
-                    }
-                )
+                entry = {
+                    "key": key,
+                    "name": filename,
+                    "content_type": mime,
+                    "size": len(raw_bytes),
+                    **meta,
+                }
+                entries.append(entry)
+                flat_media.append({"kind": kind_singular[kind], **entry})
                 uploaded_any = True
             manifest[kind] = entries
 
-        return manifest if uploaded_any else report
+        if uploaded_any:
+            manifest["media"] = flat_media
+            return manifest
+        return report
 
     def _send_deliveries(self) -> None:
         with requests.Session() as session:
