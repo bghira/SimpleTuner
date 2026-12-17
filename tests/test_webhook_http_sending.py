@@ -46,6 +46,58 @@ class TestWebhookHTTPServer(BaseHTTPRequestHandler):
         pass
 
 
+class TestWorkerValidationRelay(unittest.TestCase):
+    def deliver(self, **media):
+        env = {
+            "SIMPLETUNER_WORKER_STATUS_URL": "https://relay.example/api/jobs/test-job/status",
+            "SIMPLETUNER_WORKER_TOKEN": "test-token",
+            "SIMPLETUNER_CF_RELAY_URL": "https://relay.example",
+            "SIMPLETUNER_JOB_ID": "test-job",
+        }
+        with patch.dict(os.environ, env), patch("requests.Session") as factory:
+            session = factory.return_value.__enter__.return_value
+            session.put.return_value.status_code = 200
+            session.post.return_value.status_code = 200
+            handler = WebhookHandler(None, "worker")
+            handler.send_raw({"message": "Validation", "step": 12}, message_type="training.validation", **media)
+            handler.close_worker_telemetry()
+        session.post.assert_called_once()
+        self.assertTrue(session.post.call_args.args[0].endswith("/validation"))
+        return session.put.call_args_list, session.post.call_args.kwargs["json"]
+
+    def test_worker_uploads_encoded_video_and_audio(self):
+        for media in (
+            {"videos": [b"video"]},
+            {"audios": [b"audio"]},
+            {"images": [Image.new("RGB", (8, 8))], "videos": [b"video"], "audios": [b"audio"]},
+        ):
+            with self.subTest(kinds=list(media)):
+                puts, report = self.deliver(**media)
+                self.assertEqual(report.get("media_storage"), "cloudflare_r2")
+                self.assertEqual(len(puts), len(media))
+                self.assertEqual(len(report["media"]), len(media))
+                for kind, call in zip(media, puts):
+                    entry = report[kind][0]
+                    self.assertNotIn("src", entry)
+                    self.assertTrue(call.args[0].endswith("/" + entry["key"]))
+                    self.assertEqual(call.kwargs["headers"]["Content-Type"], entry["content_type"])
+                    if kind != "images":
+                        self.assertEqual(call.kwargs["data"], media[kind][0])
+                        self.assertEqual(entry["content_type"], "video/mp4" if kind == "videos" else "audio/wav")
+
+    def test_worker_accepts_raw_base64_from_media_dictionaries(self):
+        puts, report = self.deliver(audios=[{"base64": "YXVkaW8=", "mime_type": "audio/mpeg"}])
+        self.assertEqual(puts[0].kwargs["data"], b"audio")
+        self.assertEqual(report["audios"][0]["content_type"], "audio/mpeg")
+
+    def test_remote_video_source_is_not_decoded_as_base64(self):
+        link = "https://example.org/clip.mp4"
+        puts, report = self.deliver(videos=[link])
+        self.assertEqual(puts, [])
+        self.assertEqual(report["videos"][0]["src"], link)
+        self.assertNotIn("media_storage", report)
+
+
 class TestWebhookHTTPSending(unittest.TestCase):
     """Test that webhooks are sent correctly via HTTP."""
 
