@@ -106,8 +106,8 @@ def single_user_auto_auth_allowed(client_host: Optional[str], headers) -> bool:
             names = {str(name).lower() for name in headers.keys()}
         except AttributeError:
             names = set()
-        if names & _PROXY_HEADERS:
-            return False
+if names & _PROXY_HEADERS or any(name.startswith(("x-forwarded-", "x-envoy-")) for name in names):
+    return False
     if os.environ.get("SIMPLETUNER_ALLOW_REMOTE_SINGLE_USER", "").strip().lower() in {"1", "true", "yes"}:
         return True
     if not client_host:
