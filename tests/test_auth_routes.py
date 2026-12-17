@@ -91,7 +91,8 @@ class TestFirstAdminRaceCondition(unittest.IsolatedAsyncioTestCase):
         # Mock request and response objects
         mock_request = MagicMock()
         mock_request.url.scheme = "https"
-        mock_request.headers.get = MagicMock(return_value="test-agent")
+        mock_request.client.host = "127.0.0.1"
+        mock_request.headers = {"User-Agent": "test-agent"}
         mock_request.cookies.get = MagicMock(return_value=None)
 
         mock_response = MagicMock()
@@ -167,7 +168,8 @@ class TestFirstAdminRaceCondition(unittest.IsolatedAsyncioTestCase):
         # Mock request and response
         mock_request = MagicMock()
         mock_request.url.scheme = "https"
-        mock_request.headers.get = MagicMock(return_value="test-agent")
+        mock_request.client.host = "127.0.0.1"
+        mock_request.headers = {"User-Agent": "test-agent"}
 
         mock_response = MagicMock()
 
@@ -216,7 +218,8 @@ class TestFirstAdminRaceCondition(unittest.IsolatedAsyncioTestCase):
         # Mock request and response
         mock_request = MagicMock()
         mock_request.url.scheme = "https"
-        mock_request.headers.get = MagicMock(return_value="test-agent")
+        mock_request.client.host = "127.0.0.1"
+        mock_request.headers = {"User-Agent": "test-agent"}
         mock_request.cookies.get = MagicMock(return_value=None)
 
         mock_response = MagicMock()

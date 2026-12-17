@@ -43,8 +43,9 @@ Para uso en producción, puedes configurar la dirección de enlace y el puerto:
 
 | Opción | Variable de entorno | Predeterminado | Descripción |
 |--------|---------------------|---------------|-------------|
-| `--host` | `SIMPLETUNER_HOST` | `0.0.0.0` | Dirección a la que se enlaza el servidor (usa `127.0.0.1` detrás de un proxy inverso) |
+| `--host` | `SIMPLETUNER_HOST` | `127.0.0.1` | Dirección a la que se enlaza el servidor (usa `0.0.0.0` solo cuando se pretende acceso remoto) |
 | `--port` | `SIMPLETUNER_PORT` | `8001` | Puerto al que se enlaza el servidor |
+| `--allow-remote-single-user` | `SIMPLETUNER_ALLOW_REMOTE_SINGLE_USER` | desactivado | Permite el acceso de administrador de usuario único sin autenticación desde clientes que no son loopback. Déjelo desactivado detrás de un proxy inverso: las solicitudes con proxy nunca son de confianza para el acceso de usuario único, cree una cuenta de administrador real |
 
 <details>
 <summary><b>Opciones de despliegue en producción (TLS, Proxy inverso, Systemd, Docker)</b></summary>

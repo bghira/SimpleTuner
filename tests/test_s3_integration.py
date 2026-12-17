@@ -16,8 +16,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from fastapi.testclient import TestClient
-
 from tests.unittest_support import APITestCase
 
 
@@ -48,10 +46,9 @@ class TestS3StorageRoutes(APITestCase, unittest.TestCase):
         super().tearDown()
 
     def _get_client(self):
-        from simpletuner.simpletuner_sdk.server import ServerMode, create_app
+        from simpletuner.simpletuner_sdk.server import ServerMode
 
-        app = create_app(mode=ServerMode.UNIFIED)
-        return TestClient(app)
+        return self.create_test_client(ServerMode.UNIFIED)
 
     # PUT route coverage lives in tests/test_s3_put_async.py to ensure AsyncJobStore runs in a real async context.
 

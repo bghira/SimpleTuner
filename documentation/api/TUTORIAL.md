@@ -43,8 +43,9 @@ For production usage, you can configure the bind address and port:
 
 | Option | Environment Variable | Default | Description |
 |--------|---------------------|---------|-------------|
-| `--host` | `SIMPLETUNER_HOST` | `0.0.0.0` | Address to bind the server to (use `127.0.0.1` behind reverse proxy) |
+| `--host` | `SIMPLETUNER_HOST` | `127.0.0.1` | Address to bind the server to (use `0.0.0.0` only when remote access is intended) |
 | `--port` | `SIMPLETUNER_PORT` | `8001` | Port to bind the server to |
+| `--allow-remote-single-user` | `SIMPLETUNER_ALLOW_REMOTE_SINGLE_USER` | disabled | Allow unauthenticated single-user admin access from non-loopback clients. Leave disabled behind a reverse proxy: proxied requests are never trusted for single-user access, so create a real admin account instead |
 
 <details>
 <summary><b>Production Deployment Options (TLS, Reverse Proxy, Systemd, Docker)</b></summary>

@@ -43,8 +43,9 @@ Para uso em producao, voce pode configurar o endereco de bind e a porta:
 
 | Opcao | Variavel de ambiente | Padrao | Descricao |
 |--------|---------------------|---------|-------------|
-| `--host` | `SIMPLETUNER_HOST` | `0.0.0.0` | Endereco para bind do servidor (use `127.0.0.1` atras de reverse proxy) |
+| `--host` | `SIMPLETUNER_HOST` | `127.0.0.1` | Endereco para bind do servidor (use `0.0.0.0` apenas quando o acesso remoto for intencional) |
 | `--port` | `SIMPLETUNER_PORT` | `8001` | Porta para bind do servidor |
+| `--allow-remote-single-user` | `SIMPLETUNER_ALLOW_REMOTE_SINGLE_USER` | desativado | Permite acesso de administrador de usuario unico sem autenticacao a partir de clientes nao-loopback. Deixe desativado atras de um proxy reverso: requisicoes via proxy nunca sao confiaveis para acesso de usuario unico, crie uma conta de administrador real |
 
 <details>
 <summary><b>Opcoes de deploy em producao (TLS, Reverse Proxy, Systemd, Docker)</b></summary>
