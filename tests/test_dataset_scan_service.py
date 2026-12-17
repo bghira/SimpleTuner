@@ -128,8 +128,6 @@ class TestActiveConfigKeys(unittest.TestCase):
 
 class TestActiveConfigKeysReachCacheRoutes(unittest.TestCase):
     def test_cache_capabilities_read_the_model_family_of_a_cli_style_config(self):
-        from fastapi.testclient import TestClient
-
         from simpletuner.simpletuner_sdk.server import ServerMode
         from simpletuner.simpletuner_sdk.server.services.cache_job_service import CacheJobService
         from simpletuner.simpletuner_sdk.server.services.configs_service import ConfigsService
@@ -138,7 +136,7 @@ class TestActiveConfigKeysReachCacheRoutes(unittest.TestCase):
         api = APITestCase()
         api.setUp()
         self.addCleanup(api.tearDown)
-        client = TestClient(api.create_test_client(ServerMode.TRAINER).app)
+        client = api.create_test_client(ServerMode.TRAINER)
         self.addCleanup(client.close)
         store = Mock(load=Mock(return_value=([], None, None)), path=Path("plan.json"))
         with (
