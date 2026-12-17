@@ -14,10 +14,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from simpletuner.helpers.webhooks.worker_telemetry import WorkerTelemetrySender
-from simpletuner.simpletuner_sdk.server.routes.cloud.cloudflare import (
-    check_cloud_access,
-    manage_cloudflare,
-)
+from simpletuner.simpletuner_sdk.server.routes.cloud import cloudflare
+from simpletuner.simpletuner_sdk.server.routes.cloud.cloudflare import check_cloud_access, manage_cloudflare
 from simpletuner.simpletuner_sdk.server.routes.cloud.cloudflare import router as cloudflare_router
 from simpletuner.simpletuner_sdk.server.services.cloud.async_job_store import AsyncJobStore
 from simpletuner.simpletuner_sdk.server.services.cloud.auth import UserStore
@@ -349,6 +347,20 @@ class CloudflareR2ValidationMediaIntegrationTests(unittest.IsolatedAsyncioTestCa
             self.assertEqual([r["id"] for r in rules], ["keep-other-rule", VALIDATION_LIFECYCLE_RULE_ID])
             self.assertEqual(rules[1]["conditions"]["prefix"], "validations/")
             self.assertEqual(rules[1]["deleteObjectsTransition"]["condition"]["maxAge"], 14 * 86400)
+
+    async def test_missing_bucket_does_not_save_unapplied_retention_settings(self):
+        app = FastAPI()
+        app.include_router(cloudflare_router, prefix="/api/cloud")
+        app.dependency_overrides[check_cloud_access] = lambda: _fake_user(self.user.id)
+        app.dependency_overrides[manage_cloudflare] = lambda: _fake_user(self.user.id)
+        with patch.object(cloudflare, "get_job_store", return_value=self.job_store):
+            before = await cloudflare.get_cloudflare_config(self.job_store)
+            response = TestClient(app).put(
+                "/api/cloud/providers/cloudflare/storage/lifecycle",
+                json={"validation_retention_days": 17, "default_r2_artifacts": False, "apply_to_bucket": True},
+            )
+            self.assertEqual(response.status_code, 422, response.text)
+            self.assertEqual(await cloudflare.get_cloudflare_config(self.job_store), before)
 
     async def test_cloudflare_lifecycle_and_media_routes_and_template(self):
         app = FastAPI()

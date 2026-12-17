@@ -20,11 +20,7 @@ from ...services.cloudflare_config import (
     save_cloudflare_config,
     verify_cloudflare_account,
 )
-from ...services.cloudflare_media import (
-    fetch_r2_media_object,
-    fetch_r2_validation_gallery,
-    validate_media_key,
-)
+from ...services.cloudflare_media import fetch_r2_media_object, fetch_r2_validation_gallery, validate_media_key
 from ...services.cloudflare_r2 import Jurisdiction, set_validation_lifecycle_rule
 from ...services.cloudflare_relay import (
     check_relay_health,
@@ -395,13 +391,6 @@ async def update_r2_storage_lifecycle(
     user: User = Depends(manage_cloudflare),
 ) -> dict[str, Any]:
     store = get_job_store()
-    updated = await save_cloudflare_config(
-        store,
-        {
-            "validation_retention_days": payload.validation_retention_days,
-            "default_r2_artifacts": payload.default_r2_artifacts,
-        },
-    )
     lifecycle_result = None
     if payload.apply_to_bucket:
         bucket = payload.bucket or (await get_relay_state(store, user_id=user.id)).get("bucket")
@@ -424,6 +413,13 @@ async def update_r2_storage_lifecycle(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
 
+    updated = await save_cloudflare_config(
+        store,
+        {
+            "validation_retention_days": payload.validation_retention_days,
+            "default_r2_artifacts": payload.default_r2_artifacts,
+        },
+    )
     await store.log_audit_event(
         action="cloudflare.r2_lifecycle.updated",
         provider="cloudflare",

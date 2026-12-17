@@ -75,14 +75,12 @@ async def set_validation_lifecycle_rule(
 
     headers = {"cf-r2-jurisdiction": jurisdiction}
     path = f"accounts/{account}/r2/buckets/{bucket}/lifecycle"
-    existing_rules: list[dict] = []
-    try:
-        current = await api_request(client, "GET", path, headers=headers)
-        rules = (current.get("result") or {}).get("rules")
-        if isinstance(rules, list):
-            existing_rules = [r for r in rules if isinstance(r, dict) and r.get("id") != VALIDATION_LIFECYCLE_RULE_ID]
-    except TunnelError:
-        existing_rules = []
+    current = await api_request(client, "GET", path, headers=headers)
+    result = current.get("result")
+    rules = result.get("rules") if isinstance(result, dict) else None
+    if not isinstance(rules, list) or not all(isinstance(rule, dict) and isinstance(rule.get("id"), str) for rule in rules):
+        raise TunnelError("Could not read the existing R2 lifecycle rules.")
+    existing_rules = [rule for rule in rules if rule["id"] != VALIDATION_LIFECYCLE_RULE_ID]
 
     if retention_days > 0:
         existing_rules.append(
