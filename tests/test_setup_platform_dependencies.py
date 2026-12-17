@@ -39,13 +39,17 @@ class SetupPlatformDependencyTests(unittest.TestCase):
         self.assertFalse(names.intersection({"lm-eval", "spacy", "onnxruntime"}))
         self.assertIn("onnxruntime-directml", names)
 
-    def test_platform_extras_use_latest_torchao_with_expected_torch_floor(self):
+    def test_cpu_and_apple_use_torch_versions_compatible_with_kolors(self):
         extras_require = load_setup_kwargs()["extras_require"]
 
         for extra_name in ("cpu", "apple"):
             with self.subTest(extra=extra_name):
                 dependencies = extras_require[extra_name]
-                self.assertIn("torch>=2.15.0", dependencies)
+                torch = next(req for req in map(Requirement, dependencies) if req.name == "torch")
+                self.assertNotIn("2.14.0", torch.specifier)
+                self.assertIn("2.15.0", torch.specifier)
+                self.assertIn("2.15.0+cpu", torch.specifier)
+                self.assertNotIn("2.16.0", torch.specifier)
                 self.assertIn("torchvision>=0.29.2", dependencies)
                 self.assertIn("torchaudio>=2.11.1", dependencies)
                 self.assertIn("torchao>=0.18.0,<0.19.0", dependencies)
