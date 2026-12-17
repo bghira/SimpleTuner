@@ -697,9 +697,11 @@ class CollateFunctionTests(unittest.TestCase):
     def test_pixel_reference_geometry_respects_alignment_mode(self):
         from torchvision.transforms import ToTensor
 
+        from simpletuner.helpers.data_backend.factory import FactoryRegistry, init_backend_config
         from simpletuner.helpers.metadata.preparation import DatasetReadView
 
         self.base_args.model_family = "hdit_plus"
+        registry = FactoryRegistry.__new__(FactoryRegistry)
         model = _StubModel(requires_conditioning_latents=True, uses_text_embeddings_cache=False)
         model.AUTOENCODER_CLASS = None
         model.get_transforms = ToTensor
@@ -716,7 +718,7 @@ class CollateFunctionTests(unittest.TestCase):
         resized = dict(stored, target_size=(32, 24), intermediary_size=(32, 24))
         source.metadata_backend.get_view_metadata.return_value = [resized]
         view = DatasetReadView("images", epoch=2)
-        for kind, shape in (("reference_strict", (24, 32)), ("reference_loose", (48, 64))):
+        for kind, shape in (("reference_strict", (24, 32)), ("reference_loose", (48, 64)), (None, (48, 64))):
             with (
                 self.subTest(kind=kind),
                 patch.object(StateTracker, "get_args", return_value=self.base_args),
@@ -724,8 +726,14 @@ class CollateFunctionTests(unittest.TestCase):
                 patch.object(StateTracker, "get_model_family", return_value="hdit_plus"),
                 patch.object(StateTracker, "get_accelerator", return_value=SimpleNamespace(device="cpu")),
             ):
-                ref_config = dict(config, dataset_type="conditioning", conditioning_type=kind)
-                reference = DatasetRuntime("refs", None, MagicMock(view_revision="refs"), ref_config)
+                backend = dict(
+                    config, id="refs", type="webshart", source="paired", dataset_type="conditioning", conditioning_type=kind
+                )
+                initialized = init_backend_config(backend, self.base_args, StateTracker.get_accelerator())
+                initialized.update(data_backend=None, metadata_backend=MagicMock(view_revision="refs"))
+                registry._bind_dataset_runtime(initialized, backend["conditioning_type"])
+                reference = initialized["dataset_runtime"]
+                reference.metadata_backend.caption_cache_entry.return_value = "edit"
                 reference.metadata_backend.conditioning_ref.return_value = "ref.png"
                 reference.metadata_backend.get_view_metadata.return_value = [stored]
                 source.conditioning_datasets = (reference,)
@@ -745,6 +753,7 @@ class CollateFunctionTests(unittest.TestCase):
                 (pixels,) = result["conditioning_latents"]
                 self.assertEqual(result["latent_batch"].shape, (1, 3, 24, 32))
                 torch.testing.assert_close(pixels, ToTensor()(Image.new("RGB", shape[::-1], "red")).unsqueeze(0))
+                self.assertEqual(result["conditioning_latents_type"], [kind])
                 self.assertEqual(sample.image_metadata["target_size"], (64, 48))
 
     def test_invalid_latent_is_deleted_through_the_bound_cache(self):

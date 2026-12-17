@@ -511,7 +511,7 @@ class DatasetRuntime:
             data_backend_id=self.id,
             image_metadata=metadata,
             image_path=ref,
-            conditioning_type=self.config.get("conditioning_type"),
+            conditioning_type=self.conditioning_type,
             data_backend_config=self.config,
             model=model,
         )
