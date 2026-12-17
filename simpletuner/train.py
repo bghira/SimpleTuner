@@ -81,7 +81,8 @@ def _configure_faulthandler() -> None:
     _faulthandler_stream = (output_path / f"rank-{rank}.log").open("a", buffering=1)
     faulthandler.enable(file=_faulthandler_stream, all_threads=True)
     if hasattr(signal, "SIGUSR1"):
-        faulthandler.register(signal.SIGUSR1, file=_faulthandler_stream, all_threads=True)
+        # Other threads can be changing their Python frames while the signal handler runs.
+        faulthandler.register(signal.SIGUSR1, file=_faulthandler_stream, all_threads=False)
     if timeout_seconds > 0:
         faulthandler.dump_traceback_later(
             timeout_seconds,
