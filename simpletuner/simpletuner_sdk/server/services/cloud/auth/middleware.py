@@ -77,20 +77,21 @@ def _raise_permission_denied(
 _PROXY_HEADERS = {
     "cf-connecting-ip",
     "fastly-client-ip",
+    "fly-client-ip",
     "forwarded",
     "true-client-ip",
     "via",
+    "x-azure-clientip",
     "x-client-ip",
     "x-cluster-client-ip",
-    "x-forwarded-for",
-    "x-forwarded-host",
-    "x-forwarded-port",
-    "x-forwarded-proto",
-    "x-forwarded-scheme",
-    "x-forwarded-server",
     "x-original-forwarded-for",
     "x-real-ip",
 }
+
+# Whole proxy header families are untrusted, not just individual names:
+# new variants (X-Forwarded-Client-Cert, X-Envoy-External-Address, ...)
+# must not lend loopback trust to a proxied client.
+_PROXY_HEADER_PREFIXES = ("x-forwarded-", "x-envoy-")
 
 
 def single_user_auto_auth_allowed(client_host: Optional[str], headers) -> bool:
@@ -103,11 +104,15 @@ def single_user_auto_auth_allowed(client_host: Optional[str], headers) -> bool:
     """
     if headers is not None:
         try:
-            names = {str(name).lower() for name in headers.keys()}
+            names = {
+                (name.decode("latin-1") if isinstance(name, (bytes, bytearray)) else str(name)).lower()
+                for name in headers.keys()
+            }
         except AttributeError:
-            names = set()
-if names & _PROXY_HEADERS or any(name.startswith(("x-forwarded-", "x-envoy-")) for name in names):
-    return False
+            # Unexpected header container: fail closed.
+            return False
+        if names & _PROXY_HEADERS or any(name.startswith(_PROXY_HEADER_PREFIXES) for name in names):
+            return False
     if os.environ.get("SIMPLETUNER_ALLOW_REMOTE_SINGLE_USER", "").strip().lower() in {"1", "true", "yes"}:
         return True
     if not client_host:

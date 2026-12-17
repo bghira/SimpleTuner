@@ -43,8 +43,9 @@ API `http://localhost:8001` पर उपलब्ध है। सर्वर 
 
 | विकल्प | Environment Variable | डिफ़ॉल्ट | विवरण |
 |--------|----------------------|---------|-------|
-| `--host` | `SIMPLETUNER_HOST` | `0.0.0.0` | सर्वर को किस address पर bind करना है (reverse proxy के पीछे `127.0.0.1` रखें) |
+| `--host` | `SIMPLETUNER_HOST` | `127.0.0.1` | सर्वर को किस address पर bind करना है (remote access चाहिए तो ही `0.0.0.0` उपयोग करें) |
 | `--port` | `SIMPLETUNER_PORT` | `8001` | सर्वर का port |
+| `--allow-remote-single-user` | `SIMPLETUNER_ALLOW_REMOTE_SINGLE_USER` | disabled | Non-loopback clients से unauthenticated single-user admin access allow करता है। Reverse proxy के पीछे disabled रखें: proxied requests single-user access के लिए कभी trusted नहीं होतीं, इसलिए real admin account बनाएं |
 
 <details>
 <summary><b>Production Deployment Options (TLS, Reverse Proxy, Systemd, Docker)</b></summary>

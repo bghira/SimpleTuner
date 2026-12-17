@@ -43,8 +43,9 @@ API 位于 `http://localhost:8001`。在另一个终端中执行以下命令时�
 
 | 选项 | 环境变量 | 默认值 | 描述 |
 |--------|---------------------|---------|-------------|
-| `--host` | `SIMPLETUNER_HOST` | `0.0.0.0` | 服务器绑定的地址（在反向代理后使用 `127.0.0.1`） |
+| `--host` | `SIMPLETUNER_HOST` | `127.0.0.1` | 服务器绑定的地址（仅在需要远程访问时使用 `0.0.0.0`） |
 | `--port` | `SIMPLETUNER_PORT` | `8001` | 服务器绑定的端口 |
+| `--allow-remote-single-user` | `SIMPLETUNER_ALLOW_REMOTE_SINGLE_USER` | 禁用 | 允许来自非回环客户端的未经身份验证的单用户管理员访问。在反向代理后保持禁用：代理请求永远不会被信任用于单用户访问，请改为创建真实的管理员帐户 |
 
 <details>
 <summary><b>生产部署选项（TLS、反向代理、Systemd、Docker）</b></summary>

@@ -45,6 +45,13 @@ class TestSingleUserLoopback(APITestCase, unittest.TestCase):
         self.assertTrue(single_user_auto_auth_allowed("::1", {}))
         self.assertFalse(single_user_auto_auth_allowed("192.168.1.10", {}))
         self.assertFalse(single_user_auto_auth_allowed("127.0.0.1", {"X-Forwarded-For": "192.168.1.10"}))
+        # Proxy header families deny as a whole, including names not in
+        # the explicit list.
+        self.assertFalse(single_user_auto_auth_allowed("127.0.0.1", {"X-Forwarded-Client-Cert": "abc"}))
+        self.assertFalse(single_user_auto_auth_allowed("127.0.0.1", {"X-Envoy-External-Address": "192.168.1.10"}))
+        self.assertFalse(single_user_auto_auth_allowed("127.0.0.1", {"X-Envoy-Original-Path": "/api/users/me"}))
+        self.assertFalse(single_user_auto_auth_allowed("127.0.0.1", {b"X-Forwarded-For": "192.168.1.10"}))
+        self.assertFalse(single_user_auto_auth_allowed("127.0.0.1", ["X-Forwarded-For"]))
         self.assertFalse(single_user_auto_auth_allowed(None, {}))
         self.assertFalse(single_user_auto_auth_allowed("testclient", {}))
         with patch.dict(os.environ, {"SIMPLETUNER_ALLOW_REMOTE_SINGLE_USER": "1"}):
@@ -70,6 +77,14 @@ class TestSingleUserLoopback(APITestCase, unittest.TestCase):
         with TestClient(self.app, client=("127.0.0.1", 50000)) as client:
             response = client.get("/me", headers={"X-Forwarded-For": "192.168.1.10"})
         self.assertEqual(response.status_code, 401)
+
+    def test_proxied_loopback_http_401_unlisted_proxy_headers(self) -> None:
+        with TestClient(self.app, client=("127.0.0.1", 50000)) as client:
+            for headers in (
+                {"X-Forwarded-Client-Cert": "abc"},
+                {"X-Envoy-External-Address": "192.168.1.10"},
+            ):
+                self.assertEqual(client.get("/me", headers=headers).status_code, 401)
 
     def test_remote_opt_in_http_works(self) -> None:
         with (
