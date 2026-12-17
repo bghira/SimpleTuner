@@ -41,9 +41,11 @@ def _decode_media_item(item: object, kind: str, index: int) -> tuple[bytes, str,
                 meta[key] = item[key]
         explicit_mime = item.get("content_type") or item.get("mime_type")
         explicit_name = item.get("name") or item.get("filename")
-        for data_key in ("data", "base64", "image", "video", "audio", "content"):
+        for data_key in ("data", "base64", "image", "video", "audio", "content", "src"):
             val = item.get(data_key)
             if isinstance(val, str) and val:
+                if data_key == "src" and val.startswith(("http://", "https://", "//")):
+                    raise ValueError("Remote media links have no inline payload")
                 raw_value = val
                 break
 
@@ -58,7 +60,7 @@ def _decode_media_item(item: object, kind: str, index: int) -> tuple[bytes, str,
         mime = explicit_mime or _DEFAULT_MEDIA_MIME.get(kind, "application/octet-stream")
         b64_payload = raw_value.strip()
 
-    raw_bytes = base64.b64decode(b64_payload, validate=False)
+    raw_bytes = base64.b64decode("".join(b64_payload.split()), validate=True)
     ext = mimetypes.guess_extension(mime) or _DEFAULT_MEDIA_EXT.get(kind, ".bin")
     if ext == ".jpe":
         ext = ".jpg"
