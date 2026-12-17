@@ -473,6 +473,43 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(config["num_processes"], len(ids))
                 self.assertNotIn("--num_processes", config)
 
+    async def test_worker_launch_isolates_rank_local_inductor_cache(self):
+        from simpletuner.train import _configure_rank_local_inductor_cache
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        cache = root / "inductor"
+        key = Path("ab") / "kernel.main.so"
+        stale = cache / "rank-0" / key
+        stale.parent.mkdir(parents=True)
+        stale.touch()
+        setting = "SIMPLETUNER_RANK_LOCAL_INDUCTOR_CACHE_ROOT"
+        agent = WorkerAgent(WorkerConfig("https://orchestrator.example.com", "token", "worker", persistent=True))
+        self.addCleanup(agent._release_inputs)
+        event = {"job_id": "training", "provider": "worker", "config": {}, "gpu_ids": [0, 1]}
+        with (
+            patch.dict(os.environ, {setting: str(cache)}),
+            patch.object(agent, "_job_directory", return_value=root / "job"),
+            patch.object(agent, "_report_job_status", new=AsyncMock()),
+            patch("simpletuner.worker_agent.subprocess.Popen") as launch,
+            patch("simpletuner.worker_agent.asyncio.create_task", side_effect=lambda coro: coro.close()),
+        ):
+            launch.return_value.stdout = None
+            launch.return_value.wait.return_value = 1
+            await agent._start_job(event)
+            env = launch.call_args.kwargs["env"]
+            launch_root = Path(env[setting])
+            with patch.dict(os.environ, {setting: env[setting], "LOCAL_RANK": "0"}):
+                _configure_rank_local_inductor_cache()
+                rank_cache = Path(os.environ["TORCHINDUCTOR_CACHE_DIR"])
+                self.assertFalse((rank_cache / key).exists())
+                self.assertTrue(rank_cache.is_dir())
+                self.assertEqual(rank_cache, launch_root / "rank-0")
+                self.assertEqual(launch_root.parent, cache)
+            self.assertEqual(os.environ[setting], str(cache))
+            await agent._monitor_training(root / "job")
+            self.assertFalse(launch_root.exists())
+            self.assertEqual(stale.read_bytes(), b"")
+
     async def test_group_dispatch_launches_assigned_machine_rank(self):
         job_id = f"test-{uuid.uuid4().hex}"
         job_dir = Path(f"/tmp/simpletuner_job_{job_id}")
