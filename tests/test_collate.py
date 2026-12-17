@@ -694,6 +694,59 @@ class CollateFunctionTests(unittest.TestCase):
         dataset.read_samples.assert_called_once_with(["b.png", "a.png", "b.png"], fields=("image", "metadata"), view=view)
         self.assertEqual([call.kwargs["image_path"] for call in constructor.call_args_list], ["b.png", "a.png", "b.png"])
 
+    def test_pixel_reference_geometry_respects_alignment_mode(self):
+        from torchvision.transforms import ToTensor
+
+        from simpletuner.helpers.metadata.preparation import DatasetReadView
+
+        self.base_args.model_family = "hdit_plus"
+        model = _StubModel(requires_conditioning_latents=True, uses_text_embeddings_cache=False)
+        model.AUTOENCODER_CLASS = None
+        model.get_transforms = ToTensor
+        config = {"resolution_type": "pixel", "resolution": 48, "crop": False}
+        stored = {
+            "original_size": (64, 48),
+            "target_size": (64, 48),
+            "intermediary_size": (64, 48),
+            "crop_coordinates": (0, 0),
+            "aspect_ratio": 4 / 3,
+            "prepared_geometry": True,
+        }
+        source = DatasetRuntime("images", None, MagicMock(), config)
+        resized = dict(stored, target_size=(32, 24), intermediary_size=(32, 24))
+        source.metadata_backend.get_view_metadata.return_value = [resized]
+        view = DatasetReadView("images", epoch=2)
+        for kind, shape in (("reference_strict", (24, 32)), ("reference_loose", (48, 64))):
+            with (
+                self.subTest(kind=kind),
+                patch.object(StateTracker, "get_args", return_value=self.base_args),
+                patch.object(StateTracker, "get_model", return_value=model),
+                patch.object(StateTracker, "get_model_family", return_value="hdit_plus"),
+                patch.object(StateTracker, "get_accelerator", return_value=SimpleNamespace(device="cpu")),
+            ):
+                ref_config = dict(config, dataset_type="conditioning", conditioning_type=kind)
+                reference = DatasetRuntime("refs", None, MagicMock(view_revision="refs"), ref_config)
+                reference.metadata_backend.conditioning_ref.return_value = "ref.png"
+                reference.metadata_backend.get_view_metadata.return_value = [stored]
+                source.conditioning_datasets = (reference,)
+                (target,) = source.read_samples(["target.png"], view=view)
+                target.update(
+                    dataset_read_view=view, instance_prompt_text="edit", decoded_training_image=Image.new("RGB", (64, 48))
+                )
+                sample = reference.read_conditioning_sample(
+                    "target.png",
+                    source=source,
+                    source_ref=target["image_path"],
+                    source_view=view,
+                    model=model,
+                    decoded_image=Image.new("RGB", (64, 48), "red"),
+                )
+                result = collate_fn([{"training_samples": [target], "conditioning_samples": [sample]}], dataset=source)
+                (pixels,) = result["conditioning_latents"]
+                self.assertEqual(result["latent_batch"].shape, (1, 3, 24, 32))
+                torch.testing.assert_close(pixels, ToTensor()(Image.new("RGB", shape[::-1], "red")).unsqueeze(0))
+                self.assertEqual(sample.image_metadata["target_size"], (64, 48))
+
     def test_invalid_latent_is_deleted_through_the_bound_cache(self):
         from simpletuner.helpers.metadata.preparation import DatasetReadView
 
