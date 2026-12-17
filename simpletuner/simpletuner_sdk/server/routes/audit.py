@@ -12,13 +12,14 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
-from ..services.cloud.audit import AuditEntry, AuditEventType, get_audit_store
+from ..services.cloud.audit import AuditEventType, get_audit_store
 from ..services.cloud.auth import require_permission
 from ..services.cloud.auth.models import User
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/audit", tags=["audit"])
+check_audit_access = require_permission("admin.audit")
 
 
 # --- Response Models ---
@@ -82,68 +83,52 @@ class AuditExportConfig(BaseModel):
     security_only: bool = False
 
 
+class AuditQuery(BaseModel):
+    event_type: Optional[str] = None
+    actor_id: Optional[int] = None
+    actor_username: Optional[str] = None
+    target_type: Optional[str] = None
+    target_id: Optional[str] = None
+    since: Optional[str] = Field(None, description="Start timestamp (ISO format)")
+    until: Optional[str] = Field(None, description="End timestamp (ISO format)")
+    before_id: Optional[int] = Field(None, ge=1, description="Only return entries older than this ID")
+    limit: int = Field(50, ge=1, le=500)
+    offset: int = Field(0, ge=0)
+
+
+async def _audit_page(filters: AuditQuery, event_types: Optional[List[str]] = None) -> AuditListResponse:
+    if filters.event_type:
+        if event_types is not None and filters.event_type not in event_types:
+            return AuditListResponse(entries=[])
+        event_types = [filters.event_type]
+
+    entries = await get_audit_store().query(
+        event_types=event_types,
+        limit=filters.limit + 1,
+        **filters.model_dump(exclude={"event_type", "limit"}),
+    )
+    return AuditListResponse(
+        entries=[AuditEntryResponse.model_validate(e, from_attributes=True) for e in entries[: filters.limit]],
+        total=min(len(entries), filters.limit),
+        has_more=len(entries) > filters.limit,
+    )
+
+
 # --- Endpoints ---
 
 
 @router.get("", response_model=AuditListResponse)
 async def list_audit_entries(
-    event_type: Optional[str] = Query(None, description="Filter by event type"),
-    actor_id: Optional[int] = Query(None, description="Filter by actor user ID"),
-    target_type: Optional[str] = Query(None, description="Filter by target type"),
-    target_id: Optional[str] = Query(None, description="Filter by target ID"),
-    since: Optional[str] = Query(None, description="Start timestamp (ISO format)"),
-    until: Optional[str] = Query(None, description="End timestamp (ISO format)"),
-    limit: int = Query(50, ge=1, le=500),
-    offset: int = Query(0, ge=0),
-    user: User = Depends(require_permission("admin.audit")),
+    filters: AuditQuery = Query(),
+    user: User = Depends(check_audit_access),
 ) -> AuditListResponse:
-    """List audit log entries.
-
-    Requires admin.audit permission.
-    """
-    store = get_audit_store()
-
-    event_types = [event_type] if event_type else None
-
-    entries = await store.query(
-        event_types=event_types,
-        actor_id=actor_id,
-        target_type=target_type,
-        target_id=target_id,
-        since=since,
-        until=until,
-        limit=limit + 1,  # Fetch one extra to check has_more
-        offset=offset,
-    )
-
-    has_more = len(entries) > limit
-    if has_more:
-        entries = entries[:limit]
-
-    return AuditListResponse(
-        entries=[
-            AuditEntryResponse(
-                id=e.id,
-                timestamp=e.timestamp,
-                event_type=e.event_type,
-                actor_id=e.actor_id,
-                actor_username=e.actor_username,
-                actor_ip=e.actor_ip,
-                target_type=e.target_type,
-                target_id=e.target_id,
-                action=e.action,
-                details=e.details,
-            )
-            for e in entries
-        ],
-        total=len(entries),
-        has_more=has_more,
-    )
+    """List audit log entries. Requires admin.audit permission."""
+    return await _audit_page(filters)
 
 
 @router.get("/stats", response_model=AuditStatsResponse)
 async def get_audit_stats(
-    user: User = Depends(require_permission("admin.audit")),
+    user: User = Depends(check_audit_access),
 ) -> AuditStatsResponse:
     """Get audit log statistics.
 
@@ -159,7 +144,7 @@ async def get_audit_stats(
 async def verify_audit_chain(
     start_id: Optional[int] = Query(None, description="Start from this entry ID"),
     end_id: Optional[int] = Query(None, description="End at this entry ID"),
-    user: User = Depends(require_permission("admin.audit")),
+    user: User = Depends(check_audit_access),
 ) -> VerifyResponse:
     """Verify the integrity of the audit log chain.
 
@@ -176,7 +161,7 @@ async def verify_audit_chain(
 
 @router.get("/types", response_model=EventTypesResponse)
 async def list_event_types(
-    user: User = Depends(require_permission("admin.audit")),
+    user: User = Depends(check_audit_access),
 ) -> EventTypesResponse:
     """List available audit event types.
 
@@ -190,7 +175,7 @@ async def get_user_audit_log(
     user_id: int,
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
-    user: User = Depends(require_permission("admin.audit")),
+    user: User = Depends(check_audit_access),
 ) -> AuditListResponse:
     """Get audit entries for a specific user.
 
@@ -250,59 +235,24 @@ async def get_user_audit_log(
 
 @router.get("/security", response_model=AuditListResponse)
 async def get_security_events(
-    limit: int = Query(50, ge=1, le=500),
-    offset: int = Query(0, ge=0),
-    user: User = Depends(require_permission("admin.audit")),
+    filters: AuditQuery = Query(),
+    user: User = Depends(check_audit_access),
 ) -> AuditListResponse:
-    """Get security-related audit events.
-
-    Includes failed logins, permission denials, and suspicious activity.
-
-    Requires admin.audit permission.
-    """
-    store = get_audit_store()
-
-    security_types = [
-        AuditEventType.AUTH_LOGIN_FAILED.value,
-        AuditEventType.PERMISSION_DENIED.value,
-        AuditEventType.RATE_LIMITED.value,
-        AuditEventType.SUSPICIOUS_ACTIVITY.value,
-    ]
-
-    entries = await store.query(
-        event_types=security_types,
-        limit=limit + 1,
-        offset=offset,
-    )
-
-    has_more = len(entries) > limit
-    if has_more:
-        entries = entries[:limit]
-
-    return AuditListResponse(
-        entries=[
-            AuditEntryResponse(
-                id=e.id,
-                timestamp=e.timestamp,
-                event_type=e.event_type,
-                actor_id=e.actor_id,
-                actor_username=e.actor_username,
-                actor_ip=e.actor_ip,
-                target_type=e.target_type,
-                target_id=e.target_id,
-                action=e.action,
-                details=e.details,
-            )
-            for e in entries
+    """Get security-related audit events. Requires admin.audit permission."""
+    return await _audit_page(
+        filters,
+        [
+            AuditEventType.AUTH_LOGIN_FAILED.value,
+            AuditEventType.PERMISSION_DENIED.value,
+            AuditEventType.RATE_LIMITED.value,
+            AuditEventType.SUSPICIOUS_ACTIVITY.value,
         ],
-        total=len(entries),
-        has_more=has_more,
     )
 
 
 @router.get("/export-config", response_model=AuditExportConfig)
 async def get_export_config(
-    user: User = Depends(require_permission("admin.audit")),
+    user: User = Depends(check_audit_access),
 ) -> AuditExportConfig:
     """Get audit export configuration.
 
@@ -322,7 +272,7 @@ async def get_export_config(
 @router.post("/export-config", response_model=AuditExportConfig)
 async def save_export_config(
     config: AuditExportConfig,
-    user: User = Depends(require_permission("admin.audit")),
+    user: User = Depends(check_audit_access),
 ) -> AuditExportConfig:
     """Save audit export configuration for SIEM integration.
 

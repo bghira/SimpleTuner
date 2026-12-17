@@ -91,30 +91,32 @@ if (!window.auditLogComponent) {
 
             // --- Data Loading ---
 
+            auditQuery() {
+                const { actor, event_type, target_id, since, until } = this.filters;
+                const params = new URLSearchParams();
+                if (actor) params.set(/^\d+$/.test(actor) ? 'actor_id' : 'actor_username', actor);
+                if (event_type) params.set('event_type', event_type);
+                if (target_id) params.set('target_id', target_id);
+                if (since) params.set('since', since);
+                if (until) params.set('until', until + 'T23:59:59.999999+00:00');
+                return { endpoint: this.securityOnly ? '/api/audit/security' : '/api/audit', params };
+            },
+
+            async fetchPage({ endpoint, params }) {
+                const response = await fetch(endpoint + '?' + params);
+                if (!response.ok) throw new Error('Audit request failed (HTTP ' + response.status + ')');
+                return response.json();
+            },
+
             async loadEntries() {
                 this.loading = true;
                 try {
-                    const params = new URLSearchParams();
-                    params.set('limit', this.limit);
-                    params.set('offset', this.offset);
-
-                    if (this.filters.event_type) params.set('event_type', this.filters.event_type);
-                    if (this.filters.actor) params.set('actor_id', this.filters.actor);
-                    if (this.filters.target_id) params.set('target_id', this.filters.target_id);
-                    if (this.filters.since) params.set('since', this.filters.since);
-                    if (this.filters.until) params.set('until', this.filters.until);
-
-                    const endpoint = this.securityOnly ? '/api/audit/security' : '/api/audit';
-                    const response = await fetch(`${endpoint}?${params}`);
-
-                    if (response.ok) {
-                        const data = await response.json();
-                        this.entries = data.entries || [];
-                        this.hasMore = data.has_more || (this.entries.length === this.limit);
-                    } else {
-                        console.error('Failed to load audit entries:', response.status);
-                        window.showToast?.('Failed to load audit entries', 'error');
-                    }
+                    const query = this.auditQuery();
+                    query.params.set('limit', this.limit);
+                    query.params.set('offset', this.offset);
+                    const data = await this.fetchPage(query);
+                    this.entries = data.entries;
+                    this.hasMore = data.has_more;
                 } catch (error) {
                     console.error('Failed to load audit entries:', error);
                     window.showToast?.('Failed to load audit entries', 'error');
@@ -252,48 +254,29 @@ if (!window.auditLogComponent) {
 
             async exportLogs(format) {
                 try {
-                    const params = new URLSearchParams();
-                    params.set('format', format);
-                    params.set('limit', 10000); // Export up to 10k entries
-
-                    if (this.filters.event_type) params.set('event_type', this.filters.event_type);
-                    if (this.filters.since) params.set('since', this.filters.since);
-                    if (this.filters.until) params.set('until', this.filters.until);
-                    if (this.securityOnly) params.set('security_only', 'true');
-
-                    const endpoint = this.securityOnly ? '/api/audit/security' : '/api/audit';
-                    const response = await fetch(`${endpoint}?${params}`);
-
-                    if (response.ok) {
-                        const data = await response.json();
-                        const entries = data.entries || [];
-
-                        let content, mimeType, filename;
-                        const timestamp = new Date().toISOString().slice(0, 19).replace(/[:-]/g, '');
-
-                        if (format === 'csv') {
-                            content = this.entriesToCSV(entries);
-                            mimeType = 'text/csv';
-                            filename = `audit_log_${timestamp}.csv`;
-                        } else {
-                            content = JSON.stringify(entries, null, 2);
-                            mimeType = 'application/json';
-                            filename = `audit_log_${timestamp}.json`;
-                        }
-
-                        // Create and download file
-                        const blob = new Blob([content], { type: mimeType });
-                        const url = URL.createObjectURL(blob);
-                        const a = document.createElement('a');
-                        a.href = url;
-                        a.download = filename;
-                        document.body.appendChild(a);
-                        a.click();
-                        document.body.removeChild(a);
-                        URL.revokeObjectURL(url);
-
-                        window.showToast?.(`Exported ${entries.length} entries`, 'success');
+                    const query = this.auditQuery();
+                    const entries = [];
+                    const maxEntries = 10000;
+                    while (entries.length < maxEntries) {
+                        query.params.set('limit', Math.min(500, maxEntries - entries.length));
+                        const page = await this.fetchPage(query);
+                        entries.push(...page.entries);
+                        if (!page.has_more) break;
+                        query.params.set('before_id', page.entries.at(-1).id);
                     }
+
+                    const csv = format === 'csv';
+                    const content = csv ? this.entriesToCSV(entries) : JSON.stringify(entries, null, 2);
+                    const blob = new Blob([content], { type: csv ? 'text/csv' : 'application/json' });
+                    const timestamp = new Date().toISOString().slice(0, 19).replace(/[:-]/g, '');
+                    const a = document.createElement('a');
+                    a.href = URL.createObjectURL(blob);
+                    a.download = 'audit_log_' + timestamp + '.' + format;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    URL.revokeObjectURL(a.href);
+                    window.showToast?.('Exported ' + entries.length + ' entries', 'success');
                 } catch (error) {
                     console.error('Failed to export logs:', error);
                     window.showToast?.('Failed to export logs', 'error');
@@ -301,23 +284,12 @@ if (!window.auditLogComponent) {
             },
 
             entriesToCSV(entries) {
-                if (!entries.length) return '';
-
                 const headers = ['id', 'timestamp', 'event_type', 'actor_id', 'actor_username', 'actor_ip', 'action', 'target_type', 'target_id', 'details'];
-                const rows = entries.map(e => [
-                    e.id,
-                    e.timestamp,
-                    e.event_type,
-                    e.actor_id || '',
-                    e.actor_username || '',
-                    e.actor_ip || '',
-                    `"${(e.action || '').replace(/"/g, '""')}"`,
-                    e.target_type || '',
-                    e.target_id || '',
-                    `"${JSON.stringify(e.details || {}).replace(/"/g, '""')}"`,
-                ]);
-
-                return [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+                const rows = entries.map(entry => headers.map(key => {
+                    const value = key === 'details' ? JSON.stringify(entry.details || {}) : String(entry[key] ?? '');
+                    return /[",\r\n]/.test(value) ? '"' + value.replace(/"/g, '""') + '"' : value;
+                }).join(','));
+                return [headers.join(','), ...rows].join('\n');
             },
 
             async loadExportConfig() {
