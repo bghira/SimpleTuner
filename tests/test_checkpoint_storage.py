@@ -290,7 +290,7 @@ class WorkerResumeTests(unittest.IsolatedAsyncioTestCase):
         worker.gpu_info["checkpoint_storage"] = True
         event = await WorkerManager._submit_event(job, [worker])
         self.assertEqual(event["checkpoint_source"], plan)
-        self.addCleanup(agent._release_resume_directory)
+        self.addCleanup(agent._release_inputs)
         with (
             patch.object(agent, "_job_directory", return_value=self.root / "worker"),
             patch.object(agent, "_report_job_status", AsyncMock()),

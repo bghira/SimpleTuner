@@ -2145,7 +2145,7 @@ JPEG XL を使うには `simpletuner[jxl]` の追加インストールと、`ima
 - Accelerate の設定ファイルは `accelerate_config` で指定します。`fsdp_enable`、`context_parallel_size`、`context_parallel_comm_strategy` など、シャーディングとコンテキスト並列化の設定は [FSDP2 ガイド](FSDP2.ja.md)を参照してください。
 - WebUI の **Hardware → Training GPUs (process count)** で、単一ホストが使用する GPU 数を設定します。**Use global defaults** を有効にすると **Settings → GPU Workers** のローカル GPU 選択を継承します。無効にすると環境ごとに台数やローカル GPU ID を指定できます。ワーカーグループの構成は参加ノードから決まります。明示した Accelerate 設定ファイルが優先されます。 異なる CUDA GPU モデルを同じグループで使うには、次の設定を有効にします [Allow mixed GPU models](experimental/server/WORKERS.ja.md)。
 - `TRAINING_DYNAMO_BACKEND` は既定で `no` ですが、対応する torch.compile バックエンド（例: `inductor`, `aot_eager`, `cudagraphs`）に設定でき、`--dynamo_mode`、`--dynamo_fullgraph`、`--dynamo_use_regional_compilation` と組み合わせて微調整できます。
-- 各ホストに `SIMPLETUNER_RANK_LOCAL_INDUCTOR_CACHE_ROOT` を設定すると、ローカルランクごとに `rank-<LOCAL_RANK>` 以下に TorchInductor キャッシュを作成します。
+- 各ホストに `SIMPLETUNER_RANK_LOCAL_INDUCTOR_CACHE_ROOT` を設定すると、ローカルランクごとに `rank-<LOCAL_RANK>` 以下に TorchInductor キャッシュを作成します。ワーカーは学習を開始するたびにこのルート直下に一時ディレクトリを作成し、プロセスの終了時に削除します。前回の実行で生成が中断されたライブラリを再利用しないよう、毎回カーネルを再コンパイルします。
 - `SIMPLETUNER_LOG_LEVEL` は既定で `INFO` ですが、`DEBUG` にすると `debug.log` に問題報告向けの詳細情報を追加できます。
 - `SIMPLETUNER_ALLOW_MODIFYING_BSZ=1` を設定すると、チェックポイントから再開する際のサンプラー batch_size 不一致チェックをスキップします。意図的に `train_batch_size` を変更し、サンプラー状態の不整合リスクを許容する場合のみ使用してください。`--i_know_what_i_am_doing` と同等です。
 - `VENV_PATH` は Python 仮想環境の場所を指定できます（標準の `.venv` 以外の場合）。

@@ -24,6 +24,7 @@ import signal
 import socket
 import subprocess
 import sys
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
@@ -50,11 +51,7 @@ from simpletuner.worker_protocol import (
     redact_dataset_config,
 )
 from simpletuner.worker_throughput import ThroughputEndpoint
-from simpletuner.worker_transport import (
-    WorkerTransport,
-    build_worker_transport,
-    normalize_worker_transport_mode,
-)
+from simpletuner.worker_transport import WorkerTransport, build_worker_transport, normalize_worker_transport_mode
 from simpletuner.worker_update import clean_revision, restart_worker, update_worker_checkout, worker_checkout
 
 logger = logging.getLogger(__name__)
@@ -196,7 +193,7 @@ class WorkerAgent:
         self._pending_transport_switch: dict[str, Any] | None = None
         self._reconnect_transport: bool = False
         self.current_job: Optional[Dict[str, Any]] = None
-        self._resume_directory: TemporaryDirectory | None = None
+        self._job_directories = ExitStack()
         self._dataset_copy: DatasetCopy | None = None
         self._copy_start: asyncio.Task | None = None
         self._expiry_task: asyncio.Task | None = None
@@ -963,11 +960,6 @@ class WorkerAgent:
         event["launch_input"] = details
         return checkpoint if replay is not None else None
 
-    def _release_resume_directory(self):
-        if self._resume_directory is not None:
-            self._resume_directory.cleanup()
-            self._resume_directory = None
-
     async def _receive_job(self, event):
         try:
             await self._start_job(event)
@@ -984,7 +976,7 @@ class WorkerAgent:
         if self._dataset_copy:
             self._dataset_copy.release()
             self._dataset_copy = None
-        self._release_resume_directory()
+        self._job_directories.close()
 
     async def _start_job(self, event: Dict[str, Any]):
         """Start a training job received from the orchestrator.
@@ -1036,10 +1028,8 @@ class WorkerAgent:
         if event.get("checkpoint_source") and not event.get("worker_resume"):
             from simpletuner.checkpoint_storage import restore_worker_checkpoint
 
-            self._resume_directory = TemporaryDirectory(dir=job_dir, prefix="resume-")
-            checkpoint = await asyncio.to_thread(
-                restore_worker_checkpoint, event, delivery, self.config, Path(self._resume_directory.name)
-            )
+            resume_dir = self._job_directories.enter_context(TemporaryDirectory(dir=job_dir, prefix="resume-"))
+            checkpoint = await asyncio.to_thread(restore_worker_checkpoint, event, delivery, self.config, Path(resume_dir))
             job_config.pop("--resume_from_checkpoint", None)
             job_config["resume_from_checkpoint"] = checkpoint.name
         if resume := event.get("worker_resume"):
@@ -1099,6 +1089,11 @@ class WorkerAgent:
 
         # Set up environment
         env = os.environ.copy()
+        cache_setting = "SIMPLETUNER_RANK_LOCAL_INDUCTOR_CACHE_ROOT"
+        if not event.get("group_check") and (cache_root := env.get(cache_setting)):
+            # Interrupted compiles can leave partial libraries that Inductor reuses by filename.
+            Path(cache_root).mkdir(parents=True, exist_ok=True)
+            env[cache_setting] = self._job_directories.enter_context(TemporaryDirectory(dir=cache_root, prefix="launch-"))
         self._runtime_relay = None
         if execution := event.get("runtime_execution"):
             from simpletuner.helpers.training.runtime_config.relay import RuntimeRelay
