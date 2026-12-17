@@ -645,7 +645,8 @@ def collate_fn(batch, *, dataset=None):
                 record.setdefault("filepath", path)
                 record.setdefault("data_backend_id", batch_backend_id)
                 latent_metadata.append(record)
-    if getattr(model, "AUTOENCODER_CLASS", None) is not None:
+    pixel_space = getattr(model, "AUTOENCODER_CLASS", None) is None
+    if not pixel_space:
         debug_log("Check latents")
         latent_batch = check_latent_shapes(
             latent_batch, filepaths, batch_backend_id, examples, vae_cache=dataset.vae_cache, view=view
@@ -897,19 +898,23 @@ def collate_fn(batch, *, dataset=None):
                             f"Conditioning dataset {backend_id} supplied multiple views in one batch."
                         )
                     (reference_view,) = views
-                    _latents = compute_latents(
-                        _filepaths,
-                        backend_id,
-                        model,
-                        vae_cache=reference_dataset.vae_cache,
-                        dataset=reference_dataset,
-                        view=reference_view,
-                        decoded_images=(
-                            dict(zip(_filepaths, (sample.image for sample in _examples), strict=True))
-                            if getattr(model, "AUTOENCODER_CLASS", None) is None
-                            else None
-                        ),
-                    )
+                    backend_cond_type = conditioning_types_by_backend[backend_id]
+                    if pixel_space and backend_cond_type == "reference_strict":
+                        _latents = conditioning_pixels(backend_pairs, dataset=dataset, model=model, view=view)
+                    else:
+                        _latents = compute_latents(
+                            _filepaths,
+                            backend_id,
+                            model,
+                            vae_cache=reference_dataset.vae_cache,
+                            dataset=reference_dataset,
+                            view=reference_view,
+                            decoded_images=(
+                                dict(zip(_filepaths, (sample.image for sample in _examples), strict=True))
+                                if pixel_space
+                                else None
+                            ),
+                        )
                     debug_log(
                         f"Conditioning latents computed: {len(_latents)} items with shapes: {[_latent.shape for _latent in _latents]}"
                     )
@@ -918,7 +923,6 @@ def collate_fn(batch, *, dataset=None):
                     if isinstance(_latents[0], dict):
                         _latents = [v["latents"] for v in _latents]
 
-                    backend_cond_type = conditioning_types_by_backend.get(backend_id)
                     _latents = check_latent_shapes(
                         _latents,
                         _filepaths,
