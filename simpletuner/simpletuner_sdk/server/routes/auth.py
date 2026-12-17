@@ -15,7 +15,12 @@ from pydantic import BaseModel, EmailStr, Field
 
 from ..services.cloud.audit import AuditEventType, audit_log
 from ..services.cloud.auth import UserStore, get_current_user, get_optional_user, require_permission
-from ..services.cloud.auth.middleware import SESSION_COOKIE_NAME, get_client_ip, invalidate_single_user_mode
+from ..services.cloud.auth.middleware import (
+    SESSION_COOKIE_NAME,
+    get_client_ip,
+    invalidate_single_user_mode,
+    single_user_auto_auth_allowed,
+)
 from ..services.cloud.auth.models import AuthProvider, User
 from .users import UserResponse
 
@@ -157,6 +162,17 @@ async def create_first_admin(
     If only the auto-created 'local' placeholder user exists, it will be
     promoted to the new admin account, preserving ownership.
     """
+    # First-admin creation is unauthenticated by design, so it gets the
+    # same trust boundary as single-user auto-auth: direct loopback only,
+    # unless the operator explicitly opted in to remote single-user mode.
+    direct_host = request.client.host if request.client else None
+    if not single_user_auto_auth_allowed(direct_host, request.headers):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="First-admin setup is only available from loopback. "
+            "Create the admin account locally, or set "
+            "SIMPLETUNER_ALLOW_REMOTE_SINGLE_USER=1 to opt in.",
+        )
     async with _first_admin_lock:
         store = _get_store()
 

@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 
 from ...services.cloud.auth import User, UserStore, get_optional_user
+from ...services.cloud.auth.middleware import single_user_auto_auth_allowed
 from ...services.kubeflow import KUBEFLOW_PROVIDER, LOCAL_UPLOAD_BUCKET
 from ._shared import get_client_ip, get_job_store, get_local_upload_dir
 
@@ -171,7 +172,8 @@ async def get_object(bucket: str, key: str, request: Request, user: Optional[Use
         # Check if we have multiple users (auth is enabled)
         user_store = UserStore()
         has_users = await user_store.has_any_users()
-        if has_users:
+        direct_host = request.client.host if request.client else None
+        if has_users or not single_user_auto_auth_allowed(direct_host, request.headers):
             logger.warning("Storage GET without authentication from IP: %s (auth enabled)", client_ip)
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -211,7 +213,8 @@ async def list_buckets(request: Request, user: Optional[User] = Depends(get_opti
     if user is None:
         user_store = UserStore()
         has_users = await user_store.has_any_users()
-        if has_users:
+        direct_host = request.client.host if request.client else None
+        if has_users or not single_user_auto_auth_allowed(direct_host, request.headers):
             logger.warning("Storage list buckets without authentication from IP: %s (auth enabled)", client_ip)
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -270,7 +273,8 @@ async def list_objects(bucket: str, request: Request, user: Optional[User] = Dep
     if user is None:
         user_store = UserStore()
         has_users = await user_store.has_any_users()
-        if has_users:
+        direct_host = request.client.host if request.client else None
+        if has_users or not single_user_auto_auth_allowed(direct_host, request.headers):
             logger.warning("Storage list objects without authentication from IP: %s (auth enabled)", client_ip)
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,

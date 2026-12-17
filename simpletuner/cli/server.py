@@ -173,7 +173,7 @@ def _configure_kubeflow_environment(args) -> Optional[str]:
 
 def cmd_server(args) -> int:
     """Handle server command."""
-    host = getattr(args, "host", "0.0.0.0")
+    host = getattr(args, "host", "127.0.0.1")
     port = getattr(args, "port", None)
     reload = getattr(args, "reload", False)
     mode = getattr(args, "mode", "unified")
@@ -187,6 +187,10 @@ def cmd_server(args) -> int:
     if kubeflow_error:
         print(f"Error: {kubeflow_error}")
         return 1
+
+    if getattr(args, "allow_remote_single_user", False):
+        os.environ["SIMPLETUNER_ALLOW_REMOTE_SINGLE_USER"] = "1"
+        print("Warning: remote single-user admin access is enabled without authentication.")
 
     _ensure_server_state_dir()
 
