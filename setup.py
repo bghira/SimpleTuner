@@ -65,7 +65,8 @@ def _python_tag() -> str:
 
 
 PYTORCH_DEPENDENCIES = [
-    "torch>=2.15.0",
+    # Diffusers 0.43 Kolors imports torch.jit.script, removed in PyTorch 2.16.
+    "torch>=2.15.0,<2.16",
     "torchvision>=0.29.2",
     "torchaudio>=2.11.1",
 ]
