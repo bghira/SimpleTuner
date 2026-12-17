@@ -341,6 +341,57 @@ class WorkspaceTestCase(WebUITestCase):
 
         self.for_each_browser("notification_setup", scenario)
 
+    def test_audit_downloads_use_the_filtered_audit_api(self):
+        def scenario(driver, browser):
+            wait = self.open_tab(driver, "audit", "#audit-tab-content .audit-dashboard")
+            driver.execute_script(
+                """
+                window.exportsSeen = [];
+                window.auditRequests = [];
+                const fetch = window.fetch.bind(window);
+                window.fetch = async (input, options) => {
+                    const response = await fetch(input, options);
+                    const url = new URL(response.url);
+                    if (url.pathname.startsWith('/api/audit')) {
+                        window.auditRequests.push([url.pathname, response.status, url.searchParams.get('target_id')]);
+                    }
+                    return response;
+                };
+                const createURL = URL.createObjectURL.bind(URL);
+                URL.createObjectURL = blob => {
+                    blob.text().then(text => window.exportsSeen.push([blob.type, text]));
+                    return createURL(blob);
+                };
+                document.addEventListener('click', e => {
+                    if (e.target.matches('a[download]')) e.preventDefault();
+                }, true);
+                """
+            )
+            target = driver.find_element(By.CSS_SELECTOR, '#audit-tab-content [aria-label="Target ID"]')
+            target.send_keys("fixture-no-matches")
+            wait.until(lambda d: d.execute_script("return window.auditRequests.some(r => r[2] === 'fixture-no-matches')"))
+            for index, label in enumerate(("JSON", "CSV"), start=1):
+                if label == "CSV":
+                    driver.find_element(
+                        By.CSS_SELECTOR, '#audit-tab-content [aria-label="Show security events only"]'
+                    ).click()
+                    wait.until(lambda d: d.execute_script("return window.auditRequests.at(-1)[0] === '/api/audit/security'"))
+                driver.execute_script("window.auditRequests = []")
+                driver.find_element(By.CSS_SELECTOR, "#audit-tab-content [aria-label='Export']").click()
+                choice = (By.XPATH, f"//button[normalize-space()='Export {label}']")
+                wait.until(EC.element_to_be_clickable(choice)).click()
+                requests = wait.until(
+                    lambda d: d.execute_script("return window.auditRequests.length && window.auditRequests")
+                )
+                self.assertEqual(requests[-1][1:], [200, "fixture-no-matches"])
+                wait.until(lambda d: d.execute_script("return window.exportsSeen.length") == index)
+            downloads = driver.execute_script("return window.exportsSeen")
+            self.assertEqual(downloads[0], ["application/json", "[]"])
+            self.assertEqual(downloads[1][0], "text/csv")
+            self.assertTrue(downloads[1][1].startswith("id,timestamp,event_type,"))
+
+        self.for_each_browser("audit_downloads", scenario)
+
     def test_audit_export_settings_open_from_header(self):
         def scenario(driver, browser):
             self.narrow_screen(driver, browser)

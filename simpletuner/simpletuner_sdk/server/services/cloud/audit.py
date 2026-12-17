@@ -399,6 +399,8 @@ class AuditStore:
         until: Optional[str] = None,
         limit: int = 100,
         offset: int = 0,
+        actor_username: Optional[str] = None,
+        before_id: Optional[int] = None,
     ) -> List[AuditEntry]:
         """Query audit log entries.
 
@@ -411,6 +413,8 @@ class AuditStore:
             until: End timestamp (ISO format)
             limit: Max entries to return
             offset: Pagination offset
+            actor_username: Filter by exact username
+            before_id: Exclusive upper bound for descending ID pagination
 
         Returns:
             List of matching audit entries
@@ -433,6 +437,14 @@ class AuditStore:
                 if actor_id is not None:
                     query += " AND actor_id = ?"
                     params.append(actor_id)
+
+                if actor_username:
+                    query += " AND actor_username = ?"
+                    params.append(actor_username)
+
+                if before_id is not None:
+                    query += " AND id < ?"
+                    params.append(before_id)
 
                 if target_type:
                     query += " AND target_type = ?"
