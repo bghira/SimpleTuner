@@ -167,6 +167,8 @@ def _move_peft_base_layer_to_device(peft_layer: Any, device: torch.device | None
     for tensor in base_state:
         if getattr(tensor, "is_ramtorch", False):
             return
+    if all(tensor.device == device and not _tensor_uses_subclass_storage(tensor) for tensor in base_state):
+        return
     if getattr(base_layer, "_ramtorch_peft_resident_device", None) != device:
         # Tensor subclasses such as SDNQTensor can report the wrapper device
         # while their flattened payload still resides on CPU. Force one
