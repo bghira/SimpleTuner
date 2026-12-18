@@ -70,6 +70,8 @@ Qwen4 の LoRA と LoKr では、`--base_model_precision` (`int8-quanto`, `int8-
 
 デコーダーブロックをオフロードするには `--musubi_blocks_to_swap` (1–39) を、CUDA/ROCm でデコーダーの線形層を転送するには `--ramtorch` を使います。どちらも n-gram テーブルを CPU に保持し、必要な行だけを転送します。`--quantize_via=cpu` を選ぶと、量子化前のベースモデル全体をアクセラレータに読み込まずに済みます。
 
+Qwen4 では、`--attention_mechanism=kohaku-fa-auto` を指定すると、対応する NVIDIA GPU で学習時の対応演算に KohakuFA-CuTe を使います。KohakuFA を必須にするには `--attention_mechanism=kohaku-fa` と BF16 または FP16 を指定します。CuTe は 2 個のキー・バリューヘッドを 16 個のクエリヘッドで共有し、インデクサーのブールマスクを保持します。視覚エンコーダーのアテンションにも選択したバックエンドを使います。再帰型の線形アテンションは変わりません。
+
 `--dynamo_backend=inductor --dynamo_use_regional_compilation --dynamo_wrapper=cpp` で Qwen4 のデコーダー内の繰り返し層をコンパイルします。画像エンコーダーと言語モデルの出力層はコンパイルせずに実行します。バッチごとに系列長が異なる場合は、`--dynamo_dynamic` を有効にすると再コンパイルを減らせます。RamTorch のプリフェッチフックをコンパイル済みグラフの外で実行できるように、`--dynamo_fullgraph` は無効にしてください。
 
 ### `--model_flavour`

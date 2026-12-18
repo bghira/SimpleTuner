@@ -70,6 +70,8 @@ LoRA e LoKr no Qwen4 aceitam `--base_model_precision` (`int8-quanto`, `int8-torc
 
 Use `--musubi_blocks_to_swap` (1–39) para descarregar blocos do decodificador ou `--ramtorch` em CUDA/ROCm para transferir as camadas lineares dele. Ambas as opções mantêm a tabela de n-gramas na CPU e transferem apenas as linhas solicitadas. Escolha `--quantize_via=cpu` para evitar carregar primeiro o modelo base completo no acelerador.
 
+No Qwen4, `--attention_mechanism=kohaku-fa-auto` usa o KohakuFA-CuTe nas operações de treinamento compatíveis em GPUs NVIDIA suportadas. Para exigir o KohakuFA, use `--attention_mechanism=kohaku-fa` com BF16 ou FP16. O CuTe compartilha as duas cabeças de chave e valor entre as 16 cabeças de consulta e preserva a máscara booleana do indexador. A atenção visual também usa o backend escolhido. A atenção linear recorrente permanece inalterada.
+
 Use `--dynamo_backend=inductor --dynamo_use_regional_compilation --dynamo_wrapper=cpp` para compilar as camadas repetidas do decodificador do Qwen4. O codificador visual e a camada de saída do modelo de linguagem são executados sem compilação. Se o comprimento das sequências variar entre lotes, ative `--dynamo_dynamic` para reduzir as recompilações. Com o RamTorch, mantenha `--dynamo_fullgraph` desativado para que as funções de pré-carregamento sejam executadas fora dos grafos compilados.
 
 ### `--model_flavour`

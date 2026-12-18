@@ -1315,8 +1315,6 @@ class AttentionBackendController:
             raise ValueError("kohaku-fa does not support context parallel attention.")
         if sparse:
             raise ValueError("kohaku-fa requires --minimax_h3_sparse_attention=disabled.")
-        if cls._active_backend == backend and not automatic:
-            return
         reason = get_kohaku_fa_unavailable_reason()
         if automatic and reason is None and torch.cuda.get_device_capability() not in _KOHAKU_FA_AUTO_CAPABILITIES:
             reason = "Automatic Kohaku attention requires the centered CuTe kernels on sm_80, sm_86, sm_89, sm_90, sm_120 or sm_121."
@@ -1328,12 +1326,8 @@ class AttentionBackendController:
                 logger.info("Automatic attention uses native SDPA: %s", reason)
                 return
             raise RuntimeError(reason)
-        capabilities = (
-            _KOHAKU_FA_CUTE_CAPABILITIES
-            if torch.cuda.get_device_capability() in _KOHAKU_FA_CUTE_CAPABILITIES
-            else _KOHAKU_FA_GLUON_CAPABILITIES
-        )
-        if capabilities == _KOHAKU_FA_CUTE_CAPABILITIES:
+        use_cute = torch.cuda.get_device_capability() in _KOHAKU_FA_CUTE_CAPABILITIES
+        if use_cute:
             if automatic:
                 from simpletuner.helpers.training.kohaku_fa_cute import automatic_scaled_dot_product_attention as sdpa
             else:
@@ -1348,6 +1342,12 @@ class AttentionBackendController:
         cls._active_phase = phase
         cls._store_sdpa_reference()
         cls._enable_diffusers_backend(backend, AttentionBackendName.NATIVE)
+        if use_cute and getattr(config, "model_family", None) == "qwen4":
+            from accelerate.utils import patch_environment
+
+            # CuTe accepts Qwen4's boolean index mask with grouped heads. Otherwise
+            # Transformers expands the two K/V heads to sixteen before calling SDPA.
+            cls._diffusers_backend_context.enter_context(patch_environment(TRANSFORMERS_SDPA_FORCE_GQA=1))
         original = torch.nn.functional.scaled_dot_product_attention
         cls._diffusers_backend_context.callback(setattr, torch.nn.functional, "scaled_dot_product_attention", original)
 

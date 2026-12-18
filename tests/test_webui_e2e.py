@@ -5415,7 +5415,7 @@ class BasicConfigurationFlowTestCase(_TrainerPageMixin, WebUITestCase):
 
         self.for_each_browser("test_qwen4_precision_and_decoder_offload", scenario)
 
-    def test_qwen4_checkpointing_settings_round_trip(self) -> None:
+    def test_qwen4_checkpointing_and_attention_round_trip(self) -> None:
         self.with_sample_environment()
         path = self.config_dir / "test-config" / "config.json"
         config = {
@@ -5425,6 +5425,7 @@ class BasicConfigurationFlowTestCase(_TrainerPageMixin, WebUITestCase):
             "--pretrained_model_name_or_path": "Qwen/Qwen4-35B-A3B",
             "--gradient_checkpointing": True,
             "--gradient_checkpointing_backend": "torch",
+            "--attention_mechanism": "native",
         }
         path.write_text(json.dumps(config), encoding="utf-8")
 
@@ -5442,14 +5443,33 @@ class BasicConfigurationFlowTestCase(_TrainerPageMixin, WebUITestCase):
                 full = driver.find_element(By.CSS_SELECTOR, '#model-tab-content [data-mode="full"]')
                 if full.is_enabled():
                     click(full)
+                attention = driver.find_element(By.ID, "attention_mechanism")
+                if not attention.is_displayed():
+                    click(
+                        driver.find_element(
+                            By.CSS_SELECTOR, '[data-bs-target="#advanced-content-memory_optimization_advanced"]'
+                        )
+                    )
                 return [
-                    wait.until(EC.visibility_of_element_located((By.ID, "gradient_checkpointing_" + field)))
-                    for field in ("backend", "interval", "segment_stride")
+                    wait.until(EC.visibility_of_element_located((By.ID, name)))
+                    for name in (
+                        "gradient_checkpointing_backend",
+                        "gradient_checkpointing_interval",
+                        "gradient_checkpointing_segment_stride",
+                        "attention_mechanism",
+                    )
                 ]
 
             driver.get(f"{self.base_url}/web/trainer#model")
-            backend, interval, stride = fields()
+            backend, interval, stride, attention = fields()
             self.assertFalse(driver.find_elements(By.ID, "gradient_checkpointing_offload_attention"))
+            selection = Select(attention)
+            self.assertIn("kohaku-fa", [option.get_attribute("value") for option in selection.options])
+            sage_usage = (By.ID, "sageattention_usage")
+            selection.select_by_value("sageattention")
+            wait.until(EC.visibility_of_element_located(sage_usage))
+            selection.select_by_value("kohaku-fa-auto")
+            wait.until(EC.invisibility_of_element_located(sage_usage))
             Select(backend).select_by_value("unsloth-ffn")
             for element, value in ((interval, "2"), (stride, "4")):
                 click(element)
@@ -5459,7 +5479,9 @@ class BasicConfigurationFlowTestCase(_TrainerPageMixin, WebUITestCase):
             click(wait.until(EC.element_to_be_clickable((By.ID, "confirmSaveConfigButton"))))
             wait.until(lambda d: not d.find_element(*save).is_enabled())
             driver.refresh()
-            self.assertEqual([field.get_property("value") for field in fields()], ["unsloth-ffn", "2", "4"])
+            self.assertEqual(
+                [field.get_property("value") for field in fields()], ["unsloth-ffn", "2", "4", "kohaku-fa-auto"]
+            )
 
         self.for_each_browser("qwen_checkpointing", scenario)
 

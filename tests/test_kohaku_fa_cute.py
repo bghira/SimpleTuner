@@ -974,6 +974,22 @@ class CuTeAttentionTests(unittest.TestCase):
                         q, k, v = [x.transpose(1, 2).contiguous().transpose(1, 2) for x in (q, k, v)]
                     self.compare(q, k, v, mask, mode == "causal", scale=0.3, compiled=True)
 
+    def test_qwen4_index_mask_and_vision_heads(self):
+        torch.manual_seed(42)
+        for heads, width in ((2, 256), (16, 72)):
+            q, k, v = [
+                torch.randn(2, 67, count, width, device="cuda", dtype=torch.bfloat16).transpose(1, 2)
+                for count in (16, heads, heads)
+            ]
+            mask = None
+            if heads == 2:
+                mask = torch.ones(2, 1, 67, 67, device="cuda", dtype=torch.bool).tril()
+                mask[0, :, :, :3] = False
+                mask[..., 32:, 5:15] = False
+            for compiled in (False, True):
+                with self.subTest(width=width, compiled=compiled):
+                    self.compare(q, k, v, mask=mask, compiled=compiled)
+
     def test_head_dimensions(self):
         for dtype in (torch.float16, torch.bfloat16):
             for dim in (1, 17, 96, 128, 256, 512):

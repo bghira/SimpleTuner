@@ -70,6 +70,8 @@ Qwen4 LoRA and LoKr support `--base_model_precision` (`int8-quanto`, `int8-torch
 
 Use `--musubi_blocks_to_swap` (1–39) to offload decoder blocks, or `--ramtorch` on CUDA/ROCm to stream decoder linear layers. Both keep the n-gram table on CPU and transfer only the requested rows. Choose `--quantize_via=cpu` to avoid loading the dense base onto the accelerator first.
 
+For Qwen4, `--attention_mechanism=kohaku-fa-auto` uses KohakuFA-CuTe for compatible training calls on supported NVIDIA GPUs. To require KohakuFA, set `--attention_mechanism=kohaku-fa` and use BF16 or FP16. CuTe keeps the two key/value heads shared across 16 query heads and preserves the indexer’s boolean mask. Vision attention also uses the selected backend. Recurrent linear attention is unchanged.
+
 Use `--dynamo_backend=inductor --dynamo_use_regional_compilation --dynamo_wrapper=cpp` to compile the repeated Qwen4 decoder layers. The vision encoder and language model head run eagerly. For batches with varying sequence lengths, enable `--dynamo_dynamic` to reduce recompilation. Leave `--dynamo_fullgraph` off when using RamTorch so its prefetch hooks can run outside compiled graphs.
 
 ### `--model_flavour`

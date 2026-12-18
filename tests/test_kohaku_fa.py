@@ -1,3 +1,4 @@
+import os
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -86,6 +87,53 @@ class KohakuFAIntegrationTests(unittest.TestCase):
                         self.assertIs(torch.nn.functional.scaled_dot_product_attention, kernel)
                     else:
                         self.assertIs(torch.nn.functional.scaled_dot_product_attention, original)
+
+    def test_qwen4_cute_keeps_masked_key_value_heads_grouped(self):
+        from transformers.integrations import sdpa_attention
+
+        from simpletuner.helpers.training import kohaku_fa_cute
+
+        original = torch.nn.functional.scaled_dot_product_attention
+        layer = SimpleNamespace(num_key_value_groups=8, is_causal=True)
+        q, k, v = [torch.randn(1, heads, 9, 256, requires_grad=True) for heads in (16, 2, 2)]
+        mask = torch.ones(1, 1, 9, 9, dtype=torch.bool).tril()
+        mask[..., 0] = False
+        mask[..., 6, 3] = False
+        expected = original(q, k.repeat_interleave(8, dim=1), v.repeat_interleave(8, dim=1), attn_mask=mask)
+        gradients = torch.autograd.grad(expected.sum(), (q, k, v))
+
+        for backend, entry in (
+            ("kohaku-fa", "scaled_dot_product_attention"),
+            ("kohaku-fa-auto", "automatic_scaled_dot_product_attention"),
+        ):
+            with (
+                self.subTest(backend=backend),
+                patch.dict(os.environ, TRANSFORMERS_SDPA_FORCE_GQA="0"),
+                patch.object(torch.cuda, "is_available", return_value=True),
+                patch.object(torch.cuda, "get_device_capability", return_value=(9, 0)),
+                patch("simpletuner.helpers.training.attention_backend.get_kohaku_fa_unavailable_reason", return_value=None),
+                patch.object(sdpa_attention, "_is_torch_mps_available", False),
+                patch.object(sdpa_attention, "_is_torch_xpu_available", False),
+                patch.object(kohaku_fa_cute, entry, wraps=original) as kernel,
+            ):
+                config = SimpleNamespace(model_family="qwen4", attention_mechanism=backend)
+                AttentionBackendController.apply(config, AttentionPhase.TRAIN)
+                output, _ = sdpa_attention.sdpa_attention_forward(layer, q, k, v, mask, scaling=0.0625)
+                self.assertIs(kernel.call_args.args[1], k)
+                self.assertIs(kernel.call_args.args[2], v)
+                self.assertTrue(kernel.call_args.kwargs["enable_gqa"])
+                self.assertIs(kernel.call_args.kwargs["attn_mask"], mask)
+                self.assertFalse(kernel.call_args.kwargs["is_causal"])
+                self.assertEqual(kernel.call_args.kwargs["scale"], 0.0625)
+                torch.testing.assert_close(output, expected.transpose(1, 2))
+                torch.testing.assert_close(torch.autograd.grad(output.sum(), (q, k, v)), gradients)
+                if backend == "kohaku-fa-auto":
+                    AttentionBackendController.apply(config, AttentionPhase.EVAL)
+                else:
+                    config.model_family = "flux"
+                    AttentionBackendController.apply(config, AttentionPhase.TRAIN)
+                self.assertEqual(os.environ["TRANSFORMERS_SDPA_FORCE_GQA"], "0")
+                AttentionBackendController.restore_default()
 
     def test_non_cuda_host_rejected_without_importing_kernels(self):
         with patch.object(torch.cuda, "is_available", return_value=False):

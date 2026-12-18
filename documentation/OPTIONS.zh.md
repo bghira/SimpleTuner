@@ -70,6 +70,8 @@ Qwen4 的 LoRA 和 LoKr 支持将 `--base_model_precision` (`int8-quanto`, `int8
 
 使用 `--musubi_blocks_to_swap` (1–39) 卸载解码器块，或在 CUDA/ROCm 上使用 `--ramtorch` 按需传输解码器线性层。两者都会将 n-gram 表保留在 CPU 上，只传输所需的行。选择 `--quantize_via=cpu` 可避免先将整个未量化的基础模型加载到加速器。
 
+对于 Qwen4，`--attention_mechanism=kohaku-fa-auto` 会在受支持的 NVIDIA GPU 上对兼容的训练操作使用 KohakuFA-CuTe。若要强制使用 KohakuFA，请设置 `--attention_mechanism=kohaku-fa` 并使用 BF16 或 FP16。CuTe 让 16 个查询头共享 2 个键值头，并保留索引器生成的布尔掩码。视觉注意力也使用所选后端。循环线性注意力保持不变。
+
 使用 `--dynamo_backend=inductor --dynamo_use_regional_compilation --dynamo_wrapper=cpp` 编译 Qwen4 解码器中重复的层。视觉编码器和语言模型输出层仍以即时模式运行。如果不同批次的序列长度不同，可启用 `--dynamo_dynamic` 减少重新编译。使用 RamTorch 时，请关闭 `--dynamo_fullgraph`，以便在编译后的图之外运行预取钩子。
 
 ### `--model_flavour`
