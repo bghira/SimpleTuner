@@ -5365,6 +5365,56 @@ class BasicConfigurationFlowTestCase(_TrainerPageMixin, WebUITestCase):
 
     MAX_BROWSERS = 1
 
+    def test_qwen4_precision_and_decoder_offload(self) -> None:
+        self.with_sample_environment()
+        path = self.config_dir / "test-config" / "config.json"
+        config = {
+            **json.loads(path.read_text()),
+            "--model_family": "qwen4",
+            "--model_flavour": "35b-a3b",
+            "--pretrained_model_name_or_path": "Qwen/Qwen4-35B-A3B",
+            "--base_model_precision": "int8-sdnq",
+            "--quantize_via": "pipeline",
+            "--musubi_blocks_to_swap": 8,
+        }
+        path.write_text(json.dumps(config), encoding="utf-8")
+
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#model")
+            self._trainer_page(driver).wait_for_tab("model")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 10)
+            tab = driver.find_element(By.ID, "model-tab-content")
+
+            def click(element):
+                driver.execute_script("arguments[0].scrollIntoView({block: 'center', behavior: 'instant'})", element)
+                element.click()
+
+            click(tab.find_element(By.CSS_SELECTOR, '[data-mode="easy"]'))
+            summary = wait.until(EC.visibility_of_element_located((By.XPATH, "//summary[contains(.,'Manual offloading')]")))
+            click(summary)
+            wait.until(EC.visibility_of_element_located((By.ID, "ez_block_swap")))
+            self.assertEqual(driver.find_element(By.ID, "ez_block_swap").get_property("value"), "20")
+            wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, "#ez_ramtorch option[value=decoder]")))
+            Select(driver.find_element(By.ID, "ez_ramtorch")).select_by_value("decoder")
+            wait.until(lambda d: d.find_element(By.ID, "ramtorch").is_selected())
+            self.assertEqual(driver.find_element(By.ID, "musubi_blocks_to_swap").get_property("value"), "0")
+            click(tab.find_element(By.XPATH, ".//button[normalize-space()='50%']"))
+            wait.until(lambda d: not d.find_element(By.ID, "ramtorch").is_selected())
+            click(tab.find_element(By.CSS_SELECTOR, '[data-mode="full"]'))
+            blocks = wait.until(EC.visibility_of_element_located((By.ID, "musubi_blocks_to_swap")))
+            self.assertEqual(blocks.get_property("value"), "20")
+            precision = Select(driver.find_element(By.ID, "base_model_precision"))
+            self.assertEqual(
+                {o.get_attribute("value") for o in precision.options} - {""},
+                {"no_change", "int8-quanto", "int8-torchao", "int8-sdnq"},
+            )
+            self.assertEqual(precision.first_selected_option.get_attribute("value"), "int8-sdnq")
+            self.assertEqual(driver.find_element(By.ID, "quantize_via").get_property("value"), "pipeline")
+            self.assertFalse(tab.find_elements(By.ID, "quantization_config"))
+
+        self.for_each_browser("test_qwen4_precision_and_decoder_offload", scenario)
+
     def test_z_image_environment_model_selection(self) -> None:
         env_dir = self.config_dir / "z-image-turbo"
         env_dir.mkdir()

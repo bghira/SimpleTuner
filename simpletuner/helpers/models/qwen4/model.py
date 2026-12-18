@@ -1,6 +1,7 @@
 """Qwen4 instruction and language model tuning."""
 
 import json
+import logging
 from pathlib import Path
 
 import torch
@@ -10,10 +11,14 @@ from safetensors.torch import load_file, save_file
 from torch.nn.utils.rnn import pad_sequence
 from transformers.dynamic_module_utils import get_class_from_dynamic_module
 
+from simpletuner.helpers.acceleration import AccelerationBackend, AccelerationPreset
 from simpletuner.helpers.models.common import ModelFoundation, ModelTypes, PipelineTypes, PredictionTypes
 from simpletuner.helpers.models.qwen4.lokr import lokr_preset
+from simpletuner.helpers.models.qwen4.memory import offload_ngram_tables, quantize_experts
 from simpletuner.helpers.models.registry import ModelRegistry
+from simpletuner.helpers.musubi_block_swap import MusubiBlockSwapManager
 from simpletuner.helpers.training.nextlat import nextlat_enabled_from_config
+from simpletuner.helpers.training.quantisation import QWEN4_INT8_PRESETS, get_pipeline_quantization_builder
 
 REPO = "Qwen/Qwen4-35B-A3B"
 REVISION = "c93e56b88723044caa5fb44d752795e41f7a0cc8"
@@ -83,6 +88,7 @@ class Qwen4Base(ModelFoundation):
     AUTOENCODER_CLASS = None
     ENABLED_IN_WIZARD = False
     SUPPORTS_CONTROLNET = False
+    SUPPORTED_BASE_PRECISIONS = frozenset({"no_change"})
 
     def __init__(self, config, accelerator):
         super().__init__(config, accelerator)
@@ -99,12 +105,15 @@ class Qwen4Base(ModelFoundation):
             )
         if self.config.train_text_encoder or self.config.controlnet or self.config.distillation_method:
             raise ValueError(f"{self.NAME} requires supervised training without a separate text encoder or ControlNet.")
-        if (
-            self.config.fsdp_enable
-            or self.config.base_model_precision != "no_change"
-            or self.config.quantization_config is not None
-        ):
-            raise ValueError(f"{self.NAME} requires an unquantized model without FSDP.")
+        if self.config.fsdp_enable:
+            raise ValueError(f"{self.NAME} does not support FSDP.")
+        if getattr(self.config, "quantize_activations", False):
+            raise ValueError(f"{self.NAME} supports weight-only quantization.")
+        if self.config.quantization_config is not None:
+            raise ValueError(f"{self.NAME} does not support a custom quantization_config.")
+        supported = self.SUPPORTED_BASE_PRECISIONS
+        if self.config.base_model_precision not in supported:
+            raise ValueError(f"{self.NAME} supports these base_model_precision values: {', '.join(sorted(supported))}.")
         if self.config.tokenizer_max_length is not None and self.config.tokenizer_max_length <= 0:
             raise ValueError(f"{self.NAME} requires a positive tokenizer_max_length.")
         if self.config.pretrained_model_name_or_path == self.RELEASE and not self.config.revision:
@@ -144,6 +153,7 @@ class Qwen4Base(ModelFoundation):
 
 class Qwen4(Qwen4Base):
     NAME = "Qwen4"
+    SUPPORTED_BASE_PRECISIONS = QWEN4_INT8_PRESETS | {"no_change"}
     MODEL_DESCRIPTION = "Tune Qwen4 on text and conversations with optional images and videos."
     MODEL_LICENSE = "apache-2.0"
     RELEASE = REPO
@@ -160,6 +170,28 @@ class Qwen4(Qwen4Base):
     SUPPORTS_LORA = True
     collate_records = staticmethod(collate_records)
     lycoris_preset = staticmethod(lokr_preset)
+
+    @classmethod
+    def max_swappable_blocks(cls, config=None):
+        # The 35B-A3B decoder has 40 layers. Musubi keeps one resident.
+        return 39
+
+    @classmethod
+    def get_acceleration_presets(cls):
+        return [
+            AccelerationPreset(
+                backend=AccelerationBackend.RAMTORCH,
+                level="decoder",
+                name="Decoder projections (CUDA/ROCm)",
+                description="Stream language decoder projections and look up n-gram embeddings on CPU.",
+                tab="basic",
+                tradeoff_vram="Packed experts remain on the accelerator.",
+                tradeoff_speed="Transfers projection weights during forward and backward.",
+                tradeoff_notes="Use Musubi instead to offload entire decoder blocks.",
+                requires_cuda=True,
+                config={"ramtorch": True, "ramtorch_target_modules": "model.language_model.layers.*"},
+            )
+        ]
 
     def check_user_config(self):
         super().check_user_config()
@@ -184,8 +216,58 @@ class Qwen4(Qwen4Base):
         self.encoder = get_class_from_dynamic_module("encoding_qwen4.Qwen4ChatEncoder", str(path), local_files_only=True)(
             self.tokenizer
         )
+        offload = self.config.musubi_blocks_to_swap or self._ramtorch_enabled()
+        kwargs = {}
+        if self.config.quantize_via == "pipeline" and self.config.base_model_precision != "no_change":
+            if self.config.base_model_precision == "int8-sdnq":
+                from simpletuner.helpers.training.quantisation import sdnq_training_options
+
+                options = sdnq_training_options(self.config, self.config.base_model_precision)
+                from sdnq import SDNQConfig
+
+                kwargs["quantization_config"] = SDNQConfig(is_training=True, **options)
+            else:
+                builder = get_pipeline_quantization_builder(self.config.base_model_precision)
+                kwargs["quantization_config"] = builder(
+                    self.config.weight_dtype, {"modules_to_not_convert": ["lm_head", "model.visual"]}, "transformers"
+                )
+            kwargs["device_map"] = {"": "cpu" if offload else self.accelerator.device}
         self.model = Qwen4TrainingModel.from_pretrained(
-            path, dtype=self.config.weight_dtype, attn_implementation="sdpa", use_kernels=False, local_files_only=True
+            path,
+            dtype=self.config.weight_dtype,
+            attn_implementation="sdpa",
+            use_kernels=False,
+            local_files_only=True,
+            **kwargs,
+        )
+
+        if offload:
+            offload_ngram_tables(self.model.model.language_model.layers)
+        if "quantization_config" in kwargs:
+            self.post_quantization_setup()
+        if self.config.musubi_blocks_to_swap:
+            self.model._musubi_block_swap = MusubiBlockSwapManager.build(
+                depth=len(self.model.model.language_model.layers),
+                blocks_to_swap=self.config.musubi_blocks_to_swap,
+                swap_device=self.config.musubi_block_swap_device,
+                logger=logging.getLogger(__name__),
+            )
+        if self._ramtorch_enabled() and not self._ramtorch_base_deferred_until_after_quantization():
+            self.apply_ramtorch_to_transformer()
+
+    def post_quantization_setup(self):
+        if self.config.base_model_precision != "no_change":
+            self.model.model.language_model.set_experts_implementation("grouped_mm")
+            quantize_experts(self.model.model.language_model.layers, self.config)
+
+    def apply_ramtorch_to_transformer(self):
+        percent = self._ramtorch_transformer_percent()
+        if percent == 0:
+            return 0
+        return self._apply_ramtorch_layers(
+            self.model.model.language_model.layers,
+            "model.language_model.layers",
+            percent=percent,
         )
 
     def _encode_record(self, record, max_length):

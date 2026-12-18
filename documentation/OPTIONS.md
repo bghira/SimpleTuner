@@ -66,6 +66,10 @@ If lora is used, `--lora_type` dictates whether PEFT or LyCORIS are in use. Some
 
 For LyCORIS LoKr, use `--model_type=lora --lora_type=lycoris --lycoris_config=config/lycoris_config.json`. Save `{"algo":"lokr","multiplier":1.0,"linear_alpha":1,"full_matrix":true,"factor":16}` in `config/lycoris_config.json`. By default, LoKr targets the language model’s attention projections. Add `FeedForward` alongside `Attention` in `apply_preset.target_module` to train the shared expert projections too. Keep `pytorch_lora_weights.safetensors` and `lycoris_config.json` together when loading the adapter.
 
+Qwen4 LoRA and LoKr support `--base_model_precision` (`int8-quanto`, `int8-torchao`, `int8-sdnq`) with `--quantize_via` (`cpu`, `accelerator`, `pipeline`). The decoder projections and packed experts use INT8 storage. Enable `--gradient_checkpointing` to limit the memory used when expanding expert weights for training. Custom quantization configs and FSDP are unsupported.
+
+Use `--musubi_blocks_to_swap` (1–39) to offload decoder blocks, or `--ramtorch` on CUDA/ROCm to stream decoder linear layers. Both keep the n-gram table on CPU and transfer only the requested rows. Choose `--quantize_via=cpu` to avoid loading the dense base onto the accelerator first.
+
 ### `--model_flavour`
 
 Select a checkpoint variant within `--model_family`. For `qwen_image`, the default is `v2.1` (`Qwen/Qwen-Image-2.1`). Set `v1.0`, `v2.0`, or an existing `edit-*` flavour explicitly to train an earlier architecture; adapters and embedding/latent caches are not interchangeable with 2.1. See the [Qwen Image quickstart](quickstart/QWEN_IMAGE_2-1.md).
@@ -217,9 +221,9 @@ Number of uncached captions encoded per forward pass when precomputing text embe
 
 ### `--musubi_blocks_to_swap`
 
-- **What**: Musubi block swap for LongCat-Video, Wan, LTXVideo, Kandinsky5-Video, Qwen-Image, Flux, Flux.2, zlab i1, Cosmos2Image, HunyuanVideo, and Krea 2 — keep the last N transformer blocks on CPU and stream weights per block during forward.
+- **What**: Musubi block swap for LongCat-Video, Wan, LTXVideo, Kandinsky5-Video, Qwen-Image, Qwen4, Flux, Flux.2, zlab i1, Cosmos2Image, HunyuanVideo, and Krea 2 — keep the last N transformer blocks on CPU and stream weights per block during forward.
 - **Default**: `0` (disabled)
-- **Notes**: Musubi-style weight offload; reduces VRAM at a throughput cost and is skipped when gradients are enabled.
+- **Notes**: Offloading saves VRAM at a throughput cost. Qwen4 supports block swap during adapter training with gradients enabled.
 
 ### `--musubi_block_swap_device`
 
@@ -397,6 +401,7 @@ Number of uncached captions encoded per forward pass when precomputing text embe
   - On `accelerator`, it may work moderately faster at the risk of possibly OOM'ing on 24G cards for a model as large as Flux.
   - On `cpu`, quantisation takes about 30 seconds. (**Default**)
   - `pipeline` delegates quantization to Diffusers using `--quantization_config` or pipeline-capable presets (e.g., `nf4-bnb`, `int8-torchao`, `fp8-torchao`, `int8-quanto`, or `.gguf` checkpoints).
+  - Qwen4 uses Transformers to load any of the three INT8 presets.
 
 ### `--adapter_model_precision`
 

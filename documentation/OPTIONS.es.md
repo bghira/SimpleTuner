@@ -66,6 +66,10 @@ Si se usa lora, `--lora_type` dicta si se usa PEFT o LyCORIS. Algunos modelos (P
 
 Para usar LyCORIS LoKr, selecciona `--model_type=lora --lora_type=lycoris --lycoris_config=config/lycoris_config.json`. Guarda `{"algo":"lokr","multiplier":1.0,"linear_alpha":1,"full_matrix":true,"factor":16}` en `config/lycoris_config.json`. Por defecto, LoKr ajusta las proyecciones de atención del modelo de lenguaje. Añade `FeedForward` junto a `Attention` en `apply_preset.target_module` para ajustar también las proyecciones del experto compartido. Mantén juntos `pytorch_lora_weights.safetensors` y `lycoris_config.json` al cargar el adaptador.
 
+LoRA y LoKr en Qwen4 admiten `--base_model_precision` (`int8-quanto`, `int8-torchao`, `int8-sdnq`) con `--quantize_via` (`cpu`, `accelerator`, `pipeline`). Las proyecciones del decodificador y los expertos empaquetados se almacenan en INT8. Activa `--gradient_checkpointing` para limitar la memoria al descomprimir los pesos de los expertos. No se admiten configuraciones de cuantización personalizadas ni FSDP.
+
+Usa `--musubi_blocks_to_swap` (1–39) para descargar bloques del decodificador o `--ramtorch` en CUDA/ROCm para transferir sus capas lineales. Ambas opciones mantienen la tabla de n-gramas en la CPU y transfieren solo las filas solicitadas. Elige `--quantize_via=cpu` para evitar cargar primero el modelo base completo en el acelerador.
+
 ### `--model_flavour`
 
 Selecciona una variante de checkpoint dentro de `--model_family`. Para `qwen_image`, el valor predeterminado es `v2.1` (`Qwen/Qwen-Image-2.1`). Indique explícitamente `v1.0`, `v2.0` o una variante `edit-*` existente para entrenar una arquitectura anterior; los adaptadores y las cachés de embeddings/latentes no son intercambiables con 2.1. Consulte la [guía de Qwen Image](quickstart/QWEN_IMAGE_2-1.es.md).
@@ -218,9 +222,9 @@ Número de captions sin caché que se codifican en cada pasada durante el precá
 
 ### `--musubi_blocks_to_swap`
 
-- **Qué**: Intercambio de bloques Musubi para LongCat-Video, Wan, LTXVideo, Kandinsky5-Video, Qwen-Image, Flux, Flux.2, zlab i1, Cosmos2Image, HunyuanVideo y Krea 2: mantiene los últimos N bloques del transformer en CPU y transmite pesos por bloque durante el forward.
+- **Qué**: Intercambio de bloques Musubi para LongCat-Video, Wan, LTXVideo, Kandinsky5-Video, Qwen-Image, Qwen4, Flux, Flux.2, zlab i1, Cosmos2Image, HunyuanVideo y Krea 2: mantiene los últimos N bloques del transformer en CPU y transmite pesos por bloque durante el forward.
 - **Predeterminado**: `0` (desactivado)
-- **Notas**: Offload de pesos estilo Musubi; reduce VRAM con coste en rendimiento y se omite cuando los gradientes están habilitados.
+- **Notas**: La descarga ahorra VRAM a costa del rendimiento. Qwen4 permite intercambiar bloques al entrenar adaptadores con gradientes activos.
 
 ### `--musubi_block_swap_device`
 
@@ -391,6 +395,7 @@ Número de captions sin caché que se codifican en cada pasada durante el precá
   - En `accelerator`, puede funcionar moderadamente más rápido con el riesgo de posibles OOM en tarjetas de 24G para un modelo tan grande como Flux.
   - En `cpu`, la cuantización tarda unos 30 segundos. (**Predeterminado**)
   - `pipeline` delega la cuantización a Diffusers usando `--quantization_config` o presets compatibles con pipeline (p. ej., `nf4-bnb`, `int8-torchao`, `fp8-torchao`, `int8-quanto`, o checkpoints `.gguf`).
+  - Qwen4 usa Transformers para cargar cualquiera de los tres ajustes de INT8.
 
 ### `--adapter_model_precision`
 

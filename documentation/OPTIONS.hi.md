@@ -66,6 +66,10 @@ simpletuner configure config/foo/config.json
 
 LyCORIS LoKr के लिए `--model_type=lora --lora_type=lycoris --lycoris_config=config/lycoris_config.json` का उपयोग करें। `config/lycoris_config.json` में `{"algo":"lokr","multiplier":1.0,"linear_alpha":1,"full_matrix":true,"factor":16}` सहेजें। डिफ़ॉल्ट रूप से LoKr भाषा मॉडल के अटेंशन प्रोजेक्शन को प्रशिक्षित करता है। साझा एक्सपर्ट के प्रोजेक्शन को भी प्रशिक्षित करने के लिए `apply_preset.target_module` में `Attention` के साथ `FeedForward` जोड़ें। अडैप्टर लोड करते समय `pytorch_lora_weights.safetensors` और `lycoris_config.json` को एक ही फ़ोल्डर में रखें।
 
+Qwen4 में LoRA और LoKr के लिए `--base_model_precision` (`int8-quanto`, `int8-torchao`, `int8-sdnq`) के साथ `--quantize_via` (`cpu`, `accelerator`, `pipeline`) का उपयोग कर सकते हैं। डिकोडर के प्रोजेक्शन और पैक किए गए एक्सपर्ट वेट INT8 में रखे जाते हैं। एक्सपर्ट वेट खोलते समय मेमोरी का उपयोग कम करने के लिए `--gradient_checkpointing` चालू करें। कस्टम क्वांटाइज़ेशन कॉन्फ़िग और FSDP समर्थित नहीं हैं।
+
+डिकोडर ब्लॉक ऑफ़लोड करने के लिए `--musubi_blocks_to_swap` (1–39) चुनें या CUDA/ROCm पर डिकोडर की लीनियर लेयर स्ट्रीम करने के लिए `--ramtorch` चुनें। दोनों विकल्प n-gram तालिका को CPU पर रखते हैं और केवल ज़रूरी पंक्तियाँ ट्रांसफ़र करते हैं। `--quantize_via=cpu` चुनने पर पहले पूरा बेस मॉडल एक्सेलरेटर पर लोड नहीं करना पड़ता।
+
 ### `--model_flavour`
 
 `--model_family` के भीतर checkpoint का प्रकार चुनता है। `qwen_image` के लिए डिफ़ॉल्ट `v2.1` (`Qwen/Qwen-Image-2.1`) है। पुराने आर्किटेक्चर को प्रशिक्षित करने के लिए `v1.0`, `v2.0` या मौजूदा `edit-*` प्रकार स्पष्ट रूप से सेट करें; adapters और embedding/latent कैश 2.1 के साथ अदला-बदली नहीं किए जा सकते। [Qwen Image quickstart](quickstart/QWEN_IMAGE_2-1.hi.md) देखें।
@@ -217,9 +221,9 @@ MiniMax-H3 रेफ़रेंस के लिए `vanilla` (डिफ़ॉ�
 
 ### `--musubi_blocks_to_swap`
 
-- **What**: LongCat‑Video, Wan, LTXVideo, Kandinsky5‑Video, Qwen‑Image, Flux, Flux.2, zlab i1, Cosmos2Image, HunyuanVideo, और Krea 2 के लिए Musubi block swap — आख़िरी N transformer blocks को CPU पर रखें और forward के दौरान प्रति block weights stream करें।
+- **What**: LongCat‑Video, Wan, LTXVideo, Kandinsky5‑Video, Qwen‑Image, Qwen4, Flux, Flux.2, zlab i1, Cosmos2Image, HunyuanVideo, और Krea 2 के लिए Musubi block swap — आख़िरी N transformer blocks को CPU पर रखें और forward के दौरान प्रति block weights stream करें।
 - **Default**: `0` (disabled)
-- **Notes**: Musubi‑style weight offload; throughput लागत पर VRAM कम करता है और gradients सक्षम होने पर skip हो जाता है।
+- **Notes**: ब्लॉक स्वैप से VRAM बचती है और गति कम होती है। Qwen4 में ग्रेडिएंट चालू होने पर भी अडैप्टर ट्रेनिंग के दौरान ब्लॉक स्वैप कर सकते हैं।
 
 ### `--musubi_block_swap_device`
 
@@ -390,6 +394,7 @@ MiniMax-H3 रेफ़रेंस के लिए `vanilla` (डिफ़ॉ�
   - `accelerator` पर यह मध्यम रूप से तेज़ हो सकता है लेकिन Flux जैसे बड़े मॉडल के लिए 24G cards पर OOM का जोखिम रहता है।
   - `cpu` पर quantisation में लगभग 30 seconds लगते हैं। (**Default**)
   - `pipeline` Diffusers को `--quantization_config` या pipeline‑capable presets (उदा. `nf4-bnb`, `int8-torchao`, `fp8-torchao`, `int8-quanto`, या `.gguf` checkpoints) के साथ quantization delegate करता है।
+  - Qwen4 तीनों INT8 प्रीसेट लोड करने के लिए Transformers का उपयोग करता है।
 
 ### `--adapter_model_precision`
 

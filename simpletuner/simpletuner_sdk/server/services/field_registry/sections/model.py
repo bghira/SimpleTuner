@@ -661,13 +661,13 @@ def register_model_fields(registry: "FieldRegistry") -> None:
             choices=[
                 {"value": "cpu", "label": "CPU (Slower but safer)"},
                 {"value": "accelerator", "label": "GPU/Accelerator (Faster)"},
-                {"value": "pipeline", "label": "Diffusers Pipeline"},
+                {"value": "pipeline", "label": "Pipeline (during load)"},
             ],
             dependencies=[
                 FieldDependency(field="model_type", operator="equals", value="lora", action="enable"),
             ],
             help_text="Where to perform model quantization",
-            tooltip="CPU is safer for 24GB cards with large models. GPU is faster but may OOM. Pipeline delegates quantization to Diffusers when supported.",
+            tooltip="CPU uses less accelerator memory. Pipeline quantizes during loading with Diffusers or Transformers.",
             importance=ImportanceLevel.ADVANCED,
             order=18,
             documentation="OPTIONS.md#--quantize_via",

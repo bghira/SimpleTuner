@@ -66,6 +66,10 @@ lora の場合、`--lora_type` で PEFT か LyCORIS かが決まります。PixA
 
 LyCORIS LoKr を使うには `--model_type=lora --lora_type=lycoris --lycoris_config=config/lycoris_config.json` を指定し、`{"algo":"lokr","multiplier":1.0,"linear_alpha":1,"full_matrix":true,"factor":16}` を `config/lycoris_config.json` に保存します。デフォルトでは言語モデルのアテンションの射影層を学習します。`apply_preset.target_module` に `Attention` と `FeedForward` を指定すると、共有エキスパートの射影層も学習します。アダプターを読み込むときは `pytorch_lora_weights.safetensors` と `lycoris_config.json` を同じディレクトリに置きます。
 
+Qwen4 の LoRA と LoKr では、`--base_model_precision` (`int8-quanto`, `int8-torchao`, `int8-sdnq`) と `--quantize_via` (`cpu`, `accelerator`, `pipeline`) を組み合わせて使えます。デコーダーの射影とパックされたエキスパートの重みは INT8 で保持します。`--gradient_checkpointing` を有効にすると、エキスパートの重みを展開する際のメモリ使用量を抑えられます。カスタム量子化設定と FSDP には対応していません。
+
+デコーダーブロックをオフロードするには `--musubi_blocks_to_swap` (1–39) を、CUDA/ROCm でデコーダーの線形層を転送するには `--ramtorch` を使います。どちらも n-gram テーブルを CPU に保持し、必要な行だけを転送します。`--quantize_via=cpu` を選ぶと、量子化前のベースモデル全体をアクセラレータに読み込まずに済みます。
+
 ### `--model_flavour`
 
 `--model_family` 内のチェックポイントの種類を選択します。`qwen_image` の既定値は `v2.1`（`Qwen/Qwen-Image-2.1`）です。旧アーキテクチャを学習する場合は `v1.0`、`v2.0`、または既存の `edit-*` を明示してください。アダプター、埋め込みキャッシュ、潜在キャッシュは 2.1 と互換性がありません。[Qwen Image クイックスタート](quickstart/QWEN_IMAGE_2-1.ja.md) を参照してください。
@@ -217,9 +221,9 @@ MiniMax-H3 の参照の扱いを選択します。`vanilla`（既定値）は標
 
 ### `--musubi_blocks_to_swap`
 
-- **内容**: LongCat-Video、Wan、LTXVideo、Kandinsky5-Video、Qwen-Image、Flux、Flux.2、zlab i1、Cosmos2Image、HunyuanVideo、Krea 2 の Musubi ブロックスワップ。最後の N 個の Transformer ブロックを CPU に置き、forward 中にブロック単位で重みをストリーミングします。
+- **内容**: LongCat-Video、Wan、LTXVideo、Kandinsky5-Video、Qwen-Image、Qwen4、Flux、Flux.2、zlab i1、Cosmos2Image、HunyuanVideo、Krea 2 の Musubi ブロックスワップ。最後の N 個の Transformer ブロックを CPU に置き、forward 中にブロック単位で重みをストリーミングします。
 - **既定**: `0`（無効）
-- **注記**: Musubi 方式の重みオフロードで、スループット低下と引き換えに VRAM を削減します。勾配が有効な場合はスキップされます。
+- **注記**: ブロックの転送により VRAM を節約できますが、処理速度は低下します。Qwen4 では勾配を有効にしたアダプター学習中も利用できます。
 - **注記**: Musubi 方式の重みオフロードで、スループット低下と引き換えに VRAM を削減します。勾配が有効な場合はスキップされます。
 
 ### `--musubi_block_swap_device`
@@ -391,6 +395,7 @@ MiniMax-H3 の参照の扱いを選択します。`vanilla`（既定値）は標
   - `accelerator` では若干高速になる可能性がありますが、Flux のように大きなモデルでは 24G カードで OOM するリスクがあります。
   - `cpu` では量子化に約 30 秒かかります。（**既定**）
   - `pipeline` は `--quantization_config` またはパイプライン対応のプリセット（例: `nf4-bnb`、`int8-torchao` `fp8-torchao`、`int8-quanto`、`.gguf` チェックポイント）を使って Diffusers に量子化を委譲します。
+  - Qwen4 は 3 種類の INT8 プリセットの読み込みに Transformers を使います。
 
 ### `--adapter_model_precision`
 

@@ -108,10 +108,10 @@ from simpletuner.helpers.training.quantisation import (
     MANUAL_FP8_NATIVE_PRESETS,
     MANUAL_TRANSFORMERENGINE_PRESETS,
     PIPELINE_ONLY_PRESETS,
-    PIPELINE_QUANTIZATION_PRESETS,
     mark_fp8_native_ddp_ignore_params,
     mark_torchao_ddp_ignore_params,
     mark_transformerengine_ddp_ignore_params,
+    pipeline_quantization_presets,
 )
 from simpletuner.helpers.training.reporting import normalize_report_to, report_to_contains, report_to_tokens
 from simpletuner.helpers.training.runtime_config import RuntimeConfigController
@@ -2548,7 +2548,9 @@ class Trainer:
 
         gguf_requested = any(_is_gguf_path(path) for path in base_paths if path)
         pipeline_only_precision = base_model_precision in PIPELINE_ONLY_PRESETS
-        pipeline_capable_precision = base_model_precision in PIPELINE_QUANTIZATION_PRESETS
+        pipeline_capable_precision = base_model_precision in pipeline_quantization_presets(
+            getattr(self.config, "model_family", None)
+        )
         base_pipeline_precision = pipeline_only_precision or (quantize_via_pipeline and pipeline_capable_precision)
         self.config.is_quanto = False
         self.config.is_torchao = False
@@ -3137,29 +3139,11 @@ class Trainer:
                     if not pipeline_base_quantization:
                         self.quantise_model(ema=self.ema_model, args=self.config)
                     return
-                self.quantise_model(
-                    model=(
-                        None
-                        if preprocessing_models_only or pipeline_base_quantization
-                        else self.model.unwrap_model(model=self.model.model)
-                    ),
-                    text_encoders=None,
-                    controlnet=None,
-                    ema=self.ema_model if not pipeline_base_quantization else None,
-                    args=self.config,
-                )
-
-                self.quantise_model(
-                    model=(
-                        None
-                        if preprocessing_models_only or pipeline_base_quantization
-                        else self.model.get_trained_component()
-                    ),
-                    text_encoders=self.model.text_encoders,
-                    controlnet=None,
-                    ema=None,
-                    args=self.config,
-                )
+                base = None if preprocessing_models_only else self.model.unwrap_model(model=self.model.model)
+                self.quantise_model(model=base, text_encoders=self.model.text_encoders, ema=self.ema_model, args=self.config)
+                component = None if preprocessing_models_only else self.model.get_trained_component()
+                if component is not None and component is not base:
+                    self.quantise_model(model=component, args=self.config)
         elif self.config.is_torchao:
             with self.accelerator.local_main_process_first():
                 if ema_only:
@@ -3572,6 +3556,12 @@ class Trainer:
 
             if not self.lycoris_wrapped_network.loras:
                 raise ValueError("No LyCORIS modules matched the model. Check the target modules and names in apply_preset.")
+            if getattr(self.config, "model_family", None) == "qwen4" and (
+                self.config.is_quantized or self._ramtorch_enabled()
+            ):
+                # Loading existing LoKr weights ignores the network constructor options.
+                for adapter in self.lycoris_wrapped_network.loras:
+                    adapter.bypass_mode = True
             self.lycoris_wrapped_network.apply_to()
             if self.lycoris_config.get("algo") == "tlora":
                 self._tlora_active = True
@@ -5536,6 +5526,18 @@ class Trainer:
 
         # Get the block swap manager if it exists
         block_swap_manager = getattr(model, "_musubi_block_swap", None)
+
+        # Transformers models can nest the decoder stack below a multimodal backbone.
+        block_path = getattr(model, "musubi_block_container", None)
+        if block_path and block_swap_manager is not None:
+            parent = model
+            for part in block_path.split("."):
+                parent._apply(lambda tensor: tensor.to(target_device), recurse=False)
+                for name, child in parent.named_children():
+                    if name != part:
+                        block_swap_manager.move_module(child, target_device)
+                parent = parent.get_submodule(part)
+            model = parent
 
         # Collect all transformer blocks in the same order as the musubi manager
         # For Kandinsky: text_transformer_blocks + visual_transformer_blocks

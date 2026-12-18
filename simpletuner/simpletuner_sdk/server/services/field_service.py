@@ -1051,7 +1051,10 @@ class FieldService:
             if model_specific and selected_family not in model_specific:
                 continue
             name = field.name
-            if selected_family == "qwen4" and name.startswith(("scheduled_sampling_", "xm_", "nextlat_")):
+            if selected_family == "qwen4" and (
+                name.startswith(("scheduled_sampling_", "xm_", "nextlat_"))
+                or name in {"quantization_config", "quantize_activations"}
+            ):
                 continue
 
             # Skip WebUI-only fields (fields marked with webui_only=True in the registry)
@@ -1583,6 +1586,10 @@ class FieldService:
                     else:
                         normalized_options.append({"value": choice, "label": str(choice)})
 
+                if field.name == "base_model_precision":
+                    supported = getattr(self._get_model_class(config_values), "SUPPORTED_BASE_PRECISIONS", None)
+                    if supported:
+                        normalized_options = [option for option in normalized_options if option["value"] in supported]
                 if (
                     field.name == "report_to"
                     and field_value

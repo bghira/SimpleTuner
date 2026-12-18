@@ -158,8 +158,10 @@ class QwenTrainingTests(unittest.TestCase):
         self.model.accelerator = SimpleNamespace(device=torch.device("cpu"))
         self.model.xm_config = ExplorativeModelingConfig.from_config({})
         self.model.config = SimpleNamespace(
+            model_family="qwen4",
             model_type="lora",
             lora_type="standard",
+            is_quantized=False,
             train_text_encoder=False,
             controlnet=False,
             distillation_method=None,
@@ -185,10 +187,102 @@ class QwenTrainingTests(unittest.TestCase):
             ("model_type", "full"),
             ("fsdp_enable", True),
             ("base_model_precision", "int8"),
+            ("quantization_config", {"bits": 4}),
             ("distillation_method", "anyflow2"),
         ):
             with self.subTest(attr=attr), patch.object(self.model.config, attr, value), self.assertRaises(ValueError):
                 self.model.load_model()
+
+    def test_int8_expert_storage_and_gradients(self):
+        from torch.nn.utils import parametrize
+
+        from simpletuner.helpers.training.quantisation import pipeline_quantization_presets
+
+        self.assertNotIn("int8-sdnq", pipeline_quantization_presets("flux"))
+        for precision in ("int8-quanto", "int8-torchao", "int8-sdnq"):
+            with self.subTest(precision=precision):
+                self.assertIn(precision, pipeline_quantization_presets("qwen4"))
+                self.model.config.base_model_precision = precision
+                self.model.config.quantize_via = "cpu"
+                self.model.check_user_config()
+                experts = torch.nn.Module()
+                weights = {"gate_up_proj": torch.randn(4, 256, 64), "down_proj": torch.randn(4, 64, 128)}
+                for name, value in weights.items():
+                    experts.register_parameter(name, torch.nn.Parameter(value.clone(), requires_grad=False))
+                layer = SimpleNamespace(mlp=SimpleNamespace(experts=experts))
+                qwen.quantize_experts([layer], self.model.config)
+                for name, value in weights.items():
+                    self.assertTrue(parametrize.is_parametrized(experts, name))
+                    packed = experts.parametrizations[name].original
+                    self.assertFalse(packed.requires_grad)
+                    self.assertEqual(packed.shape, value.flatten(0, 1).shape)
+                    restored = getattr(experts, name)
+                    self.assertLess((restored - value).norm() / value.norm(), 0.03)
+                    x = torch.randn(4, 1, value.size(-1), requires_grad=True)
+                    (x @ restored.transpose(1, 2)).sum().backward()
+                    torch.testing.assert_close(x.grad.squeeze(1), restored.sum(1), atol=1e-4, rtol=1e-4)
+
+    def test_ngram_table_stays_on_host_during_block_moves(self):
+        table = torch.nn.Embedding(16, 8)
+        lookup = torch.nn.Module()
+        lookup.ngram_embedding = table
+        qwen.offload_ngram_tables([SimpleNamespace(ple=None), SimpleNamespace(ple=SimpleNamespace(ple_embedding=lookup))])
+        lookup.to("meta")
+        indices = torch.tensor([[3, 4, 3]])
+        self.assertEqual(lookup.ngram_embedding.weight.device.type, "cpu")
+        self.assertFalse(lookup.ngram_embedding.weight.requires_grad)
+        torch.testing.assert_close(lookup.ngram_embedding(indices), table(indices))
+
+    @staticmethod
+    def _multimodal_model():
+        base = torch.nn.Module()
+        base.lm_head = torch.nn.Linear(64, 32)
+        base.model = torch.nn.Module()
+        base.model.visual = torch.nn.Linear(64, 32)
+        text = base.model.language_model = torch.nn.Module()
+        text.layers = torch.nn.ModuleList([torch.nn.Module(), torch.nn.Module()])
+        text.layers[0].self_attn = torch.nn.Module()
+        text.layers[0].self_attn.q_proj = torch.nn.Linear(64, 32, bias=False)
+        return base.requires_grad_(False)
+
+    def test_musubi_moves_nested_blocks_individually(self):
+        from simpletuner.helpers.training.trainer import Trainer
+
+        base = self._multimodal_model()
+        base.musubi_block_container = "model.language_model"
+        manager = base._musubi_block_swap = Mock(block_indices={1})
+        trainer = object.__new__(Trainer)
+        trainer.config = SimpleNamespace(musubi_blocks_to_swap=1)
+        trainer.accelerator = self.model.accelerator
+        trainer._move_model_with_block_swap(base)
+        device = trainer.accelerator.device
+        manager.move_module.assert_any_call(base.lm_head, device)
+        manager.move_module.assert_any_call(base.model.visual, device)
+        first, second = base.model.language_model.layers
+        manager.stream_in.assert_called_once_with(first, device)
+        manager.stream_out.assert_called_once_with(second)
+
+    def test_ramtorch_offloads_only_language_projections_and_trains_lokr(self):
+        from simpletuner.helpers.ramtorch.modules.linear import CPUBouncingLinear
+
+        base = self.model.model = self._multimodal_model()
+        self.model.config.ramtorch = True
+        self.model.config.ramtorch_disable_sync_hooks = True
+        (preset,) = self.model.get_acceleration_presets()
+        self.assertEqual(self.model.max_swappable_blocks(), 39)
+        self.model.config.ramtorch_target_modules = [preset.config["ramtorch_target_modules"]]
+        self.assertEqual(self.model.apply_ramtorch_to_transformer(), 1)
+        projection = base.model.language_model.layers[0].self_attn.q_proj
+        self.assertIsInstance(projection, CPUBouncingLinear)
+        self.assertNotIsInstance(base.lm_head, CPUBouncingLinear)
+        self.assertNotIsInstance(base.model.visual, CPUBouncingLinear)
+        trainer = self._lokr_trainer(base, {"algo": "lokr", "linear_dim": 2, "linear_alpha": 2, "factor": 4})
+        trainer.init_trainable_peft_adapter()
+        (adapter,) = trainer.lycoris_wrapped_network.loras
+        self.assertTrue(adapter.bypass_mode)
+        projection(torch.randn(4, 64)).square().sum().backward()
+        self.assertTrue(any(p.grad is not None and p.grad.abs().sum() > 0 for p in adapter.parameters()))
+        self.assertIsNone(projection.weight.grad)
 
     def test_lycoris_requires_lokr(self):
         self.model.config.lora_type = "lycoris"
