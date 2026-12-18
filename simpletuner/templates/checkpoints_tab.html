@@ -135,7 +135,7 @@
                                             <i class="fas fa-cloud-upload-alt" x-show="!checkpoint.uploading"></i>
                                             <i class="fas fa-spinner fa-spin" x-show="checkpoint.uploading"></i>
                                         </button>
-                                        <div class="checkpoint-status" x-show="visibilitySettings.validity">
+                                        <div class="checkpoint-status" x-show="visibilitySettings.validity && !checkpoint.validation_only">
                                             <span x-show="checkpoint.validation_status === 'valid'"
                                                   class="badge bg-success">
                                                 <i class="fas fa-check-circle"></i> Valid
@@ -151,7 +151,7 @@
                                         </div>
                                     </div>
                                 </div>
-                                <div class="checkpoint-preview-image" x-show="visibilitySettings.images">
+                                <div class="checkpoint-preview-image" x-show="visibilitySettings.images && !checkpoint.validation_only">
                                     <template x-if="checkpoint.assets.length">
                                         <button type="button" class="checkpoint-preview-trigger"
                                                 title="Open validation gallery"
@@ -160,7 +160,10 @@
                                             <template x-if="checkpoint.assets.at(-1).mime?.startsWith('video/')">
                                                 <video :src="checkpoint.assets.at(-1).data" muted loop autoplay playsinline></video>
                                             </template>
-                                            <template x-if="!checkpoint.assets.at(-1).mime?.startsWith('video/')">
+                                            <template x-if="checkpoint.assets.at(-1).mime?.startsWith('audio/')">
+                                                <i class="fas fa-headphones fa-2x p-3" aria-hidden="true"></i>
+                                            </template>
+                                            <template x-if="!checkpoint.assets.at(-1).mime?.startsWith('video/') && !checkpoint.assets.at(-1).mime?.startsWith('audio/')">
                                                 <img :src="checkpoint.assets.at(-1).data" :alt="checkpoint.assets.at(-1).name">
                                             </template>
                                         </button>
@@ -172,6 +175,7 @@
                                     </div>
                                 </div>
                                 <div class="checkpoint-meta">
+                                    <span x-show="checkpoint.validation_only" class="badge bg-secondary">R2 validation media</span>
                                     <!-- Show progress bar instead of date during upload -->
                                     <div class="meta-item" x-show="checkpoint.uploading || checkpoint.uploadProgress > 0" style="flex: 1;">
                                         <div class="d-flex align-items-center w-100">
@@ -190,7 +194,7 @@
                                         <small class="text-muted d-block mt-1" x-text="checkpoint.uploadMessage || 'Uploading...'"></small>
                                     </div>
                                     <!-- Show date when not uploading -->
-                                    <div class="meta-item" x-show="!checkpoint.uploading && checkpoint.uploadProgress === 0">
+                                    <div class="meta-item" x-show="!checkpoint.validation_only && !checkpoint.uploading && checkpoint.uploadProgress === 0">
                                         <i class="fas fa-calendar-alt"></i>
                                         <span x-text="formatDate(checkpoint.created_at)"></span>
                                     </div>
@@ -243,7 +247,9 @@
         <div id="checkpoint-details" x-show="selectedCheckpoint" x-cloak class="card mb-4 checkpoint-details">
             <div class="card-header">
                 <h5 class="mb-1"><i class="fas fa-info-circle me-2"></i>Checkpoint Details</h5>
-                <p class="text-muted mb-0">Detailed information about the selected checkpoint.</p>
+                <p class="text-muted mb-0" x-text="selectedCheckpoint?.validation_only
+                    ? 'Only validation media is available from R2 for this step. These files cannot resume training.'
+                    : 'Detailed information about the selected checkpoint.'"></p>
             </div>
             <div class="card-body">
                 <template x-if="selectedCheckpoint">
@@ -256,7 +262,7 @@
                                     <span class="detail-label">Step Number:</span>
                                     <span class="detail-value" x-text="selectedCheckpoint.step"></span>
                                 </div>
-                                <div class="detail-row">
+                                <div class="detail-row" x-show="!selectedCheckpoint.validation_only">
                                     <span class="detail-label">Created:</span>
                                     <span class="detail-value" x-text="formatDateTime(selectedCheckpoint.created_at)"></span>
                                 </div>
@@ -264,7 +270,7 @@
                                     <span class="detail-label">Size:</span>
                                     <span class="detail-value" x-text="formatSize(selectedCheckpoint.size)"></span>
                                 </div>
-                                <div class="detail-row">
+                                <div class="detail-row" x-show="!selectedCheckpoint.validation_only">
                                     <span class="detail-label">Validation Status:</span>
                                     <span class="detail-value">
                                         <span x-show="selectedCheckpoint.validation_status === 'valid'"
@@ -291,7 +297,7 @@
                         </div>
 
                         <!-- File Information -->
-                        <div class="col-md-6">
+                        <div class="col-md-6" x-show="!selectedCheckpoint.validation_only">
                             <div class="detail-card">
                                 <h6 class="mb-3">File Information</h6>
                                 <div class="detail-row">
@@ -318,7 +324,7 @@
                                  :aria-busy="gallery.loading">
                                 <h6 id="checkpoint-gallery-heading" class="mb-3">Validation Gallery</h6>
                                 <div class="checkpoint-gallery">
-                                    <template x-for="(asset, index) in gallery.assets" :key="asset.name">
+                                    <template x-for="(asset, index) in gallery.assets" :key="asset.key || asset.name">
                                         <figure class="gallery-item">
                                             <button type="button" class="gallery-media"
                                                     :aria-label="`Open ${asset.name}`"
@@ -326,7 +332,10 @@
                                                 <template x-if="asset.mime?.startsWith('video/')">
                                                     <video :src="asset.data || asset.url" muted playsinline preload="metadata"></video>
                                                 </template>
-                                                <template x-if="!asset.mime?.startsWith('video/')">
+                                                <template x-if="asset.mime?.startsWith('audio/')">
+                                                    <i class="fas fa-headphones fa-2x" aria-hidden="true"></i>
+                                                </template>
+                                                <template x-if="!asset.mime?.startsWith('video/') && !asset.mime?.startsWith('audio/')">
                                                     <img :src="asset.data || asset.url" :alt="asset.name" loading="lazy">
                                                 </template>
                                             </button>
@@ -600,7 +609,10 @@
                 <video class="lightbox-image" :src="lightbox.images[lightbox.currentIndex].src"
                        controls autoplay loop playsinline></video>
             </template>
-            <template x-if="lightbox.images[lightbox.currentIndex] && !lightbox.images[lightbox.currentIndex].isVideo">
+            <template x-if="lightbox.images[lightbox.currentIndex]?.isAudio">
+                <audio class="mw-100" :src="lightbox.images[lightbox.currentIndex].src" controls preload="metadata"></audio>
+            </template>
+            <template x-if="lightbox.images[lightbox.currentIndex] && !lightbox.images[lightbox.currentIndex].isVideo && !lightbox.images[lightbox.currentIndex].isAudio">
                 <img class="lightbox-image"
                      :src="lightbox.images[lightbox.currentIndex].src"
                      :alt="lightbox.images[lightbox.currentIndex].caption"
@@ -628,7 +640,7 @@
         <div class="lightbox-caption" x-show="lightbox.images[lightbox.currentIndex]?.caption">
             <span x-text="lightbox.images[lightbox.currentIndex]?.caption"></span>
         </div>
-        <div class="lightbox-zoom" x-show="!lightbox.images[lightbox.currentIndex]?.isVideo">
+        <div class="lightbox-zoom" x-show="!lightbox.images[lightbox.currentIndex]?.isVideo && !lightbox.images[lightbox.currentIndex]?.isAudio">
             <button class="lightbox-zoom-btn"
                     @click="zoomLightbox('out')"
                     :class="{ 'disabled': lightbox.zoom <= 0.5 }">
@@ -648,7 +660,7 @@
         <div class="lightbox-hint">
             <span x-show="gallery.loading" role="status">Loading validation media…</span>
             <span x-show="gallery.error" role="alert" x-text="gallery.error"></span>
-            <span x-show="!gallery.loading && !gallery.error">Use arrow keys to navigate, ESC to close, scroll to zoom, drag to pan</span>
+            <span x-show="!gallery.loading && !gallery.error">Use arrow keys to navigate, ESC to close<span x-show="!lightbox.images[lightbox.currentIndex]?.isAudio && !lightbox.images[lightbox.currentIndex]?.isVideo">, scroll to zoom, drag to pan</span></span>
         </div>
     </div>
     </template>

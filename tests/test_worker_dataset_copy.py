@@ -89,6 +89,60 @@ class DatasetCopyTest(unittest.IsolatedAsyncioTestCase):
     def lease(self):
         return cache.DatasetCopy(self.config.orchestrator_url, "worker", {**self.plan, "owner": 2})
 
+    async def test_relay_stages_only_reviewed_inputs_and_keeps_tokens_off_storage(self):
+        from unittest.mock import Mock
+
+        from simpletuner.simpletuner_sdk.server.services import cloudflare_media
+        from simpletuner.simpletuner_sdk.server.services.cloudflare_relay_bridge import CloudflareRelayBridge
+
+        self.job.attempt = 1
+        self.worker.session_id = "session"
+        self.config.transport = "cloudflare"
+        self.config.relay_url = "https://relay.test"
+        self.config.relay_token = "relay-secret"
+        self.config.worker_token = "worker"
+        bridge = CloudflareRelayBridge()
+        obj = io.BytesIO()
+        storage = Mock()
+
+        def upload(reader, bucket, key):
+            self.assertEqual(bucket, "bound")
+            self.assertTrue(key.startswith("transfers/job/dataset-copy/"))
+            while data := reader.read(8192):
+                obj.write(data)
+
+        storage.upload_fileobj.side_effect = upload
+        storage.generate_presigned_url.side_effect = ["https://storage.test/input", "https://storage.test/cleanup"]
+        message = {"path": "job/job/dataset-copy", "worker_token": "worker"}
+        with (
+            patch.object(workers, "validate_worker_token", return_value=self.worker),
+            patch.object(cloudflare_media, "relay_bucket", return_value=(storage, "bound")) as bucket,
+        ):
+            self.assertEqual((await bridge._worker_request(message))[0], 202)
+            await asyncio.gather(*bridge._staging.values())
+            code, signed = await bridge._worker_request(message)
+            self.assertEqual(code, 200)
+            bucket.assert_awaited_once_with(2, purpose="datasets")
+        self.assertNotIn(b"private", obj.getvalue())
+        calls = []
+
+        def handler(request):
+            calls.append(request.method)
+            if request.url.host == "relay.test":
+                self.assertEqual(request.headers["X-Relay-Token"], "relay-secret")
+                return httpx.Response(200, json=signed)
+            self.assertNotIn("X-Worker-Token", request.headers)
+            self.assertNotIn("X-Relay-Token", request.headers)
+            return httpx.Response(200, content=obj.getvalue() if request.method == "GET" else b"")
+
+        lease = self.lease()
+        client = httpx.Client(transport=httpx.MockTransport(handler))
+        with patch("httpx.Client", return_value=client):
+            result = lease.prepare(self.config, "job", self.data, lambda: False)
+        self.assertEqual(calls, ["POST", "GET", "DELETE"])
+        self.assertEqual((Path(result[0]["instance_data_dir"]) / "image.jpg").read_bytes(), self.image.read_bytes())
+        lease.release()
+
     def test_budget_deduplicates_paths_and_only_counts_media_and_captions(self):
         estimate = WorkerDiskEstimator({"data_backend_config": self.data}, self.root, self.root).estimate(
             model_gb=20, trainable_millions=1

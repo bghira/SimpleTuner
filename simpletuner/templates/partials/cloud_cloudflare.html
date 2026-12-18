@@ -67,8 +67,14 @@
                 </form>
 
                 <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
-                    <a class="small" href="https://dash.cloudflare.com/?to=%2F%3Aaccount%2Fapi-tokens"
-                       target="_blank" rel="noopener noreferrer">Create an API token in Cloudflare</a>
+                    {% set relay_permissions = [
+                        {"key": "e086da7e2179491d91ee5f35b3ca210a", "type": "edit"},
+                        {"key": "bf7481a1826f439697cb59a20b22293e", "type": "edit"},
+                        {"key": "5bc3f8b21c554832afc660159ab75fa4", "type": "edit"},
+                    ] %}
+                    <a class="small" href="https://dash.cloudflare.com/?to=%2F%3Aaccount%2Fapi-tokens&amp;permissionGroupKeys={{ relay_permissions | tojson | urlencode }}&amp;name=SimpleTuner+Relay"
+                       target="_blank" rel="noopener noreferrer">Create a scoped Cloudflare token</a>
+                    <small class="text-muted">Workers Scripts and R2 Storage allow deployment. Account API Tokens Edit lets SimpleTuner issue bucket credentials.</small>
                     <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" id="cf-test-access"
                             x-show="cfSettings?.configured" :disabled="cfBusy" @click="testCloudflareAccess()">
                         Verify permissions
@@ -152,7 +158,7 @@
                 Connect your Cloudflare account in the <strong>Overview</strong> tab to browse or create R2 buckets.
             </div>
 
-            <div x-show="cfSettings?.configured" class="d-grid gap-3">
+            <div x-show.important="cfSettings?.configured" class="d-grid gap-3">
                 <div class="row g-2 align-items-end">
                     <div class="col-12 col-md-3">
                         <label class="form-label small" for="cf-r2-jurisdiction">Jurisdiction</label>
@@ -199,7 +205,7 @@
                     </div>
                     <div class="col-12 col-md-2">
                         <button type="submit" class="btn btn-sm btn-primary w-100" id="cf-r2-save-target"
-                                :disabled="cfBusy || !r2SelectedBucket || !r2TargetName">Add target</button>
+                                :disabled="cfBusy || r2StorageRevision === null || !r2SelectedBucket || !r2TargetName">Add target</button>
                     </div>
                     <div class="col-12 d-flex flex-wrap gap-3">
                         <label class="form-check small mb-0">
@@ -210,17 +216,21 @@
                             <input type="checkbox" class="form-check-input" x-model="r2TargetValidations">
                             Publish validation media
                         </label>
+                        <label class="form-check small mb-0">
+                            <input type="checkbox" class="form-check-input" x-model="r2TargetDatasets">
+                            Stage approved dataset copies for relay workers
+                        </label>
                     </div>
                 </form>
 
                 <div class="table-responsive">
                     <table class="table table-sm align-middle mb-0" aria-label="Configured R2 storage targets">
                         <thead>
-                            <tr><th>Target</th><th>Bucket</th><th>Prefix</th><th>Jurisdiction</th></tr>
+                            <tr><th>Target</th><th>Bucket</th><th>Prefix</th><th>Jurisdiction</th><th>Dataset copies</th></tr>
                         </thead>
                         <tbody>
                             <tr x-show="!(cfSettings?.r2_targets || []).length">
-                                <td colspan="4" class="text-muted small">No R2 storage targets configured yet.</td>
+                                <td colspan="5" class="text-muted small">No R2 storage targets configured yet.</td>
                             </tr>
                             <template x-for="target in cfSettings?.r2_targets || []" :key="target.name">
                                 <tr>
@@ -228,6 +238,7 @@
                                     <td><code x-text="target.bucket"></code></td>
                                     <td class="small text-muted" x-text="target.path || '/'"></td>
                                     <td class="small" x-text="target.jurisdiction"></td>
+                                    <td class="small" x-text="target.datasets ? 'Enabled' : 'Off'"></td>
                                 </tr>
                             </template>
                         </tbody>
@@ -256,12 +267,12 @@
                             Default Cloudflare workers to R2 checkpoint publishing
                         </label>
                     </div>
-                    <div class="col-12 col-md-4 d-flex gap-2 justify-content-md-end">
+                    <div class="col-12 col-md-4 d-flex flex-wrap gap-2 justify-content-md-end">
                         <button type="submit" class="btn btn-sm btn-outline-primary" id="cf-r2-save-lifecycle"
                                 :disabled="cfBusy">Save defaults</button>
-                        <button type="button" class="btn btn-sm btn-primary" id="cf-r2-apply-lifecycle"
-                                :disabled="cfBusy || !(r2SelectedBucket || relayBucket)"
-                                @click="saveR2Lifecycle(true)">Apply R2 lifecycle rule</button>
+                        <button type="button" class="btn btn-sm btn-primary text-break text-wrap" id="cf-r2-apply-lifecycle"
+                                :disabled="cfBusy || !cfSettings?.relay?.bucket"
+                                @click="saveR2Lifecycle(true)">Apply to <span x-text="cfSettings?.relay?.bucket || 'relay bucket'"></span></button>
                     </div>
                 </form>
             </div>
@@ -302,7 +313,7 @@
                 </div>
                 <div class="mt-2 small" x-show="relayHealth">
                     <span class="badge" :class="relayHealth?.healthy ? 'text-bg-success' : 'text-bg-danger'"
-                          x-text="relayHealth?.healthy ? 'Healthy' : 'Unhealthy'"></span>
+                          x-text="relayHealth?.healthy ? 'Healthy' : relayHealth?.reachable ? 'Setup incomplete' : 'Unreachable'"></span>
                     <span class="ms-2" x-show="relayHealth?.healthy"
                           x-text="'Workers connected: ' + (relayHealth?.workers_connected ?? 0) + ' / ' + (relayHealth?.workers_total ?? 0) + (relayHealth?.r2_bound ? ' · R2 bound' : '')"></span>
                     <span class="ms-2 text-danger" x-show="relayHealth && !relayHealth.healthy" x-text="relayHealth?.detail"></span>

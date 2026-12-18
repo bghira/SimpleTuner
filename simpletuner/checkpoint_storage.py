@@ -196,9 +196,9 @@ class HubCheckpointStore(CheckpointStore):
 class OrchestratorCheckpointStore(CheckpointStore):
     """The active assignment authorizes a single server-selected checkpoint."""
 
-    def __init__(self, orchestrator, job_id, token, name):
-        self.url = f"{orchestrator}/api/workers/job/{job_id}/resume-checkpoint"
-        self.token = token
+    def __init__(self, worker, job_id, name):
+        self.worker = worker
+        self.job_id = job_id
         self.name = name
 
     def names(self):
@@ -211,12 +211,11 @@ class OrchestratorCheckpointStore(CheckpointStore):
         return archive_chunks(checkpoint, members=verified_members(checkpoint))
 
     def _read(self, name, destination):
-        import httpx
-
         from simpletuner.simpletuner_sdk.server.services.worker_artifact_store import install_worker_output
+        from simpletuner.worker_transport import worker_input
 
         archive = destination.parent / "resume.tar"
-        with httpx.stream("GET", self.url, headers={"X-Worker-Token": self.token}, timeout=60) as response:
+        with worker_input(self.worker, self.job_id, "resume-checkpoint") as response:
             response.raise_for_status()
             with archive.open("xb") as stream:
                 for chunk in response.iter_bytes():
@@ -248,7 +247,7 @@ def restore_worker_checkpoint(event, delivery, worker, directory):
     plan = event["checkpoint_source"]
     kind = plan["kind"]
     if kind == "return":
-        store = OrchestratorCheckpointStore(worker.orchestrator_url, event["job_id"], worker.worker_token, plan["name"])
+        store = OrchestratorCheckpointStore(worker, event["job_id"], plan["name"])
     elif kind == "directory":
         store = LocalCheckpointStore(Path(plan["path"]).expanduser())
     elif source := event.pop("checkpoint_input", None):

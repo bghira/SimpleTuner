@@ -1806,7 +1806,8 @@ if (!window.checkpointsManager) {
                 return this.gallery.assets.map(asset => ({
                     src: asset.data || asset.url,
                     caption: asset.name,
-                    isVideo: asset.mime?.startsWith('video/')
+                    isVideo: asset.mime?.startsWith('video/'),
+                    isAudio: asset.mime?.startsWith('audio/')
                 }));
             },
 

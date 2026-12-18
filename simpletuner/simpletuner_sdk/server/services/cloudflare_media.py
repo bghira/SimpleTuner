@@ -3,12 +3,13 @@
 Validation images, videos, and audio produced by Cloudflare-transport workers
 are uploaded directly to R2 and indexed as compact manifests in each job's
 SQLite Durable Object (``JobDO``). This service reads those manifests and
-proxies Range-capable media responses so galleries, validation review tools,
+signs Range-capable media reads so galleries, validation review tools,
 and ``simpletuner monitor`` continue working after ephemeral GPU workers exit.
 """
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import logging
 import re
@@ -16,6 +17,7 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
+from fastapi import HTTPException
 
 logger = logging.getLogger(__name__)
 
@@ -25,17 +27,17 @@ _SAFE_KEY_RE = re.compile(r"^(?:validations|jobs)/[A-Za-z0-9._/@:+-]+(?:/[A-Za-z
 def validate_media_key(key: str) -> str:
     """Validate an R2 validation media object key to prevent path traversal."""
     cleaned = (key or "").lstrip("/")
-    if not cleaned or ".." in cleaned.split("/") or not _SAFE_KEY_RE.fullmatch(cleaned):
+    if not cleaned or any(part in ("", ".", "..") for part in cleaned.split("/")) or not _SAFE_KEY_RE.fullmatch(cleaned):
         raise ValueError("Invalid Cloudflare R2 media key.")
     return cleaned
 
 
 async def _load_relay_client_config(store: Any = None, user_id: int | None = None) -> tuple[str, str] | None:
-    from .cloud.container import get_job_store
+    from .cloud.async_job_store import AsyncJobStore
     from .cloudflare_relay import get_relay_connection_config
 
-    job_store = store or get_job_store()
-    cfg = await get_relay_connection_config(job_store, user_id=user_id)
+    job_store = store or await AsyncJobStore.get_instance()
+    cfg = await get_relay_connection_config(job_store)
     if not cfg or not cfg.get("url") or not cfg.get("orchestrator_token"):
         return None
     return cfg["url"].rstrip("/"), cfg["orchestrator_token"]
@@ -121,6 +123,7 @@ def flatten_validation_assets(
                     "key": key,
                     "kind": singular_kind,
                     "content_type": entry.get("content_type") or "application/octet-stream",
+                    "mime": entry.get("content_type") or "application/octet-stream",
                     "size": entry.get("size"),
                     "prompt": entry.get("prompt") or entry.get("caption"),
                     "step": step,
@@ -144,9 +147,10 @@ def flatten_validation_assets(
                 if not isinstance(entry, dict):
                     continue
                 ct = str(entry.get("content_type") or "").lower()
-                inferred = (
-                    entry.get("kind")
-                    or ("image" if ct.startswith("image/") else "video" if ct.startswith("video/") else "audio" if ct.startswith("audio/") else "image")
+                inferred = entry.get("kind") or (
+                    "image"
+                    if ct.startswith("image/")
+                    else "video" if ct.startswith("video/") else "audio" if ct.startswith("audio/") else "image"
                 )
                 _append_entry(entry, str(inferred))
 
@@ -169,7 +173,11 @@ async def fetch_r2_validation_gallery(
     manifests = await fetch_job_validation_manifests(job_id, store=store, user_id=user_id, client=client)
     if not manifests:
         return None
-    all_assets = flatten_validation_assets(manifests, checkpoint_name=checkpoint_name, images_only=images_only)
+    all_assets = [
+        a
+        for a in flatten_validation_assets(manifests, checkpoint_name=checkpoint_name, images_only=images_only)
+        if a["key"].startswith(f"validations/{job_id}/")
+    ]
     if not all_assets:
         return None
     page_assets = [dict(item) for item in all_assets[offset : offset + limit]]
@@ -194,6 +202,131 @@ async def fetch_r2_validation_gallery(
     }
 
 
+async def relay_bucket(user_id, *, purpose, store=None):
+    from .cloud.async_job_store import AsyncJobStore
+    from .cloudflare_relay import get_relay_connection_config
+    from .output_storage import OutputStore
+
+    relay = await get_relay_connection_config(store or await AsyncJobStore.get_instance())
+    if not relay or not relay["bucket"]:
+        raise HTTPException(409, "Bind an R2 bucket to the relay.")
+
+    def connect():
+        import boto3
+        from botocore.config import Config
+
+        outputs = OutputStore()
+        owner = user_id if user_id is not None else relay["owner_user_id"]
+        target = next(
+            (
+                d
+                for d in outputs.read(owner).destinations
+                if d.r2_jurisdiction and getattr(d, purpose) and d.bucket == relay["bucket"]
+            ),
+            None,
+        )
+        if target is None:
+            raise HTTPException(409, f"Add the relay bucket as an R2 storage target with {purpose} enabled.")
+        access, secret = outputs.keys(owner, target)
+        client = boto3.client(
+            "s3",
+            endpoint_url=target.endpoint,
+            region_name="auto",
+            aws_access_key_id=access,
+            aws_secret_access_key=secret,
+            config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
+        )
+        return client, target.bucket
+
+    return await asyncio.to_thread(connect)
+
+
+class _ArchiveReader:
+    """Adapt the existing tar chunk iterators to boto3's non-seekable multipart reader."""
+
+    def __init__(self, chunks):
+        self.chunks = chunks
+        self.pending = bytearray()
+
+    def read(self, size=-1):
+        while size < 0 or len(self.pending) < size:
+            block = next(self.chunks, None)
+            if block is None:
+                break
+            self.pending.extend(block)
+        if size < 0:
+            size = len(self.pending)
+        data = bytes(self.pending[:size])
+        del self.pending[:size]
+        return data
+
+
+async def stage_worker_input(job_id, token, operation):
+    from uuid import uuid4
+
+    from ..routes import workers
+
+    if operation == "dataset-copy":
+        job, chunks = await workers._dataset_chunks(job_id, token)
+        purpose = "datasets"
+    else:
+        job, chunks = await workers._resume_chunks(job_id, token)
+        purpose = "checkpoints"
+    client, bucket = await relay_bucket(job.user_id, purpose=purpose)
+    key = f"transfers/{job_id}/{operation}/{uuid4().hex}.tar"
+    await asyncio.to_thread(client.upload_fileobj, _ArchiveReader(chunks), bucket, key)
+    return client, {"Bucket": bucket, "Key": key}
+
+
+async def return_archive_part(job_id, archive_id, token, body):
+    """Only explicit return-to-orchestrator jobs need to retrieve archive parts."""
+    from uuid import UUID
+
+    from ..routes import workers
+
+    archive_id = UUID(archive_id)
+    job, _ = await workers._archive_worker(job_id, token)
+    if job.status not in workers.WORKER_JOB_ACTIVE_STATUSES:
+        raise HTTPException(409, "This job is no longer accepting archive parts.")
+    offset = body.get("offset")
+    if not isinstance(offset, int) or offset < 0:
+        raise HTTPException(400, "Invalid archive offset")
+    client, bucket = await relay_bucket(job.user_id, purpose="checkpoints")
+    params = {"Bucket": bucket, "Key": f"transfers/{job_id}/{archive_id.hex}/{offset}"}
+    if not body.get("commit"):
+        return {"url": client.generate_presigned_url("put_object", Params=params, ExpiresIn=300)}
+
+    def receive():
+        obj = client.get_object(**params)
+        with obj["Body"] as stream:
+            data = stream.read(workers.ARTIFACT_CHUNK_BYTES + 1)
+        if not 0 < len(data) <= workers.ARTIFACT_CHUNK_BYTES:
+            raise HTTPException(400, "Invalid archive part size")
+        try:
+            workers.append_archive_chunk(workers.archive_path(job_id, archive_id), offset, data)
+        except workers.ArchiveConflict as exc:
+            raise HTTPException(409, str(exc)) from exc
+        client.delete_object(**params)
+
+    await asyncio.to_thread(receive)
+    return {"ok": True}
+
+
+async def sign_validation_object(key, user_id, *, store=None, content_type=None, filename=None):
+    """Issue a five-minute URL for one operation on a validation object."""
+    try:
+        key = validate_media_key(key)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    client, bucket = await relay_bucket(user_id, purpose="validations", store=store)
+    params = {"Bucket": bucket, "Key": key}
+    if content_type:
+        params["ContentType"] = content_type
+    if filename:
+        params["ResponseContentDisposition"] = f'attachment; filename="{filename}"'
+    return client.generate_presigned_url("put_object" if content_type else "get_object", Params=params, ExpiresIn=300)
+
+
 async def fetch_r2_media_object(
     key: str,
     *,
@@ -202,20 +335,16 @@ async def fetch_r2_media_object(
     user_id: int | None = None,
     client: httpx.AsyncClient | None = None,
 ) -> tuple[int, bytes, dict[str, str]]:
-    """Proxy an R2 object read through the configured Cloudflare Relay Worker."""
-    clean_key = validate_media_key(key)
-    creds = await _load_relay_client_config(store=store, user_id=user_id)
-    if creds is None:
-        return 404, b"", {}
-    relay_url, orch_token = creds
-    headers = {"X-Orchestrator-Token": orch_token}
+    """Read inline review images or byte ranges directly from R2."""
+    url = await sign_validation_object(key, user_id, store=store)
+    headers = {}
     if range_header:
         headers["Range"] = range_header
 
     owns_client = client is None
     http = client or httpx.AsyncClient(timeout=30.0)
     try:
-        resp = await http.get(f"{relay_url}/api/media/{quote(clean_key, safe='/')}", headers=headers)
+        resp = await http.get(url, headers=headers)
         out_headers: dict[str, str] = {"Accept-Ranges": "bytes"}
         for name in ("content-type", "content-range", "content-length", "etag", "cache-control"):
             if name in resp.headers:
@@ -231,23 +360,10 @@ def select_default_r2_output_destination(
     *,
     relay_bucket: str | None = None,
     output_store: Any = None,
-) -> dict[str, Any] | None:
-    """Resolve the user's preferred Cloudflare R2 output destination for default artifact publishing."""
+):
+    """Select a saved R2 publishing target without overriding an explicit choice."""
     from .output_storage import OutputStore
 
-    store = output_store or OutputStore()
-    destinations = store.list_destinations(user_id) if hasattr(store, "list_destinations") else []
-    r2_targets = [
-        dest
-        for dest in destinations
-        if isinstance(dest, dict)
-        and dest.get("kind") == "s3"
-        and "r2.cloudflarestorage.com" in str(dest.get("endpoint") or "").lower()
-    ]
-    if not r2_targets:
-        return None
-    if relay_bucket:
-        for dest in r2_targets:
-            if dest.get("bucket") == relay_bucket:
-                return dest
-    return r2_targets[0]
+    targets = (output_store or OutputStore()).read(user_id).destinations
+    r2_targets = [d for d in targets if d.kind == "s3" and d.r2_jurisdiction and d.checkpoints]
+    return next((d for d in r2_targets if d.bucket == relay_bucket), None)

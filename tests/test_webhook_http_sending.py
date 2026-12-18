@@ -57,11 +57,20 @@ class TestWorkerValidationRelay(unittest.TestCase):
         with patch.dict(os.environ, env), patch("requests.Session") as factory:
             session = factory.return_value.__enter__.return_value
             session.put.return_value.status_code = 200
-            session.post.return_value.status_code = 200
+
+            def post(url, **kwargs):
+                response = MagicMock(status_code=200)
+                if url.endswith("/validation-upload"):
+                    response.json.return_value = {
+                        "url": "https://data.r2.cloudflarestorage.com/bucket/" + kwargs["json"]["key"]
+                    }
+                return response
+
+            session.post.side_effect = post
             handler = WebhookHandler(None, "worker")
             handler.send_raw({"message": "Validation", "step": 12}, message_type="training.validation", **media)
             handler.close_worker_telemetry()
-        session.post.assert_called_once()
+        self.assertEqual(session.post.call_count, 1 + session.put.call_count)
         self.assertTrue(session.post.call_args.args[0].endswith("/validation"))
         return session.put.call_args_list, session.post.call_args.kwargs["json"]
 

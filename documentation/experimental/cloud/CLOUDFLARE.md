@@ -15,7 +15,8 @@ Existing direct HTTP/SSE, `cloudflared` tunnel, and webhook flows remain fully s
 - **Outbound-only control plane (`WorkerPoolDO`):** Both the orchestrator (`/ws/orchestrator`) and GPU workers (`/ws/worker/:workerId`) open outbound hibernatable WebSocket connections to the Durable Object. Neither host needs to accept inbound traffic.
 - **Strongly consistent job state (`JobDO` SQLite):** Per-job status snapshots, one-shot control directives (`cancel`, `checkpoint`, `validation`, `runtime_config`), milestones, and `delivery_id`-idempotent validation manifests live in per-job Durable Object SQLite storage.
 - **Local per-job worker SQLite stays local:** Ephemeral worker files (`job_dir/runtime.sqlite`, `output_dir/.artifact-listings/*.sqlite`, dataset caches) remain on the GPU host and are never moved to Cloudflare KV.
-- **R2 for binary data:** Validation images, videos, and audio upload directly to `validations/<job_id>/step-<step>/<delivery_id>/<filename>` via the relay's zero-buffer R2 proxy (with `Accept-Ranges: bytes` and `206 Partial Content` support), keeping galleries and `review_validation_images` available after ephemeral GPU workers shut down.
+- **R2 transfers** use signed URLs. A worker uploads each validation image, video or audio file directly to `validations/<job_id>/step-<step>/<delivery_id>/<kind>-<index>/<filename>`. Only the manifest goes to the relay. If signing or uploading fails, check the worker log and the storage target. The worker never retries with inline media.
+- The gallery, agent review and terminal monitor can read these samples after the worker disconnects. The orchestrator checks job access before issuing a five-minute download URL. Video and audio players can request byte ranges from R2.
 
 ---
 
@@ -34,11 +35,17 @@ Open **Cloud → Cloudflare** in the WebUI. The panel organizes all Cloudflare s
 
 ### 2. Storage (R2)
 
+Bind a private bucket to the relay and add that same bucket as a storage target. Enable **Publish validation media** for samples and **Publish checkpoints** for checkpoints, final models and explicit archive returns. The relay needs the orchestrator connection to authorize transfers.
+
+Enable **Stage approved dataset copies for relay workers** only if local training data may pass through this bucket. The worker still needs a reviewed dataset copy plan. Workers download approved copies and returned checkpoints from R2 and request deletion after use. Explicit returns to the orchestrator also stage parts through R2. Use an expiration rule on `transfers/` to clean up interrupted transfers. Keep this rule separate from validation retention.
+
 - List R2 buckets by jurisdiction (`default`, `eu`, `us`, `fedramp`), create new buckets, and provision bucket-scoped S3 publishing targets linked with the existing storage destinations.
-- **Validation media retention:** Set retention days (`0` to keep indefinitely, `1–3650` days to auto-expire) and click **Apply R2 lifecycle rule** to apply an R2 lifecycle expiration rule scoped strictly to prefix `validations/` so published checkpoints and adapters are untouched.
+- **Validation media retention:** Set retention days (`0` to keep indefinitely, `1–3650` days to auto-expire) and click **Apply to** followed by the bound bucket name to apply an R2 lifecycle expiration rule scoped strictly to prefix `validations/` so published checkpoints and adapters are untouched.
 - **Default R2 checkpoint publishing:** When enabled (default), newly created Cloudflare-transport workers with no explicit output destination automatically select your matching R2 publishing target.
 
 ### 3. Relay (Durable Objects)
+
+Upgrade the orchestrator and worker agents together and redeploy the packaged relay for protocol v2. The orchestrator must be connected for registration, status updates and control requests. Health reports incomplete setup until an orchestrator, a worker and the R2 binding are present.
 
 - **Deploy to Cloudflare:** Deploys the packaged Worker + SQLite Durable Objects (`simpletuner/cloudflare_relay/`) directly via the Cloudflare Workers API (applying the initial `new_sqlite_classes` migration on first deploy and optionally binding your R2 bucket as `ARTIFACTS`), generates random `ORCHESTRATOR_TOKEN` and `WORKER_SECRET` secrets, and stores them encrypted in the user credential vault.
 - **Connect an existing `wrangler`-deployed relay:** You can alternatively deploy `simpletuner/cloudflare_relay/` yourself with Wrangler (`wrangler deploy` + `wrangler secret put ORCHESTRATOR_TOKEN` / `WORKER_SECRET`) and save the HTTPS URL and secrets manually.
@@ -60,7 +67,7 @@ When creating a worker in **GPU Workers → Add Worker**, choose **Worker Transp
 - **Direct (HTTP / SSE)** (`direct`)
 - **Cloudflare Relay (Workers + Durable Objects)** (`cloudflare`)
 
-If the worker's effective transport is `cloudflare` and a relay is configured, the generated enrollment command includes `--transport cloudflare`, `--relay-url`, and `--relay-token`:
+The generated command includes the enrolled worker ID. Registration through the relay resolves this ID from the worker token and checks any supplied `--worker-id`. The relay secret and worker token serve different purposes. Keep both private.
 
 ```bash
 simpletuner worker \
@@ -82,7 +89,7 @@ export SIMPLETUNER_WORKER_TOKEN=YOUR_WORKER_TOKEN
 simpletuner worker
 ```
 
-To migrate an existing connected worker between transports without interrupting training, change **Control-plane transport** under **GPU Workers → Configure Worker → Network** and click **Reconnect on new transport when idle**. Idle workers reconnect immediately; busy workers finish their active job before switching.
+To migrate an existing connected worker between transports without interrupting training, change **Control-plane transport** under **GPU Workers → Configure Worker → Network** and click **Save transport and reconnect**. This saves only the selected transport. Idle workers reconnect immediately. Busy workers finish their active job before switching. A switch to Direct requires a panel address reachable from the worker.
 
 ---
 
@@ -102,7 +109,7 @@ All routes are mounted under `/api/cloud/providers/cloudflare`:
 | `/relay/rotate-tokens` | `POST` | Rotate relay secrets and redeploy a Cloudflare-managed relay |
 | `/storage/lifecycle` | `PUT` | Save validation retention/R2 defaults and optionally apply the `validations/` R2 lifecycle rule |
 | `/jobs/{job_id}/validations` | `GET` | Fetch durable `JobDO` validation manifests with R2 media URLs |
-| `/media/{key}` | `GET` | Proxy Range-capable (`200`/`206`) R2 validation media streams |
+| `/media/{key}` | `GET` | Redirect an authorized viewer to a signed R2 URL with byte-range support |
 
 ## See Also
 

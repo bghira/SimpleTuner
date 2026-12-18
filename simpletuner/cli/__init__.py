@@ -1060,8 +1060,6 @@ def _add_webhooks_parser(subparsers):
 
 def _add_worker_parser(subparsers):
     """Add the worker command parser."""
-    from simpletuner.worker_protocol import parse_worker_lifetime
-
     from . import worker
 
     worker_parser = subparsers.add_parser(
@@ -1078,40 +1076,14 @@ Environment variables:
   SIMPLETUNER_WORKER_TOKEN_FILE Private enrollment or credential file
   SIMPLETUNER_WORKER_NAME       Worker name (defaults to hostname)
   SIMPLETUNER_WORKER_PERSISTENT Set to "true" for persistent worker
+  SIMPLETUNER_WORKER_TRANSPORT  direct or cloudflare
+  SIMPLETUNER_CF_RELAY_URL      Cloudflare relay URL
+  SIMPLETUNER_CF_RELAY_TOKEN    Relay worker secret
 """,
     )
     worker_parser.set_defaults(func=worker.cmd_worker)
 
-    worker_parser.add_argument(
-        "--orchestrator-url",
-        help="URL of the orchestrator panel",
-    )
-    worker_parser.add_argument("--worker-token-file", help="Private enrollment file or saved worker credential")
-    worker_parser.add_argument(
-        "--worker-token",
-        help="Worker authentication token",
-    )
-    worker_parser.add_argument(
-        "--name",
-        help="Worker name (defaults to hostname)",
-    )
-    worker_parser.add_argument(
-        "--persistent",
-        action="store_true",
-        help="Run as persistent worker (don't shutdown after job)",
-    )
-    worker_parser.add_argument(
-        "--max-lifetime",
-        type=parse_worker_lifetime,
-        metavar="DURATION",
-        help="Checkpoint and drain a supervised persistent worker after this process uptime (e.g. 5.9h).",
-    )
-    worker_parser.add_argument(
-        "-v",
-        "--verbose",
-        action="store_true",
-        help="Enable verbose logging",
-    )
+    worker.add_worker_arguments(worker_parser)
 
 
 def main() -> int:

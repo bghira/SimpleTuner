@@ -190,8 +190,26 @@ async def _list_checkpoints(
             source = {"return": "returned", "directory": "worker"}.get(kind, kind)
             checkpoints = [{"name": name, "step": int(name.split("-")[1])} for name in await checkpoint_names(job)]
         elif job is not None and lead_checkpoint_worker(job):
-            checkpoints = await get_worker_checkpoints(job, names_only=names_only)
-            source = "worker"
+            from ..services.cloudflare_media import fetch_job_validation_manifests, flatten_validation_assets
+            from .workers import is_worker_connected
+
+            checkpoints = []
+            if not for_resume and not is_worker_connected(lead_checkpoint_worker(job)):
+                manifests = await fetch_job_validation_manifests(job.job_id, user_id=job.user_id)
+                sizes = {}
+                for asset in flatten_validation_assets(manifests):
+                    step = asset["step"]
+                    if isinstance(step, int) and asset["key"].startswith(f"validations/{job.job_id}/"):
+                        sizes[step] = sizes.get(step, 0) + (asset["size"] or 0)
+                checkpoints = [
+                    {"name": f"checkpoint-{step}", "step": step, "size_bytes": size, "validation_only": True}
+                    for step, size in sizes.items()
+                ]
+            if checkpoints:
+                source = "cloudflare_r2"
+            else:
+                checkpoints = await get_worker_checkpoints(job, names_only=names_only)
+                source = "worker"
         elif job is not None and has_returned_output(job):
             checkpoints = await run_in_threadpool(CHECKPOINTS_SERVICE.list_local_job_checkpoints, job, names_only=names_only)
             source = "returned"

@@ -2203,3 +2203,9 @@ Fija el plazo del checkpoint desde el inicio del proceso del worker. Usa, por ej
 ### `simpletuner worker --worker-token-file`
 
 En `simpletuner worker`, `--worker-token-file PATH` (o `SIMPLETUNER_WORKER_TOKEN_FILE`) selecciona un archivo privado con permiso de escritura. En el primer uso, el worker canjea el ticket y reemplaza el archivo. Consulta el [registro de workers](experimental/server/WORKERS.es.md#chat-enrollment).
+
+### `simpletuner worker --transport`
+
+El modo predeterminado es `direct` (HTTP/SSE). Para usar `cloudflare`, indique `--relay-url` y `--relay-token` junto con la credencial del trabajador. El parámetro opcional `--worker-id` comprueba la identidad registrada. Para subir muestras de validación, añada el bucket R2 vinculado como destino y active la publicación de validaciones.
+
+`SIMPLETUNER_WORKER_TRANSPORT` · `SIMPLETUNER_CF_RELAY_URL` · `SIMPLETUNER_CF_RELAY_TOKEN` · `SIMPLETUNER_WORKER_ID` · [Cloudflare](experimental/cloud/CLOUDFLARE.md)

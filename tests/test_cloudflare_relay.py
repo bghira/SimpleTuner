@@ -92,7 +92,7 @@ class CloudflareRelayTests(unittest.IsolatedAsyncioTestCase):
     def _request(self):
         return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(remote_access=None)))
 
-    def test_packaged_worker_source_defines_sqlite_dos_websockets_and_r2_streaming(self):
+    def test_packaged_worker_source_defines_sqlite_dos_websockets_and_r2_binding(self):
         wrangler = RELAY_WRANGLER_TOML.read_text(encoding="utf-8")
         source = RELAY_WORKER_SCRIPT.read_text(encoding="utf-8")
         self.assertIn('new_sqlite_classes = ["WorkerPoolDO", "JobDO"]', wrangler)
@@ -102,7 +102,7 @@ class CloudflareRelayTests(unittest.IsolatedAsyncioTestCase):
             "this.ctx.acceptWebSocket",
             "ctx.storage.sql",
             "INSERT OR IGNORE INTO validations",
-            "Accept-Ranges",
+            "env.ARTIFACTS",
             "timingSafeEqual",
         ):
             self.assertIn(token, source)
@@ -205,7 +205,7 @@ class CloudflareRelayTests(unittest.IsolatedAsyncioTestCase):
         # Verify health check against mocked relay endpoints.
         def relay_handler(request: httpx.Request) -> httpx.Response:
             if request.url.path == "/health":
-                return httpx.Response(200, json={"ok": True, "version": "1", "r2_bound": True})
+                return httpx.Response(200, json={"ok": True, "version": "2", "r2_bound": True})
             if request.url.path == "/api/workers":
                 if request.headers.get("X-Orchestrator-Token") != orch:
                     return httpx.Response(401, json={"error": "Unauthorized"})
@@ -255,6 +255,19 @@ class CloudflareRelayTests(unittest.IsolatedAsyncioTestCase):
             await cf_routes.test_cloudflare_relay_health(user=self.user)
         self.assertEqual(exc.exception.status_code, 409)
 
+    async def test_reachable_without_connections_or_binding_is_not_healthy(self):
+        def handle(request):
+            if request.url.path == "/health":
+                return httpx.Response(200, json={"ok": True, "r2_bound": False})
+            return httpx.Response(200, json={"workers": [], "orchestrators_connected": 0})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            result = await check_relay_health("https://relay.example.com", "token", client=client)
+        self.assertTrue(result["reachable"])
+        self.assertFalse(result["healthy"])
+        for reason in ("orchestrator", "worker", "R2"):
+            self.assertIn(reason, result["detail"])
+
     async def test_manual_relay_configuration_and_template_controls(self):
         result = await cf_routes.configure_cloudflare_relay(
             cf_routes.CloudflareRelayManualPayload(
@@ -285,9 +298,9 @@ class CloudflareRelayTests(unittest.IsolatedAsyncioTestCase):
 
         js = RELAY_WORKER_SCRIPT.read_text(encoding="utf-8")
         for expected_token in (
-            "Content-Range",
+            "worker.response",
             "/internal/broadcast",
-            "job.status",
+            "worker.request",
             "job.validation",
             "job.milestone",
             "validations\\/",

@@ -288,8 +288,20 @@ async def check_relay_health(
         workers_data = workers_resp.json()
         workers = workers_data.get("workers") or []
         connected = sum(1 for item in workers if item.get("connected"))
+        orchestrators = workers_data.get("orchestrators_connected", 0)
+        missing = []
+        if health.get("version") != "2":
+            missing.append("relay protocol v2 (redeploy the relay)")
+        if not orchestrators:
+            missing.append("orchestrator connection")
+        if not connected:
+            missing.append("connected worker")
+        if not health.get("r2_bound"):
+            missing.append("R2 binding")
         return {
-            "healthy": True,
+            "healthy": not missing,
+            "reachable": True,
+            "detail": "Missing " + ", ".join(missing) if missing else None,
             "version": health.get("version"),
             "r2_bound": bool(health.get("r2_bound")),
             "workers_total": len(workers),

@@ -24,7 +24,7 @@
                 <select id="worker-transport" x-model="workerForm.transport" class="form-select form-select-sm bg-dark text-light border-secondary">
                     <option value="inherit">Inherit platform default</option>
                     <option value="direct">Direct (HTTP / SSE)</option>
-                    <option value="cloudflare">Cloudflare Relay (Workers + Durable Objects)</option>
+                    <option value="cloudflare">Cloudflare Relay</option>
                 </select>
                 <div class="form-text small text-muted">Direct and Cloudflare-relay workers can run concurrently.</div>
             </div>
@@ -93,7 +93,7 @@
                     <select name="transport" x-model="workerConfig.transport" class="form-select mt-2">
                         <option value="inherit">Inherit platform default</option>
                         <option value="direct">Direct (HTTP / SSE)</option>
-                        <option value="cloudflare">Cloudflare Relay (Workers + Durable Objects)</option>
+                        <option value="cloudflare">Cloudflare Relay</option>
                     </select>
                 </label>
                 <p class="worker-hint">
@@ -101,15 +101,16 @@
                     <span x-show="workerConfig.worker.active_transport">
                         · Active: <strong x-text="workerConfig.worker.active_transport"></strong>
                     </span>
-                    . Changing transport never interrupts active training; the worker switches at its next idle boundary.
+                    <br>The worker reconnects when idle.
                 </p>
-                <div class="d-flex align-items-center gap-2 mt-2" x-show="workerConfig.worker.connected && workerConfig.worker.active_transport !== (workerConfig.transport === 'inherit' ? workerConfig.worker.effective_transport : workerConfig.transport)">
-                    <button type="button" class="btn btn-outline-info btn-sm"
+                <div class="mt-2" x-show="workerConfig.worker.connected && (workerConfig.transport !== (workerConfig.worker.transport || 'inherit') || workerConfig.worker.active_transport !== workerConfig.worker.effective_transport)">
+                    <button type="button" class="btn btn-outline-info btn-sm text-wrap"
                             @click="migrateWorkerTransport()" :disabled="workerConfig.saving">
-                        Reconnect on new transport when idle
+                        Save transport and reconnect
                     </button>
-                    <span class="small text-muted" x-show="workerConfig.transportMessage" x-text="workerConfig.transportMessage"></span>
                 </div>
+                <p class="small text-muted mt-2 mb-0" role="status" x-show="workerConfig.transportMessage"
+                   x-text="workerConfig.transportMessage"></p>
             {% endcall %}
             {% call worker_panel('GPUs') %}
                 <fieldset x-data="{

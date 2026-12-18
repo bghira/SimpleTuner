@@ -269,6 +269,8 @@ async def monitor_job(job_id: str, user: User = Depends(get_current_user)) -> Di
     stages = {event.stage.key: event.stage.to_dict() for event in events if event.stage}
     validation_events = [event for event in events if event.type == EventType.VALIDATION][-5:]
     validations = [_validation_references(event) for event in validation_events]
+    if not validations and job.provider == "worker":
+        validations = (await _durable_validations(job))[:5][::-1]
 
     metadata = job.metadata or {}
     worker_ids = metadata.get("worker_ids") or ([metadata["worker_id"]] if metadata.get("worker_id") else [])
@@ -341,6 +343,48 @@ def _validation_media_type(source: str, kind: str) -> str:
     return ""
 
 
+async def _durable_validations(job):
+    from hashlib import blake2b
+
+    from ...services.cloudflare_media import fetch_job_validation_manifests, flatten_validation_assets
+
+    manifests = await fetch_job_validation_manifests(job.job_id, user_id=job.user_id)
+    events = []
+    for record in manifests:
+        delivery = record.get("delivery_id")
+        if not delivery:
+            continue
+        # A stable, JS-safe ID in a separate range from callback sequence numbers.
+        event_id = (1 << 48) | int.from_bytes(blake2b(delivery.encode(), digest_size=6).digest())
+        outputs = []
+        indices = {}
+        for asset in flatten_validation_assets([record]):
+            kind = asset["kind"]
+            if not asset["key"].startswith(f"validations/{job.job_id}/"):
+                continue
+            indices[kind] = indices.get(kind, 0) + 1
+            outputs.append(
+                {
+                    "kind": kind,
+                    "index": indices[kind],
+                    "reference": asset["url"],
+                    "downloadable": asset["content_type"] in _VALIDATION_MEDIA[kind],
+                    "key": asset["key"],
+                    "content_type": asset["content_type"],
+                }
+            )
+        if outputs:
+            events.append(
+                {
+                    "id": event_id,
+                    "timestamp": record.get("timestamp"),
+                    "message": record.get("message", ""),
+                    "outputs": outputs,
+                }
+            )
+    return events
+
+
 def _validation_references(event) -> dict:
     """Describe validation output without embedding media bytes."""
     outputs = []
@@ -378,6 +422,22 @@ async def download_validation_output(
         return HTTPException(status_code=404, detail="Validation output is unavailable")
 
     if event_id < 0 or output_index < 1 or kind not in _VALIDATION_SOURCES:
+        raise missing()
+    if event_id >= (1 << 48) and job.provider == "worker":
+        from fastapi.responses import RedirectResponse
+
+        from ...services.cloudflare_media import sign_validation_object
+
+        for record in await _durable_validations(job):
+            if record["id"] != event_id:
+                continue
+            for output in record["outputs"]:
+                if output["kind"] == kind and output["index"] == output_index and output["downloadable"]:
+                    extension = _VALIDATION_MEDIA[kind][output["content_type"]]
+                    url = await sign_validation_object(
+                        output["key"], job.user_id, filename=f"validation-{event_id}-{kind}-{output_index}.{extension}"
+                    )
+                    return RedirectResponse(url, headers={"Cache-Control": "private, no-store"})
         raise missing()
     event = next(iter(get_default_callback_service().stream_since(event_id - 1)), None)
     if event is None or event.index != event_id or event.job_id != job_id or event.type != EventType.VALIDATION:

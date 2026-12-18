@@ -13,8 +13,10 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
+from contextlib import contextmanager
 from typing import Any
 from urllib.parse import quote, urlencode, urlparse
 
@@ -54,6 +56,32 @@ def http_to_ws_url(base_url: str, path: str, query: dict[str, Any] | None = None
         if encoded:
             url = f"{url}?{encoded}"
     return url
+
+
+@contextmanager
+def worker_input(config, job_id, operation, cancelled=lambda: False):
+    """Stream an approved input with credentials restricted to the control endpoint."""
+    path = f"/api/workers/job/{quote(job_id, safe='')}/{operation}"
+    if getattr(config, "transport", "direct") == "direct":
+        url = config.orchestrator_url + path
+        with httpx.stream("GET", url, headers={"X-Worker-Token": config.worker_token}, timeout=60) as response:
+            yield response
+        return
+    with httpx.Client(timeout=60) as client:
+        while not cancelled():
+            response = client.post(config.control_url + path, headers=config.control_headers(), json={})
+            response.raise_for_status()
+            if response.status_code != 202:
+                break
+            time.sleep(1)
+        else:
+            raise InterruptedError("Input transfer cancelled.")
+        signed = response.json()
+        try:
+            with client.stream("GET", signed["url"]) as response:
+                yield response
+        finally:
+            client.delete(signed["cleanup"]).raise_for_status()
 
 
 class WorkerTransport(ABC):
@@ -123,6 +151,12 @@ class DirectTransport(WorkerTransport):
     def __init__(self, orchestrator_url: str, worker_token: str):
         self.orchestrator_url = orchestrator_url.rstrip("/")
         self.worker_token = worker_token
+        self._stream = None
+
+    async def close(self) -> None:
+        if self._stream is not None:
+            await self._stream.aclose()
+            self._stream = None
 
     def update_token(self, token: str) -> None:
         self.worker_token = token
@@ -197,6 +231,7 @@ class DirectTransport(WorkerTransport):
                 params=params,
             ) as response:
                 response.raise_for_status()
+                self._stream = response
                 async for line in response.aiter_lines():
                     if not line or not line.startswith("data: "):
                         continue
@@ -244,15 +279,13 @@ class CloudflareTransport(WorkerTransport):
         *,
         relay_token: str | None = None,
         worker_id: str | None = None,
-        orchestrator_url: str | None = None,
     ):
         self.relay_url = relay_url.rstrip("/")
         self.worker_token = worker_token
         self.relay_token = relay_token or worker_token
         self.worker_id = worker_id
-        self.orchestrator_url = orchestrator_url.rstrip("/") if orchestrator_url else None
         self._ws: aiohttp.ClientWebSocketResponse | None = None
-        self._last_registration: dict[str, Any] | None = None
+        self._session_id: str | None = None
 
     def _relay_headers(self, *, session_id: str | None = None) -> dict[str, str]:
         headers = {
@@ -274,6 +307,7 @@ class CloudflareTransport(WorkerTransport):
             "SIMPLETUNER_WORKER_TRANSPORT": "cloudflare",
             "SIMPLETUNER_CF_RELAY_URL": self.relay_url,
             "SIMPLETUNER_CF_RELAY_TOKEN": self.relay_token,
+            "SIMPLETUNER_CF_WORKER_TOKEN": self.worker_token,
         }
         if self.worker_id:
             env["SIMPLETUNER_WORKER_ID"] = self.worker_id
@@ -310,32 +344,20 @@ class CloudflareTransport(WorkerTransport):
             payload["max_lifetime_seconds"] = max_lifetime_seconds
             payload["worker_uptime_seconds"] = worker_uptime_seconds
 
-        # Verify relay health first so auth/DNS issues fail fast before opening the WebSocket.
         async with httpx.AsyncClient() as client:
-            health = await client.get(f"{self.relay_url}/health", timeout=15)
-            health.raise_for_status()
-
-        # When an orchestrator URL is also available, perform standard registration so the
-        # worker_id and reconciliation instructions match immediately; otherwise use the
-        # configured worker_id and emit registration over the relay WebSocket on connect.
-        if self.orchestrator_url:
-            async with httpx.AsyncClient() as client:
-                response = await client.post(
-                    f"{self.orchestrator_url}/api/workers/register",
-                    headers={"X-Worker-Token": self.worker_token},
-                    json=payload,
-                    timeout=30,
-                )
-                response.raise_for_status()
-                data = response.json()
-            self.worker_id = data.get("worker_id") or self.worker_id
-            self._last_registration = payload
-            return data
-
-        worker_id = self.worker_id or f"worker-{name}"
-        self.worker_id = worker_id
-        self._last_registration = payload
-        return {"worker_id": worker_id}
+            response = await client.post(
+                f"{self.relay_url}/api/workers/register",
+                headers={"X-Worker-Token": self.worker_token, "X-Relay-Token": self.relay_token},
+                json=payload,
+                timeout=30,
+            )
+            response.raise_for_status()
+            data = response.json()
+        if self.worker_id and self.worker_id != data["worker_id"]:
+            raise ValueError("Relay registration does not match the enrolled worker ID")
+        self.worker_id = data["worker_id"]
+        self._session_id = session_id
+        return data
 
     async def iter_commands(
         self,
@@ -365,7 +387,6 @@ class CloudflareTransport(WorkerTransport):
                             "session_id": session_id,
                             "worker_uptime_seconds": worker_uptime_seconds,
                             "capabilities": capabilities,
-                            "registration": self._last_registration or {},
                         }
                     )
                     async for msg in ws:
@@ -377,6 +398,8 @@ class CloudflareTransport(WorkerTransport):
                                 continue
                             if not isinstance(envelope, dict):
                                 continue
+                            if envelope.get("type") == "reconnect":
+                                break
                             if envelope.get("type") in ("pong", "heartbeat.ack"):
                                 continue
                             if envelope.get("type") == "command" and isinstance(envelope.get("command"), dict):
@@ -395,20 +418,22 @@ class CloudflareTransport(WorkerTransport):
                 {
                     "type": "heartbeat",
                     "worker_id": self.worker_id,
+                    "session_id": self._session_id,
                     "worker_token": self.worker_token,
                     "payload": payload,
                 }
             )
             return
-        if self.orchestrator_url:
-            async with httpx.AsyncClient() as client:
-                response = await client.post(
-                    f"{self.orchestrator_url}/api/workers/heartbeat",
-                    headers={"X-Worker-Token": self.worker_token},
-                    json=payload,
-                    timeout=15,
-                )
-                response.raise_for_status()
+
+    async def directives(self, job_id, acknowledged):
+        async with httpx.AsyncClient() as client:
+            response = await client.post(
+                f"{self.relay_url}/api/jobs/{quote(job_id, safe='')}/directives",
+                headers=self._relay_headers(session_id=self._session_id),
+                json={"acknowledged": acknowledged},
+            )
+            response.raise_for_status()
+            return response.json()["directives"]
 
     async def report_job_status(self, job_id: str, payload: dict[str, Any], *, session_id: str | None = None) -> None:
         async with httpx.AsyncClient() as client:
@@ -419,20 +444,6 @@ class CloudflareTransport(WorkerTransport):
                 timeout=30,
             )
             response.raise_for_status()
-        ws = self._ws
-        if ws is not None and not ws.closed:
-            try:
-                await ws.send_json(
-                    {
-                        "type": "job_status",
-                        "worker_id": self.worker_id,
-                        "job_id": job_id,
-                        "session_id": session_id,
-                        "payload": payload,
-                    }
-                )
-            except Exception:
-                logger.debug("Could not mirror job status over relay WebSocket", exc_info=True)
 
     async def close(self) -> None:
         if self._ws is not None and not self._ws.closed:
@@ -452,7 +463,6 @@ def build_worker_transport(config: Any) -> WorkerTransport:
             worker_token=config.worker_token,
             relay_token=getattr(config, "relay_token", None),
             worker_id=getattr(config, "worker_id", None),
-            orchestrator_url=getattr(config, "orchestrator_url", None) or None,
         )
     if not getattr(config, "orchestrator_url", None):
         raise ValueError("Direct worker transport requires --orchestrator-url or SIMPLETUNER_ORCHESTRATOR_URL")

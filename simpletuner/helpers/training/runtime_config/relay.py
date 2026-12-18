@@ -15,8 +15,8 @@ class RuntimeRelay:
     def __init__(self, path, execution, job_id, config):
         self.path = path
         self.execution = execution
-        self.url = f"{config.orchestrator_url}/api/workers/job/{job_id}/runtime-config"
-        self.token = config.worker_token
+        self.url = f"{config.control_url}/api/workers/job/{job_id}/runtime-config"
+        self.headers = config.control_headers()
         self.wake = asyncio.Event()
         self.finished = False
         with closing(RuntimeJournal(path)) as journal:
@@ -24,7 +24,7 @@ class RuntimeRelay:
 
     async def run(self):
         with closing(RuntimeJournal(self.path, self.execution)) as journal:
-            async with httpx.AsyncClient(headers={"X-Worker-Token": self.token}, timeout=5) as client:
+            async with httpx.AsyncClient(headers=self.headers, timeout=5) as client:
                 await self._sync(journal, client)
 
     async def _sync(self, journal, client):

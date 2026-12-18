@@ -2203,3 +2203,9 @@ Assistant LoRA と AnyFlow は、教師・学習・検証のバリアント用�
 ### `simpletuner worker --worker-token-file`
 
 `simpletuner worker` の `--worker-token-file PATH`（または `SIMPLETUNER_WORKER_TOKEN_FILE`）で、書き込み可能な非公開の認証ファイルを指定します。初回にワーカーがチケットを交換し、ファイルを置き換えます。[ワーカー登録](experimental/server/WORKERS.ja.md#chat-enrollment)を参照してください。
+
+### `simpletuner worker --transport`
+
+既定は `direct`（HTTP/SSE）です。`cloudflare` ではワーカーの認証情報に加えて `--relay-url` と `--relay-token` を指定します。任意の `--worker-id` で登録済みの ID を照合できます。検証サンプルをアップロードするには、連携した R2 バケットを保存先に追加し、検証サンプルの公開を有効にします。
+
+`SIMPLETUNER_WORKER_TRANSPORT` · `SIMPLETUNER_CF_RELAY_URL` · `SIMPLETUNER_CF_RELAY_TOKEN` · `SIMPLETUNER_WORKER_ID` · [Cloudflare](experimental/cloud/CLOUDFLARE.md)

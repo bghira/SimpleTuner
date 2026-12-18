@@ -610,8 +610,21 @@ window.adminWorkerMethods = {
         form.error = '';
         form.transportMessage = '';
         try {
+            const path = '/api/admin/workers/' + encodeURIComponent(form.worker.worker_id);
+            if (form.transport !== (form.worker.transport || 'inherit')) {
+                const saved = await fetch(path, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ transport: form.transport }),
+                });
+                if (!saved.ok) {
+                    form.error = window.UIHelpers.extractErrorMessage(await saved.json(), 'Could not save transport.');
+                    return;
+                }
+                form.worker.transport = form.transport;
+            }
             const response = await fetch(
-                '/api/admin/workers/' + encodeURIComponent(form.worker.worker_id) + '/migrate-transport',
+                path + '/migrate-transport',
                 { method: 'POST' },
             );
             const data = await response.json();
@@ -619,6 +632,7 @@ window.adminWorkerMethods = {
                 form.error = window.UIHelpers.extractErrorMessage(data, 'Could not request transport migration.');
                 return;
             }
+            form.worker.effective_transport = data.effective_transport;
             if (data.already_matching) {
                 form.transportMessage = 'Worker is already connected on ' + data.effective_transport + '.';
             } else if (data.deferred) {

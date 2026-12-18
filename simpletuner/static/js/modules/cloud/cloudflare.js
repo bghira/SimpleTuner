@@ -28,7 +28,8 @@ window.cloudCloudflarePanel = function() {
         r2TargetPath: '',
         r2TargetCheckpoints: true,
         r2TargetValidations: true,
-        r2StorageRevision: 0,
+        r2TargetDatasets: false,
+        r2StorageRevision: null,
         r2RetentionDays: 30,
         r2DefaultArtifacts: true,
 
@@ -197,6 +198,7 @@ window.cloudCloudflarePanel = function() {
             this.cfBusy = true;
             this.cfError = '';
             try {
+                this.r2StorageRevision = null;
                 const [bucketsResp, storageResp] = await Promise.all([
                     fetch('/api/storage/r2/buckets?jurisdiction=' + encodeURIComponent(this.r2Jurisdiction)),
                     fetch('/api/storage'),
@@ -208,13 +210,16 @@ window.cloudCloudflarePanel = function() {
                 }
                 this.r2Buckets = bucketsData.buckets || [];
                 this.r2BucketsLoaded = true;
-                if (this.r2Buckets.length && !this.r2SelectedBucket) {
-                    this.r2SelectedBucket = this.r2Buckets[0];
+                const bound = this.cfSettings.relay?.bucket;
+                if (!this.r2Buckets.includes(this.r2SelectedBucket)) {
+                    this.r2SelectedBucket = this.r2Buckets.includes(bound) ? bound : '';
                 }
-                if (storageResp.ok) {
-                    const storageData = await storageResp.json();
-                    this.r2StorageRevision = storageData.revision || 0;
+                const storage = await storageResp.json();
+                if (!storageResp.ok || !Number.isInteger(storage.settings?.revision)) {
+                    this.cfError = storage.detail || 'Reload storage settings before adding a target.';
+                    return;
                 }
+                this.r2StorageRevision = storage.settings.revision;
             } catch {
                 this.cfError = 'Unable to load Cloudflare R2 buckets.';
             } finally {
@@ -255,7 +260,7 @@ window.cloudCloudflarePanel = function() {
         },
 
         async saveR2Target() {
-            if (this.cfBusy || !this.cfSettings?.account_id || !this.r2SelectedBucket || !this.r2TargetName.trim()) return;
+            if (this.cfBusy || !this.cfSettings?.account_id || this.r2StorageRevision === null || !this.r2SelectedBucket || !this.r2TargetName.trim()) return;
             this.cfBusy = true;
             this.cfError = '';
             this.cfNotice = '';
@@ -271,6 +276,7 @@ window.cloudCloudflarePanel = function() {
                         account: this.cfSettings.account_id,
                         checkpoints: this.r2TargetCheckpoints,
                         validations: this.r2TargetValidations,
+                        datasets: this.r2TargetDatasets,
                         revision: this.r2StorageRevision,
                     }),
                 });
@@ -279,9 +285,10 @@ window.cloudCloudflarePanel = function() {
                     this.cfError = data.detail || 'Could not save R2 storage target.';
                     return;
                 }
-                this.r2StorageRevision = data.revision ?? this.r2StorageRevision + 1;
+                this.r2StorageRevision = data.revision;
                 this.r2TargetName = '';
                 this.r2TargetPath = '';
+                this.r2TargetDatasets = false;
                 this.cfNotice = 'Saved R2 storage target with bucket-scoped credentials.';
                 await this.loadCloudflareSettings();
             } catch {
@@ -409,8 +416,11 @@ window.cloudCloudflarePanel = function() {
                     jurisdiction: this.r2Jurisdiction || 'default',
                     apply_to_bucket: Boolean(applyToBucket),
                 };
-                const bucket = this.r2SelectedBucket || this.relayBucket;
-                if (bucket) payload.bucket = bucket;
+                if (applyToBucket) {
+                    payload.bucket = this.cfSettings.relay?.bucket;
+                    if (!payload.bucket) return;
+                    payload.jurisdiction = this.cfSettings.r2_targets?.find(target => target.bucket === payload.bucket)?.jurisdiction || 'default';
+                }
                 const response = await fetch('/api/cloud/providers/cloudflare/storage/lifecycle', {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },

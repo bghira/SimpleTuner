@@ -71,6 +71,8 @@ exclude = ["tests*", "scripts*", "install*", "config*", "documentation*"]
 [tool.setuptools.package-data]
 simpletuner = [
     "examples/**/*",
+    "cloudflare_relay/wrangler.toml",
+    "cloudflare_relay/src/index.js",
     "simpletuner_sdk/server/services/agents/gemini-job-policy.toml",
     "helpers/ramtorch/LICENSE",
     "helpers/training/kohakufa/LICENSE",

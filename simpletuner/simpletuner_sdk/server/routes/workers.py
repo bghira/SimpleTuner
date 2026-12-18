@@ -203,6 +203,8 @@ class WorkerValidationUpdate(WorkerStageUpdate):
 class JobStatusUpdate(BaseModel):
     """Job status update from worker."""
 
+    attempt: int | None = None
+
     status: str | None = None
     progress: Optional[Dict[str, Any]] = None
     error: Optional[str] = None
@@ -432,47 +434,69 @@ class TokenRotationResponse(BaseModel):
 
 
 async def _resolve_default_worker_transport() -> str:
-    try:
-        from ..services.cloud.container import get_job_store
-        from ..services.cloudflare_config import get_cloudflare_config
+    from ..services.cloud.async_job_store import AsyncJobStore
+    from ..services.cloudflare_config import get_cloudflare_config
 
-        cfg = await get_cloudflare_config(get_job_store())
-        return cfg.get("default_worker_transport") or "direct"
-    except Exception:
-        return "direct"
+    return (await get_cloudflare_config(await AsyncJobStore.get_instance()))["default_worker_transport"]
 
 
-async def _enrollment_command(request: Request, token: str, *, worker_transport: str = "inherit") -> str:
-    remote_access = getattr(request.app.state, "remote_access", None)
-    public_url = remote_access.advertised_url if remote_access else None
-    url = public_url or str(request.base_url).rstrip("/")
-    default_transport = await _resolve_default_worker_transport()
-    effective = default_transport if (worker_transport or "inherit") == "inherit" else worker_transport
-    if effective == "cloudflare":
-        try:
-            from ..services.cloud.container import get_job_store
-            from ..services.cloudflare_relay import get_relay_connection_config
+async def _relay_connection():
+    from ..services.cloud.container import get_job_store
+    from ..services.cloudflare_relay import get_relay_connection_config
 
-            relay_cfg = await get_relay_connection_config(get_job_store())
-            if relay_cfg and relay_cfg.get("url"):
-                cmd = [
-                    "simpletuner",
-                    "worker",
-                    "--transport",
-                    "cloudflare",
-                    "--relay-url",
-                    relay_cfg["url"],
-                    "--orchestrator-url",
-                    url,
-                    "--worker-token",
-                    token,
-                ]
-                if relay_cfg.get("worker_secret"):
-                    cmd.extend(["--relay-token", relay_cfg["worker_secret"]])
-                return shlex.join(cmd)
-        except Exception:
-            logger.debug("Could not resolve Cloudflare relay config for enrollment command", exc_info=True)
-    return shlex.join(["simpletuner", "worker", "--orchestrator-url", url, "--worker-token", token])
+    relay = await get_relay_connection_config(get_job_store())
+    if not relay:
+        raise HTTPException(409, "Configure a Cloudflare relay before connecting workers through it.")
+    return relay
+
+
+def _panel_url(request: Request) -> str:
+    remote = getattr(request.app.state, "remote_access", None)
+    return (remote.advertised_url if remote else None) or str(request.base_url).rstrip("/")
+
+
+async def _enrollment_command(request: Request, token: str, worker: Worker) -> str:
+    cmd = ["simpletuner", "worker"]
+    if worker.effective_transport(await _resolve_default_worker_transport()) == "cloudflare":
+        relay = await _relay_connection()
+        cmd.extend(
+            [
+                "--transport",
+                "cloudflare",
+                "--relay-url",
+                relay["url"],
+                f"--relay-token={relay['worker_secret']}",
+                "--worker-id",
+                worker.worker_id,
+                f"--name={worker.name}",
+            ]
+        )
+        if worker.persistent:
+            cmd.append("--persistent")
+    else:
+        cmd.extend(["--orchestrator-url", _panel_url(request)])
+    return shlex.join([*cmd, "--worker-token", token])
+
+
+async def _switch_transport(worker: Worker, stream: WorkerStream, *, panel_url: str | None = None) -> bool:
+    if stream.transport == worker.transport:
+        return False
+    target = worker.effective_transport(await _resolve_default_worker_transport())
+    if stream.transport == target:
+        return False
+    command = {"type": "switch_transport", "transport": target}
+    if target == "cloudflare":
+        relay = await _relay_connection()
+        command.update(relay_url=relay["url"], relay_token=relay["worker_secret"])
+    else:
+        from ..services.cloud.async_job_store import AsyncJobStore
+
+        if not panel_url:
+            store = await AsyncJobStore.get_instance()
+            panel_url = (await store.get_provider_config("cloudflare")).get("direct_worker_url")
+        if panel_url:
+            command["orchestrator_url"] = panel_url
+    return await push_to_worker(worker.worker_id, command)
 
 
 async def validate_worker_token(token: str) -> Any:
@@ -920,8 +944,9 @@ async def worker_stream(
         if current is not None and worker_streams.get(worker_id) is queue:
             _enqueue_pending_update(current, queue)
 
+    switching = worker.status == WorkerStatus.IDLE and not worker.is_job_bound and await _switch_transport(worker, queue)
     worker_manager = get_worker_manager()
-    if worker_manager:
+    if worker_manager and not switching:
         if worker.is_job_bound:
             await worker_manager.dispatch_bound_job(worker_id)
         else:
@@ -1149,7 +1174,10 @@ async def worker_heartbeat(
 
         await advance_worker_lifetime(updated, get_job_repository(), now)
 
-    if ready:
+    if ready and updated:
+        stream = worker_streams.get(worker.worker_id)
+        if stream is not None and not worker.is_job_bound and await _switch_transport(updated, stream):
+            return {"success": True}
         from ..services.worker_manager import get_worker_manager
 
         manager = get_worker_manager()
@@ -1332,8 +1360,38 @@ async def _job_output_worker(job_id: str, token: str, *, output: str):
     return job, worker
 
 
+class ValidationUpload(BaseModel):
+    key: str = Field(max_length=1024)
+    content_type: str = Field(pattern=r"^(image|audio|video)/[a-zA-Z0-9.+-]+$")
+
+
+@router.post("/job/{job_id}/validation-upload")
+async def validation_upload(
+    job_id: str,
+    request: ValidationUpload,
+    x_worker_token: str = Header(..., alias="X-Worker-Token"),
+    x_worker_session: str = Header(..., alias="X-Worker-Session"),
+):
+    from ..services.cloudflare_media import sign_validation_object
+
+    job, worker = await _job_output_worker(job_id, x_worker_token, output="validation media")
+    if (
+        worker.session_id != x_worker_session
+        or job.metadata.get("worker_session_id", worker.session_id) != worker.session_id
+    ):
+        raise HTTPException(409, "Worker session changed")
+    if not request.key.startswith(f"validations/{job_id}/"):
+        raise HTTPException(403, "Object key belongs to another job")
+    return {"url": await sign_validation_object(request.key, job.user_id, content_type=request.content_type)}
+
+
 @router.get("/job/{job_id}/dataset-copy")
 async def stream_dataset_copy(job_id: str, x_worker_token: str = Header(..., alias="X-Worker-Token")):
+    _, chunks = await _dataset_chunks(job_id, x_worker_token)
+    return StreamingResponse(chunks, media_type="application/x-tar", headers={"Cache-Control": "no-store"})
+
+
+async def _dataset_chunks(job_id, x_worker_token):
     from ..services.cloud.storage.job_repository import get_job_repository
     from ..services.output_storage import StorageConflict
     from ..services.worker_dataset_copy import approved_inventory
@@ -1347,11 +1405,16 @@ async def stream_dataset_copy(job_id: str, x_worker_token: str = Header(..., ali
         inventory = await asyncio.to_thread(approved_inventory, job.metadata["dataloader"], plan["fingerprint"])
     except StorageConflict as exc:
         raise HTTPException(409, str(exc)) from exc
-    return StreamingResponse(inventory.archive(), media_type="application/x-tar", headers={"Cache-Control": "no-store"})
+    return job, inventory.archive()
 
 
 @router.get("/job/{job_id}/resume-checkpoint")
 async def stream_resume_checkpoint(job_id: str, x_worker_token: str = Header(..., alias="X-Worker-Token")):
+    _, chunks = await _resume_chunks(job_id, x_worker_token)
+    return StreamingResponse(chunks, media_type="application/x-tar")
+
+
+async def _resume_chunks(job_id, x_worker_token):
     from simpletuner.checkpoint_storage import OrchestratorCheckpointStore, is_checkpoint_name
 
     from ..services.cloud.storage.job_repository import get_job_repository
@@ -1382,7 +1445,7 @@ async def stream_resume_checkpoint(job_id: str, x_worker_token: str = Header(...
         chunks = await asyncio.to_thread(OrchestratorCheckpointStore.write, checkpoint)
     except (OSError, ValueError) as exc:
         raise HTTPException(409, "The selected checkpoint is no longer available.") from exc
-    return StreamingResponse(chunks, media_type="application/x-tar")
+    return job, chunks
 
 
 async def _archive_worker(job_id: str, token: str):
@@ -1529,17 +1592,27 @@ async def update_job_status(
     Raises:
         HTTPException: 401 if token is invalid, 404 if job not found
     """
+    worker = await validate_worker_token(x_worker_token)
+    return await apply_worker_status(job_id, request, worker, x_worker_session)
+
+
+async def apply_worker_status(job_id, request: JobStatusUpdate, worker: Worker, x_worker_session: str | None):
+    from ..services.cloud.base import CloudJobStatus
     from ..services.cloud.storage.job_repository import get_job_repository
 
-    worker = await validate_worker_token(x_worker_token)
     job_repo = get_job_repository()
-
     job = await _assigned_job(
         job_repo, job_id, worker, reports_progress=bool(request.progress) and request.status in (None, "running")
     )
+    if request.attempt is not None and request.attempt != job.attempt:
+        raise HTTPException(409, "Job update belongs to a different attempt.")
     session = job.metadata.get("worker_session_id")
-    if session and (x_worker_session != session or worker.session_id != session):
+    if (x_worker_session and worker.session_id != x_worker_session) or (session and x_worker_session != session):
         raise HTTPException(409, "Job update belongs to a different worker process session.")
+    if job.status in CloudJobStatus.terminal_values():
+        if request.status and job.status != request.status and not job.metadata.get("worker_ids"):
+            raise HTTPException(409, "Terminal job status cannot change.")
+        return {"success": True, "terminal": job.status}
     stage = request.stage or request.validation
     if request.rank_observation is not None:
         await asyncio.to_thread(
@@ -1629,8 +1702,8 @@ async def update_job_status(
         updates,
         worker_id=worker.worker_id,
         worker_log_tail=request.log_tail if job.provider in WORKER_JOB_PROVIDERS else None,
-        **({"expected_status": job.status} if group else {}),
-        **({"expected_attempt": job.attempt} if session else {}),
+        expected_status=job.status,
+        expected_attempt=job.attempt,
     )
     if not updated:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Job status or assignment changed")
@@ -1861,26 +1934,22 @@ async def create_worker(
 
     from .output_storage import set_initial_destination
 
+    command = await _enrollment_command(http_request, token, worker)
     await worker_repo.create_worker(worker)
     initial_destination = body.output_destination
     if not initial_destination and user is not None:
         default_transport = await _resolve_default_worker_transport()
         if worker.effective_transport(default_transport) == "cloudflare":
-            try:
-                from ..services.cloud.container import get_job_store
-                from ..services.cloudflare_config import get_cloudflare_config
-                from ..services.cloudflare_media import select_default_r2_output_destination
-                from ..services.cloudflare_relay import get_relay_state
+            from ..services.cloud.container import get_job_store
+            from ..services.cloudflare_config import get_cloudflare_config
+            from ..services.cloudflare_media import select_default_r2_output_destination
 
-                store = get_job_store()
-                cf_cfg = await get_cloudflare_config(store)
-                if cf_cfg.get("default_r2_artifacts", True):
-                    relay_state = await get_relay_state(store, user_id=user.id)
-                    r2_dest = select_default_r2_output_destination(user.id, relay_bucket=relay_state.get("bucket"))
-                    if r2_dest and r2_dest.get("name"):
-                        initial_destination = str(r2_dest["name"])
-            except Exception:
-                logger.debug("Could not resolve default Cloudflare R2 destination for worker", exc_info=True)
+            store = get_job_store()
+            if (await get_cloudflare_config(store))["default_r2_artifacts"]:
+                relay = await _relay_connection()
+                destination = select_default_r2_output_destination(user.id, relay_bucket=relay["bucket"])
+                if destination:
+                    initial_destination = destination.name
     await set_initial_destination(worker_repo, user.id, worker_id, initial_destination)
 
     logger.info(
@@ -1907,7 +1976,7 @@ async def create_worker(
     return CreateWorkerResponse(
         worker_id=worker_id,
         token=token,
-        connection_command=await _enrollment_command(http_request, token, worker_transport=worker.transport),
+        connection_command=command,
     )
 
 
@@ -2032,8 +2101,6 @@ async def migrate_worker_transport(
     the job finishes) and ``deferred`` is reported in the response.
     """
     from ..services.cloud.audit import AuditEventType, audit_log
-    from ..services.cloud.container import get_job_store
-    from ..services.cloudflare_relay import get_relay_connection_config
 
     _, worker = await _get_admin_worker(worker_id, user)
     default_transport = await _resolve_default_worker_transport()
@@ -2041,30 +2108,8 @@ async def migrate_worker_transport(
     stream = worker_streams.get(worker_id)
     active_transport = stream.transport if stream is not None else None
 
-    relay_url = None
-    relay_token = None
-    if effective == "cloudflare":
-        relay_cfg = await get_relay_connection_config(get_job_store(), user_id=user.id if user else None)
-        if not relay_cfg or not relay_cfg.get("url"):
-            raise HTTPException(
-                status_code=400,
-                detail="Configure and deploy a Cloudflare Relay before migrating workers to Cloudflare transport.",
-            )
-        relay_url = relay_cfg["url"]
-        relay_token = relay_cfg.get("worker_secret")
-
-    pushed = False
     deferred = worker.current_job_id is not None
-    if stream is not None and active_transport != effective:
-        pushed = await push_to_worker(
-            worker_id,
-            {
-                "type": "switch_transport",
-                "transport": effective,
-                "relay_url": relay_url,
-                "relay_token": relay_token,
-            },
-        )
+    pushed = stream is not None and await _switch_transport(worker, stream, panel_url=_panel_url(http_request))
 
     await audit_log(
         AuditEventType.CONFIG_CHANGED,
@@ -2532,6 +2577,7 @@ async def rotate_worker_token(
     token = generate_worker_token()
     token_hash = hash_token(token)
 
+    command = await _enrollment_command(http_request, token, worker)
     # Update token
     await worker_repo.update_worker(worker_id, {"token_hash": token_hash})
     stream = worker_streams.pop(worker_id, None)
@@ -2567,5 +2613,5 @@ async def rotate_worker_token(
     return TokenRotationResponse(
         worker_id=worker_id,
         token=token,
-        connection_command=await _enrollment_command(http_request, token, worker_transport=worker.transport),
+        connection_command=command,
     )

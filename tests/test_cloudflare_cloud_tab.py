@@ -50,6 +50,7 @@ class CloudflareCloudTabTests(unittest.IsolatedAsyncioTestCase):
         self.output_store = OutputStore(self.root / "storage.db")
         self.user_store = UserStore(self.root / "auth.db")
         self.enterContext(patch.object(UserStore, "_instance", self.user_store))
+        self.enterContext(patch("simpletuner.simpletuner_sdk.server.services.cloud.credential_resolver._resolver", None))
         self.enterContext(
             patch(
                 "simpletuner.simpletuner_sdk.server.services.cloudflare_config.UserStore",
@@ -191,6 +192,7 @@ class CloudflareCloudTabTests(unittest.IsolatedAsyncioTestCase):
 
         updated = await cf_routes.update_default_worker_transport(
             cf_routes.CloudflareTransportPayload(default_worker_transport="cloudflare"),
+            request=self._request(),
             user=self.user,
         )
         self.assertTrue(updated["success"])
