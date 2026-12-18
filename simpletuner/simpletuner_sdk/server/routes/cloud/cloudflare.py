@@ -312,13 +312,15 @@ async def configure_cloudflare_relay(
 
 
 @router.post("/relay/health")
-async def test_cloudflare_relay_health(user: User = Depends(check_cloud_access)) -> dict[str, Any]:
+async def test_cloudflare_relay_health(user: User = Depends(manage_cloudflare)) -> dict[str, Any]:
     store = get_job_store()
     state = await get_relay_state(store, user_id=user.id)
     orch_token, _ = await get_relay_tokens(user.id)
     if not state.get("url") or not orch_token:
         raise HTTPException(status_code=409, detail="Deploy or configure a Cloudflare relay first.")
-    health = await check_relay_health(state["url"], orch_token)
+    if state["owner_user_id"] != user.id:
+        raise HTTPException(status_code=403, detail="Only the relay owner can test its workers and storage.")
+    health = await check_relay_health(state["url"], orch_token, user_id=user.id)
     return {"url": state["url"], **health}
 
 

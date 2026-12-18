@@ -24,6 +24,7 @@ from pydantic import ValidationError
 from simpletuner.worker_transport import http_to_ws_url
 
 logger = logging.getLogger(__name__)
+HEALTH_PROBE_TIMEOUT = 10.0
 
 
 class CloudflareRelayBridge:
@@ -41,6 +42,7 @@ class CloudflareRelayBridge:
         self._dispatch_tasks: set[asyncio.Task] = set()
         self._worker_api: FastAPI | None = None
         self._staging: dict[tuple, asyncio.Task] = {}
+        self._health_probes: dict[str, tuple[str, str, asyncio.Future]] = {}
 
     @property
     def is_connected(self) -> bool:
@@ -242,6 +244,9 @@ class CloudflareRelayBridge:
     def _detach_relay_worker(self, worker_id: str) -> None:
         from ..routes import workers as workers_route
 
+        for target, _, reply in self._health_probes.values():
+            if target == worker_id and not reply.done():
+                reply.set_result({"reason": "session"})
         stream = self._relay_workers.pop(worker_id, None)
         if stream is not None and workers_route.worker_streams.get(worker_id) is stream:
             workers_route.worker_streams.pop(worker_id, None)
@@ -253,6 +258,50 @@ class CloudflareRelayBridge:
     def _detach_all_relay_workers(self) -> None:
         for worker_id in list(self._relay_workers.keys()):
             self._detach_relay_worker(worker_id)
+
+    async def health_target(self, relay_url: str, token: str, user_id: int, roster: list[dict]) -> tuple[str, str]:
+        from ..models.worker import WorkerStatus
+        from .worker_repository import get_worker_repository
+
+        if not self.is_connected or self._relay_url != relay_url or self._orchestrator_token != token:
+            raise HTTPException(409, "Reconnect this orchestrator to the configured relay.")
+        for row in roster:
+            worker_id = row.get("worker_id")
+            stream = self._relay_workers.get(worker_id)
+            if not row.get("connected") or not row.get("health_probe") or not stream or not stream.session_id:
+                continue
+            worker = await get_worker_repository().get_worker(worker_id)
+            if (
+                worker
+                and worker.user_id == user_id
+                and worker.session_id == stream.session_id
+                and worker.status in (WorkerStatus.IDLE, WorkerStatus.BUSY)
+            ):
+                return worker_id, stream.session_id
+        raise HTTPException(409, "Update and reconnect a relay worker registered to your account.")
+
+    async def probe_worker(self, worker_id: str, session_id: str, probe_id: str, url: str) -> dict:
+        """Probe the live socket only. The normal dispatcher can queue commands for later delivery."""
+        stream = self._relay_workers.get(worker_id)
+        ws = self._ws
+        if ws is None or ws.closed or stream is None or stream.session_id != session_id:
+            raise HTTPException(409, "Worker disconnected. Reconnect it and test again.")
+        reply = asyncio.get_running_loop().create_future()
+        self._health_probes[probe_id] = (worker_id, session_id, reply)
+        try:
+            async with asyncio.timeout(HEALTH_PROBE_TIMEOUT):
+                await ws.send_json(
+                    {
+                        "type": "health.probe",
+                        "id": probe_id,
+                        "worker_id": worker_id,
+                        "session_id": session_id,
+                        "url": url,
+                    }
+                )
+                return await reply
+        finally:
+            del self._health_probes[probe_id]
 
     def dispatch_command_nowait(self, worker_id: str, command: dict[str, Any]) -> bool:
         """Schedule asynchronous command delivery to a relay-connected worker."""
@@ -342,6 +391,12 @@ class CloudflareRelayBridge:
     async def handle_relay_event(self, envelope: dict[str, Any]) -> None:
         """Process an inbound event emitted by ``WorkerPoolDO`` or forwarded from ``JobDO``."""
         event_type = envelope.get("type")
+        if event_type == "health.error":
+            probe = self._health_probes.get(envelope.get("id"))
+            if probe and not probe[2].done():
+                probe[2].set_result({"reason": envelope.get("reason")})
+            return
+
         if event_type == "worker.request":
             task = asyncio.create_task(self._reply_to_worker(envelope))
             self._dispatch_tasks.add(task)
@@ -507,12 +562,20 @@ class CloudflareRelayBridge:
         from ..routes import workers
         from .worker_manager import get_worker_manager
 
-        if msg.get("type") not in {"worker_register", "heartbeat"}:
+        if msg.get("type") not in {"worker_register", "heartbeat", "health.result"}:
             return
         token = msg.get("worker_token") or ""
         worker = await workers.validate_worker_token(token)
         if worker.worker_id != worker_id or (worker.session_id and worker.session_id != msg.get("session_id")):
             raise HTTPException(403, "Worker connection does not match registration")
+        if msg["type"] == "health.result":
+            probe_id = msg.get("id")
+            if not isinstance(probe_id, str):
+                return
+            probe = self._health_probes.get(probe_id)
+            if probe and probe[:2] == (worker_id, worker.session_id) and not probe[2].done():
+                probe[2].set_result({"digest": msg.get("digest")})
+            return
         if msg["type"] == "heartbeat":
             request = workers.HeartbeatRequest.model_validate({**msg["payload"], "worker_id": worker_id})
             await workers.worker_heartbeat(request, token)

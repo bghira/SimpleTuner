@@ -11,8 +11,11 @@ Provides two opt-in transports behind a uniform interface:
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
 import logging
+import re
 import time
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
@@ -22,6 +25,7 @@ from urllib.parse import quote, urlencode, urlparse
 
 import aiohttp
 import httpx
+from yarl import URL
 
 logger = logging.getLogger(__name__)
 
@@ -371,12 +375,13 @@ class CloudflareTransport(WorkerTransport):
         ws_url = http_to_ws_url(
             self.relay_url,
             f"/ws/worker/{quote(worker_id, safe='')}",
-            query={"session_id": session_id},
+            query={"session_id": session_id, "health_probe": "1"},
         )
         headers = self._relay_headers(session_id=session_id)
         async with aiohttp.ClientSession() as session:
             async with session.ws_connect(ws_url, headers=headers, heartbeat=30.0) as ws:
                 self._ws = ws
+                probes = set()
                 try:
                     # Announce presence + registration envelope to the orchestrator via WorkerPoolDO.
                     await ws.send_json(
@@ -394,9 +399,15 @@ class CloudflareTransport(WorkerTransport):
                             try:
                                 envelope = json.loads(msg.data)
                             except json.JSONDecodeError:
-                                logger.warning("Invalid JSON on Cloudflare relay WebSocket: %s", msg.data)
+                                logger.warning("Invalid JSON on Cloudflare relay WebSocket")
                                 continue
                             if not isinstance(envelope, dict):
+                                continue
+                            if envelope.get("type") == "health.probe":
+                                # Keep the command stream available for job controls during a slow read.
+                                task = asyncio.create_task(self._answer_probe(session, ws, session_id, envelope))
+                                probes.add(task)
+                                task.add_done_callback(probes.discard)
                                 continue
                             if envelope.get("type") == "reconnect":
                                 break
@@ -410,6 +421,40 @@ class CloudflareTransport(WorkerTransport):
                             break
                 finally:
                     self._ws = None
+                    for task in probes:
+                        task.cancel()
+                    await asyncio.gather(*probes, return_exceptions=True)
+
+    async def _answer_probe(self, session, ws, session_id, envelope):
+        probe_id = envelope.get("id")
+        if not isinstance(probe_id, str) or not re.fullmatch(r"[a-f0-9]{32}", probe_id):
+            return
+        digest = None
+        try:
+            url = URL(envelope["url"], encoded=True)
+            if (
+                url.scheme == "https"
+                and url.user is None
+                and (url.host or "").endswith(".r2.cloudflarestorage.com")
+                and url.raw_path.endswith(f"/health/{probe_id}")
+                and "X-Amz-Signature" in url.query
+            ):
+                async with session.get(url, allow_redirects=False, timeout=aiohttp.ClientTimeout(total=5)) as response:
+                    if response.status == 200 and response.content_length == 32:
+                        digest = hashlib.sha256(await response.content.readexactly(32)).hexdigest()
+        except (aiohttp.ClientError, TimeoutError, asyncio.IncompleteReadError, ValueError, TypeError, KeyError):
+            # Do not log or forward exceptions containing the signed URL.
+            pass
+        if not ws.closed:
+            await ws.send_json(
+                {
+                    "type": "health.result",
+                    "id": probe_id,
+                    "worker_token": self.worker_token,
+                    "session_id": session_id,
+                    "digest": digest,
+                }
+            )
 
     async def send_heartbeat(self, payload: dict[str, Any]) -> None:
         ws = self._ws
