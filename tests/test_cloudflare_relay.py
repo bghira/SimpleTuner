@@ -224,6 +224,8 @@ class CloudflareRelayTests(unittest.IsolatedAsyncioTestCase):
         await self.job_store._ensure_initialized()
         self.worker_repo = WorkerRepository(self.root / "workers.db")
         self.addAsyncCleanup(self.job_store.close)
+        self.enterContext(patch.object(AsyncJobStore, "_instance", self.job_store))
+        self.bridge = self.enterContext(patch.object(cloudflare_relay_bridge, "_bridge", AsyncMock()))
 
         self.enterContext(
             patch(
@@ -351,6 +353,7 @@ class CloudflareRelayTests(unittest.IsolatedAsyncioTestCase):
                 user=self.user,
             )
 
+        self.bridge.start.assert_awaited_once()
         self.assertTrue(deployed["success"])
         self.assertEqual(deployed["relay"]["url"], "https://st-relay.team.workers.dev")
         self.assertEqual(deployed["relay"]["bucket"], "st-r2-bucket")
@@ -410,6 +413,7 @@ class CloudflareRelayTests(unittest.IsolatedAsyncioTestCase):
 
         # Disconnect clears URL and secrets.
         cleared = await cf_routes.disconnect_cloudflare_relay(user=self.user)
+        self.bridge.stop.assert_awaited_once()
         self.assertFalse(cleared["relay"]["configured"])
         self.assertIsNone(cleared["relay"]["url"])
         self.assertEqual(await get_relay_tokens(self.user.id, user_store=self.user_store), (None, None))

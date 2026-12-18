@@ -144,15 +144,19 @@ class StorageTest(unittest.TestCase):
             self.assertIsNone(apply_output_default(explicit, 1, "local", "run"))
             self.assertNotIn("--output_dir", explicit)
 
-    def test_worker_credentials_are_separate_and_owner_scoped(self):
+    @patch("simpletuner.simpletuner_sdk.server.services.cloud.credential_resolver.CredentialResolver.get_worker_hf_token")
+    def test_worker_credentials_are_separate_and_owner_scoped(self, hub_login):
         from simpletuner.simpletuner_sdk.server.services.worker_manager import WorkerManager
 
+        hub_login.return_value = "hub-example"
         self.store.save(1, self.policy)
         worker = SimpleNamespace(worker_id="new", provider="vast", user_id=1)
         job = SimpleNamespace(
             job_id="run", provider="worker", metadata={"config": {"output_dir": "old"}}, user_id=1, upload_token=None
         )
         event = asyncio.run(WorkerManager._submit_event(job, [worker]))
+        self.assertEqual(event["hf_token"], "hub-example")
+        self.assertNotIn("hub-example", str(job.metadata))
         self.assertEqual(event["output_credentials"]["SIMPLETUNER_OUTPUT_ACCESS_KEY"], "access-example")
         self.assertNotIn("secret-example", str(job.metadata))
         self.assertEqual(event["config"]["--publishing_config"][0]["bucket"], "weights")
@@ -165,6 +169,8 @@ class StorageTest(unittest.TestCase):
         event = asyncio.run(WorkerManager._submit_event(job, [worker]))
         self.assertTrue(job.metadata["config"]["--return_worker_outputs"])
         self.assertNotIn("output_credentials", event)
+        self.assertIsNone(event["hf_token"])
+        hub_login.assert_awaited_once_with(1)
 
     def test_replicate_preview(self):
         from unittest.mock import AsyncMock

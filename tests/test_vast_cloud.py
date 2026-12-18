@@ -15,7 +15,9 @@ from fastapi import FastAPI
 from simpletuner.simpletuner_sdk.server.models.worker import Worker, WorkerStatus, WorkerType
 from simpletuner.simpletuner_sdk.server.routes.cloud import router, vast
 from simpletuner.simpletuner_sdk.server.services.cloud.async_job_store import AsyncJobStore
+from simpletuner.simpletuner_sdk.server.services.cloud.auth import UserStore
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.quotas import QuotaChecker
+from simpletuner.simpletuner_sdk.server.services.cloud.auth.stores.base import BaseAuthStore
 from simpletuner.simpletuner_sdk.server.services.cloud.provider_registry import get_available_provider_ids, get_provider_ids
 from simpletuner.simpletuner_sdk.server.services.cloud.storage.base import BaseSQLiteStore
 from simpletuner.simpletuner_sdk.server.services.cloud.vast_client import VAST_OFFERS_URL, VastClient, worker_environment
@@ -37,6 +39,8 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
         directory = self.enterContext(tempfile.TemporaryDirectory())
         tmp = Path(directory)
         self.enterContext(patch.object(BaseSQLiteStore, "_instances", {}))
+        self.enterContext(patch.object(BaseAuthStore, "_instances", {}))
+        self.enterContext(patch.object(UserStore, "_instance", None))
         self.store = vast.WorkerPoolStore(tmp / "prefs.db")
         self.repo = WorkerRepository(tmp / "workers.db")
         self.jobs = AsyncJobStore(tmp)
