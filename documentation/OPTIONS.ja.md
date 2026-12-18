@@ -62,7 +62,7 @@ lora の場合、`--lora_type` で PEFT か LyCORIS かが決まります。PixA
 - **内容**: どのモデルアーキテクチャを学習するかを指定します。
 - `pixart`、`cosmos`、`hdit_plus`、`z_image` などの登録済み ID を指定します。有効な ID はトレーナーのヘルプの `--model_family` 欄で確認できます。
 
-`--model_family=qwen4` — `pip install '.[qwen4]'` を実行し、`Qwen/Qwen4-35B-A3B` に `--model_type=lora --lora_type=standard` を指定します。`--trust_remote_code` は信頼できる場合のみ有効にします。[テキストデータセット](DATALOADER.ja.md#text)を使用します。PEFT アダプターが出力され、拡散検証は無効になります。
+`--model_family=qwen4` — `Qwen/Qwen4-35B-A3B` に `--model_type=lora --lora_type=standard` を指定します。`--trust_remote_code` は信頼できる場合のみ有効にします。[テキストデータセット](DATALOADER.ja.md#text)を使用します。PEFT アダプターが出力され、拡散検証は無効になります。
 
 LyCORIS LoKr を使うには `--model_type=lora --lora_type=lycoris --lycoris_config=config/lycoris_config.json` を指定し、`{"algo":"lokr","multiplier":1.0,"linear_alpha":1,"full_matrix":true,"factor":16}` を `config/lycoris_config.json` に保存します。デフォルトでは言語モデルのアテンションの射影層を学習します。`apply_preset.target_module` に `Attention` と `FeedForward` を指定すると、共有エキスパートの射影層も学習します。アダプターを読み込むときは `pytorch_lora_weights.safetensors` と `lycoris_config.json` を同じディレクトリに置きます。
 

@@ -62,7 +62,7 @@ simpletuner configure config/foo/config.json
 - **内容**：指定训练的模型架构。
 - 使用已注册的系列 ID，例如 `pixart`、`cosmos`、`hdit_plus` 或 `z_image`。训练器帮助的 `--model_family` 条目列出了可用 ID。
 
-`--model_family=qwen4` — 运行 `pip install '.[qwen4]'`，为 `Qwen/Qwen4-35B-A3B` 设置 `--model_type=lora --lora_type=standard`。仅对可信检查点启用 `--trust_remote_code`。使用[文本数据集](DATALOADER.zh.md#text)。训练会导出 PEFT 适配器并禁用扩散验证。
+`--model_family=qwen4` — 为 `Qwen/Qwen4-35B-A3B` 设置 `--model_type=lora --lora_type=standard`。仅对可信检查点启用 `--trust_remote_code`。使用[文本数据集](DATALOADER.zh.md#text)。训练会导出 PEFT 适配器并禁用扩散验证。
 
 如需使用 LyCORIS LoKr，请设置 `--model_type=lora --lora_type=lycoris --lycoris_config=config/lycoris_config.json`，并将 `{"algo":"lokr","multiplier":1.0,"linear_alpha":1,"full_matrix":true,"factor":16}` 保存到 `config/lycoris_config.json`。默认情况下，LoKr 仅训练语言模型的注意力投影。在 `apply_preset.target_module` 中同时指定 `Attention` 和 `FeedForward`，即可一并训练共享专家的投影。加载适配器时，请将 `pytorch_lora_weights.safetensors` 和 `lycoris_config.json` 放在同一目录下。
 

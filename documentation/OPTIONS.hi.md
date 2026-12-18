@@ -62,7 +62,7 @@ simpletuner configure config/foo/config.json
 - **What**: यह निर्धारित करता है कि कौन‑सा model architecture train किया जा रहा है।
 - `pixart`, `cosmos`, `hdit_plus` या `z_image` जैसी रजिस्टर्ड फ़ैमिली ID दें। ट्रेनर की मदद में `--model_family` के अंतर्गत सभी मान्य ID मिलेंगी।
 
-`--model_family=qwen4` — `pip install '.[qwen4]'` चलाएँ और `Qwen/Qwen4-35B-A3B` के साथ `--model_type=lora --lora_type=standard` का उपयोग करें। केवल विश्वसनीय चेकपॉइंट के लिए `--trust_remote_code` सक्षम करें। [टेक्स्ट डेटासेट](DATALOADER.hi.md#text) चुनें। प्रशिक्षण PEFT अडैप्टर निर्यात करता है और डिफ़्यूज़न सत्यापन बंद रहता है।
+`--model_family=qwen4` — `Qwen/Qwen4-35B-A3B` के साथ `--model_type=lora --lora_type=standard` का उपयोग करें। केवल विश्वसनीय चेकपॉइंट के लिए `--trust_remote_code` सक्षम करें। [टेक्स्ट डेटासेट](DATALOADER.hi.md#text) चुनें। प्रशिक्षण PEFT अडैप्टर निर्यात करता है और डिफ़्यूज़न सत्यापन बंद रहता है।
 
 LyCORIS LoKr के लिए `--model_type=lora --lora_type=lycoris --lycoris_config=config/lycoris_config.json` का उपयोग करें। `config/lycoris_config.json` में `{"algo":"lokr","multiplier":1.0,"linear_alpha":1,"full_matrix":true,"factor":16}` सहेजें। डिफ़ॉल्ट रूप से LoKr भाषा मॉडल के अटेंशन प्रोजेक्शन को प्रशिक्षित करता है। साझा एक्सपर्ट के प्रोजेक्शन को भी प्रशिक्षित करने के लिए `apply_preset.target_module` में `Attention` के साथ `FeedForward` जोड़ें। अडैप्टर लोड करते समय `pytorch_lora_weights.safetensors` और `lycoris_config.json` को एक ही फ़ोल्डर में रखें।
 

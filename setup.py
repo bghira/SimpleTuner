@@ -191,7 +191,7 @@ def _collect_package_files(*directories: str):
 # Base dependencies (minimal, works on all platforms)
 base_deps = [
     "diffusers>=0.43.0",
-    "transformers>=5.23.0",
+    "transformers>=5.27.1",
     "datasets>=3.0.1",
     "wandb>=0.21.0",
     "requests>=2.32.4",
@@ -223,7 +223,7 @@ base_deps = [
     "hangul-romanize>=0.1.0",
     "optimum-quanto>=0.2.7",
     "lycoris-lora>=4.1.3",
-    "kernels>=0.18.3,<0.19.0",
+    "kernels>=0.19.1,<0.20.0",
     "torch-optimi>=0.2.1",
     "librosa>=0.10.2",
     "faiss-cpu>=1.13.0,<2",
@@ -268,7 +268,6 @@ _is_building_dist = any(arg in sys.argv for arg in ("bdist_wheel", "sdist", "bui
 
 # Optional extras
 extras_require = {
-    "qwen4": ["transformers>=5.27.1", "xgrammar>=0.2.9"],
     "jxl": ["pillow-jxl-plugin>=1.3.1"],
     "captioning": list(CAPTIONING_DEPENDENCIES),
     "captioning-cuda13": list(CAPTIONING_DEPENDENCIES),

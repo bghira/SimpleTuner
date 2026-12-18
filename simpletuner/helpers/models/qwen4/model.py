@@ -2,6 +2,7 @@
 
 import json
 import logging
+from importlib import import_module
 from pathlib import Path
 
 import torch
@@ -121,11 +122,7 @@ class Qwen4Base(ModelFoundation):
         self.config.validation_disable = True
 
     def resolve_source(self):
-        from transformers.utils.versions import require_version
-
         self.check_user_config()
-        for dependency in ("transformers>=5.27.1", "xgrammar>=0.2.9"):
-            require_version(dependency, f"Install simpletuner[qwen4] for the {self.NAME} model and tokenizer.")
         source = self.config.pretrained_model_name_or_path
         return Path(source) if Path(source).is_dir() else Path(snapshot_download(source, revision=self.config.revision))
 
@@ -205,18 +202,22 @@ class Qwen4(Qwen4Base):
         if self.xm_config.enabled or nextlat_enabled_from_config(self.config):
             raise ValueError("Qwen4 next-token training does not support XM or NextLat.")
 
+    def _load_processor(self, path):
+        processor = get_class_from_dynamic_module("processing_qwen4.Qwen4VLProcessor", str(path), local_files_only=True)
+        # Use the processor's bundled tokenizer directly. AutoTokenizer scans even
+        # the optional XGrammar import in its SGLang generation hook.
+        package = processor.__module__.rpartition(".")[0]
+        tokenizer = import_module(".tokenization_qwen4", package).Qwen4Tokenizer
+        self.tokenizer = tokenizer.from_pretrained(path, local_files_only=True)
+        self.processor = processor.from_pretrained(path, tokenizer=self.tokenizer, local_files_only=True)
+        self.encoder = import_module(".encoding_qwen4", package).Qwen4ChatEncoder(self.tokenizer)
+
     def load_model(self, move_to_device=True):
         path = self.resolve_source()
-        from transformers import AutoProcessor
-
         from .training import Qwen4TrainingModel
 
         self.MODEL_CLASS = Qwen4TrainingModel
-        self.processor = AutoProcessor.from_pretrained(path, trust_remote_code=True, local_files_only=True)
-        self.tokenizer = self.processor.tokenizer
-        self.encoder = get_class_from_dynamic_module("encoding_qwen4.Qwen4ChatEncoder", str(path), local_files_only=True)(
-            self.tokenizer
-        )
+        self._load_processor(path)
         offload = self.config.musubi_blocks_to_swap or self._ramtorch_enabled()
         kwargs = {}
         if self.config.quantize_via == "pipeline" and self.config.base_model_precision != "no_change":

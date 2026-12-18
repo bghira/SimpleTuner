@@ -193,6 +193,41 @@ class QwenTrainingTests(unittest.TestCase):
             with self.subTest(attr=attr), patch.object(self.model.config, attr, value), self.assertRaises(ValueError):
                 self.model.load_model()
 
+    def test_checkpoint_tokenizer_does_not_require_generation_dependencies(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict("sys.modules", {"xgrammar": None}):
+            path = Path(directory)
+            (path / "processing_qwen4.py").write_text(
+                """from typing import TYPE_CHECKING
+from .encoding_qwen4 import Qwen4ChatEncoder
+if TYPE_CHECKING:
+    from .tokenization_qwen4 import Qwen4Tokenizer
+
+class Qwen4VLProcessor:
+    @classmethod
+    def from_pretrained(cls, path, *, tokenizer, local_files_only):
+        processor = cls()
+        processor.tokenizer = tokenizer
+        return processor
+"""
+            )
+            (path / "tokenization_qwen4.py").write_text(
+                """class Qwen4Tokenizer:
+    @classmethod
+    def from_pretrained(cls, path, *, local_files_only):
+        return cls()
+
+    def init_xgrammar(self):
+        from xgrammar import TokenizerInfo
+        return TokenizerInfo
+"""
+            )
+            (path / "encoding_qwen4.py").write_text(
+                "class Qwen4ChatEncoder:\n    def __init__(self, tokenizer):\n        self.tokenizer = tokenizer\n"
+            )
+            self.model._load_processor(path)
+            self.assertIs(self.model.processor.tokenizer, self.model.tokenizer)
+            self.assertIs(self.model.encoder.tokenizer, self.model.tokenizer)
+
     def test_decoder_checkpoint_scopes_and_segment_replay(self):
         from transformers import PretrainedConfig, PreTrainedModel
         from transformers.modeling_layers import GradientCheckpointingLayer
