@@ -46,6 +46,7 @@ from simpletuner.helpers.models.registry import ModelRegistry
 from simpletuner.helpers.training.flow_match import fix_flow_match_euler_schedule_bounds
 
 logger = logging.getLogger(__name__)
+_FLAVOURS_BY_REPO = {repo: flavour for flavour, repo in IDEOGRAM_REPOS.items()}
 
 
 def _resolve_flavour(config) -> str:
@@ -53,10 +54,9 @@ def _resolve_flavour(config) -> str:
     if flavour not in (None, "", "None"):
         return flavour
     for key in ("pretrained_transformer_model_name_or_path", "pretrained_model_name_or_path"):
-        repo = getattr(config, key, None)
-        for known_flavour, known_repo in IDEOGRAM_REPOS.items():
-            if repo == known_repo:
-                return known_flavour
+        flavour = _FLAVOURS_BY_REPO.get(getattr(config, key, None))
+        if flavour is not None:
+            return flavour
     return DEFAULT_IDEOGRAM_FLAVOUR
 
 
@@ -87,6 +87,9 @@ class Ideogram4(ImageModelFoundation):
     DEFAULT_LORA_TARGET = ["qkv", "o", "w1", "w2", "w3"]
     DEFAULT_PROMPT_ENHANCER_HEAD = "diffusers/qwen3-vl-8b-instruct-lm-head"
     TEXT_PROJECTION_COMPONENTS = {
+        "4.6": "SimpleTuner/ideogram4.6-component-text-projection-bf16",
+        "4.6-fp8": "SimpleTuner/ideogram4.6-component-text-projection-fp8",
+        "4.6-nf4": "SimpleTuner/ideogram4.6-component-text-projection-nf4",
         "fp8": "bghira/ideogram4-component-text-projection-fp8",
         "nf4": "bghira/ideogram4-component-text-projection-nf4",
     }
@@ -294,7 +297,10 @@ class Ideogram4(ImageModelFoundation):
         namespace = super().text_embed_cache_namespace()
         if self._is_v46():
             base = f"ideogram-4.6:{namespace or 'raw'}"
-            return f"{base}:projected" if self._should_project_text_cache() else base
+            if not self._should_project_text_cache():
+                return base
+            kind, repo_id, revision = self._text_projection_source()
+            return f"{base}:projected:{kind}:{repo_id}:{revision or 'main'}"
         return namespace
 
     def text_embed_cache_context_key(self, metadata: dict, *, prompt=None) -> str | None:
@@ -501,30 +507,29 @@ class Ideogram4(ImageModelFoundation):
             and self.supports_assistant_lora(self.config)
         )
 
-    def _text_projection_flavour(self) -> str:
-        flavour = getattr(self.config, "model_flavour", None)
-        if flavour not in (None, "", "None"):
-            flavour = str(flavour).lower()
-            if flavour in self.TEXT_PROJECTION_COMPONENTS:
-                return flavour
-        repo_id = self._repo_id()
-        for known_flavour, known_repo in self.HUGGINGFACE_PATHS.items():
-            if repo_id == known_repo:
-                return known_flavour
-        return "fp8"
-
-    def _text_projection_override(self) -> str | None:
+    def _text_projection_component_id(self) -> str | None:
         override = getattr(self.config, "pretrained_text_projection_model_name_or_path", None) or getattr(
             self.config, "ideogram_text_projection_component", None
         )
-        return str(override) if override not in (None, "", "None") else None
+        if override not in (None, "", "None"):
+            return str(override)
 
-    def _text_projection_component_id(self) -> str:
-        override = self._text_projection_override()
-        if override is not None:
-            return override
-        flavour = self._text_projection_flavour()
+        flavour = _resolve_flavour(self.config)
+        if flavour in IDEOGRAM_46_REPOS:
+            # Custom transformers and non-main revisions can have their own projection weights.
+            if getattr(self.config, "revision", None) not in (None, "", "main"):
+                return None
+            flavour = _FLAVOURS_BY_REPO.get(self._repo_id())
+            if flavour is None:
+                return None
         return self.TEXT_PROJECTION_COMPONENTS[flavour]
+
+    def _text_projection_source(self) -> tuple[str, str, str | None]:
+        component_id = self._text_projection_component_id()
+        revision = getattr(self.config, "revision", None)
+        if component_id is None:
+            return "checkpoint", self._repo_id(), revision
+        return "component", component_id, revision
 
     def _should_project_text_cache(self) -> bool:
         if getattr(self.config, "text_embed_full_cache", False):
@@ -574,22 +579,21 @@ class Ideogram4(ImageModelFoundation):
         device: torch.device,
         dtype: torch.dtype,
     ) -> Ideogram4TextProjection:
-        use_checkpoint_weights = self._is_v46() and self._text_projection_override() is None
-        component_id = self._repo_id() if use_checkpoint_weights else self._text_projection_component_id()
-        cache_key = ("checkpoint" if use_checkpoint_weights else "component", component_id, str(device), dtype)
+        kind, repo_id, revision = self._text_projection_source()
+        cache_key = (kind, repo_id, revision, str(device), dtype)
         if getattr(self, "_text_projection_component_cache_key", None) == cache_key:
             return self._text_projection_component
 
-        if use_checkpoint_weights:
-            logger.info("Loading Ideogram 4.6 text projection weights from checkpoint: %s", component_id)
-            projector = self._load_text_projection_from_checkpoint(repo_id=component_id, device=device, dtype=dtype)
+        if kind == "checkpoint":
+            logger.info("Loading Ideogram 4.6 text projection weights from checkpoint: %s", repo_id)
+            projector = self._load_text_projection_from_checkpoint(repo_id=repo_id, device=device, dtype=dtype)
         else:
-            logger.info("Loading Ideogram text projection component for text embed cache: %s", component_id)
+            logger.info("Loading Ideogram text projection component for text embed cache: %s", repo_id)
             projector = Ideogram4TextProjection.from_pretrained(
-                component_id,
+                repo_id,
                 device=device,
                 dtype=dtype,
-                revision=getattr(self.config, "revision", None),
+                revision=revision,
             )
         self._text_projection_component = projector
         self._text_projection_component_cache_key = cache_key

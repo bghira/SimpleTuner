@@ -189,7 +189,13 @@ Escribe una sola instrucción en una línea de `after/bottle-001.txt`. Por ejemp
 simpletuner train
 ```
 
-La primera ejecución prepara los metadatos, las latentes del VAE y los embeddings de texto antes de entrenar. Separa las cachés del antes y el después y las de ambos conjuntos. No reutilices cachés de 4.0 ni reanudes un checkpoint de 4.0 con 4.6. La normalización cambia y 4.6 guarda las características Qwen sin proyectar de 13 capas. Un texto de 512 tokens ocupa unos 104 MiB antes de serializar.
+La primera ejecución prepara los metadatos, las latentes del VAE y los embeddings de texto antes de entrenar. Separa las cachés del antes y el después y las de ambos conjuntos. No reutilices cachés de 4.0 ni reanudes un checkpoint de 4.0 con 4.6. La normalización de los latentes ha cambiado.
+
+En los modelos oficiales 4.6 de la rama `main`, SimpleTuner carga un componente de proyección independiente ([BF16](https://huggingface.co/SimpleTuner/ideogram4.6-component-text-projection-bf16) / [FP8](https://huggingface.co/SimpleTuner/ideogram4.6-component-text-projection-fp8) / [NF4](https://huggingface.co/SimpleTuner/ideogram4.6-component-text-projection-nf4)) antes de escribir la caché. Así puede proyectar las 13 capas de Qwen sin descargar un fragmento del transformer. Los checkpoints personalizados de 4.6 y las demás revisiones usan sus propios pesos de proyección.
+
+La proyección reduce las características por token de 53 248 a 4608. En BF16, un texto de 512 tokens ocupa unos 4,5 MiB con proyección o 104 MiB sin ella. Usa `--text_embed_full_cache` para guardar las características originales. SimpleTuner también las conserva al entrenar el codificador de texto o aplicar LoRA a `llm_cond_norm` o `llm_cond_proj`.
+
+La clave de caché incluye el origen y la revisión de la proyección. La primera ejecución tras actualizar vuelve a generar las entradas proyectadas anteriores de 4.6.
 
 SimpleTuner usa 4.6 sin CFG. Empieza con 12 pasos de validación y no uses prompts negativos, el ampliador de prompts de 4.0 ni su transformer incondicional. Compara checkpoints con los mismos pares, la misma semilla y la misma resolución. Mira juntos el original, el objetivo y el resultado. Comprueba tanto el cambio pedido como lo que se debía mantener.
 

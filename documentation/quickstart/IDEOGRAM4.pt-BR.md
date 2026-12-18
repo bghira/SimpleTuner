@@ -189,7 +189,13 @@ Coloque uma instrução em uma linha de `after/bottle-001.txt`. Por exemplo, “
 simpletuner train
 ```
 
-A primeira execução prepara metadados, latentes do VAE e embeddings de texto antes de treinar. Separe os caches de antes e depois e os de treino e validação. Não reutilize caches de 4.0 nem retome um treino de 4.0 com 4.6. A normalização mudou. O 4.6 guarda as características Qwen brutas de 13 camadas, cerca de 104 MiB para uma legenda de 512 tokens antes da serialização.
+A primeira execução prepara metadados, latentes do VAE e embeddings de texto antes de treinar. Separe os caches de antes e depois e os de treino e validação. Não reutilize caches de 4.0 nem retome um treino de 4.0 com 4.6. A normalização mudou.
+
+Nos modelos oficiais 4.6 da branch `main`, o SimpleTuner carrega um componente de projeção separado ([BF16](https://huggingface.co/SimpleTuner/ideogram4.6-component-text-projection-bf16) / [FP8](https://huggingface.co/SimpleTuner/ideogram4.6-component-text-projection-fp8) / [NF4](https://huggingface.co/SimpleTuner/ideogram4.6-component-text-projection-nf4)) antes de gravar o cache. Assim, projeta as 13 camadas do Qwen sem baixar um fragmento do transformer. Checkpoints personalizados do 4.6 e outras revisões usam seus próprios pesos de projeção.
+
+A projeção reduz as características por token de 53.248 para 4.608. Em BF16, uma legenda de 512 tokens ocupa cerca de 4,5 MiB com projeção ou 104 MiB sem ela. Use `--text_embed_full_cache` para manter as características originais. O SimpleTuner também as preserva ao treinar o codificador de texto ou aplicar LoRA a `llm_cond_norm` ou `llm_cond_proj`.
+
+A chave do cache inclui a origem e a revisão da projeção. A primeira execução após a atualização recria as entradas projetadas antigas do 4.6.
 
 No SimpleTuner, a amostragem do 4.6 não usa CFG. Comece com 12 passos de validação. Deixe de fora prompts negativos, o expansor de prompts do 4.0 e o transformer incondicional. Compare checkpoints com os mesmos pares, seed e resolução. Veja a referência, o alvo e o resultado lado a lado. Confira tanto o que mudou quanto o que deveria permanecer.
 
