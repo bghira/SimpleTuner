@@ -31,7 +31,9 @@ Supported whole-block paths पर `gradient_checkpointing_interval` segment wid
 
 यह blocks `0-1` checkpoint करता है, `2-3` normal चलाता है, `4-5` checkpoint करता है, `6-7` normal चलाता है, और repeat करता है। stride कम से कम interval जितना होना चाहिए; overlapping schedules valid नहीं हैं।
 
-Supported segmented whole-block paths: Flux.1, Flux.2, Flux.3 Image Klein, HunyuanVideo, Krea 2, LongCat Image, LongCat Video, LTXVideo 0.9, LTXVideo2, Lumina2, MageFlow, MiniMax H3, PixArt, Qwen Image 2.1, SD3, SanaVideo, Z-Image, ZLab I1, और Wan।
+Supported segmented whole-block paths: Flux.1, Flux.2, Flux.3 Image Klein, HunyuanVideo, Krea 2, LongCat Image, LongCat Video, LTXVideo 0.9, LTXVideo2, Lumina2, MageFlow, MiniMax H3, PixArt, Qwen4, Qwen Image 2.1, SD3, SanaVideo, Z-Image, ZLab I1, और Wan।
+
+Qwen4 में `torch` या `unsloth` भाषा डिकोडर की लगातार आने वाली परतों को समूहों में बाँटते हैं। Musubi ब्लॉक स्वैप या केवल FFN वाले बैकएंड के साथ हर चुनी हुई परत का अलग चेकपॉइंट बनता है। इस स्थिति में केवल अंतराल 2 देने पर परतें 0, 2, 4 आदि चुनी जाती हैं। साथ में स्ट्राइड 4 देने पर परतें 0, 1, 4, 5 आदि चुनी जाती हैं। केवल FFN मोड में विशेषज्ञों के मिश्रण की गणना दोबारा होती है और अटेंशन चेकपॉइंट से बाहर रहता है।
 
 Stable Cascade stage C भी interval और stride support करता है, लेकिन schedule transformer whole-block groups की जगह UNet के Res/Timestep/Attention micro-block sequence पर apply होता है।
 

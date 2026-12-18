@@ -1,26 +1,7 @@
-"""Memory placement and checkpointing for the Qwen4 language backbone."""
-
-from functools import partial
+"""Memory placement for the frozen Qwen4 language backbone."""
 
 import torch
 from torch import nn
-
-from simpletuner.helpers.training.dynamo import regional_checkpoint_function
-
-
-def _regional_forward(layer, compiled, *args, **kwargs):
-    if layer.gradient_checkpointing and layer.training and torch.is_grad_enabled():
-        checkpoint = regional_checkpoint_function(layer._gradient_checkpointing_func)
-        return checkpoint(compiled, layer, *args, **kwargs)
-    return compiled(layer, *args, **kwargs)
-
-
-def compile_decoder_layers(layers, **kwargs):
-    # Transformers wraps forward in GradientCheckpointingLayer. Keep RNG replay outside
-    # the C++ graph while leaving module hooks (including block swaps) in place.
-    compiled = torch.compile(type(layers[0]).forward.__wrapped__, **kwargs)
-    for layer in layers:
-        layer.forward = partial(_regional_forward, layer, compiled)
 
 
 class FrozenNGramLookup(nn.Module):

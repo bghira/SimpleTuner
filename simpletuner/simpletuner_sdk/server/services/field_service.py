@@ -1053,7 +1053,13 @@ class FieldService:
             name = field.name
             if selected_family == "qwen4" and (
                 name.startswith(("scheduled_sampling_", "xm_", "nextlat_"))
-                or name in {"quantization_config", "quantize_activations"}
+                or name
+                in {
+                    "quantization_config",
+                    "quantize_activations",
+                    "gradient_checkpointing_offload_attention",
+                    "gradient_checkpointing_offload_prefetch",
+                }
             ):
                 continue
 

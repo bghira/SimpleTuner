@@ -317,6 +317,8 @@ class Flux3ImageSegmentedCheckpointingSupportTests(unittest.TestCase):
 
         assert_checkpointing_controls(self, Flux3ImageTransformer2DModel, backend=True, interval=True, stride=True)
 
+
+class SegmentedCheckpointingSettingsTests(unittest.TestCase):
     def test_safety_check_preserves_interval_and_stride(self):
         from simpletuner.helpers.training.default_settings.safety_check import safety_check
 
@@ -332,16 +334,21 @@ class Flux3ImageSegmentedCheckpointingSupportTests(unittest.TestCase):
             gradient_checkpointing_segment_stride=4,
             i_know_what_i_am_doing=False,
             lora_type="standard",
-            model_family="flux3_image",
             model_type="lora",
             quantization_config=None,
             report_to="none",
             train_text_encoder=False,
             user_prompt_library=None,
         )
-        safety_check(args, accelerator=None)
-        self.assertEqual(args.gradient_checkpointing_interval, 2)
-        self.assertEqual(args.gradient_checkpointing_segment_stride, 4)
+        for family in ("flux3_image", "qwen4"):
+            with self.subTest(family=family):
+                config = SimpleNamespace(**vars(args), model_family=family)
+                safety_check(config, accelerator=None)
+                self.assertEqual(config.gradient_checkpointing_interval, 2)
+                self.assertEqual(config.gradient_checkpointing_segment_stride, 4)
+                config.gradient_checkpointing_segment_stride = 1
+                with self.assertRaisesRegex(ValueError, "at least the checkpointing interval"):
+                    safety_check(config, accelerator=None)
 
 
 class HiDreamSegmentedCheckpointingSupportTests(unittest.TestCase):

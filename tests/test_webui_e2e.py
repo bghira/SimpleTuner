@@ -5415,6 +5415,54 @@ class BasicConfigurationFlowTestCase(_TrainerPageMixin, WebUITestCase):
 
         self.for_each_browser("test_qwen4_precision_and_decoder_offload", scenario)
 
+    def test_qwen4_checkpointing_settings_round_trip(self) -> None:
+        self.with_sample_environment()
+        path = self.config_dir / "test-config" / "config.json"
+        config = {
+            **json.loads(path.read_text()),
+            "--model_family": "qwen4",
+            "--model_flavour": "35b-a3b",
+            "--pretrained_model_name_or_path": "Qwen/Qwen4-35B-A3B",
+            "--gradient_checkpointing": True,
+            "--gradient_checkpointing_backend": "torch",
+        }
+        path.write_text(json.dumps(config), encoding="utf-8")
+
+        def scenario(driver, _browser):
+            wait = WebDriverWait(driver, 10)
+            save = (By.CSS_SELECTOR, "button[aria-label='Save configuration']")
+
+            def click(element):
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", element)
+                element.click()
+
+            def fields():
+                self._trainer_page(driver).wait_for_tab("model")
+                self.dismiss_onboarding(driver)
+                full = driver.find_element(By.CSS_SELECTOR, '#model-tab-content [data-mode="full"]')
+                if full.is_enabled():
+                    click(full)
+                return [
+                    wait.until(EC.visibility_of_element_located((By.ID, "gradient_checkpointing_" + field)))
+                    for field in ("backend", "interval", "segment_stride")
+                ]
+
+            driver.get(f"{self.base_url}/web/trainer#model")
+            backend, interval, stride = fields()
+            self.assertFalse(driver.find_elements(By.ID, "gradient_checkpointing_offload_attention"))
+            Select(backend).select_by_value("unsloth-ffn")
+            for element, value in ((interval, "2"), (stride, "4")):
+                click(element)
+                element.clear()
+                element.send_keys(value, Keys.TAB)
+            click(wait.until(EC.element_to_be_clickable(save)))
+            click(wait.until(EC.element_to_be_clickable((By.ID, "confirmSaveConfigButton"))))
+            wait.until(lambda d: not d.find_element(*save).is_enabled())
+            driver.refresh()
+            self.assertEqual([field.get_property("value") for field in fields()], ["unsloth-ffn", "2", "4"])
+
+        self.for_each_browser("qwen_checkpointing", scenario)
+
     def test_z_image_environment_model_selection(self) -> None:
         env_dir = self.config_dir / "z-image-turbo"
         env_dir.mkdir()

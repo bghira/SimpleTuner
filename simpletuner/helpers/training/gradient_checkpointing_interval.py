@@ -4,7 +4,6 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 _checkpoint_backend = "torch"  # "torch", "unsloth", "torch-ffn", or "unsloth-ffn"
-_offloaded_checkpoint = None  # Lazy import
 
 _VALID_BACKENDS = ("torch", "unsloth", "torch-ffn", "unsloth-ffn")
 
@@ -25,14 +24,10 @@ def get_checkpoint_backend_scope(backend: str | None = None) -> str:
 
 def set_checkpoint_backend(backend: str):
     """Set the gradient checkpointing backend globally."""
-    global _checkpoint_backend, _offloaded_checkpoint
+    global _checkpoint_backend
     if backend not in _VALID_BACKENDS:
         raise ValueError(f"Invalid checkpoint backend '{backend}'. Must be one of: {_VALID_BACKENDS}")
     _checkpoint_backend = backend
-    if get_checkpoint_backend_base(backend) == "unsloth" and _offloaded_checkpoint is None:
-        from simpletuner.helpers.training.offloaded_gradient_checkpointer import offloaded_checkpoint
-
-        _offloaded_checkpoint = offloaded_checkpoint
 
 
 def get_checkpoint_backend() -> str:
@@ -40,15 +35,16 @@ def get_checkpoint_backend() -> str:
     return _checkpoint_backend
 
 
-def get_checkpoint_function():
-    """Get the appropriate checkpoint function for the current backend."""
-    import torch
-
-    if get_checkpoint_backend_base() == "unsloth" and _offloaded_checkpoint is not None:
-        return _offloaded_checkpoint
+def get_checkpoint_function(backend: str | None = None):
+    """Select a checkpoint function for a model or the global default."""
     from simpletuner.helpers.training.dynamo import regional_checkpoint_function
 
-    return regional_checkpoint_function(torch.utils.checkpoint.checkpoint)
+    if get_checkpoint_backend_base(backend) == "unsloth":
+        from simpletuner.helpers.training.offloaded_gradient_checkpointer import offloaded_checkpoint as checkpoint
+    else:
+        from torch.utils.checkpoint import checkpoint
+
+    return regional_checkpoint_function(checkpoint)
 
 
 def should_checkpoint_block(

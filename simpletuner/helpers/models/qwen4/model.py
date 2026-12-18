@@ -242,6 +242,7 @@ class Qwen4(Qwen4Base):
             **kwargs,
         )
 
+        self.apply_gradient_checkpointing_settings()
         if offload:
             offload_ngram_tables(self.model.model.language_model.layers)
         if "quantization_config" in kwargs:

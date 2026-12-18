@@ -193,6 +193,96 @@ class QwenTrainingTests(unittest.TestCase):
             with self.subTest(attr=attr), patch.object(self.model.config, attr, value), self.assertRaises(ValueError):
                 self.model.load_model()
 
+    def test_decoder_checkpoint_scopes_and_segment_replay(self):
+        from transformers import PretrainedConfig, PreTrainedModel
+        from transformers.modeling_layers import GradientCheckpointingLayer
+
+        from simpletuner.helpers.models.qwen4.checkpointing import Qwen4Checkpointing
+        from simpletuner.helpers.training import offloaded_gradient_checkpointer as offload
+        from simpletuner.helpers.training.gradient_checkpointing_interval import (
+            get_checkpoint_backend,
+            set_checkpoint_backend,
+        )
+
+        class Layer(GradientCheckpointingLayer):
+            def __init__(self):
+                super().__init__()
+                self.attention = torch.nn.Linear(4, 4)
+                self.mlp = torch.nn.Sequential(torch.nn.Linear(4, 4), torch.nn.SiLU())
+
+            def forward(self, hidden, *, mask):
+                return hidden + self.mlp(self.attention(hidden) * mask)
+
+        class Decoder(PreTrainedModel):
+            supports_gradient_checkpointing = True
+
+            def __init__(self):
+                super().__init__(PretrainedConfig())
+                self.layers = torch.nn.ModuleList([Layer() for _ in range(5)])
+                self.gradient_checkpointing = False
+
+            def forward(self, hidden, mask):
+                for layer in self.layers[:5]:
+                    hidden = layer(hidden, mask=mask)
+                return hidden
+
+        self.addCleanup(set_checkpoint_backend, get_checkpoint_backend())
+        for backend, interval, stride, swap, checkpoints, replay in (
+            ("torch", 2, None, False, 3, [0, 1, 2, 3, 4]),
+            ("torch", 2, 4, False, 2, [0, 1, 4]),
+            ("unsloth", 2, 4, False, 2, [0, 1, 4]),
+            ("unsloth", None, None, False, 5, [0, 1, 2, 3, 4]),
+            ("torch", 2, 4, True, 3, [0, 1, 4]),
+            ("torch-ffn", 2, None, False, 3, [0, 2, 4]),
+            ("unsloth-ffn", 2, 4, False, 3, [0, 1, 4]),
+        ):
+            with self.subTest(backend=backend, interval=interval, stride=stride, swap=swap):
+                component = Qwen4Checkpointing()
+                decoder = Decoder().train()
+                component.model = SimpleNamespace(language_model=decoder)
+                self.model.model = component
+                if swap:
+                    component._musubi_block_swap = Mock()
+                self.model.config.gradient_checkpointing_backend = backend
+                self.model.config.gradient_checkpointing_interval = interval
+                self.model.config.gradient_checkpointing_segment_stride = stride
+                with (
+                    patch.object(torch.cuda, "is_available", return_value=True),
+                    patch.object(self.model, "unwrap_model", return_value=component),
+                ):
+                    self.model.apply_gradient_checkpointing_settings()
+                keys = list(decoder.state_dict())
+                inputs = torch.randn(3, 4)
+                mask = torch.rand(3, 1)
+
+                def run():
+                    decoder.zero_grad()
+                    output = decoder(inputs, mask)
+                    output.sum().backward()
+                    return output.detach(), [p.grad.clone() for p in decoder.parameters()]
+
+                expected = run()
+                attention, mlp = [], []
+                for index, layer in enumerate(decoder.layers):
+                    layer.attention.register_forward_pre_hook(lambda *_args, i=index: attention.append(i))
+                    layer.mlp[0].register_forward_pre_hook(lambda *_args, i=index: mlp.append(i))
+
+                component.enable_gradient_checkpointing()
+                with (
+                    patch.object(offload, "offloaded_checkpoint", wraps=offload.offloaded_checkpoint) as offloaded,
+                    patch.object(torch.utils.checkpoint, "checkpoint", wraps=torch.utils.checkpoint.checkpoint) as standard,
+                ):
+                    torch.testing.assert_close(run(), expected)
+                    self.assertEqual(offloaded.call_count, checkpoints if backend.startswith("unsloth") else 0)
+                    self.assertEqual(standard.call_count, checkpoints if backend.startswith("torch") else 0)
+                self.assertEqual(sorted(mlp[5:]), replay)
+                self.assertEqual(sorted(attention[5:]), [] if backend.endswith("-ffn") else replay)
+                self.assertEqual(list(decoder.state_dict()), keys)
+                component.disable_gradient_checkpointing()
+                torch.testing.assert_close(run(), expected)
+                component.enable_gradient_checkpointing()
+                torch.testing.assert_close(run(), expected)
+
     def test_decoder_regions_share_graph_and_replay_dropout_outside_compile(self):
         import logging
         from functools import partial
@@ -200,7 +290,7 @@ class QwenTrainingTests(unittest.TestCase):
         from torch.utils.checkpoint import checkpoint
         from transformers.modeling_layers import GradientCheckpointingLayer
 
-        from simpletuner.helpers.models.qwen4.memory import compile_decoder_layers
+        from simpletuner.helpers.models.qwen4.checkpointing import compile_decoder_layers
         from simpletuner.helpers.musubi_block_swap import MusubiBlockSwapManager
 
         class Decoder(GradientCheckpointingLayer):
@@ -260,7 +350,7 @@ class QwenTrainingTests(unittest.TestCase):
         from torch.utils.checkpoint import checkpoint
         from transformers.modeling_layers import GradientCheckpointingLayer
 
-        from simpletuner.helpers.models.qwen4.memory import compile_decoder_layers
+        from simpletuner.helpers.models.qwen4.checkpointing import compile_decoder_layers
 
         class Decoder(GradientCheckpointingLayer):
             def forward(self, inputs):
