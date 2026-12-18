@@ -2377,7 +2377,15 @@ class TrainingEventsClearTestCase(WebUITestCase):
             self.assertNotIn("Old worker info", event_text(visible_only=True))
             self.assertIn("Old local event 0", event_text())
 
-            wait.until(EC.element_to_be_clickable(clear)).click()
+            driver.execute_script(
+                """
+                EventRenderer.renderEvent('validation', {
+                    replay: true, message: 'Old queued result', timestamp: new Date().toISOString(),
+                });
+                arguments[0].click();
+                """,
+                wait.until(EC.element_to_be_clickable(clear)),
+            )
             self.assertEqual(event_text(), "")
             driver.find_element(*toggle).click()
             wait.until(EC.invisibility_of_element_located(dock))
@@ -4849,7 +4857,8 @@ class ValidationEventReplayFlowTestCase(
             wait.until(EC.presence_of_element_located(result))
             self.assertEqual(len(driver.find_elements(*result)), 1)
             driver.refresh()
-            wait.until(EC.presence_of_element_located(result))
+            restored = wait.until(EC.presence_of_element_located(result))
+            wait.until(lambda _: restored.get_property("naturalWidth") == 8)
             self.assertEqual(len(driver.find_elements(*result)), 1)
             self.assertEqual(
                 driver.find_elements(By.CSS_SELECTOR, '#eventList img[alt*="Sampling preview for replay check"]'), []
@@ -4861,6 +4870,54 @@ class ValidationEventReplayFlowTestCase(
 class TrainingEventsValidationGalleryTestCase(_ImagesEnabledBrowserMixin, WebUITestCase):
     SERVER_MODE = ServerMode.UNIFIED
     MAX_BROWSERS = 1
+
+    def test_refresh_loads_only_visible_thumbnails_and_opens_the_original(self):
+        image = BytesIO()
+        Image.new("RGB", (1024, 768), "orange").save(image, format="PNG")
+        encoded = base64.b64encode(image.getvalue()).decode("ascii")
+        for index in range(30):
+            requests.post(
+                f"{self.base_url}/callback",
+                json={
+                    "type": "training.validation",
+                    "reset_history": index == 0,
+                    "message": f"Replay sample {index}",
+                    "images": [encoded],
+                },
+                timeout=10,
+            ).raise_for_status()
+
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer")
+            wait = WebDriverWait(driver, 15)
+            samples = '#eventList img[alt^="Replay sample "]'
+            wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, samples)) == 30)
+            driver.execute_script("localStorage.setItem('eventDockCollapsed', 'true')")
+            driver.refresh()
+            wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, samples)) == 30)
+            self.dismiss_onboarding(driver)
+            images = driver.find_elements(By.CSS_SELECTOR, samples)
+            self.assertTrue(driver.execute_script("return arguments[0].every(img => !img.hasAttribute('src'))", images))
+            self.assertEqual(images[0].get_attribute("alt"), "Replay sample 29")
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, '[aria-label="Toggle events panel"]'))).click()
+            wait.until(lambda _: images[0].get_property("naturalWidth") == 256)
+            self.assertIsNone(images[15].get_dom_attribute("src"))
+            self.assertIsNone(images[-1].get_dom_attribute("src"))
+            images[0].click()
+            preview = (By.CSS_SELECTOR, "#event-lightbox img.loaded")
+            self.assertEqual(wait.until(EC.visibility_of_element_located(preview)).get_property("naturalWidth"), 1024)
+            close = driver.find_element(By.CSS_SELECTOR, ".event-lightbox-close")
+            close.send_keys(Keys.ARROW_LEFT)
+            wait.until(lambda d: d.find_element(By.ID, "event-lightbox-title").text == "Replay sample 0")
+            self.assertEqual(wait.until(EC.visibility_of_element_located(preview)).get_property("naturalWidth"), 1024)
+            self.assertIsNone(images[-1].get_dom_attribute("src"))
+            close.send_keys(Keys.ESCAPE)
+            driver.execute_script("const list = document.getElementById('eventList'); list.scrollTop = list.scrollHeight")
+            wait.until(lambda _: images[-1].is_displayed())
+            driver.execute_script("arguments[0].scrollIntoView({block: 'nearest'})", images[-1])
+            wait.until(lambda _: images[-1].get_property("naturalWidth") == 256)
+
+        self.for_each_browser("validation_replay_lazy_loading", scenario)
 
     def test_validation_gallery_wraps_and_opens_mixed_media_in_lightbox(self):
         buffer = BytesIO()

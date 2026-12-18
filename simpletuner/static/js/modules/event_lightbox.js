@@ -182,8 +182,8 @@ class EventLightbox {
         const request = ++this.previewRequest;
 
         this.releasePreview();
-        loading.style.display = 'block';
-        loading.style.color = '';
+        loading.style.display = 'flex';
+        loading.classList.remove('failed');
         loading.textContent = 'Loading...';
 
         const label = trigger.dataset.lightboxLabel || thumbnail.getAttribute('alt') || (isVideo ? 'Video' : 'Image');
@@ -209,7 +209,7 @@ class EventLightbox {
         preview.addEventListener('error', () => {
             if (request !== this.previewRequest) return;
             loading.textContent = isVideo ? 'Failed to load video' : 'Failed to load image';
-            loading.style.color = '#dc3545';
+            loading.classList.add('failed');
         });
         this.preview = preview;
         container.prepend(preview);

@@ -305,6 +305,12 @@ class CallbackService:
             if (event := snapshot.get(idx)) is not None and not self._should_suppress_event(event)
         ]
 
+    def get_by_index(self, index: int) -> CallbackEvent | None:
+        """Look up one retained event without walking the remaining history."""
+        with self._lock:
+            event = self._typed_by_index.get(index)
+            return event if event and not self._should_suppress_event(event) else None
+
     def stream_since(self, index: int) -> list[CallbackEvent]:
         """Return all events newer than the provided index."""
         with self._lock:

@@ -79,7 +79,7 @@ class TestCheckpointsService(unittest.TestCase):
         with Image.open(BytesIO(thumbnail)) as image:
             self.assertEqual(image.size, (640, 213))
             self.assertEqual(image.format, "JPEG")
-        with patch("simpletuner.simpletuner_sdk.server.services.checkpoints_service.GALLERY_MAX_THUMBNAIL_PIXELS", 2):
+        with patch("simpletuner.simpletuner_sdk.server.services.validation_media.GALLERY_MAX_THUMBNAIL_PIXELS", 2):
             page = self.service.gallery_page(root, "checkpoint-1", offset=0, limit=2, images_only=True)
             self.assertEqual(len(page["assets"]), 2)
             self.assertTrue(all("data" not in asset for asset in page["assets"]))

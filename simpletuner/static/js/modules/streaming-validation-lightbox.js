@@ -169,18 +169,7 @@ class StreamingValidationLightbox {
     }
 
     handleValidationEvent(payload) {
-        console.log('[StreamingValidationLightbox] Received validation event:', payload);
-
-        // Only handle validation.image events (intermediary samples)
-        if (payload.type !== 'validation.image') {
-            console.log('[StreamingValidationLightbox] Skipping - not validation.image type:', payload.type);
-            return;
-        }
-
-        if (payload.is_replay) {
-            console.log('[StreamingValidationLightbox] Skipping - is_replay flag set');
-            return;
-        }
+        if (payload.type !== 'validation.image' || payload.is_replay) return;
 
         console.log('[StreamingValidationLightbox] Processing validation image');
 
