@@ -804,6 +804,22 @@ def save_model_card(
     args = StateTracker.get_args()
     model_family = StateTracker.get_model_family()
     base_model = _model_card_base_model(args, base_model)
+    if model_family == "qwen4":
+        with open(os.path.join(repo_folder, "README.md"), "w", encoding="utf-8") as card:
+            card.write(
+                f"""---
+library_name: peft
+tags: [qwen4, lora, simpletuner]
+inference: false
+---
+
+# Qwen4 LoRA
+
+SimpleTuner trained this adapter for {global_step} steps. Load it with
+`PeftModel.from_pretrained(base_model, adapter_directory)` using the matching Qwen4 checkpoint.
+"""
+            )
+        return
     validation_prompts = _normalize_validation_prompts(validation_prompts)
     prompts_by_shortname = dict(zip(validation_shortnames or [], validation_prompts or []))
     logger.debug(f"Validating from prompts: {validation_prompts}")

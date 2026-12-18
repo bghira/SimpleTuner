@@ -553,7 +553,8 @@ class SaveHookManager:
         from collections import Counter
 
         if any(
-            dataset.uses_native_schedule
+            dataset.config.get("dataset_type") == "text"
+            or dataset.uses_native_schedule
             or dataset.requires_complete_preparation
             or dataset.config.get("caption_strategy") == "webshart"
             or (dataset.text_embed_cache is not None and dataset.text_embed_cache.text_cache_ondemand)

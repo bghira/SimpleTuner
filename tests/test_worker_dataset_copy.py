@@ -189,6 +189,34 @@ class DatasetCopyTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(DatasetInventory(self.data, self.root).plan())
         self.assertIsNone(DatasetInventory(self.data, self.root / "different", unrestricted=True).plan())
 
+    def test_text_copy_includes_only_jsonl_and_referenced_media(self):
+        shard = self.folder / "records"
+        shard.mkdir()
+        (self.folder / "unused.jpg").touch()
+        (self.folder / "video.mp4").touch()
+        row = {
+            "prompt": "Describe",
+            "completion": "A train",
+            "images": ["image.jpg"],
+            "videos": ["video.mp4"],
+        }
+        (shard / "cases.jsonl").write_text(json.dumps(row))
+        data = [dict(self.data[0], dataset_type="text")]
+        inventory = DatasetInventory(data, self.root)
+        self.assertEqual(set(inventory.files), {"0/records/cases.jsonl", "0/image.jpg", "0/video.mp4"})
+        self.assertEqual(inventory.plan()["count"], 3)
+        self.assertEqual(inventory.media_counts[0], 1)
+        destination = self.root / "worker"
+        response = httpx.Response(200, content=b"".join(inventory.archive()))
+        cache._unpack(response, destination, inventory.plan(), lambda: False)
+        copied = DatasetInventory([dict(data[0], instance_data_dir=str(destination / "0"))], destination)
+        self.assertEqual(set(copied.files), set(inventory.files))
+        self.assertEqual(copied.size, inventory.size)
+        self.image.unlink()
+        self.assertIsNone(DatasetInventory(data, self.root).plan())
+        (shard / "cases.jsonl").write_text(json.dumps({"text": "plain"}))
+        self.assertEqual(DatasetInventory(data, self.root).plan()["count"], 1)
+
     async def test_agent_downloads_before_start_and_preserves_authored_paths(self):
         event = await WorkerManager._submit_event(self.job, [self.worker])
         response = await self.fetch()

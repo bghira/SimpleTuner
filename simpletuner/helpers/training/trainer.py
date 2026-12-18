@@ -6954,7 +6954,9 @@ class Trainer:
 
     @staticmethod
     def _registered_training_datasets():
-        return StateTracker.get_datasets(DatasetType.IMAGE, DatasetType.VIDEO, DatasetType.AUDIO, DatasetType.CAPTION)
+        return StateTracker.get_datasets(
+            DatasetType.IMAGE, DatasetType.VIDEO, DatasetType.AUDIO, DatasetType.CAPTION, DatasetType.TEXT
+        )
 
     def _training_datasets(self):
         eval_ids = selected_dataset_ids(getattr(self.config, "eval_dataset_id", None))

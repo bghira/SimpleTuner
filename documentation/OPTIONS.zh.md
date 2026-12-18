@@ -62,6 +62,8 @@ simpletuner configure config/foo/config.json
 - **内容**：指定训练的模型架构。
 - 使用已注册的系列 ID，例如 `pixart`、`cosmos`、`hdit_plus` 或 `z_image`。训练器帮助的 `--model_family` 条目列出了可用 ID。
 
+`--model_family=qwen4` — 运行 `pip install '.[qwen4]'`，为 `Qwen/Qwen4-35B-A3B` 设置 `--model_type=lora --lora_type=standard`。仅对可信检查点启用 `--trust_remote_code`。使用[文本数据集](DATALOADER.zh.md#text)。训练会导出 PEFT 适配器并禁用扩散验证。
+
 ### `--model_flavour`
 
 选择 `--model_family` 中的检查点变体。`qwen_image` 的默认值是 `v2.1`（`Qwen/Qwen-Image-2.1`）。若要训练旧架构，请明确设置 `v1.0`、`v2.0` 或现有的 `edit-*` 版本；适配器、嵌入缓存和潜变量缓存不能与 2.1 互换。参阅 [Qwen Image 快速入门](quickstart/QWEN_IMAGE_2-1.zh.md)。

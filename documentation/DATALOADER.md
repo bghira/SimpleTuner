@@ -59,10 +59,26 @@ Use **Dataset Plan** in `simpletuner config [CONFIG_FILE]` to add, edit, or remo
 
 ### `dataset_type`
 
-- **Values:** `image` | `video` | `audio` | `caption` | `text_embeds` | `image_embeds` | `conditioning_image_embeds` | `conditioning`
+- **Values:** `image` | `video` | `audio` | `caption` | `text` | `text_embeds` | `image_embeds` | `conditioning_image_embeds` | `conditioning`
 - **Description:** `image`, `video`, and `audio` datasets contain primary training samples. `text_embeds` contain the outputs of the text encoder cache, `image_embeds` contain the VAE latents (when a model uses one), and `conditioning_image_embeds` store cached conditioning image embeddings (such as CLIP vision features). When a dataset is marked as `conditioning`, it is possible to pair it to your `image` dataset via [the conditioning_data option](#conditioning_data)
 - **Note:** Text and image embed datasets are defined differently than image datasets are. A text embed dataset stores ONLY the text embed objects. An image dataset stores the training data.
 - **Note:** Don't combine images and video in a **single** dataset. Split them out.
+
+### `text`
+
+In Dataset, select **Add text dataset**, choose a local folder and use **Preview first record**. Each line in its .jsonl files is one training example. Subfolders are included. Set `shuffle` to `false` to preserve order. Use the same files and sampling settings to resume.
+
+```json
+[{"id":"chat","type":"local","dataset_type":"text","instance_data_dir":"data/chat","train_batch_size":1,"shuffle":true}]
+```
+
+Plain text trains all next tokens. For pairs and chats only assistant responses contribute to the loss. After an optional system message, alternate user and assistant turns. An assistant can include `reasoning_content`. Images and videos are attached to the first user turn. Paths are relative to `instance_data_dir`. Choose `fps` or `num_frames` for video. Records exceeding `--tokenizer_max_length` (default 16,384 including media) are rejected.
+
+```jsonl
+{"text":"A robin is a bird."}
+{"prompt":"What is on the table?","completion":"A pear.","images":["photo.jpg"]}
+{"messages":[{"role":"user","content":"What moves?"},{"role":"assistant","content":"A train."}],"videos":["clip.mp4"],"media_kwargs":{"num_frames":8}}
+```
 
 ### `caption_file_extensions`
 
@@ -113,7 +129,7 @@ For local caption discovery, the generated output directory must be outside the 
 
 For image and video datasets, a single positive integer applies to every resolution. To use a smaller batch at higher resolutions, pair `"resolution": [512, 1024]` with `"train_batch_size": [8, 2]`. This gives 8 samples at 512 and 2 at 1024. The lists must have the same length and order. Count repeated resolutions before deduplication and give them the same batch size. In the WebUI, enter `8, 2` under **Sampling → Batch Size**.
 
-- **Training behavior:** Independently sampled primary datasets (`image`, `video`, `audio`, `caption`) use the resolved value as their training microbatch size. `conditioning` is paired auxiliary data; its resolved value can still size metadata buckets, but it does not create an independent training microbatch or contribute separately to optimizer-update sample accounting.
+- **Training behavior:** Independently sampled primary datasets (`image`, `video`, `audio`, `caption`, `text`) use the resolved value as their training microbatch size. `conditioning` is paired auxiliary data; its resolved value can still size metadata buckets, but it does not create an independent training microbatch or contribute separately to optimizer-update sample accounting.
 - **Description:** Overrides the global `--train_batch_size` for this dataset. For primary datasets, the resolved value controls sampler microbatch size, bucket sizing, and instantaneous sample count whenever selected. For `conditioning`, it only affects metadata and bucket preparation. Leave unset to use the global value.
 - **Gradient accumulation:** An accumulation window can select datasets with different resolved microbatch sizes. The optimizer update's global sample total is the sum of the actual local microbatch sizes across every accumulation microstep and data-parallel rank; a selected dataset without an override uses the global default on that rank.
 - **Global reference:** Trainer-level learning-rate scaling and other static configuration or reporting that require one fixed batch size continue to use the global `--train_batch_size`. Therefore, the usual global/effective batch-size formula is a configured reference when dataset overrides are mixed, not an exact sample count for every optimizer update.

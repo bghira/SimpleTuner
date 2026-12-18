@@ -1551,7 +1551,7 @@ _MEDIA_DATASET_FIELDS = (
         description="one positive integer, or comma-separated sizes in resolution order for image and video datasets",
         type="text",
         placeholder="Use global",
-        datasetTypes=["image", "video", "audio", "caption"],
+        datasetTypes=["image", "video", "audio", "caption", "text"],
         advanced=True,
     ),
     DatasetField(
@@ -1579,6 +1579,28 @@ for _blueprint in _BLUEPRINTS:
             for field in _MEDIA_DATASET_FIELDS
             if not field.datasetTypes or set(field.datasetTypes).intersection(_blueprint.datasetTypes)
         )
+
+
+_BLUEPRINTS.append(
+    BackendBlueprint(
+        id="local-text",
+        backendType="local",
+        datasetTypes=["text"],
+        label="local text",
+        description="read Qwen4 text with optional images and videos from local JSONL files",
+        defaults={"type": "local", "shuffle": True, "repeats": 0},
+        fields=[
+            DatasetField(id="id", label="dataset ID", type="text", required=True),
+            DatasetField(id="instance_data_dir", label="JSONL directory", type="text", required=True),
+            DatasetField(id="shuffle", label="shuffle each epoch", type="toggle", defaultValue=True),
+            *[
+                field.model_copy(deep=True)
+                for field in _BLUEPRINTS[0].fields
+                if field.id in {"repeats", "probability", "train_batch_size"}
+            ],
+        ],
+    )
+)
 
 
 def get_dataset_blueprints() -> List[BackendBlueprint]:

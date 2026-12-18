@@ -268,6 +268,7 @@ _is_building_dist = any(arg in sys.argv for arg in ("bdist_wheel", "sdist", "bui
 
 # Optional extras
 extras_require = {
+    "qwen4": ["transformers>=5.27.1", "xgrammar>=0.2.9"],
     "jxl": ["pillow-jxl-plugin>=1.3.1"],
     "captioning": list(CAPTIONING_DEPENDENCIES),
     "captioning-cuda13": list(CAPTIONING_DEPENDENCIES),

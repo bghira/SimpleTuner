@@ -18,7 +18,7 @@ from .dataset_worker import dataset_worker
 logger = logging.getLogger(__name__)
 
 # Model families that do not use text embedding caches.
-_NO_TEXT_EMBED_MODELS = frozenset({"heartmula", "omnigen"})
+_NO_TEXT_EMBED_MODELS = frozenset({"qwen4", "heartmula", "omnigen"})
 
 
 class CacheType(str, Enum):

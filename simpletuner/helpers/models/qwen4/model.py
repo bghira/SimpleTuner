@@ -1,0 +1,219 @@
+"""Qwen4 instruction and language model tuning."""
+
+from pathlib import Path
+
+import torch
+from huggingface_hub import snapshot_download
+from peft import PeftModel
+from safetensors.torch import load_file, save_file
+from torch.nn.utils.rnn import pad_sequence
+from transformers.dynamic_module_utils import get_class_from_dynamic_module
+
+from simpletuner.helpers.models.common import ModelFoundation, ModelTypes, PipelineTypes, PredictionTypes
+from simpletuner.helpers.models.registry import ModelRegistry
+from simpletuner.helpers.training.nextlat import nextlat_enabled_from_config
+
+REPO = "Qwen/Qwen4-35B-A3B"
+REVISION = "c93e56b88723044caa5fb44d752795e41f7a0cc8"
+
+
+def next_token_loss(hidden, weight, labels):
+    targets = labels[:, 1:]
+    supervised = targets.ne(-100)
+    return torch.nn.functional.linear_cross_entropy(
+        hidden[:, :-1][supervised],
+        weight,
+        targets[supervised],
+        options=torch.nn.LinearCrossEntropyOptions(batch_chunk_size=128),
+    )
+
+
+def encode_record(record, encoder, processor, max_length):
+    tokenizer = processor.tokenizer
+    if "text" in record:
+        ids = tokenizer.tokenize_segment(record["text"], allow_special=False) + [tokenizer.eos_token_id]
+        labels = ids
+    else:
+        messages = record["messages"].copy()
+        visuals = [{"type": kind} for kind in ("image", "video") for _ in record.get(kind + "s", [])]
+        if visuals:
+            index = int(messages[0]["role"] == "system")
+            messages[index] = dict(messages[index], content=visuals + [{"type": "text", "text": messages[index]["content"]}])
+        reasoning = "high" if any("reasoning_content" in message for message in messages) else "off"
+        ids, labels = encoder.render_tokens_and_labels(messages, reasoning_effort=reasoning)
+    inputs = processor(
+        input_ids=ids,
+        images=record.get("images") or None,
+        videos=record.get("videos") or None,
+        return_tensors="pt",
+        **record.get("media_kwargs", {}),
+    )
+    tokens = inputs["input_ids"][0]
+    if len(tokens) > max_length:
+        raise ValueError(
+            f"Record needs {len(tokens)} tokens after media expansion. Increase tokenizer_max_length ({max_length}) or shorten the record."
+        )
+    # All visual expansion precedes the first response. Align the supervised suffix from the right.
+    target = torch.full_like(tokens, -100)
+    target[-len(labels) :] = torch.tensor(labels)
+    supervised = target.ne(-100)
+    if not supervised[1:].any() or not torch.equal(tokens[supervised], target[supervised]):
+        raise ValueError("Qwen4 needs at least one correctly aligned next-token target.")
+    inputs["labels"] = target.unsqueeze(0)
+    return inputs
+
+
+def collate_records(rows, pad_id, device):
+    padding = {"input_ids": pad_id, "attention_mask": 0, "labels": -100, "mm_token_type_ids": 0}
+    batch = {}
+    for key in (*padding, "pixel_values", "pixel_values_videos", "image_grid_thw", "video_grid_thw"):
+        values = [row[key] for row in rows if key in row]
+        if key in padding:
+            batch[key] = pad_sequence([item[0] for item in values], batch_first=True, padding_value=padding[key])
+        elif values:
+            batch[key] = torch.cat(values)
+    return {key: value.to(device) for key, value in batch.items()}
+
+
+class Qwen4Base(ModelFoundation):
+    MODEL_TYPE = ModelTypes.TRANSFORMER
+    TEXT_ENCODER_CONFIGURATION = {}
+    AUTOENCODER_CLASS = None
+    ENABLED_IN_WIZARD = False
+    SUPPORTS_CONTROLNET = False
+
+    def __init__(self, config, accelerator):
+        super().__init__(config, accelerator)
+        self.model = self.vae = self.tokenizers = self.text_encoders = None
+
+    def check_user_config(self):
+        if getattr(self.config, "scheduled_sampling_max_step_offset", 0) or getattr(
+            self.config, "scheduled_sampling_reflexflow", False
+        ):
+            raise ValueError(f"{self.NAME} does not support scheduled sampling or ReflexFlow.")
+        if self.config.trust_remote_code is not True:
+            raise ValueError(
+                f"{self.NAME} requires --trust_remote_code for the model and tokenizer. Only enable it for trusted sources."
+            )
+        if self.config.train_text_encoder or self.config.controlnet or self.config.distillation_method:
+            raise ValueError(f"{self.NAME} requires supervised training without a separate text encoder or ControlNet.")
+        if (
+            self.config.fsdp_enable
+            or self.config.base_model_precision != "no_change"
+            or self.config.quantization_config is not None
+        ):
+            raise ValueError(f"{self.NAME} requires an unquantized model without FSDP.")
+        if self.config.tokenizer_max_length is not None and self.config.tokenizer_max_length <= 0:
+            raise ValueError(f"{self.NAME} requires a positive tokenizer_max_length.")
+        if self.config.pretrained_model_name_or_path == self.RELEASE and not self.config.revision:
+            self.config.revision = self.REVISION
+        self.config.validation_disable = True
+
+    def resolve_source(self):
+        from transformers.utils.versions import require_version
+
+        self.check_user_config()
+        for dependency in ("transformers>=5.27.1", "xgrammar>=0.2.9"):
+            require_version(dependency, f"Install simpletuner[qwen4] for the {self.NAME} model and tokenizer.")
+        source = self.config.pretrained_model_name_or_path
+        return Path(source) if Path(source).is_dir() else Path(snapshot_download(source, revision=self.config.revision))
+
+    def prepare_batch(self, batch, state):
+        encoded = [self._encode_record(record, self.config.tokenizer_max_length or 16384) for record in batch["records"]]
+        inputs = self.collate_records(encoded, self.tokenizer.pad_token_id, self.accelerator.device)
+        return dict(
+            inputs,
+            data_backend_id=batch["data_backend_id"],
+            is_regularisation_data=batch.get("is_regularisation_data", False),
+        )
+
+    def unload(self):
+        self.processor = self.tokenizer = self.encoder = None
+        super().unload()
+
+    def _encode_prompts(self, prompts, is_negative_prompt=False):
+        raise NotImplementedError(f"{self.NAME} tokenizes complete records.")
+
+    def convert_text_embed_for_pipeline(self, text_embedding):
+        raise NotImplementedError(f"{self.NAME} does not use cached text embeddings.")
+
+    convert_negative_text_embed_for_pipeline = convert_text_embed_for_pipeline
+
+
+class Qwen4(Qwen4Base):
+    NAME = "Qwen4"
+    MODEL_DESCRIPTION = "Tune Qwen4 on text and conversations with optional images and videos."
+    MODEL_LICENSE = "apache-2.0"
+    RELEASE = REPO
+    REVISION = REVISION
+    MODEL_SUBFOLDER = "transformer"
+    PREDICTION_TYPE = PredictionTypes.AUTOREGRESSIVE_NEXT_TOKEN
+    DEFAULT_MODEL_FLAVOUR = "35b-a3b"
+    HUGGINGFACE_PATHS = {DEFAULT_MODEL_FLAVOUR: REPO}
+    DEFAULT_PIPELINE_TYPE = PipelineTypes.LANGUAGE
+    PIPELINE_CLASSES = {PipelineTypes.LANGUAGE: PeftModel}
+    DEFAULT_LORA_TARGET = ["q_proj", "k_proj", "v_proj", "o_proj", "in_proj_qkv", "out_proj"]
+    DEFAULT_LORA_EXCLUDE_TARGETS = r"model\.visual\..*"
+    SUPPORTS_LORA = True
+    collate_records = staticmethod(collate_records)
+
+    def check_user_config(self):
+        super().check_user_config()
+        if self.config.model_type != "lora" or self.config.lora_type.lower() != "standard":
+            raise ValueError("Select standard LoRA for Qwen4.")
+        if self.xm_config.enabled or nextlat_enabled_from_config(self.config):
+            raise ValueError("Qwen4 next-token training does not support XM or NextLat.")
+
+    def load_model(self, move_to_device=True):
+        path = self.resolve_source()
+        from transformers import AutoProcessor
+
+        from .training import Qwen4TrainingModel
+
+        self.MODEL_CLASS = Qwen4TrainingModel
+        self.processor = AutoProcessor.from_pretrained(path, trust_remote_code=True, local_files_only=True)
+        self.tokenizer = self.processor.tokenizer
+        self.encoder = get_class_from_dynamic_module("encoding_qwen4.Qwen4ChatEncoder", str(path), local_files_only=True)(
+            self.tokenizer
+        )
+        self.model = Qwen4TrainingModel.from_pretrained(
+            path, dtype=self.config.weight_dtype, attn_implementation="sdpa", use_kernels=False, local_files_only=True
+        )
+
+    def _encode_record(self, record, max_length):
+        return encode_record(record, self.encoder, self.processor, max_length)
+
+    def model_predict(self, prepared_batch, custom_timesteps=None):
+        inputs = {
+            key: value for key, value in prepared_batch.items() if key not in ("data_backend_id", "is_regularisation_data")
+        }
+        return {"loss": self.model(**inputs)}
+
+    def loss_with_logs(self, prepared_batch, model_output, apply_conditioning_mask=True):
+        loss = model_output["loss"]
+        return loss, {"language/cross_entropy": loss.detach()}
+
+    def save_lora_weights(self, save_directory, transformer_lora_layers, **kwargs):
+        directory = Path(save_directory)
+        directory.mkdir(parents=True, exist_ok=True)
+        source = self.config.pretrained_model_name_or_path
+        self.lora_config.base_model_name_or_path = None if Path(source).is_dir() else source
+        self.lora_config.revision = self.config.revision
+        self.lora_config.save_pretrained(directory)
+        weights = {"base_model.model." + key: value for key, value in transformer_lora_layers.items()}
+        save_file(weights, directory / "adapter_model.safetensors", metadata={"format": "pt"})
+
+    def load_lora_weights(self, models, input_dir):
+        from peft import get_peft_model_state_dict, set_peft_model_state_dict
+
+        model = self.accelerator.unwrap_model(models.pop())
+        state = {
+            k.removeprefix("base_model.model."): v
+            for k, v in load_file(Path(input_dir) / "adapter_model.safetensors").items()
+        }
+        if state.keys() != get_peft_model_state_dict(model).keys():
+            raise ValueError("Qwen4 checkpoint adapter targets do not match this run.")
+        set_peft_model_state_dict(model, state)
+
+
+ModelRegistry.register("qwen4", Qwen4)

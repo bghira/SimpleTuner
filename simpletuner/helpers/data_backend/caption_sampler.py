@@ -1,4 +1,4 @@
-"""Sampler for caption-only datasets."""
+"""Checkpointable sampler for captions and structured records."""
 
 from __future__ import annotations
 
@@ -17,13 +17,18 @@ from simpletuner.helpers.training.state_tracker import StateTracker
 logger = logging.getLogger(__name__)
 
 
-class CaptionSampler(Sampler):
-    """Simple shuffle + repeat sampler that yields caption metadata ids in batches."""
+class RecordSampler(Sampler):
+    """Shard, shuffle and checkpoint a sequence of record IDs."""
+
+    record_type = "Record"
+
+    def _revision(self):
+        return {"records_sha256": self.metadata_backend.revision}
 
     def __init__(
         self,
         id: str,
-        metadata_backend: CaptionMetadataBackend,
+        metadata_backend,
         accelerator,
         batch_size: int,
         *,
@@ -87,7 +92,7 @@ class CaptionSampler(Sampler):
             "parallelism": {
                 key: getattr(parallelism, key, 1) for key in ("dp_replicate_size", "dp_shard_size", "cp_size", "tp_size")
             },
-            "captions_sha256": self.metadata_backend.caption_revision(),
+            **self._revision(),
         }
 
     def save_state(self, state_path: str) -> None:
@@ -97,17 +102,17 @@ class CaptionSampler(Sampler):
     def load_states(self, state_path: str, *, next_epoch: int | None = None) -> None:
         state = self.state_manager.load_state(state_path)
         if not state:
-            raise ValueError(f"Caption sampler '{self.id}' checkpoint state is missing.")
+            raise ValueError(f"{self.record_type} sampler '{self.id}' checkpoint state is missing.")
         layout = self._checkpoint_layout()
         if state["layout"] != layout:
             changed = [key for key, value in layout.items() if state["layout"].get(key) != value]
             raise ValueError(
-                f"Caption sampler resume requires unchanged dataset and topology; changed: {', '.join(changed)}."
+                f"{self.record_type} sampler resume requires unchanged dataset and topology; changed: {', '.join(changed)}."
             )
         epoch, cursor = state["epoch"], state["cursor"]
         mixing_pass = state.get("mixing_pass", 0)
         if type(mixing_pass) is not int or mixing_pass < 0:
-            raise ValueError("Invalid caption dataset mixing pass.")
+            raise ValueError(f"Invalid {self.record_type.lower()} dataset mixing pass.")
         if (
             not isinstance(epoch, int)
             or epoch < 0
@@ -116,11 +121,11 @@ class CaptionSampler(Sampler):
             or cursor > len(self) * self.batch_size
             or cursor % self.batch_size
         ):
-            raise ValueError("Caption sampler checkpoint has an invalid epoch or cursor.")
+            raise ValueError(f"{self.record_type} sampler checkpoint has an invalid epoch or cursor.")
         if next_epoch is not None:
-            completed_epoch = next_epoch - 2  # Caption sampler epochs are zero-based.
+            completed_epoch = next_epoch - 2  # Sampler epochs are zero-based.
             if epoch != completed_epoch and (self.tracks_consumed_batches or epoch != completed_epoch + 1):
-                raise ValueError("Caption sampler checkpoint does not match the completed epoch.")
+                raise ValueError(f"{self.record_type} sampler checkpoint does not match the completed epoch.")
             epoch, cursor = completed_epoch + 1, 0
         self.mixing_pass = 0 if next_epoch is not None else mixing_pass
         self.epoch = epoch
@@ -130,7 +135,8 @@ class CaptionSampler(Sampler):
 
     def log_state(self) -> None:
         logger.info(
-            "Caption sampler %s: epoch=%s, consumed_batches=%s/%s",
+            "%s sampler %s: epoch=%s, consumed_batches=%s/%s",
+            self.record_type,
             self.id,
             self.epoch,
             self._cursor // self.batch_size,
@@ -140,7 +146,7 @@ class CaptionSampler(Sampler):
     # ------------------------------------------------------------------
     # Sampler protocol
     # ------------------------------------------------------------------
-    def __iter__(self) -> Iterator[Tuple[str, ...]]:
+    def __iter__(self) -> Iterator[Tuple[str | int, ...]]:
         if self._epoch_entries is None:
             metadata_ids = self.metadata_backend.list_metadata_ids()
             if not metadata_ids:
@@ -168,7 +174,7 @@ class CaptionSampler(Sampler):
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
-    def _prepare_epoch_entries(self, metadata_ids: Sequence[str]) -> List[str]:
+    def _prepare_epoch_entries(self, metadata_ids: Sequence[str | int]) -> List[str | int]:
         entries = list(metadata_ids) * max(self.repeats + 1, 1)
         if not entries:
             return []
@@ -212,3 +218,11 @@ class CaptionSampler(Sampler):
         num_replicas = max(self._num_replicas(), 1)
         world_batch = max(self.batch_size * num_replicas, 1)
         return int(math.ceil(current_size / world_batch) * world_batch)
+
+
+class CaptionSampler(RecordSampler):
+    record_type = "Caption"
+    metadata_backend: CaptionMetadataBackend
+
+    def _revision(self):
+        return {"captions_sha256": self.metadata_backend.caption_revision()}

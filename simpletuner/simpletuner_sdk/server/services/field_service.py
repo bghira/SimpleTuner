@@ -1044,14 +1044,15 @@ class FieldService:
         is_video_model = self._is_video_model(combined_config)
 
         filtered_fields: List[Any] = []
+        selected_family = self._get_config_value(combined_config, "model_family")
 
         for field in fields:
             model_specific = getattr(field, "model_specific", None)
-            if model_specific:
-                selected_family = self._get_config_value(combined_config, "model_family")
-                if not selected_family or selected_family not in model_specific:
-                    continue
+            if model_specific and selected_family not in model_specific:
+                continue
             name = field.name
+            if selected_family == "qwen4" and name.startswith(("scheduled_sampling_", "xm_", "nextlat_")):
+                continue
 
             # Skip WebUI-only fields (fields marked with webui_only=True in the registry)
             if getattr(field, "webui_only", False):
@@ -1097,8 +1098,7 @@ class FieldService:
                     continue
 
             if name in {"hidream_use_load_balancing_loss", "hidream_load_balancing_loss_weight"}:
-                model_family = self._get_config_value(combined_config, "model_family")
-                if model_family != "hidream":
+                if selected_family != "hidream":
                     continue
 
             filtered_fields.append(field)

@@ -7,6 +7,7 @@ import stat
 import time
 from pathlib import Path
 
+from simpletuner.helpers.data_backend.records import RECORD_TYPES, parse_record, referenced_media
 from simpletuner.helpers.disk_use_estimator import MEDIA_TYPES, active_datasets
 from simpletuner.helpers.training import image_file_extensions
 from simpletuner.worker_artifacts import tar_chunks
@@ -38,10 +39,12 @@ class DatasetInventory:
         self.media_counts = {}
         self.files = {}
         self.error = None
+        record_slots = {}
         for index, dataset in active_datasets(datasets):
             if dataset.get("type") not in ("local", None, ""):
                 continue
-            if dataset.get("dataset_type", "image") not in MEDIA_TYPES:
+            kind = dataset.get("dataset_type", "image")
+            if kind not in RECORD_TYPES and kind not in MEDIA_TYPES:
                 continue
             directory = dataset.get("instance_data_dir")
             if not directory:
@@ -52,6 +55,8 @@ class DatasetInventory:
                 continue
             path = Path(directory).expanduser()
             self.slots[str(index)] = self.paths.setdefault(path, len(self.paths))
+            if kind in RECORD_TYPES:
+                record_slots[self.slots[str(index)]] = kind
 
         self.remaining = 20000
         self.deadline = time.monotonic() + 1
@@ -70,14 +75,14 @@ class DatasetInventory:
                     or any(name.startswith(".") for name in path.relative_to(root).parts)
                 ):
                     self.error = "Choose a visible dataset subfolder without symbolic links."
-                self._scan(path, slot)
+                self._scan(path, slot, record_type=record_slots.get(slot))
             except (OSError, RuntimeError):
                 self.complete = False
         if not self.complete:
             self.error = "Copy unavailable. The folder scan was incomplete or found a link or inaccessible path."
         self.size = sum(identity[2] for _, identity in self.files.values())
 
-    def _scan(self, directory, slot):
+    def _scan(self, directory, slot, *, record_type=None):
         pending = [directory]
         media = set()
         count = 0
@@ -103,7 +108,14 @@ class DatasetInventory:
                     self.local_bytes += info.st_size
                     extension = path.suffix.lower().lstrip(".")
                     name = f"{slot}/{path.relative_to(directory).as_posix()}"
-                    if extension in image_file_extensions:
+                    if record_type:
+                        if path.suffix != ".jsonl":
+                            continue
+                        self.files[name] = path, _identity(info)
+                        count += self._scan_records(path, directory, slot, record_type)
+                        if not self.complete or self.error:
+                            return
+                    elif extension in image_file_extensions:
                         count += 1
                         media.add(path.with_suffix(""))
                         self.files[name] = path, _identity(info)
@@ -111,11 +123,36 @@ class DatasetInventory:
                         captions[name] = path, _identity(info)
         if self.complete:
             self.media_counts[slot] = count
+        if record_type:
+            if not count:
+                self.error = "No JSONL records found in the dataset folder."
+            return
         if not media:
             self.error = "No supported media found in one or more local dataset folders."
         for name, (path, identity) in captions.items():
             if path.with_suffix("") in media:
                 self.files[name] = path, identity
+
+    def _scan_records(self, path, directory, slot, record_type):
+        count = 0
+        with path.open("rb") as stream:
+            for line in stream:
+                if time.monotonic() > self.deadline:
+                    self.complete = False
+                    break
+                if not line.strip():
+                    continue
+                try:
+                    record = parse_record(line, kind=record_type, root=directory)
+                except ValueError:
+                    self.error = "Invalid JSONL record or unavailable media. Check the dataset preview."
+                    break
+                for asset in referenced_media(record):
+                    key = f"{slot}/{asset.relative_to(directory).as_posix()}"
+                    if key not in self.files:
+                        self.files[key] = asset, _identity(asset.stat())
+                count += 1
+        return count
 
     def plan(self):
         if self.error or not self.files:

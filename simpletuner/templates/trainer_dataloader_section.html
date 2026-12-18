@@ -72,7 +72,11 @@
                 </button>
             </div>
             <button type="button" class="btn btn-primary btn-sm" :disabled="datasetsLoading"
-                    @click="openWizard()" aria-haspopup="dialog" id="open-dataset-wizard">
+                    x-show="trainer.recordDatasetType && dataLoaderMode === 'builder'" @click="addManualDataset(trainer.recordDatasetType)">
+                <i class="fas fa-plus me-1" aria-hidden="true"></i><span x-text="'Add ' + trainer.recordDatasetType + ' dataset'"></span>
+            </button>
+            <button type="button" class="btn btn-primary btn-sm" :disabled="datasetsLoading"
+                    x-show="!trainer.recordDatasetType" @click="openWizard()" aria-haspopup="dialog" id="open-dataset-wizard">
                 <i class="fas fa-magic me-1"></i> Dataset Wizard
             </button>
         </div>
@@ -199,11 +203,9 @@
 
         <!-- Save Buttons -->
         <div class="mt-3 d-flex flex-wrap gap-2" x-show.important="!datasetConfigReadOnly">
-            <button type="button" class="btn"
-                    :class="{'btn-warning': hasUnsavedChanges, 'btn-primary': !hasUnsavedChanges}"
-                    data-save-dataset :disabled="trainer.datasetSaving || datasetsLoading" @click="saveDatasets()">
+            <button type="button" class="btn btn-primary" data-save-dataset :disabled="trainer.datasetSaving || datasetsLoading" @click="saveDatasets()">
                 <i class="fas fa-save"></i>
-                <span x-text="hasUnsavedChanges ? 'Save Dataset Configuration (unsaved changes)' : 'Save Dataset Configuration'"></span>
+                <span>Save Dataset<span class="d-none d-sm-inline"> Configuration</span></span>
                 <span x-show="hasUnsavedChanges" class="badge bg-danger ms-2">
                     <i class="fas fa-exclamation-circle"></i> Unsaved
                 </span>

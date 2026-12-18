@@ -62,6 +62,8 @@ Si se usa lora, `--lora_type` dicta si se usa PEFT o LyCORIS. Algunos modelos (P
 - **Qué**: Determina qué arquitectura de modelo se está entrenando.
 - Usa un identificador registrado como `pixart`, `cosmos`, `hdit_plus` o `z_image`. La ayuda del entrenador enumera los identificadores válidos en `--model_family`.
 
+`--model_family=qwen4` — Instala `pip install '.[qwen4]'` y usa `--model_type=lora --lora_type=standard` con `Qwen/Qwen4-35B-A3B`. Activa `--trust_remote_code` solo con fuentes de confianza. Usa [datos de texto](DATALOADER.es.md#text). El entrenamiento exporta un adaptador PEFT y desactiva la validación de difusión.
+
 ### `--model_flavour`
 
 Selecciona una variante de checkpoint dentro de `--model_family`. Para `qwen_image`, el valor predeterminado es `v2.1` (`Qwen/Qwen-Image-2.1`). Indique explícitamente `v1.0`, `v2.0` o una variante `edit-*` existente para entrenar una arquitectura anterior; los adaptadores y las cachés de embeddings/latentes no son intercambiables con 2.1. Consulte la [guía de Qwen Image](quickstart/QWEN_IMAGE_2-1.es.md).

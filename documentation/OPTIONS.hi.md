@@ -62,6 +62,8 @@ simpletuner configure config/foo/config.json
 - **What**: यह निर्धारित करता है कि कौन‑सा model architecture train किया जा रहा है।
 - `pixart`, `cosmos`, `hdit_plus` या `z_image` जैसी रजिस्टर्ड फ़ैमिली ID दें। ट्रेनर की मदद में `--model_family` के अंतर्गत सभी मान्य ID मिलेंगी।
 
+`--model_family=qwen4` — `pip install '.[qwen4]'` चलाएँ और `Qwen/Qwen4-35B-A3B` के साथ `--model_type=lora --lora_type=standard` का उपयोग करें। केवल विश्वसनीय चेकपॉइंट के लिए `--trust_remote_code` सक्षम करें। [टेक्स्ट डेटासेट](DATALOADER.hi.md#text) चुनें। प्रशिक्षण PEFT अडैप्टर निर्यात करता है और डिफ़्यूज़न सत्यापन बंद रहता है।
+
 ### `--model_flavour`
 
 `--model_family` के भीतर checkpoint का प्रकार चुनता है। `qwen_image` के लिए डिफ़ॉल्ट `v2.1` (`Qwen/Qwen-Image-2.1`) है। पुराने आर्किटेक्चर को प्रशिक्षित करने के लिए `v1.0`, `v2.0` या मौजूदा `edit-*` प्रकार स्पष्ट रूप से सेट करें; adapters और embedding/latent कैश 2.1 के साथ अदला-बदली नहीं किए जा सकते। [Qwen Image quickstart](quickstart/QWEN_IMAGE_2-1.hi.md) देखें।

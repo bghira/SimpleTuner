@@ -62,6 +62,8 @@ lora の場合、`--lora_type` で PEFT か LyCORIS かが決まります。PixA
 - **内容**: どのモデルアーキテクチャを学習するかを指定します。
 - `pixart`、`cosmos`、`hdit_plus`、`z_image` などの登録済み ID を指定します。有効な ID はトレーナーのヘルプの `--model_family` 欄で確認できます。
 
+`--model_family=qwen4` — `pip install '.[qwen4]'` を実行し、`Qwen/Qwen4-35B-A3B` に `--model_type=lora --lora_type=standard` を指定します。`--trust_remote_code` は信頼できる場合のみ有効にします。[テキストデータセット](DATALOADER.ja.md#text)を使用します。PEFT アダプターが出力され、拡散検証は無効になります。
+
 ### `--model_flavour`
 
 `--model_family` 内のチェックポイントの種類を選択します。`qwen_image` の既定値は `v2.1`（`Qwen/Qwen-Image-2.1`）です。旧アーキテクチャを学習する場合は `v1.0`、`v2.0`、または既存の `edit-*` を明示してください。アダプター、埋め込みキャッシュ、潜在キャッシュは 2.1 と互換性がありません。[Qwen Image クイックスタート](quickstart/QWEN_IMAGE_2-1.ja.md) を参照してください。

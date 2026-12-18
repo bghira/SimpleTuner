@@ -362,6 +362,7 @@ def delete_all_model_caches(accelerator) -> int:
 
 
 class PipelineTypes(Enum):
+    LANGUAGE = "language"
     IMG2IMG = "img2img"
     TEXT2IMG = "text2img"
     TEXT2AUDIO = "text2audio"

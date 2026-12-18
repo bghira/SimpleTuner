@@ -9,7 +9,7 @@ describe('Dataloader train batch size eligibility', () => {
         component.markAsUnsaved = jest.fn();
     });
 
-    test.each(['image', 'video', 'audio', 'caption'])(
+    test.each(['image', 'video', 'audio', 'caption', 'text'])(
         'allows independently sampled %s datasets',
         (datasetType) => {
             expect(component.supportsTrainBatchSize({ dataset_type: datasetType })).toBe(true);

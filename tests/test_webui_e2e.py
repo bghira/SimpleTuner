@@ -10812,6 +10812,87 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
 
         self.for_each_browser("dataset_resolution_list", scenario)
 
+    def test_text_dataset_preview_and_save(self) -> None:
+        root = self.config_dir / "texts"
+        root.mkdir()
+        self.seed_defaults(datasets_dir=root)
+        row = {
+            "prompt": "Describe what happened.",
+            "completion": "A training job failed.",
+            "images": ["screenshot.png"],
+            "videos": ["video.mp4"],
+        }
+        (root / "screenshot.png").touch()
+        (root / "video.mp4").touch()
+        (root / "tickets.jsonl").write_text(json.dumps(row) + "\n")
+        config_path = self.config_dir / "default" / "config.json"
+        config = json.loads(config_path.read_text())
+        config.update(
+            {
+                "--model_family": "qwen4",
+                "--model_flavour": "35b-a3b",
+                "--model_type": "lora",
+                "--pretrained_model_name_or_path": "Qwen/Qwen4-35B-A3B",
+                "--trust_remote_code": True,
+            }
+        )
+        config_path.write_text(json.dumps(config))
+
+        def scenario(driver, _browser):
+            page = self._trainer_page(driver)
+            datasets_tab = DatasetsTab(driver, base_url=self.base_url)
+            wait = WebDriverWait(driver, 12)
+
+            def visible(selector):
+                element = wait.until(
+                    lambda d: next((e for e in d.find_elements(By.CSS_SELECTOR, selector) if e.is_displayed()), False)
+                )
+                driver.execute_script("arguments[0].scrollIntoView({block:'center', behavior:'instant'})", element)
+                return element
+
+            def open_editor():
+                toggle = visible(".list-item-toggle")
+                if toggle.get_attribute("aria-expanded") != "true":
+                    toggle.click()
+                visible(".dataset-list-item-expanded [data-editor-tab=storage]").click()
+                return visible(".dataset-list-item-expanded textarea[placeholder='/path/to/data']")
+
+            page.navigate_to_trainer()
+            self.dismiss_onboarding(driver)
+            page.switch_to_datasets_tab()
+            page.wait_for_tab("datasets")
+            add = visible(".dataset-setup-actions .btn-primary")
+            self.assertIn("Add text dataset", add.text)
+            add.click()
+            directory = open_editor()
+            directory.send_keys(str(root), Keys.TAB)
+            visible("[data-preview-record]:enabled").click()
+            self.assertIn("Conversation 1 response", visible(".dataset-list-item-expanded table tbody tr").text)
+            self.assertEqual(visible("[data-record-inputs]").text, "1 image · 1 video")
+            visible(".dataset-list-item-expanded [data-editor-tab=sampling]").click()
+            self.assertFalse(driver.find_elements(By.CSS_SELECTOR, ".dataset-list-item-expanded [id^=regularisation-]"))
+            visible(".dataset-list-item-expanded input[data-setting=shuffle]").click()
+            visible(".dataset-list-item-expanded input[data-setting=train_batch_size]").send_keys("3", Keys.TAB)
+            datasets_tab.save_datasets()
+            (persisted,) = json.loads(config_path.with_name("multidatabackend.json").read_text())
+            self.assertEqual(persisted["dataset_type"], "text")
+            self.assertEqual(persisted["train_batch_size"], 3)
+            self.assertFalse(persisted["shuffle"])
+            self.assertNotIn("resolution", persisted)
+            self.assertNotIn("cache_dir_vae", persisted)
+            page.navigate_to_trainer()
+            self.dismiss_onboarding(driver)
+            page.switch_to_datasets_tab()
+            page.wait_for_tab("datasets")
+            self.assertEqual(open_editor().get_attribute("value"), str(root))
+            (root / "tickets.jsonl").write_text(json.dumps(row) + "\n")
+            visible("[data-preview-record]:enabled").click()
+            self.assertIn("Conversation 1 response", visible(".dataset-list-item-expanded table tbody tr").text)
+            visible(".dataset-list-item-expanded [data-editor-tab=sampling]").click()
+            self.assertFalse(visible(".dataset-list-item-expanded input[data-setting=shuffle]").is_selected())
+
+        self.for_each_browser("test_text_dataset_preview_and_save", scenario)
+
     def test_dataset_train_batch_size_marks_unsaved_and_saves_clean_json(self) -> None:
         """Dataset train_batch_size should only render and serialize for supported dataset types."""
         self.seed_defaults()

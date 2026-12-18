@@ -59,10 +59,26 @@ Datasets जोड़ने, संपादित करने या हटा
 
 ### `dataset_type`
 
-- **Values:** `image` | `video` | `audio` | `caption` | `text_embeds` | `image_embeds` | `conditioning_image_embeds` | `conditioning`
+- **Values:** `image` | `video` | `audio` | `caption` | `text` | `text_embeds` | `image_embeds` | `conditioning_image_embeds` | `conditioning`
 - **Description:** `image`, `video`, और `audio` datasets मुख्य training samples रखते हैं। `text_embeds` में text encoder cache के outputs होते हैं, `image_embeds` में VAE latents (जब मॉडल VAE उपयोग करता है) होते हैं, और `conditioning_image_embeds` cached conditioning image embeddings (जैसे Wan 2.2 I2V के लिए CLIP vision features) स्टोर करते हैं। जब किसी dataset को `conditioning` के रूप में चिन्हित किया जाता है, तो उसे [conditioning_data option](#conditioning_data) के जरिए `image` dataset से जोड़ा जा सकता है।
 - **Note:** Text और image embed datasets की परिभाषा image datasets से अलग होती है। Text embed dataset केवल text embed objects स्टोर करता है। Image dataset training data स्टोर करता है।
 - **Note:** images और video को **एक ही** dataset में न मिलाएं। इन्हें अलग करें।
+
+### `text`
+
+Dataset में **Add text dataset** चुनें, स्थानीय फ़ोल्डर चुनें और **Preview first record** दबाएँ। फ़ोल्डर और उपफ़ोल्डर की .jsonl फ़ाइलों की हर पंक्ति एक उदाहरण है। क्रम बनाए रखने के लिए `shuffle` को `false` करें। प्रशिक्षण फिर शुरू करते समय फ़ाइलें और सैंपलिंग सेटिंग वही रखें।
+
+```json
+[{"id":"chat","type":"local","dataset_type":"text","instance_data_dir":"data/chat","train_batch_size":1,"shuffle":true}]
+```
+
+सादे पाठ में सभी अगले टोकन पर प्रशिक्षण होता है। जोड़ों और बातचीत में केवल सहायक के उत्तरों पर लॉस की गणना होती है। वैकल्पिक सिस्टम संदेश के बाद उपयोगकर्ता और सहायक के संदेश बारी-बारी से रखें। सहायक के उत्तर में `reasoning_content` दे सकते हैं। चित्र और वीडियो पहले उपयोगकर्ता संदेश से जुड़ते हैं। पथ `instance_data_dir` के सापेक्ष दें। वीडियो के लिए `fps` या `num_frames` चुनें। `--tokenizer_max_length` (मीडिया सहित डिफ़ॉल्ट 16,384) से बड़े रिकॉर्ड अस्वीकार होते हैं।
+
+```jsonl
+{"text":"A robin is a bird."}
+{"prompt":"What is on the table?","completion":"A pear.","images":["photo.jpg"]}
+{"messages":[{"role":"user","content":"What moves?"},{"role":"assistant","content":"A train."}],"videos":["clip.mp4"],"media_kwargs":{"num_frames":8}}
+```
 
 ### `caption_file_extensions`
 
@@ -113,7 +129,7 @@ Datasets जोड़ने, संपादित करने या हटा
 
 इमेज और वीडियो डेटासेट में एक धनात्मक पूर्णांक देने पर वही बैच आकार सभी रिज़ॉल्यूशन पर लागू होता है। ज़्यादा रिज़ॉल्यूशन पर छोटा बैच इस्तेमाल करने के लिए `"resolution": [512, 1024]` के साथ `"train_batch_size": [8, 2]` दें। इससे 512 पर 8 और 1024 पर 2 सैंपल प्रति बैच मिलते हैं। दोनों सूचियों की लंबाई और क्रम समान होने चाहिए। दोहराए गए रिज़ॉल्यूशन भी गिनें और उनके लिए वही बैच आकार दें। WebUI में **Sampling → Batch Size** के तहत `8, 2` दर्ज करें।
 
-- **Training behavior:** Independently sampled primary datasets (`image`, `video`, `audio`, `caption`) resolved value को training microbatch size के रूप में उपयोग करते हैं। `conditioning` paired auxiliary data है; उसका resolved value metadata buckets का आकार तय कर सकता है, लेकिन अलग training microbatch नहीं बनाता और optimizer update की sample count में अलग से नहीं जुड़ता।
+- **Training behavior:** Independently sampled primary datasets (`image`, `video`, `audio`, `caption`, `text`) resolved value को training microbatch size के रूप में उपयोग करते हैं। `conditioning` paired auxiliary data है; उसका resolved value metadata buckets का आकार तय कर सकता है, लेकिन अलग training microbatch नहीं बनाता और optimizer update की sample count में अलग से नहीं जुड़ता।
 - **Description:** इस dataset के लिए global `--train_batch_size` को override करता है। Primary datasets के लिए resolved value sampler microbatch size, bucket sizing, और selected होने पर instantaneous sample count नियंत्रित करता है। `conditioning` के लिए यह केवल metadata और bucket preparation को प्रभावित करता है। Global value उपयोग करने के लिए unset छोड़ें।
 - **Gradient accumulation:** एक accumulation window अलग resolved microbatch sizes वाले datasets चुन सकती है। एक optimizer update का global sample total सभी accumulation microsteps और data-parallel ranks के actual local microbatch sizes का योग है; बिना override वाला selected dataset उस rank पर global default उपयोग करता है।
 - **Global reference:** Trainer-level learning-rate scaling और अन्य static configuration या reporting, जहाँ एक fixed batch size चाहिए, global `--train_batch_size` का ही उपयोग करते हैं। इसलिए mixed dataset overrides के साथ सामान्य global/effective batch-size formula configured reference है, हर optimizer update का exact sample count नहीं।

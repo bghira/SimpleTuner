@@ -59,10 +59,26 @@ Usa **Dataset Plan** en `simpletuner config [CONFIG_FILE]` para añadir, editar 
 
 ### `dataset_type`
 
-- **Valores:** `image` | `video` | `audio` | `caption` | `text_embeds` | `image_embeds` | `conditioning_image_embeds` | `conditioning`
+- **Valores:** `image` | `video` | `audio` | `caption` | `text` | `text_embeds` | `image_embeds` | `conditioning_image_embeds` | `conditioning`
 - **Descripción:** Los datasets `image`, `video` y `audio` contienen muestras de entrenamiento primarias. `text_embeds` contiene las salidas de la caché del encoder de texto, `image_embeds` contiene los latentes del VAE (cuando un modelo usa uno), y `conditioning_image_embeds` almacena embeddings de imagen de condicionamiento cacheados (por ejemplo, features de visión de CLIP). Cuando un dataset está marcado como `conditioning`, se puede emparejar con tu dataset `image` mediante [la opción conditioning_data](#conditioning_data)
 - **Nota:** Los datasets de text y image embeds se definen de forma diferente a los datasets de imagen. Un dataset de text embeds almacena SOLO los objetos de text embed. Un dataset de imagen almacena los datos de entrenamiento.
 - **Nota:** No combines imágenes y video en un **único** dataset. Sepáralos.
+
+### `text`
+
+En Dataset pulsa **Add text dataset**, elige una carpeta local y usa **Preview first record**. Cada línea de los archivos .jsonl de la carpeta y sus subcarpetas contiene un ejemplo. Usa `shuffle` en `false` para mantener el orden. Conserva los archivos y el muestreo al reanudar.
+
+```json
+[{"id":"chat","type":"local","dataset_type":"text","instance_data_dir":"data/chat","train_batch_size":1,"shuffle":true}]
+```
+
+El texto simple entrena todos los tokens siguientes. En pares y chats solo cuentan las respuestas del asistente. Tras el mensaje de sistema opcional, alterna usuario y asistente. El asistente admite `reasoning_content`. Los medios se añaden al primer turno del usuario con rutas relativas a `instance_data_dir`. Para vídeo elige `fps` o `num_frames`. Se rechazan registros que superen `--tokenizer_max_length` (16 384 por defecto, incluidos los medios).
+
+```jsonl
+{"text":"A robin is a bird."}
+{"prompt":"What is on the table?","completion":"A pear.","images":["photo.jpg"]}
+{"messages":[{"role":"user","content":"What moves?"},{"role":"assistant","content":"A train."}],"videos":["clip.mp4"],"media_kwargs":{"num_frames":8}}
+```
 
 ### `caption_file_extensions`
 
@@ -113,7 +129,7 @@ Para descubrir descripciones locales, la salida generada debe quedar fuera del `
 
 En conjuntos de imágenes y vídeos, un solo entero positivo se aplica a todas las resoluciones. Para reducir el lote a mayor resolución, combina `"resolution": [512, 1024]` con `"train_batch_size": [8, 2]`. Así se usan 8 muestras a 512 y 2 a 1024. Las listas deben tener la misma longitud y seguir el mismo orden. Cuenta las resoluciones repetidas antes de eliminar duplicados y asígnales el mismo tamaño de lote. En la WebUI, escribe `8, 2` en **Sampling → Batch Size**.
 
-- **Comportamiento de entrenamiento:** Los datasets primarios muestreados de forma independiente (`image`, `video`, `audio`, `caption`) usan el valor resuelto como tamaño del microbatch de entrenamiento. `conditioning` es información auxiliar emparejada; su valor resuelto todavía puede dimensionar los buckets de metadatos, pero no crea un microbatch de entrenamiento independiente ni cuenta por separado en las muestras de una actualización del optimizador.
+- **Comportamiento de entrenamiento:** Los datasets primarios muestreados de forma independiente (`image`, `video`, `audio`, `caption`, `text`) usan el valor resuelto como tamaño del microbatch de entrenamiento. `conditioning` es información auxiliar emparejada; su valor resuelto todavía puede dimensionar los buckets de metadatos, pero no crea un microbatch de entrenamiento independiente ni cuenta por separado en las muestras de una actualización del optimizador.
 - **Descripción:** Sobrescribe el `--train_batch_size` global para este dataset. En datasets primarios, el valor resuelto controla el microbatch del sampler, los buckets y el número instantáneo de muestras cuando se selecciona. En `conditioning`, solo afecta la preparación de metadatos y buckets. Déjalo sin definir para usar el valor global.
 - **Acumulación de gradiente:** Una ventana de acumulación puede seleccionar datasets con distintos tamaños de microbatch resueltos. El total global de muestras de una actualización del optimizador es la suma de los tamaños reales de los microbatches locales en todos los microsteps de acumulación y ranks data-parallel; un dataset seleccionado sin override usa el valor global predeterminado en ese rank.
 - **Referencia global:** El escalado del learning rate a nivel del trainer y otras configuraciones estáticas o informes que requieren un único batch size fijo siguen usando el `--train_batch_size` global. Por tanto, al mezclar overrides por dataset, la fórmula habitual del batch size global/efectivo es una referencia configurada, no el número exacto de muestras de cada actualización del optimizador.
