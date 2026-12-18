@@ -142,6 +142,33 @@ class DynamoCudagraphWorkaroundTests(unittest.TestCase):
                     with dynamo_config_context(SimpleNamespace(distillation_method=None)):
                         self.assertEqual(torch._dynamo.config.cache_size_limit, initial_limit)
 
+    def test_hdit_plus_regional_compile_cache_budget(self):
+        from simpletuner.helpers.training.dynamo import dynamo_config_context
+
+        config = SimpleNamespace(model_family="hdit_plus", dynamo_backend="inductor", dynamo_use_regional_compilation=True)
+        for initial_limit in (8, 128):
+            with self.subTest(initial_limit=initial_limit), torch._dynamo.config.patch(cache_size_limit=initial_limit):
+                with dynamo_config_context(config):
+                    self.assertEqual(torch._dynamo.config.cache_size_limit, max(initial_limit, 64))
+                self.assertEqual(torch._dynamo.config.cache_size_limit, initial_limit)
+
+        with (
+            patch.dict(os.environ, {"TRAINING_DYNAMO_BACKEND": "no", "ACCELERATE_DYNAMO_BACKEND": "no"}),
+            torch._dynamo.config.patch(cache_size_limit=8),
+        ):
+            for field, value in (
+                ("model_family", "flux"),
+                ("dynamo_use_regional_compilation", "false"),
+                ("dynamo_backend", "no"),
+            ):
+                with self.subTest(field=field), patch.object(config, field, value), dynamo_config_context(config):
+                    self.assertEqual(torch._dynamo.config.cache_size_limit, 8)
+
+            config.distillation_method = "anyflow"
+            with dynamo_config_context(config):
+                self.assertEqual(torch._dynamo.config.cache_size_limit, 64)
+            self.assertEqual(torch._dynamo.config.cache_size_limit, 8)
+
     def test_regional_checkpoint_replays_dynamo_config_on_a_different_thread(self):
         from simpletuner.helpers.training.dynamo import dynamo_config_context
         from simpletuner.helpers.training.gradient_checkpointing_interval import get_checkpoint_function
