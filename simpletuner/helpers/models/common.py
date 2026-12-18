@@ -970,6 +970,10 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
 
         return normalized or None
 
+    @staticmethod
+    def lycoris_preset(settings):
+        return settings.get("apply_preset")
+
     def get_lora_target_layers(self):
         manual_targets = self._get_peft_lora_target_modules()
         if manual_targets:

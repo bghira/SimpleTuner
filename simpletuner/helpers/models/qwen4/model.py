@@ -1,5 +1,6 @@
 """Qwen4 instruction and language model tuning."""
 
+import json
 from pathlib import Path
 
 import torch
@@ -10,6 +11,7 @@ from torch.nn.utils.rnn import pad_sequence
 from transformers.dynamic_module_utils import get_class_from_dynamic_module
 
 from simpletuner.helpers.models.common import ModelFoundation, ModelTypes, PipelineTypes, PredictionTypes
+from simpletuner.helpers.models.qwen4.lokr import lokr_preset
 from simpletuner.helpers.models.registry import ModelRegistry
 from simpletuner.helpers.training.nextlat import nextlat_enabled_from_config
 
@@ -153,14 +155,20 @@ class Qwen4(Qwen4Base):
     DEFAULT_PIPELINE_TYPE = PipelineTypes.LANGUAGE
     PIPELINE_CLASSES = {PipelineTypes.LANGUAGE: PeftModel}
     DEFAULT_LORA_TARGET = ["q_proj", "k_proj", "v_proj", "o_proj", "in_proj_qkv", "out_proj"]
+    DEFAULT_LYCORIS_TARGET = ["Attention"]
     DEFAULT_LORA_EXCLUDE_TARGETS = r"model\.visual\..*"
     SUPPORTS_LORA = True
     collate_records = staticmethod(collate_records)
+    lycoris_preset = staticmethod(lokr_preset)
 
     def check_user_config(self):
         super().check_user_config()
-        if self.config.model_type != "lora" or self.config.lora_type.lower() != "standard":
-            raise ValueError("Select standard LoRA for Qwen4.")
+        if self.config.model_type != "lora" or self.config.lora_type.lower() not in ("standard", "lycoris"):
+            raise ValueError("Select standard LoRA or LyCORIS LoKr for Qwen4.")
+        if self.config.lora_type.lower() == "lycoris":
+            if not getattr(self.config, "lycoris_config", None):
+                raise ValueError("Qwen4 LoKr requires a LyCORIS configuration file.")
+            self.lycoris_preset(json.loads(Path(self.config.lycoris_config).read_text()))
         if self.xm_config.enabled or nextlat_enabled_from_config(self.config):
             raise ValueError("Qwen4 next-token training does not support XM or NextLat.")
 

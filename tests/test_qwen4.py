@@ -190,6 +190,114 @@ class QwenTrainingTests(unittest.TestCase):
             with self.subTest(attr=attr), patch.object(self.model.config, attr, value), self.assertRaises(ValueError):
                 self.model.load_model()
 
+    def test_lycoris_requires_lokr(self):
+        self.model.config.lora_type = "lycoris"
+        with self.assertRaisesRegex(ValueError, "configuration file"):
+            self.model.check_user_config()
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "lycoris_config.json"
+        self.model.config.lycoris_config = str(path)
+        for config in (
+            {"algo": "loha"},
+            {"algo": "lokr", "apply_preset": {"module_algo_map": {"Attention": {"algo": "loha"}}}},
+        ):
+            path.write_text(json.dumps(config))
+            with self.subTest(config=config), self.assertRaisesRegex(ValueError, "LoKr|lokr"):
+                self.model.check_user_config()
+
+    def _lokr_trainer(self, base, config):
+        from simpletuner.helpers.training.trainer import Trainer
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.model.get_trained_component = Mock(return_value=base)
+        trainer = object.__new__(Trainer)
+        trainer.config = self.model.config
+        trainer.model = self.model
+        trainer.accelerator = Mock()
+        trainer._send_webhook_msg = Mock()
+        trainer._tlora_active = False
+        trainer._tlora_config = None
+        trainer.config.init_lora = trainer.config.init_lokr_norm = None
+        trainer.config.lora_type = "lycoris"
+        trainer.config.lycoris_config = str(root / "lycoris_config.json")
+        Path(trainer.config.lycoris_config).write_text(json.dumps(config))
+        self.model.check_user_config()
+        return trainer
+
+    def test_lokr_rejects_unmatched_targets(self):
+        from lycoris import LycorisNetwork
+
+        previous = LycorisNetwork.TARGET_REPLACE_NAME
+        config = {"algo": "lokr", "apply_preset": {"target_name": ["no_such_layer"]}}
+        trainer = self._lokr_trainer(torch.nn.Sequential(torch.nn.Linear(16, 16)), config)
+        with self.assertRaisesRegex(ValueError, "No LyCORIS modules matched"):
+            trainer.init_trainable_peft_adapter()
+        self.assertIs(LycorisNetwork.TARGET_REPLACE_NAME, previous)
+
+    def test_lokr_training_estimate_and_reload(self):
+        from lycoris import LycorisNetwork, create_lycoris_from_weights
+
+        from simpletuner.helpers.models.qwen4.disk_use_estimator import DiskUseEstimator
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        settings = {"algo": "lokr", "multiplier": 0.5, "linear_dim": 2, "linear_alpha": 2, "factor": 4}
+        shared = Path(__file__).parents[1] / "simpletuner/examples/_shared/lycoris_config.json"
+        paths = (
+            "model.language_model.layers.0.linear_attn.in_proj_qkv",
+            "model.language_model.layers.0.linear_attn.out_proj",
+            "model.language_model.layers.1.self_attn.q_proj",
+            "model.language_model.layers.1.mlp.shared_expert.up_proj",
+            "model.language_model.layers.1.self_attn.indexer.q_proj",
+            "model.visual.layers.0.self_attn.q_proj",
+            "lm_head",
+        )
+        for config, expected in ((settings, 3), (json.loads(shared.read_text()), 4)):
+            with self.subTest(config=config):
+                base = torch.nn.Module()
+                for path in paths:
+                    *parents, name = path.split(".")
+                    module = base
+                    for parent in parents:
+                        if not hasattr(module, parent):
+                            module.add_module(parent, torch.nn.Module())
+                        module = module.get_submodule(parent)
+                    module.add_module(name, torch.nn.Linear(64, 32, bias=False))
+                base.requires_grad_(False)
+                inputs = torch.randn(2, 64)
+
+                def predict():
+                    return torch.stack([base.get_submodule(key)(inputs) for key in paths])
+
+                original = predict()
+                trainer = self._lokr_trainer(base, config)
+                previous = LycorisNetwork.TARGET_REPLACE_NAME
+                trainer.init_trainable_peft_adapter()
+                self.assertIs(LycorisNetwork.TARGET_REPLACE_NAME, previous)
+                self.assertEqual(trainer.lycoris_config, config)
+                network = trainer.lycoris_wrapped_network
+                self.assertEqual(len(network.loras), expected)
+                estimator = DiskUseEstimator({"model_type": "lora", "lora_type": "lycoris", "lycoris_config": config})
+                shapes = [(key, value.shape) for key, value in base.named_parameters()]
+                self.assertEqual(
+                    estimator.trainable_parameters(qwen.Qwen4, shapes), sum(p.numel() for p in network.parameters())
+                )
+                optimizer = torch.optim.SGD(network.parameters(), lr=0.01)
+                predict().sum().backward()
+                optimizer.step()
+                trained = predict().detach()
+                for index in range(len(paths)):
+                    self.assertEqual(torch.equal(trained[index], original[index]), index >= expected)
+                filename = str(root / "pytorch_lora_weights.safetensors")
+                network.save_weights(filename, dtype=torch.float32, metadata={})
+                network.restore()
+                torch.testing.assert_close(predict(), original)
+                loaded, _ = create_lycoris_from_weights(config["multiplier"], filename, base)
+                loaded.apply_to()
+                loaded.eval()
+                torch.testing.assert_close(predict(), trained)
+                loaded.restore()
+                loaded.merge_to(config["multiplier"])
+                torch.testing.assert_close(predict(), trained)
+
     def test_disk_estimate_counts_only_attention_adapters(self):
         from simpletuner.helpers.models.qwen4.disk_use_estimator import DiskUseEstimator
 

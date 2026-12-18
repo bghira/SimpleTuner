@@ -805,18 +805,35 @@ def save_model_card(
     model_family = StateTracker.get_model_family()
     base_model = _model_card_base_model(args, base_model)
     if model_family == "qwen4":
+        if args.lora_type.lower() == "lycoris":
+            adapter = "LyCORIS LoKr"
+            metadata = "tags: [qwen4, lycoris, lokr, simpletuner]"
+            usage = """Load the matching Qwen4 checkpoint as `base_model`, then run this from the adapter directory.
+
+```python
+import json
+from pathlib import Path
+from lycoris import create_lycoris_from_weights
+
+config = json.loads(Path("lycoris_config.json").read_text())
+network, _ = create_lycoris_from_weights(config["multiplier"], "pytorch_lora_weights.safetensors", base_model)
+network.apply_to()
+network.eval()
+```"""
+        else:
+            adapter = "LoRA"
+            metadata = "library_name: peft\ntags: [qwen4, lora, simpletuner]"
+            usage = "Use `PeftModel.from_pretrained(base_model, adapter_directory)` with the matching Qwen4 checkpoint."
         with open(os.path.join(repo_folder, "README.md"), "w", encoding="utf-8") as card:
             card.write(
                 f"""---
-library_name: peft
-tags: [qwen4, lora, simpletuner]
+{metadata}
 inference: false
 ---
 
-# Qwen4 LoRA
+# Qwen4 {adapter}
 
-SimpleTuner trained this adapter for {global_step} steps. Load it with
-`PeftModel.from_pretrained(base_model, adapter_directory)` using the matching Qwen4 checkpoint.
+SimpleTuner trained this adapter for {global_step} steps. {usage}
 """
             )
         return

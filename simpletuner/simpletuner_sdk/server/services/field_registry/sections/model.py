@@ -262,7 +262,7 @@ def register_model_fields(registry: "FieldRegistry") -> None:
                 ValidationRule(ValidationRuleType.REQUIRED, message="Model type is required"),
                 ValidationRule(ValidationRuleType.CHOICES, value=["full", "lora"]),
             ],
-            help_text="Select full training or a LoRA adapter. Qwen4 requires standard LoRA.",
+            help_text="Select full training or a LoRA adapter. Qwen4 supports standard PEFT LoRA and LyCORIS LoKr.",
             tooltip="Full training updates the trainable model weights. LoRA trains small adapter matrices.",
             importance=ImportanceLevel.ESSENTIAL,
             order=1,

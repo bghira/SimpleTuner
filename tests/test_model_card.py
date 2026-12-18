@@ -891,29 +891,43 @@ class TestMetadataFunctions(unittest.TestCase):
                 with Image.open(Path(tmpdir, widget["output"]["url"])) as asset:
                     self.assertEqual(widget["text"], expected[asset.getpixel((0, 0))])
 
-    def test_qwen4_upload_requires_a_complete_peft_adapter(self):
+    def test_qwen4_upload_requires_a_complete_adapter(self):
         manager = object.__new__(HubManager)
         manager._repo_id = "owner/model"
         manager.hub_token = None
-        manager._hub_api = MagicMock()
-        with tempfile.TemporaryDirectory() as tmpdir:
-            manager.config = SimpleNamespace(
-                model_family="qwen4", output_dir=tmpdir, push_to_hub=True, learning_rate=0.001, train_batch_size=2
-            )
-            for name in ("adapter_model.safetensors", "README.md", "simpletuner_config.json"):
-                Path(tmpdir, name).touch()
-            with self.assertRaisesRegex(FileNotFoundError, "adapter_config.json"):
-                manager.upload_lora_model(global_step=1, epoch=1)
-            manager._hub_api.upload_file.assert_not_called()
-            Path(tmpdir, "adapter_config.json").touch()
-            manager.upload_lora_model(global_step=1, epoch=1, repo_subfolder="checkpoint-1")
-            self.assertEqual(
-                [call.kwargs["path_in_repo"] for call in manager._hub_api.upload_file.call_args_list],
-                [
-                    f"checkpoint-1/{name}"
-                    for name in ("adapter_model.safetensors", "adapter_config.json", "README.md", "simpletuner_config.json")
-                ],
-            )
+        for kind, weights, config, loader in (
+            ("standard", "adapter_model.safetensors", "adapter_config.json", "PeftModel.from_pretrained"),
+            ("lycoris", "pytorch_lora_weights.safetensors", "lycoris_config.json", "create_lycoris_from_weights"),
+        ):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmpdir:
+                manager._hub_api = MagicMock()
+                manager.config = SimpleNamespace(
+                    model_family="qwen4",
+                    lora_type=kind,
+                    output_dir=tmpdir,
+                    push_to_hub=True,
+                    learning_rate=0.001,
+                    train_batch_size=2,
+                    pretrained_model_name_or_path="Qwen/Qwen4-35B-A3B",
+                )
+                with patch("simpletuner.helpers.publishing.metadata.StateTracker") as tracker:
+                    tracker.get_model_family.return_value = "qwen4"
+                    tracker.get_args.return_value = manager.config
+                    save_model_card(None, manager._repo_id, repo_folder=tmpdir, global_step=1)
+                card = Path(tmpdir, "README.md").read_text()
+                self.assertIn(loader, card)
+                self.assertEqual("library_name: peft" in card, kind == "standard")
+                Path(tmpdir, weights).touch()
+                Path(tmpdir, "simpletuner_config.json").touch()
+                with self.assertRaisesRegex(FileNotFoundError, config):
+                    manager.upload_lora_model(global_step=1, epoch=1)
+                manager._hub_api.upload_file.assert_not_called()
+                Path(tmpdir, config).touch()
+                manager.upload_lora_model(global_step=1, epoch=1, repo_subfolder="checkpoint-1")
+                self.assertEqual(
+                    [call.kwargs["path_in_repo"] for call in manager._hub_api.upload_file.call_args_list],
+                    [f"checkpoint-1/{name}" for name in (weights, config, "README.md", "simpletuner_config.json")],
+                )
 
     def test_save_training_config_sanitizes_public_export(self):
         config = SimpleNamespace(

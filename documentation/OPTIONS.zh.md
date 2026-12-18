@@ -64,6 +64,8 @@ simpletuner configure config/foo/config.json
 
 `--model_family=qwen4` — 运行 `pip install '.[qwen4]'`，为 `Qwen/Qwen4-35B-A3B` 设置 `--model_type=lora --lora_type=standard`。仅对可信检查点启用 `--trust_remote_code`。使用[文本数据集](DATALOADER.zh.md#text)。训练会导出 PEFT 适配器并禁用扩散验证。
 
+如需使用 LyCORIS LoKr，请设置 `--model_type=lora --lora_type=lycoris --lycoris_config=config/lycoris_config.json`，并将 `{"algo":"lokr","multiplier":1.0,"linear_alpha":1,"full_matrix":true,"factor":16}` 保存到 `config/lycoris_config.json`。默认情况下，LoKr 仅训练语言模型的注意力投影。在 `apply_preset.target_module` 中同时指定 `Attention` 和 `FeedForward`，即可一并训练共享专家的投影。加载适配器时，请将 `pytorch_lora_weights.safetensors` 和 `lycoris_config.json` 放在同一目录下。
+
 ### `--model_flavour`
 
 选择 `--model_family` 中的检查点变体。`qwen_image` 的默认值是 `v2.1`（`Qwen/Qwen-Image-2.1`）。若要训练旧架构，请明确设置 `v1.0`、`v2.0` 或现有的 `edit-*` 版本；适配器、嵌入缓存和潜变量缓存不能与 2.1 互换。参阅 [Qwen Image 快速入门](quickstart/QWEN_IMAGE_2-1.zh.md)。

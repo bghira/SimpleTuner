@@ -64,6 +64,8 @@ simpletuner configure config/foo/config.json
 
 `--model_family=qwen4` — `pip install '.[qwen4]'` चलाएँ और `Qwen/Qwen4-35B-A3B` के साथ `--model_type=lora --lora_type=standard` का उपयोग करें। केवल विश्वसनीय चेकपॉइंट के लिए `--trust_remote_code` सक्षम करें। [टेक्स्ट डेटासेट](DATALOADER.hi.md#text) चुनें। प्रशिक्षण PEFT अडैप्टर निर्यात करता है और डिफ़्यूज़न सत्यापन बंद रहता है।
 
+LyCORIS LoKr के लिए `--model_type=lora --lora_type=lycoris --lycoris_config=config/lycoris_config.json` का उपयोग करें। `config/lycoris_config.json` में `{"algo":"lokr","multiplier":1.0,"linear_alpha":1,"full_matrix":true,"factor":16}` सहेजें। डिफ़ॉल्ट रूप से LoKr भाषा मॉडल के अटेंशन प्रोजेक्शन को प्रशिक्षित करता है। साझा एक्सपर्ट के प्रोजेक्शन को भी प्रशिक्षित करने के लिए `apply_preset.target_module` में `Attention` के साथ `FeedForward` जोड़ें। अडैप्टर लोड करते समय `pytorch_lora_weights.safetensors` और `lycoris_config.json` को एक ही फ़ोल्डर में रखें।
+
 ### `--model_flavour`
 
 `--model_family` के भीतर checkpoint का प्रकार चुनता है। `qwen_image` के लिए डिफ़ॉल्ट `v2.1` (`Qwen/Qwen-Image-2.1`) है। पुराने आर्किटेक्चर को प्रशिक्षित करने के लिए `v1.0`, `v2.0` या मौजूदा `edit-*` प्रकार स्पष्ट रूप से सेट करें; adapters और embedding/latent कैश 2.1 के साथ अदला-बदली नहीं किए जा सकते। [Qwen Image quickstart](quickstart/QWEN_IMAGE_2-1.hi.md) देखें।

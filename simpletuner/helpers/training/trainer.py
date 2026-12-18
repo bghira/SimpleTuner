@@ -222,11 +222,6 @@ from simpletuner.helpers.training.context_parallel import (
 )
 
 try:
-    from lycoris import LycorisNetwork
-except:
-    print("[ERROR] Lycoris not available. Please install.")
-
-try:
     from peft_singlora import update_singlora_global_step
 except:
     pass
@@ -3483,38 +3478,32 @@ class Trainer:
                         "temporal compression blending frames across timestep boundaries."
                     )
 
-            multiplier = int(self.lycoris_config.get("multiplier", 1))
-            linear_dim = int(self.lycoris_config.get("linear_dim", 4))
-            linear_alpha = int(self.lycoris_config.get("linear_alpha", 1))
-            tlora_min_rank = int(self.lycoris_config.get("tlora_min_rank", 1))
-            tlora_alpha = float(self.lycoris_config.get("tlora_alpha", 1.0))
-            apply_preset = self.lycoris_config.get("apply_preset", None)
-            if apply_preset is not None and apply_preset != {}:
-                if self.model.supports_grounding() and getattr(self.model, "_data_has_grounding", False):
-                    gligen_targets = self.model.GLIGEN_LYCORIS_TARGET
-                    apply_preset["target_module"] = gligen_targets
-                    if "module_algo_map" in apply_preset:
-                        algo_settings = next(iter(apply_preset["module_algo_map"].values()), {})
-                        apply_preset["module_algo_map"] = {t: dict(algo_settings) for t in gligen_targets}
-                    logger.info(f"GLIGEN: overriding LyCORIS target_module to {gligen_targets}")
-                LycorisNetwork.apply_preset(apply_preset)
-
-            # Remove the positional arguments we extracted.
-            keys_to_remove = ["multiplier", "linear_dim", "linear_alpha", "tlora_min_rank", "tlora_alpha"]
-            for key in keys_to_remove:
-                if key in self.lycoris_config:
-                    del self.lycoris_config[key]
+            network_kwargs = self.lycoris_config.copy()
+            multiplier = float(network_kwargs.pop("multiplier", 1))
+            linear_dim = int(network_kwargs.pop("linear_dim", 4))
+            linear_alpha = float(network_kwargs.pop("linear_alpha", 1))
+            tlora_min_rank = int(network_kwargs.pop("tlora_min_rank", 1))
+            tlora_alpha = float(network_kwargs.pop("tlora_alpha", 1.0))
+            apply_preset = self.model.lycoris_preset(self.lycoris_config)
+            network_kwargs.pop("apply_preset", None)
+            if apply_preset and self.model.supports_grounding() and getattr(self.model, "_data_has_grounding", False):
+                gligen_targets = self.model.GLIGEN_LYCORIS_TARGET
+                apply_preset = dict(apply_preset, target_module=gligen_targets)
+                if "module_algo_map" in apply_preset:
+                    algo_settings = next(iter(apply_preset["module_algo_map"].values()), {})
+                    apply_preset["module_algo_map"] = {t: dict(algo_settings) for t in gligen_targets}
+                logger.info(f"GLIGEN: overriding LyCORIS target_module to {gligen_targets}")
 
             logger.info("Using lycoris training mode")
             self._send_webhook_msg(message="Using lycoris training mode.")
 
-            if "bypass_mode" not in self.lycoris_config:
+            if "bypass_mode" not in network_kwargs:
                 from simpletuner.helpers.models.ideogram.quantized_loading import Fp8Linear
 
                 component = self.model.get_trained_component()
                 if any(isinstance(module, Fp8Linear) for module in component.modules()):
                     logger.info("Enabling LyCORIS bypass_mode for Ideogram FP8 Linear layers.")
-                    self.lycoris_config["bypass_mode"] = True
+                    network_kwargs["bypass_mode"] = True
 
             if self.model.supports_grounding() and getattr(self.model, "_data_has_grounding", False):
                 component = self.model.get_trained_component()
@@ -3553,31 +3542,36 @@ class Trainer:
                         gligen_count = sum(1 for m in component.modules() if isinstance(m, GatedSelfAttentionDense))
                         logger.info(f"GLIGEN: post-hoc injection complete, {gligen_count} fuser layers")
 
-            if self.config.init_lora is not None:
-                from lycoris import create_lycoris_from_weights
+            from simpletuner.helpers.training.lycoris import lycoris_preset_scope
 
-                self.lycoris_wrapped_network = create_lycoris_from_weights(
-                    multiplier,
-                    self.config.init_lora,
-                    self.model.get_trained_component(),
-                    weights_sd=None,
-                    **self.lycoris_config,
-                )[0]
-            else:
-                self.lycoris_wrapped_network = create_lycoris(
-                    self.model.get_trained_component(),
-                    multiplier,
-                    linear_dim,
-                    linear_alpha,
-                    **self.lycoris_config,
-                )
+            with lycoris_preset_scope(apply_preset):
+                if self.config.init_lora is not None:
+                    from lycoris import create_lycoris_from_weights
 
-                if self.config.init_lokr_norm is not None:
-                    init_lokr_network_with_perturbed_normal(
-                        self.lycoris_wrapped_network,
-                        scale=self.config.init_lokr_norm,
+                    self.lycoris_wrapped_network = create_lycoris_from_weights(
+                        multiplier,
+                        self.config.init_lora,
+                        self.model.get_trained_component(),
+                        weights_sd=None,
+                        **network_kwargs,
+                    )[0]
+                else:
+                    self.lycoris_wrapped_network = create_lycoris(
+                        self.model.get_trained_component(),
+                        multiplier,
+                        linear_dim,
+                        linear_alpha,
+                        **network_kwargs,
                     )
 
+                    if self.config.init_lokr_norm is not None:
+                        init_lokr_network_with_perturbed_normal(
+                            self.lycoris_wrapped_network,
+                            scale=self.config.init_lokr_norm,
+                        )
+
+            if not self.lycoris_wrapped_network.loras:
+                raise ValueError("No LyCORIS modules matched the model. Check the target modules and names in apply_preset.")
             self.lycoris_wrapped_network.apply_to()
             if self.lycoris_config.get("algo") == "tlora":
                 self._tlora_active = True

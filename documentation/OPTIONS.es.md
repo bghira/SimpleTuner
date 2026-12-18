@@ -64,6 +64,8 @@ Si se usa lora, `--lora_type` dicta si se usa PEFT o LyCORIS. Algunos modelos (P
 
 `--model_family=qwen4` — Instala `pip install '.[qwen4]'` y usa `--model_type=lora --lora_type=standard` con `Qwen/Qwen4-35B-A3B`. Activa `--trust_remote_code` solo con fuentes de confianza. Usa [datos de texto](DATALOADER.es.md#text). El entrenamiento exporta un adaptador PEFT y desactiva la validación de difusión.
 
+Para usar LyCORIS LoKr, selecciona `--model_type=lora --lora_type=lycoris --lycoris_config=config/lycoris_config.json`. Guarda `{"algo":"lokr","multiplier":1.0,"linear_alpha":1,"full_matrix":true,"factor":16}` en `config/lycoris_config.json`. Por defecto, LoKr ajusta las proyecciones de atención del modelo de lenguaje. Añade `FeedForward` junto a `Attention` en `apply_preset.target_module` para ajustar también las proyecciones del experto compartido. Mantén juntos `pytorch_lora_weights.safetensors` y `lycoris_config.json` al cargar el adaptador.
+
 ### `--model_flavour`
 
 Selecciona una variante de checkpoint dentro de `--model_family`. Para `qwen_image`, el valor predeterminado es `v2.1` (`Qwen/Qwen-Image-2.1`). Indique explícitamente `v1.0`, `v2.0` o una variante `edit-*` existente para entrenar una arquitectura anterior; los adaptadores y las cachés de embeddings/latentes no son intercambiables con 2.1. Consulte la [guía de Qwen Image](quickstart/QWEN_IMAGE_2-1.es.md).

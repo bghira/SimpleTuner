@@ -64,6 +64,8 @@ lora の場合、`--lora_type` で PEFT か LyCORIS かが決まります。PixA
 
 `--model_family=qwen4` — `pip install '.[qwen4]'` を実行し、`Qwen/Qwen4-35B-A3B` に `--model_type=lora --lora_type=standard` を指定します。`--trust_remote_code` は信頼できる場合のみ有効にします。[テキストデータセット](DATALOADER.ja.md#text)を使用します。PEFT アダプターが出力され、拡散検証は無効になります。
 
+LyCORIS LoKr を使うには `--model_type=lora --lora_type=lycoris --lycoris_config=config/lycoris_config.json` を指定し、`{"algo":"lokr","multiplier":1.0,"linear_alpha":1,"full_matrix":true,"factor":16}` を `config/lycoris_config.json` に保存します。デフォルトでは言語モデルのアテンションの射影層を学習します。`apply_preset.target_module` に `Attention` と `FeedForward` を指定すると、共有エキスパートの射影層も学習します。アダプターを読み込むときは `pytorch_lora_weights.safetensors` と `lycoris_config.json` を同じディレクトリに置きます。
+
 ### `--model_flavour`
 
 `--model_family` 内のチェックポイントの種類を選択します。`qwen_image` の既定値は `v2.1`（`Qwen/Qwen-Image-2.1`）です。旧アーキテクチャを学習する場合は `v1.0`、`v2.0`、または既存の `edit-*` を明示してください。アダプター、埋め込みキャッシュ、潜在キャッシュは 2.1 と互換性がありません。[Qwen Image クイックスタート](quickstart/QWEN_IMAGE_2-1.ja.md) を参照してください。

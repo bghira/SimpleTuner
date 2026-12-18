@@ -348,11 +348,12 @@ class HubManager:
         if not self.config.push_to_hub:
             return
         checkpoint_root = override_path or self.config.output_dir
-        artifacts = (
-            ("adapter_model.safetensors", "adapter_config.json")
-            if getattr(self.config, "model_family", None) == "qwen4"
-            else (LORA_SAFETENSORS_FILENAME,)
-        )
+        artifacts = (LORA_SAFETENSORS_FILENAME,)
+        if getattr(self.config, "model_family", None) == "qwen4":
+            if self.config.lora_type.lower() == "lycoris":
+                artifacts = (LORA_SAFETENSORS_FILENAME, "lycoris_config.json")
+            else:
+                artifacts = ("adapter_model.safetensors", "adapter_config.json")
         for name in artifacts:
             if not os.path.isfile(os.path.join(checkpoint_root, name)):
                 raise FileNotFoundError(f"Missing required artifact: {os.path.join(checkpoint_root, name)}")

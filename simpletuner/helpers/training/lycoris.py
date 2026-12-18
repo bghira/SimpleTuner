@@ -1,4 +1,6 @@
-"""T-LoRA (Timestep-dependent LoRA) helpers for LyCORIS integration."""
+"""LyCORIS network presets and timestep-dependent LoRA helpers."""
+
+from contextlib import contextmanager
 
 import torch
 
@@ -8,6 +10,21 @@ try:
     TLORA_AVAILABLE = True
 except ImportError:
     TLORA_AVAILABLE = False
+
+
+@contextmanager
+def lycoris_preset_scope(preset):
+    """LyCORIS stores its matching rules on the network class across training runs."""
+    from lycoris import LycorisNetwork
+
+    previous = {key: value for key, value in vars(LycorisNetwork).items() if key.isupper()}
+    try:
+        if preset:
+            LycorisNetwork.apply_preset(preset)
+        yield
+    finally:
+        for key, value in previous.items():
+            setattr(LycorisNetwork, key, value)
 
 
 def apply_tlora_timestep_mask(
