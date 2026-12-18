@@ -19,6 +19,8 @@ from urllib.parse import quote
 import httpx
 from fastapi import HTTPException
 
+from simpletuner.checkpoint_storage import is_checkpoint_name
+
 logger = logging.getLogger(__name__)
 
 _SAFE_KEY_RE = re.compile(r"^(?:validations|jobs)/[A-Za-z0-9._/@:+-]+(?:/[A-Za-z0-9._/@:+-]+)*$")
@@ -84,10 +86,10 @@ def flatten_validation_assets(
 ) -> list[dict[str, Any]]:
     """Flatten JobDO validation manifests into gallery-ready R2 asset records."""
     target_step: int | None = None
-    if checkpoint_name and checkpoint_name.startswith("checkpoint-"):
-        suffix = checkpoint_name.removeprefix("checkpoint-")
-        if suffix.isdigit():
-            target_step = int(suffix)
+    if checkpoint_name is not None:
+        if not is_checkpoint_name(checkpoint_name):
+            return []
+        target_step = int(checkpoint_name.split("-")[1])
 
     kinds = ("images",) if images_only else ("images", "videos", "audios")
     kind_singular = {"images": "image", "videos": "video", "audios": "audio"}
@@ -102,7 +104,11 @@ def flatten_validation_assets(
         step = payload.get("step")
         if step is None and record.get("step") is not None:
             step = record.get("step")
-        if target_step is not None and step is not None and int(step) != target_step:
+        if isinstance(step, str) and step.isdecimal():
+            step = int(step)
+        if not isinstance(step, int) or isinstance(step, bool) or step < 0:
+            step = None
+        if target_step is not None and step != target_step:
             continue
         delivery_id = record.get("delivery_id") or payload.get("delivery_id")
         timestamp = payload.get("timestamp") or record.get("created_at")
@@ -125,7 +131,8 @@ def flatten_validation_assets(
                     "content_type": entry.get("content_type") or "application/octet-stream",
                     "mime": entry.get("content_type") or "application/octet-stream",
                     "size": entry.get("size"),
-                    "prompt": entry.get("prompt") or entry.get("caption"),
+                    "prompt": entry["prompt"] if entry.get("prompt") is not None else entry.get("caption"),
+                    "seed": entry.get("seed"),
                     "step": step,
                     "delivery_id": delivery_id,
                     "timestamp": timestamp,

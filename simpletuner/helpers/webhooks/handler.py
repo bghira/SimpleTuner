@@ -778,8 +778,9 @@ class WebhookHandler:
                 }
                 if any(media.values()):
                     validation_report = {"message": payload.get("message"), "timestamp": payload["timestamp"], **media}
-                    if payload.get("step") is not None:
-                        validation_report["step"] = payload["step"]
+                    for field in ("step", "prompt", "seed"):
+                        if payload.get(field) is not None:
+                            validation_report[field] = payload[field]
                     telemetry.enqueue_validation(validation_report)
             except Exception as exc:
                 logging.warning("Could not prepare worker validation output: %s", exc)

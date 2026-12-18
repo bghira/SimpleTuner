@@ -73,12 +73,17 @@ test("progress never consumes directives, and repeated validation deliveries not
   }
   const ack = await send(path + "/directives", {acknowledged:[1,2,3,4,5]});
   assert.deepEqual((await ack.json()).directives, []);
-  const manifest = {delivery_id:"one", step:2, images:[{key:"validations/run/step-2/one/image.png"}]};
+  const manifest = {
+    delivery_id:"one", step:2,
+    images:[{key:"validations/run/step-2/one/image.png", prompt:"blue car", seed:0}],
+  };
   for (const key of ["validations/other/image.png", "validations/run/../../image.png"]) {
     assert.equal((await send(path + "/validation", {...manifest, images:[{key}]})).status, 400);
   }
   for (let i = 0; i < 2; i++) assert.equal((await send(path + "/validation", manifest)).status, 200);
   const state = await (await send(path, undefined, admin)).json();
   assert.equal(state.validations.length, 1);
+  assert.equal(state.validations[0].step, manifest.step);
+  assert.deepEqual(state.validations[0].images, manifest.images);
   assert.equal(messages.filter(m => m.type === "job.validation").length, 1);
 });

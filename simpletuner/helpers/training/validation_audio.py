@@ -11,6 +11,7 @@ import wandb
 
 from simpletuner.helpers.training.local_metrics import record_validation_media
 from simpletuner.helpers.training.state_tracker import StateTracker
+from simpletuner.helpers.webhooks.events import validation_output_event
 
 logger = logging.getLogger(__name__)
 
@@ -140,7 +141,9 @@ def log_audio_to_trackers(accelerator, validation_audios, validation_shortname, 
             tracker.log(log_dict, step=StateTracker.get_global_step())
 
 
-def log_audio_to_webhook(validation_audios, validation_shortname, validation_prompt, sample_rate=44100):
+def log_audio_to_webhook(
+    validation_audios, validation_shortname, validation_prompt, sample_rate=44100, *, seed: int | None = None
+):
     """
     Log validation audio to webhook.
     """
@@ -175,9 +178,9 @@ def log_audio_to_webhook(validation_audios, validation_shortname, validation_pro
     )
 
     webhook_handler.send_raw(
-        structured_data={"message": f"Validation: {validation_shortname}"},
-        message_type="training.validation",
-        message_level="info",
+        structured_data=validation_output_event(
+            validation_shortname, validation_prompt, step=StateTracker.get_global_step(), seed=seed
+        ),
         job_id=StateTracker.get_job_id(),
         audios=audio_payloads_for_raw,
     )

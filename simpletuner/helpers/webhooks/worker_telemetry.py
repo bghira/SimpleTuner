@@ -205,6 +205,7 @@ class WorkerTelemetrySender:
             "delivery_id": delivery_id,
             "media_storage": "cloudflare_r2",
         }
+        sample_metadata = {field: report[field] for field in ("prompt", "seed") if report.get(field) is not None}
         uploaded_any = False
         flat_media: list[dict] = []
         kind_singular = {"images": "image", "videos": "video", "audios": "audio"}
@@ -248,6 +249,7 @@ class WorkerTelemetrySender:
                     "content_type": mime,
                     "size": len(raw_bytes),
                     "sha256": hashlib.sha256(raw_bytes).hexdigest(),
+                    **sample_metadata,
                     **meta,
                 }
                 entries.append(entry)

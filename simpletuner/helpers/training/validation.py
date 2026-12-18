@@ -3886,6 +3886,7 @@ class Validation:
         decorated_shortname: str,
         validation_type: str | None,
     ) -> dict[str, Any]:
+        generator_seeds: set[int] = set()
         (
             stitched_validation_images,
             checkpoint_validation_images,
@@ -3904,12 +3905,14 @@ class Validation:
             bbox_keyframes=item.bbox_keyframes,
             lyrics=item.lyrics,
             dataset_read_view=item.dataset_read_view,
+            generator_seeds=generator_seeds,
         )
         return {
             "index": item.index,
             "shortname": item.shortname,
             "decorated_shortname": decorated_shortname,
             "prompt": item.prompt,
+            "seed": next(iter(generator_seeds)) if len(generator_seeds) == 1 else None,
             "stitched": self._serialise_media_list(stitched_validation_images.get(decorated_shortname, [])),
             "checkpoint": self._serialise_media_list(checkpoint_validation_images.get(decorated_shortname, [])),
             "audio": self._serialise_media_list(validation_audio_results.get(decorated_shortname, [])),
@@ -3937,32 +3940,21 @@ class Validation:
 
         if isinstance(self.model, AudioModelFoundation):
             sample_rate = self.model.validation_audio_sample_rate()
-            if sample_rate is None:
-                validation_audio.save_audio(
-                    self.save_dir,
-                    validation_audios,
-                    decorated_shortname,
-                    config=self.config,
-                )
-                validation_audio.log_audio_to_webhook(
-                    validation_audios,
-                    decorated_shortname,
-                    prompt,
-                )
-            else:
-                validation_audio.save_audio(
-                    self.save_dir,
-                    validation_audios,
-                    decorated_shortname,
-                    sample_rate=sample_rate,
-                    config=self.config,
-                )
-                validation_audio.log_audio_to_webhook(
-                    validation_audios,
-                    decorated_shortname,
-                    prompt,
-                    sample_rate=sample_rate,
-                )
+            rate_kwargs = {} if sample_rate is None else {"sample_rate": sample_rate}
+            validation_audio.save_audio(
+                self.save_dir,
+                validation_audios,
+                decorated_shortname,
+                config=self.config,
+                **rate_kwargs,
+            )
+            validation_audio.log_audio_to_webhook(
+                validation_audios,
+                decorated_shortname,
+                prompt,
+                seed=payload.get("seed"),
+                **rate_kwargs,
+            )
         elif isinstance(self.model, VideoModelFoundation):
             audio_sample_rate = None
             audio_only = bool(getattr(self.config, "validation_audio_only", False))
@@ -3987,6 +3979,7 @@ class Validation:
                 decorated_shortname,
                 prompt,
                 self.eval_scores,
+                seed=payload.get("seed"),
             )
             if audio_results:
                 validation_audio.log_audio_to_webhook(
@@ -3994,6 +3987,7 @@ class Validation:
                     decorated_shortname,
                     prompt,
                     sample_rate=audio_sample_rate,
+                    seed=payload.get("seed"),
                 )
         else:
             validation_images_utils.save_images(
@@ -4008,6 +4002,7 @@ class Validation:
                 decorated_shortname,
                 prompt,
                 self.eval_scores,
+                seed=payload.get("seed"),
             )
 
         checkpoint_payload = {decorated_shortname: checkpoint_results}
@@ -4380,8 +4375,19 @@ class Validation:
         bbox_keyframes: list[dict] | None = None,
         lyrics: str | None = None,
         dataset_read_view: DatasetReadView | None = None,
+        *,
+        generator_seeds: set[int] | None = None,
     ):
         """Generate validation images for a single prompt."""
+
+        def run_pipeline(pipeline, kwargs):
+            generator = kwargs.get("generator")
+            seed = generator.initial_seed() if isinstance(generator, torch.Generator) else None
+            result = pipeline(**kwargs)
+            if generator_seeds is not None and seed is not None:
+                generator_seeds.add(seed)
+            return result
+
         self._check_abort()
         # Placeholder for actual image generation and logging
         logger.debug(f"Validating ({validation_shortname}) prompt: {prompt}")
@@ -4799,7 +4805,7 @@ class Validation:
                         stage_kwargs = self._filter_pipeline_kwargs_for_call(pipeline, kwargs)
                         ctx = preview_context(pipeline, stage_kwargs, target_stage) if preview_per_stage else nullcontext()
                         with ctx, self._temporary_validation_stage_adapters(pipeline, target_stage):
-                            return pipeline(**stage_kwargs)
+                            return run_pipeline(pipeline, stage_kwargs)
 
                     preview_ctx = (
                         nullcontext() if preview_per_stage else preview_context(self.model.pipeline, pipeline_kwargs)
@@ -4837,7 +4843,7 @@ class Validation:
                                     _pipeline_call,
                                 )
                             else:
-                                pipeline_result = self.model.pipeline(**filtered_pipeline_kwargs)
+                                pipeline_result = run_pipeline(self.model.pipeline, filtered_pipeline_kwargs)
                         if is_audio:
                             current_results = []
                             audio_results = self.model.extract_validation_audio(pipeline_result)
