@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, FiniteFloat, StringConstraints
 
 from ...models.worker import WorkerType
 from ..cloudflare_config import WorkerTransport, get_cloudflare_config
-from ..cloudflare_media import select_default_r2_output_destination
+from ..cloudflare_media import relay_target
 from ..cloudflare_relay import get_relay_connection_config
 from ..cloudflare_relay_bridge import get_cloudflare_relay_bridge
 from ..output_storage import OutputStore
@@ -115,14 +115,12 @@ async def pool_connection(req: Start, user_id: int, remote_url: Callable) -> Poo
     bridge = get_cloudflare_relay_bridge()
     if not relay or not relay["bucket"] or not bridge.is_connected or bridge.relay_url != relay["url"]:
         raise PoolSetupError("Connect the Cloudflare relay and bind an R2 bucket in Cloud → Cloudflare → Relay.")
-    outputs = OutputStore()
-    if not any(
-        d.r2_jurisdiction and d.bucket == relay["bucket"] and d.validations for d in outputs.read(user_id).destinations
-    ):
+    targets = OutputStore().read(user_id).destinations
+    if not relay_target(targets, relay, purpose="validations"):
         raise PoolSetupError("Enable validation media for the relay bucket in Cloud → Cloudflare → Storage.")
     destination = ""
     if (await get_cloudflare_config(store))["default_r2_artifacts"]:
-        target = select_default_r2_output_destination(user_id, relay_bucket=relay["bucket"], output_store=outputs)
+        target = relay_target(targets, relay, purpose="checkpoints")
         if not target:
             raise PoolSetupError("Enable checkpoint publishing for the relay bucket in Cloud → Cloudflare → Storage.")
         destination = target.name

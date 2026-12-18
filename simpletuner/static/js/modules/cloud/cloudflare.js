@@ -37,6 +37,7 @@ window.cloudCloudflarePanel = function() {
         relayScriptName: 'simpletuner-relay',
         relayBucket: '',
         relayCustomUrl: '',
+        relayManualBucket: '',
         relayOrchToken: '',
         relayWorkerSecret: '',
         relayHealth: null,
@@ -62,6 +63,7 @@ window.cloudCloudflarePanel = function() {
                     this.cfError = data.detail || 'Could not load Cloudflare settings.';
                     return;
                 }
+                const previous = this.cfSettings?.relay;
                 this.cfSettings = data;
                 if (data.account_id && !this.cfAccountId) {
                     this.cfAccountId = data.account_id;
@@ -73,10 +75,16 @@ window.cloudCloudflarePanel = function() {
                 if (typeof data.default_r2_artifacts === 'boolean') {
                     this.r2DefaultArtifacts = data.default_r2_artifacts;
                 }
-                if (data.relay) {
-                    if (data.relay.script_name) this.relayScriptName = data.relay.script_name;
-                    if (data.relay.bucket) this.relayBucket = data.relay.bucket;
-                    if (data.relay.url) this.relayCustomUrl = data.relay.url;
+                const relay = data.relay;
+                if (!previous || previous.url !== relay?.url || previous.bucket !== relay?.bucket ||
+                    previous.deployed_at !== relay?.deployed_at) {
+                    this.relayHealth = null;
+                    this.relayScriptName = relay?.script_name || 'simpletuner-relay';
+                    this.relayBucket = relay?.bucket || '';
+                    this.relayCustomUrl = relay?.deployed_at ? '' : relay?.url || '';
+                    this.relayManualBucket = this.relayCustomUrl ? this.relayBucket : '';
+                    this.relayOrchToken = '';
+                    this.relayWorkerSecret = '';
                 }
                 if (this.cfTab === 'storage' && data.configured && !this.r2BucketsLoaded) {
                     await this.loadR2Buckets();
@@ -341,7 +349,7 @@ window.cloudCloudflarePanel = function() {
                         url: this.relayCustomUrl.trim(),
                         orchestrator_token: this.relayOrchToken,
                         worker_secret: this.relayWorkerSecret,
-                        bucket: this.relayBucket.trim() || null,
+                        bucket: this.relayManualBucket.trim() || null,
                     }),
                 });
                 const data = await response.json();
@@ -421,7 +429,8 @@ window.cloudCloudflarePanel = function() {
                 if (applyToBucket) {
                     payload.bucket = this.cfSettings.relay?.bucket;
                     if (!payload.bucket) return;
-                    payload.jurisdiction = this.cfSettings.r2_targets?.find(target => target.bucket === payload.bucket)?.jurisdiction || 'default';
+                    payload.jurisdiction = this.cfSettings.relay.jurisdiction ||
+                        this.cfSettings.r2_targets?.find(target => target.bucket === payload.bucket)?.jurisdiction || 'default';
                 }
                 const response = await fetch('/api/cloud/providers/cloudflare/storage/lifecycle', {
                     method: 'PUT',

@@ -304,7 +304,7 @@
                             :disabled="cfBusy" @click="checkRelayHealth()"
                             x-text="relayChecking ? 'Checking relay…' : 'Test relay health'"></button>
                     <button type="button" class="btn btn-sm btn-outline-warning" id="cf-relay-rotate"
-                            x-show="cfSettings?.can_manage_transport && cfSettings?.relay?.deployed_at"
+                            x-show="cfSettings?.can_manage_transport && cfSettings?.configured && cfSettings?.relay?.configured && cfSettings?.relay?.deployed_at"
                             :disabled="cfBusy" @click="rotateRelayTokens()">
                         Rotate tokens
                     </button>
@@ -339,26 +339,32 @@
                 </div>
                 <div class="col-12 col-md-3">
                     <button type="submit" class="btn btn-sm btn-primary w-100" id="cf-relay-deploy" :disabled="cfBusy">
-                        <span x-text="cfSettings?.relay?.deployed_at ? 'Redeploy relay' : 'Deploy to Cloudflare'"></span>
+                        <span x-text="cfSettings?.relay?.deployed_at && relayScriptName === cfSettings.relay.script_name ? 'Redeploy relay' : 'Deploy to Cloudflare'"></span>
                     </button>
                 </div>
             </form>
 
             <details x-show="cfSettings?.can_manage_transport">
-                <summary class="small">Connect an existing wrangler-deployed relay</summary>
+                <summary class="small" id="cf-relay-manual">Connect an existing Wrangler relay</summary>
+                <p class="small text-muted my-2">Use the bucket bound as <code>ARTIFACTS</code> for validation media and the health check. Manage this relay’s secrets in Wrangler.</p>
                 <form class="row g-2 align-items-end mt-2" @submit.prevent="saveManualRelay()">
-                    <div class="col-12 col-md-4">
+                    <div class="col-12 col-md-7">
                         <label class="form-label small" for="cf-relay-custom-url">Relay HTTPS URL</label>
                         <input type="url" class="form-control form-control-sm" id="cf-relay-custom-url"
-                               placeholder="https://simpletuner-relay.example.workers.dev" x-model.trim="relayCustomUrl"
+                               placeholder="https://relay.example.workers.dev" x-model.trim="relayCustomUrl"
                                :disabled="cfBusy" required>
                     </div>
-                    <div class="col-12 col-md-3">
+                    <div class="col-12 col-md-5">
+                        <label class="form-label small" for="cf-relay-manual-bucket">R2 bucket binding (optional)</label>
+                        <input type="text" class="form-control form-control-sm" id="cf-relay-manual-bucket"
+                               placeholder="simpletuner-artifacts" x-model.trim="relayManualBucket" :disabled="cfBusy">
+                    </div>
+                    <div class="col-12 col-md-5">
                         <label class="form-label small" for="cf-relay-orch-token">Orchestrator token</label>
                         <input type="password" class="form-control form-control-sm" id="cf-relay-orch-token"
                                autocomplete="off" x-model="relayOrchToken" :disabled="cfBusy" required>
                     </div>
-                    <div class="col-12 col-md-3">
+                    <div class="col-12 col-md-5">
                         <label class="form-label small" for="cf-relay-worker-secret">Worker secret</label>
                         <input type="password" class="form-control form-control-sm" id="cf-relay-worker-secret"
                                autocomplete="off" x-model="relayWorkerSecret" :disabled="cfBusy" required>

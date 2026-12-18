@@ -22,6 +22,7 @@ from .cloud.async_job_store import AsyncJobStore
 from .cloud.auth import UserStore
 from .cloud.auth.credential_encryption import decrypt_credential, encrypt_credential
 from .cloudflare_config import PROVIDER_ID
+from .cloudflare_r2 import Jurisdiction
 from .cloudflare_tunnel import CloudflareDenied, TunnelError, api_request
 
 RELAY_CREDENTIAL_PROVIDER = "cloudflare_relay"
@@ -31,6 +32,7 @@ DEFAULT_SCRIPT_NAME = "simpletuner-relay"
 SCRIPT_NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 BUCKET_NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
 COMPATIBILITY_DATE = "2026-10-01"
+RELAY_OBJECTS = {"WORKER_POOL": "WorkerPoolDO", "JOB_STATE": "JobDO"}
 
 
 def normalize_relay_url(value: str) -> str:
@@ -100,18 +102,19 @@ async def get_relay_state(
     raw = await store.get_provider_config(PROVIDER_ID)
     url = raw.get("relay_url")
     owner_user_id = raw.get("relay_owner_user_id")
-    token_user_id = user_id if user_id is not None else owner_user_id
     has_tokens = False
-    if token_user_id is not None:
-        orch, worker = await get_relay_tokens(token_user_id, user_store=user_store)
+    if owner_user_id is not None and user_id in (None, owner_user_id):
+        orch, worker = await get_relay_tokens(owner_user_id, user_store=user_store)
         has_tokens = bool(orch and worker)
     return {
         "configured": bool(url and has_tokens),
         "url": url,
         "script_name": raw.get("relay_script_name") or DEFAULT_SCRIPT_NAME,
         "bucket": raw.get("relay_bucket"),
+        "jurisdiction": raw.get("relay_jurisdiction"),
         "status": raw.get("relay_status") or ("configured" if url else "not_deployed"),
-        "deployed_at": raw.get("relay_deployed_at"),
+        "deployed_at": raw.get("relay_deployed_at") if raw.get("relay_status") == "active" else None,
+        "account_id": raw.get("relay_account_id"),
         "has_tokens": has_tokens,
         "owner_user_id": owner_user_id,
     }
@@ -138,7 +141,9 @@ async def get_relay_connection_config(
         "url": url.rstrip("/"),
         "orchestrator_token": orch,
         "worker_secret": worker,
+        "account_id": raw.get("relay_account_id"),
         "bucket": raw.get("relay_bucket"),
+        "jurisdiction": raw.get("relay_jurisdiction"),
         "script_name": raw.get("relay_script_name") or DEFAULT_SCRIPT_NAME,
         "owner_user_id": owner_user_id,
     }
@@ -146,20 +151,24 @@ async def get_relay_connection_config(
 
 def _build_worker_metadata(
     *,
-    script_name: str,
     bucket_name: str | None,
     orchestrator_token: str,
     worker_secret: str,
     first_deploy: bool,
+    jurisdiction: Jurisdiction,
 ) -> dict[str, Any]:
-    bindings: list[dict[str, Any]] = [
-        {"type": "durable_object_namespace", "name": "WORKER_POOL", "class_name": "WorkerPoolDO"},
-        {"type": "durable_object_namespace", "name": "JOB_STATE", "class_name": "JobDO"},
-        {"type": "secret_text", "name": "ORCHESTRATOR_TOKEN", "text": orchestrator_token},
-        {"type": "secret_text", "name": "WORKER_SECRET", "text": worker_secret},
-    ]
+    bindings = [{"type": "durable_object_namespace", "name": key, "class_name": name} for key, name in RELAY_OBJECTS.items()]
+    bindings.extend(
+        [
+            {"type": "secret_text", "name": "ORCHESTRATOR_TOKEN", "text": orchestrator_token},
+            {"type": "secret_text", "name": "WORKER_SECRET", "text": worker_secret},
+        ]
+    )
     if bucket_name:
-        bindings.append({"type": "r2_bucket", "name": "ARTIFACTS", "bucket_name": bucket_name})
+        r2 = {"type": "r2_bucket", "name": "ARTIFACTS", "bucket_name": bucket_name}
+        if jurisdiction != "default":
+            r2["jurisdiction"] = jurisdiction
+        bindings.append(r2)
 
     metadata: dict[str, Any] = {
         "main_module": "index.js",
@@ -169,7 +178,7 @@ def _build_worker_metadata(
     if first_deploy:
         metadata["migrations"] = {
             "new_tag": "v1",
-            "new_sqlite_classes": ["WorkerPoolDO", "JobDO"],
+            "new_sqlite_classes": list(RELAY_OBJECTS.values()),
         }
     return metadata
 
@@ -182,35 +191,56 @@ async def deploy_relay_worker(
     bucket_name: str | None = None,
     orchestrator_token: str | None = None,
     worker_secret: str | None = None,
-    first_deploy: bool = True,
+    jurisdiction: Jurisdiction = "default",
+    previous_url: str | None = None,
+    rotate: bool = False,
 ) -> dict[str, Any]:
     """Upload the packaged Relay Worker + SQLite Durable Objects via Cloudflare Workers API."""
     name = normalize_script_name(script_name)
     bucket = normalize_bucket_name(bucket_name)
+    workers = f"accounts/{account_id}/workers"
+    response = await api_request(client, "GET", f"{workers}/subdomain")
+    subdomain = (response.get("result") or {}).get("subdomain")
+    if not subdomain:
+        raise TunnelError("Cloudflare account does not have an active workers.dev subdomain configured.")
+    relay_url = f"https://{name}.{subdomain}.workers.dev"
+    if rotate and previous_url != relay_url:
+        raise TunnelError("Reconnect the Cloudflare account that owns this relay before rotating tokens.")
+
+    scripts = (await api_request(client, "GET", f"{workers}/scripts"))["result"]
+    exists = any(script["id"] == name for script in scripts)
+    if exists:
+        settings = (await api_request(client, "GET", f"{workers}/scripts/{name}/settings"))["result"]
+        objects = {b["name"]: b.get("class_name") for b in settings["bindings"] if b["type"] == "durable_object_namespace"}
+        if objects != RELAY_OBJECTS:
+            raise TunnelError("Another Worker uses this script name. Choose a different name for the relay.")
+    elif rotate:
+        raise TunnelError("The relay Worker is missing. Deploy it again before rotating tokens.")
+
+    if rotate or not exists or previous_url != relay_url:
+        orchestrator_token = worker_secret = None
     orch_token = orchestrator_token or secrets.token_urlsafe(32)
     wrk_secret = worker_secret or secrets.token_urlsafe(32)
     source = RELAY_WORKER_SCRIPT.read_bytes()
 
     metadata = _build_worker_metadata(
-        script_name=name,
         bucket_name=bucket,
         orchestrator_token=orch_token,
         worker_secret=wrk_secret,
-        first_deploy=first_deploy,
+        first_deploy=not exists,
+        jurisdiction=jurisdiction,
     )
 
     files = {
         "metadata": (None, json.dumps(metadata), "application/json"),
         "index.js": ("index.js", source, "application/javascript+module"),
     }
-    await api_request(client, "PUT", f"accounts/{account_id}/workers/scripts/{name}", files=files)
-    await api_request(client, "POST", f"accounts/{account_id}/workers/scripts/{name}/subdomain", json={"enabled": True})
-    subdomain_resp = await api_request(client, "GET", f"accounts/{account_id}/workers/subdomain")
-    subdomain = (subdomain_resp.get("result") or {}).get("subdomain")
-    if not subdomain:
-        raise TunnelError("Cloudflare account does not have an active workers.dev subdomain configured.")
-    relay_url = f"https://{name}.{subdomain}.workers.dev"
+    await api_request(client, "PUT", f"{workers}/scripts/{name}", files=files)
+    if not rotate:
+        await api_request(client, "POST", f"{workers}/scripts/{name}/subdomain", json={"enabled": True})
     return {
+        "account_id": account_id,
+        "jurisdiction": jurisdiction if bucket else None,
         "url": relay_url,
         "script_name": name,
         "bucket": bucket,
@@ -231,6 +261,8 @@ async def save_relay_config(
     worker_secret: str,
     status: str = "active",
     deployed_at: str | None = None,
+    account_id: str | None = None,
+    jurisdiction: Jurisdiction | None = None,
     user_store: UserStore | None = None,
 ) -> dict[str, Any]:
     clean_url = normalize_relay_url(url)
@@ -244,7 +276,9 @@ async def save_relay_config(
         "relay_script_name": clean_script,
         "relay_bucket": clean_bucket,
         "relay_status": status,
-        "relay_deployed_at": deployed_at or current.get("relay_deployed_at"),
+        "relay_deployed_at": deployed_at,
+        "relay_account_id": account_id,
+        "relay_jurisdiction": jurisdiction,
         "relay_owner_user_id": user_id,
     }
     await store.save_provider_config(PROVIDER_ID, merged)
@@ -260,6 +294,8 @@ async def clear_relay_config(store: AsyncJobStore, user_id: int, user_store: Use
         "relay_bucket",
         "relay_status",
         "relay_deployed_at",
+        "relay_account_id",
+        "relay_jurisdiction",
         "relay_owner_user_id",
     ):
         current.pop(key, None)

@@ -28,7 +28,7 @@ from simpletuner.simpletuner_sdk.server.services.cloudflare_media import (
     fetch_r2_media_object,
     fetch_r2_validation_gallery,
     flatten_validation_assets,
-    select_default_r2_output_destination,
+    relay_target,
     validate_media_key,
 )
 from simpletuner.simpletuner_sdk.server.services.cloudflare_r2 import (
@@ -410,10 +410,8 @@ class CloudflareR2ValidationMediaIntegrationTests(unittest.IsolatedAsyncioTestCa
     async def test_r2_lifecycle_rule_api_and_default_r2_destination_selection(self):
         # Verify default R2 destination selection prefers the relay bucket.
         self.save_targets()
-        chosen = select_default_r2_output_destination(
-            self.user.id,
-            relay_bucket="simpletuner-artifacts",
-            output_store=self.output_store,
+        chosen = relay_target(
+            self.output_store.read(self.user.id).destinations, {"bucket": "simpletuner-artifacts"}, purpose="checkpoints"
         )
         self.assertIsNotNone(chosen)
         self.assertEqual(chosen.name, "R2 Relay")
@@ -460,6 +458,17 @@ class CloudflareR2ValidationMediaIntegrationTests(unittest.IsolatedAsyncioTestCa
             self.assertEqual([r["id"] for r in rules], ["keep-other-rule", VALIDATION_LIFECYCLE_RULE_ID])
             self.assertEqual(rules[1]["conditions"]["prefix"], "validations/")
             self.assertEqual(rules[1]["deleteObjectsTransition"]["condition"]["maxAge"], 14 * 86400)
+
+    def test_same_bucket_name_requires_the_relay_account_and_jurisdiction(self):
+        self.save_targets()
+        target = self.output_store.read(self.user.id).destinations[-1]
+        us = target.model_copy(update={"endpoint": "https://abc.us.r2.cloudflarestorage.com", "r2_jurisdiction": "us"})
+        other = target.model_copy(update={"endpoint": "https://other.r2.cloudflarestorage.com"})
+        relay = {"bucket": target.bucket, "account_id": "abc", "jurisdiction": "default"}
+        for purpose in ("validations", "checkpoints"):
+            self.assertIs(relay_target([other, us, target], relay, purpose=purpose), target)
+            self.assertIsNone(relay_target([other, us], relay, purpose=purpose))
+            self.assertIsNone(relay_target([other, target], {"bucket": target.bucket}, purpose=purpose))
 
     async def test_missing_bucket_does_not_save_unapplied_retention_settings(self):
         app = FastAPI()
