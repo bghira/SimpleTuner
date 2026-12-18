@@ -481,6 +481,47 @@ class CloudflareWebUITestCase(WebUITestCase):
 
         self.for_each_browser("cloudflare_storage", scenario)
 
+    def test_cloudflare_settings_stay_out_of_the_training_configuration(self):
+        def scenario(driver, _):
+            driver.get(self.base_url + "/web/trainer#cloud")
+            wait = WebDriverWait(driver, 15)
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
+            self.dismiss_onboarding(driver)
+
+            def click(element_id):
+                el = wait.until(EC.element_to_be_clickable((By.ID, element_id)))
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", el)
+                el.click()
+
+            click("cloud-provider-tab-cloudflare")
+            wait.until(EC.element_to_be_clickable((By.ID, "cf-transport-cloudflare")))
+            wait.until(lambda d: d.execute_script("return !Alpine.store('trainer')._suppressDirtyTracking"))
+            save = driver.find_element(By.CSS_SELECTOR, 'button[aria-label="Save configuration"]')
+            self.assertFalse(save.is_enabled())
+            click("cf-transport-cloudflare")
+            self.assertTrue(driver.find_element(By.ID, "cf-transport-save").is_enabled())
+            self.assertFalse(save.is_enabled())
+            click("cf-tab-relay")
+            driver.find_element(By.CSS_SELECTOR, "#cloud-cf-relay summary").click()
+            field = wait.until(EC.visibility_of_element_located((By.ID, "cf-relay-custom-url")))
+            field.send_keys("https://relay.example.org", Keys.TAB)
+            self.assertFalse(save.is_enabled())
+            self.assertFalse(
+                driver.execute_script(
+                    """
+                    const trainer = Alpine.store('trainer');
+                    trainer.captureFormValues();
+                    return new FormData(document.getElementById('trainer-form')).has('cf-transport-default')
+                        || Object.keys(trainer.formValueStore).some(key => key.endsWith('cf-transport-default'));
+                    """
+                )
+            )
+            driver.execute_script("Alpine.store('trainer').markFormDirty(true)")
+            field.send_keys("/relay", Keys.TAB)
+            self.assertTrue(save.is_enabled())
+
+        self.for_each_browser("cloudflare_trainer_state", scenario)
+
     def test_save_transport_before_reconnecting(self):
         def scenario(d, _):
             d.get(self.base_url + "/web/trainer#workers")

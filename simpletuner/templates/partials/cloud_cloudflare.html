@@ -2,7 +2,7 @@
 
 <section id="cloud-cloudflare-panel" x-show="workerMarketplace === 'cloudflare'"
          x-effect="if (workerMarketplace === 'cloudflare' && !cfSettings && !cfLoading) loadCloudflareSettings()"
-         x-cloak aria-label="Cloudflare integration">
+         @input.stop @change.stop x-cloak aria-label="Cloudflare integration">
     {% call page_tabs('Cloudflare integration sections') %}
         {% for panel, label, icon in [
             ('overview', 'Overview', 'cloud'),
@@ -105,7 +105,7 @@
                 </p>
                 <div class="d-flex flex-wrap align-items-center gap-3">
                     <div class="form-check">
-                        <input class="form-check-input" type="radio" name="cf-transport-default" id="cf-transport-direct"
+                        <input class="form-check-input" type="radio" form="settings-preferences" name="cf-transport-default" id="cf-transport-direct"
                                value="direct" x-model="cfTransportDefault"
                                :disabled="cfBusy || !cfSettings?.can_manage_transport">
                         <label class="form-check-label small" for="cf-transport-direct">
@@ -113,7 +113,7 @@
                         </label>
                     </div>
                     <div class="form-check">
-                        <input class="form-check-input" type="radio" name="cf-transport-default" id="cf-transport-cloudflare"
+                        <input class="form-check-input" type="radio" form="settings-preferences" name="cf-transport-default" id="cf-transport-cloudflare"
                                value="cloudflare" x-model="cfTransportDefault"
                                :disabled="cfBusy || !cfSettings?.can_manage_transport">
                         <label class="form-check-label small" for="cf-transport-cloudflare">
