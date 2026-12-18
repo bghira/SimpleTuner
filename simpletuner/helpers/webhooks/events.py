@@ -191,6 +191,18 @@ def error_event(
     )
 
 
+def validation_output_event(shortname: str, prompt: str, *, step: int, seed: int | None) -> dict[str, Any]:
+    event = {
+        "type": "training.validation",
+        "message": f"Validation: {shortname}",
+        "step": step,
+        "prompt": prompt,
+    }
+    if seed is not None:
+        event["seed"] = seed
+    return event
+
+
 def checkpoint_event(
     *,
     path: str | None,

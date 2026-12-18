@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -113,6 +114,98 @@ class WorkerTelemetryR2UploadTests(unittest.TestCase):
         self.assertTrue(manifest["images"][0]["key"].startswith("validations/job-77/step-1000/deliv-1/"))
         self.assertEqual(manifest["videos"][0]["name"], "clip.mp4")
         self.assertEqual(len(manifest["media"]), 3)
+
+    def test_validation_producers_populate_offline_checkpoints_by_step(self):
+        import torch
+        from PIL import Image
+
+        from simpletuner.helpers.training import validation_audio, validation_images, validation_video
+        from simpletuner.helpers.training.state_tracker import StateTracker
+        from simpletuner.helpers.webhooks.handler import WebhookHandler
+        from simpletuner.simpletuner_sdk.server.routes import checkpoints, workers
+        from simpletuner.simpletuner_sdk.server.services import cloudflare_media, worker_checkpoint_service
+
+        env = {
+            "SIMPLETUNER_WORKER_STATUS_URL": "https://relay.example/api/jobs/demo/status",
+            "SIMPLETUNER_WORKER_TOKEN": "relay-token",
+            "SIMPLETUNER_CF_WORKER_TOKEN": "worker-token",
+            "SIMPLETUNER_CF_RELAY_URL": "https://relay.example",
+            "SIMPLETUNER_JOB_ID": "demo",
+        }
+        samples = [(0, "", 0), (200, "blue car", 42)]
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.dict(os.environ, env),
+            patch("requests.Session") as factory,
+            patch.object(StateTracker, "get_job_id", return_value="demo"),
+            patch.object(StateTracker, "get_global_step") as step,
+        ):
+            session = factory.return_value.__enter__.return_value
+            session.post.return_value.status_code = 200
+            session.post.return_value.json.return_value = {"url": "https://bucket.example/upload"}
+            session.put.return_value.status_code = 200
+            handler = WebhookHandler(None, "worker")
+            clip = Path(directory, "clip.mp4")
+            clip.write_bytes(b"encoded-video")
+            with patch.object(StateTracker, "get_webhook_handler", return_value=handler):
+                for number, prompt, seed in samples:
+                    step.return_value = number
+                    images = {"test": [Image.new("RGB", (2, 2))]}
+                    validation_images.log_images_to_webhook(images, "test", prompt, {}, seed=seed)
+                    validation_video.log_videos_to_webhook({}, {"test": [clip]}, "test", prompt, {}, seed=seed)
+                    validation_audio.log_audio_to_webhook({"test": [torch.zeros(8)]}, "test", prompt, seed=seed)
+            handler.close_worker_telemetry()
+
+        posts = session.post.call_args_list
+        manifests = [
+            call.kwargs["json"] for call in posts if call.args[0] == "https://relay.example/api/jobs/demo/validation"
+        ]
+        signed = [call.kwargs["json"]["key"] for call in posts if call.args[0].endswith("/validation-upload")]
+        self.assertEqual(len(manifests), 6)
+        self.assertEqual(session.put.call_count, 6)
+        self.assertEqual(signed, [record["media"][0]["key"] for record in manifests])
+        for manifest in manifests:
+            number = manifest["step"]
+            self.assertTrue(manifest["media"][0]["key"].startswith(f"validations/demo/step-{number}/"))
+        manifests.append({"images": [{"key": "validations/demo/step-latest/legacy.png"}]})
+        self.assertEqual(len(flatten_validation_assets(manifests)), 7)
+
+        job = SimpleNamespace(provider="worker", job_id="demo", user_id=1, metadata={"worker_id": "gone"})
+        app = FastAPI()
+        app.include_router(checkpoints.router)
+        app.dependency_overrides[checkpoints.get_current_user] = lambda: _fake_user()
+        with (
+            TestClient(app) as client,
+            patch.object(worker_checkpoint_service, "get_checkpoint_job", return_value=job),
+            patch.object(worker_checkpoint_service, "_request_worker", side_effect=AssertionError("offline")),
+            patch.object(workers, "is_worker_connected", return_value=False),
+            patch.object(cloudflare_media, "fetch_job_validation_manifests", return_value=manifests),
+        ):
+            listing = client.get("/api/checkpoints?environment=demo")
+            self.assertEqual(listing.status_code, 200, listing.text)
+            self.assertEqual(listing.json()["source"], "cloudflare_r2")
+            self.assertEqual([row["step"] for row in listing.json()["checkpoints"]], [200, 0])
+            for number, prompt, seed in samples:
+                page = client.get(f"/api/checkpoints/checkpoint-{number}/assets?environment=demo")
+                self.assertEqual(page.status_code, 200, page.text)
+                self.assertEqual(page.json()["total"], 3)
+                assets = page.json()["assets"]
+                self.assertCountEqual([asset["kind"] for asset in assets], ["image", "video", "audio"])
+                for asset in assets:
+                    self.assertEqual((asset["step"], asset["prompt"], asset["seed"]), (number, prompt, seed))
+
+    def test_unknown_steps_are_only_visible_in_unscoped_gallery(self):
+        records = [
+            {"step": step, "images": [{"key": f"validations/demo/{idx}/image.png"}]}
+            for idx, step in enumerate([None, "unknown", True, 1.5])
+        ]
+        self.assertEqual(len(flatten_validation_assets(records)), len(records))
+        self.assertEqual(flatten_validation_assets(records, checkpoint_name="checkpoint-1"), [])
+        self.assertEqual(flatten_validation_assets(records, checkpoint_name="checkpoint-unknown"), [])
+        records.append({"step": 1, "payload": {"images": [{"key": "validations/demo/step-1/img.png"}]}})
+        rolling = flatten_validation_assets(records, checkpoint_name="checkpoint-1-rolling")
+        self.assertEqual([row["step"] for row in rolling], [1])
+        self.assertIsNone(rolling[0]["seed"])
 
     def test_unbound_bucket_never_sends_inline_validation(self):
         sender = WorkerTelemetrySender(

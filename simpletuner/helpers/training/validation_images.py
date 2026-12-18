@@ -8,6 +8,7 @@ from PIL import Image
 
 from simpletuner.helpers.training.local_metrics import record_validation_media
 from simpletuner.helpers.training.state_tracker import StateTracker
+from simpletuner.helpers.webhooks.events import validation_output_event
 
 logger = logging.getLogger(__name__)
 
@@ -198,7 +199,9 @@ def log_images_to_trackers(accelerator, validation_images, validation_resolution
                 tracker.log(gallery_images, step=StateTracker.get_global_step())
 
 
-def log_images_to_webhook(validation_images, validation_shortname, validation_prompt, eval_scores):
+def log_images_to_webhook(
+    validation_images, validation_shortname, validation_prompt, eval_scores, *, seed: int | None = None
+):
     """
     Log validation images to webhook.
     """
@@ -220,9 +223,9 @@ def log_images_to_webhook(validation_images, validation_shortname, validation_pr
     )
 
     webhook_handler.send_raw(
-        structured_data={"message": f"Validation: {validation_shortname}"},
-        message_type="training.validation",
-        message_level="info",
+        structured_data=validation_output_event(
+            validation_shortname, validation_prompt, step=StateTracker.get_global_step(), seed=seed
+        ),
         job_id=StateTracker.get_job_id(),
         images=images_payload,
     )
