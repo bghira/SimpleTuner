@@ -163,8 +163,8 @@ MiniMax-H3 रेफ़रेंस के लिए `vanilla` (डिफ़ॉ�
 
 - **What**: text embed cache में पूरा raw text encoder output store करता है।
 - **Default**: `False`
-- **Why**: default setting model-specific compact cache layouts को allow करती है। उदाहरण के लिए, Ideogram 4.0 cache files लिखने से पहले अपने 13-layer Qwen hidden-state stack को transformer की frozen `llm_cond_norm` और `llm_cond_proj` layers से project करता है; ये layers LoRA और full transformer training दोनों में frozen रहती हैं।
-- **When to use**: cache compatibility debugging के लिए, जब आपको raw unprojected text encoder features चाहिए हों, या जब आप Ideogram-style architecture को scratch training के लिए adapt कर रहे हों और text projection fixed pretrained component न हो।
+- **Why**: डिफ़ॉल्ट रूप से आधिकारिक Ideogram 4.0 और 4.6 मॉडल कैश लिखने से पहले Qwen की 13 लेयर के फ़ीचर को अपने अलग, फ़्रोज़न प्रोजेक्शन कॉम्पोनेंट से छोटा करते हैं। कस्टम 4.6 चेकपॉइंट और `main` के अलावा दूसरे रिविज़न अपने प्रोजेक्शन वेट इस्तेमाल करते हैं।
+- **When to use**: कैश की संगतता जाँचने या ट्रेन करने योग्य प्रोजेक्शन के साथ शुरू से ट्रेनिंग करने के लिए इसे चालू करें। टेक्स्ट एनकोडर को ट्रेन करते समय या `llm_cond_norm` या `llm_cond_proj` पर LoRA लगाते समय SimpleTuner अपने आप मूल फ़ीचर रखता है।
 
 ### `--text_cache_ondemand`
 

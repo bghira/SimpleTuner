@@ -163,8 +163,8 @@ HDiT+ 使用默认的 logit-normal 分布训练时，此选项指定每个样本
 
 - **内容**：在 text embed cache 中保存完整的 raw text encoder 输出。
 - **默认值**：`False`
-- **原因**：默认值允许按模型定制的紧凑 cache 布局。例如，Ideogram 4.0 会在写入 cache 文件前，通过 transformer 中冻结的 `llm_cond_norm` 和 `llm_cond_proj` 层投影 13 层 Qwen hidden-state 堆栈；这些层在 LoRA 和 full transformer 训练中都会保持冻结。
-- **何时使用**：用于调试缓存兼容性、确实需要 raw 未投影的 text encoder features，或在改造类似 Ideogram 的架构进行从零训练且 text projection 不是固定预训练组件时启用。
+- **原因**：默认情况下，官方 Ideogram 4.0 和 4.6 模型使用各自独立的冻结投影组件，在写入缓存前压缩 Qwen 的 13 层特征。自定义 4.6 检查点和非 `main` 修订版本使用各自的投影权重。
+- **何时使用**：调试缓存兼容性或使用可训练的投影层从头训练时启用。训练文本编码器或对 `llm_cond_norm` 或 `llm_cond_proj` 应用 LoRA 时，SimpleTuner 会自动保留原始特征。
 
 ### `--text_cache_ondemand`
 

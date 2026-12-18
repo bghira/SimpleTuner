@@ -32,6 +32,7 @@ from simpletuner.helpers.models.ideogram.pipeline import (
 )
 from simpletuner.helpers.models.ideogram.quantized_loading import Fp8Linear, quantize_weight_to_fp8, swap_linears_to_bnb4bit
 from simpletuner.helpers.models.ideogram.reference import normalize_v46_latents, pack_reference_batch, patchify_latents
+from simpletuner.helpers.models.ideogram.text_projection import Ideogram4TextProjection
 from simpletuner.helpers.models.ideogram.transformer import Ideogram4Config, Ideogram4Transformer
 from simpletuner.simpletuner_sdk.server.services.models_service import ModelsService
 
@@ -368,6 +369,54 @@ class Ideogram46Tests(unittest.TestCase):
         self.assertTrue(tokenizer.call_args.args[0].endswith("<|im_end|>\n"))
         _tokenize_prompt(tokenizer, cfg, prompt)
         self.assertTrue(tokenizer.call_args.args[0].endswith("<|im_start|>assistant\n"))
+
+    def test_official_text_projections_load_once_without_checkpoint_shards(self):
+        for flavour, component in (
+            (None, "SimpleTuner/ideogram4.6-component-text-projection-bf16"),
+            ("4.6", "SimpleTuner/ideogram4.6-component-text-projection-bf16"),
+            ("4.6-fp8", "SimpleTuner/ideogram4.6-component-text-projection-fp8"),
+            ("4.6-nf4", "SimpleTuner/ideogram4.6-component-text-projection-nf4"),
+            ("fp8", "bghira/ideogram4-component-text-projection-fp8"),
+            ("nf4", "bghira/ideogram4-component-text-projection-nf4"),
+        ):
+            with self.subTest(flavour=flavour), mock.patch.object(Ideogram4TextProjection, "from_pretrained") as load:
+                model = _model(flavour)
+                with mock.patch.object(model, "_load_text_projection_from_checkpoint", side_effect=AssertionError):
+                    for _ in range(2):
+                        projector = model._get_text_projection_component(device=CPU, dtype=torch.bfloat16)
+                        self.assertIs(projector, load.return_value)
+                load.assert_called_once_with(component, device=CPU, dtype=torch.bfloat16, revision=None)
+
+    def test_text_projection_follows_transformer_and_explicit_component_overrides(self):
+        model = _model(pretrained_transformer_model_name_or_path=IDEOGRAM_46_REPOS["4.6-nf4"], revision="main")
+        self.assertEqual(model._text_projection_component_id(), "SimpleTuner/ideogram4.6-component-text-projection-nf4")
+        model.config.pretrained_transformer_model_name_or_path = "custom/transformer"
+        self.assertIsNone(model._text_projection_component_id())
+        model.config.ideogram_text_projection_component = "custom/projection"
+        self.assertEqual(model._text_projection_component_id(), "custom/projection")
+        model.config.pretrained_text_projection_model_name_or_path = "other/projection"
+        self.assertEqual(model._text_projection_component_id(), "other/projection")
+
+    def test_projected_cache_separates_sources_but_raw_cache_is_shared(self):
+        projected = {_model(flavour).text_embed_cache_namespace() for flavour in IDEOGRAM_46_REPOS}
+        self.assertEqual(len(projected), len(IDEOGRAM_46_REPOS))
+        self.assertEqual(_model().text_embed_cache_namespace(), _model(revision="main").text_embed_cache_namespace())
+        custom = _model(ideogram_text_projection_component="other/projection")
+        self.assertNotIn(custom.text_embed_cache_namespace(), projected)
+        raw = {_model(flavour, text_embed_full_cache=True).text_embed_cache_namespace() for flavour in IDEOGRAM_46_REPOS}
+        self.assertEqual(len(raw), 1)
+        self.assertTrue(raw.isdisjoint(projected))
+
+    def test_non_main_v46_revision_uses_matching_checkpoint(self):
+        model = _model("4.6-fp8", revision="custom-branch")
+        namespace = model.text_embed_cache_namespace()
+        with mock.patch.object(model, "_load_text_projection_from_checkpoint") as load:
+            model._get_text_projection_component(device=CPU, dtype=torch.float32)
+            load.assert_called_once_with(repo_id=IDEOGRAM_46_REPOS["4.6-fp8"], device=CPU, dtype=torch.float32)
+            model.config.revision = "another-branch"
+            self.assertNotEqual(namespace, model.text_embed_cache_namespace())
+            model._get_text_projection_component(device=CPU, dtype=torch.float32)
+            self.assertEqual(load.call_count, 2)
 
     def test_text_cache_projection_uses_v46_checkpoint_weights(self):
         transformer = Ideogram4Transformer(_config())

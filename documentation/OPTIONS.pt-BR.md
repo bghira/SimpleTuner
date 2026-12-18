@@ -163,8 +163,8 @@ Número de legendas fora do cache, codificadas a cada passagem durante o pré-c�
 
 - **O que**: Armazena a saída raw completa do text encoder no cache de text embeds.
 - **Padrão**: `False`
-- **Por que**: O padrão permite layouts de cache compactos específicos do modelo. Por exemplo, o Ideogram 4.0 projeta sua pilha Qwen de 13 camadas pelas camadas congeladas `llm_cond_norm` e `llm_cond_proj` do transformer antes de gravar os arquivos de cache; essas camadas ficam congeladas tanto em LoRA quanto em treinamento full do transformer.
-- **Quando usar**: Ative para depurar compatibilidade de cache, quando precisar explicitamente de features raw e não projetadas do text encoder, ou ao adaptar uma arquitetura estilo Ideogram para treinamento do zero em que a projeção de texto não seja um componente pretreinado fixo.
+- **Por que**: Por padrão, os modelos oficiais Ideogram 4.0 e 4.6 usam componentes de projeção separados e congelados para compactar as 13 camadas do Qwen antes de gravar o cache. Checkpoints personalizados do 4.6 e revisões diferentes de `main` usam seus próprios pesos de projeção.
+- **Quando usar**: Ative para depurar a compatibilidade do cache ou treinar do zero com uma projeção treinável. O SimpleTuner preserva as características originais ao treinar o codificador de texto ou aplicar LoRA a `llm_cond_norm` ou `llm_cond_proj`.
 
 ### `--text_cache_ondemand`
 

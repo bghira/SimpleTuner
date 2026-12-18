@@ -163,8 +163,8 @@ MiniMax-H3 の参照の扱いを選択します。`vanilla`（既定値）は標
 
 - **内容**: text embed cache に text encoder の完全な raw 出力を保存します。
 - **既定値**: `False`
-- **理由**: 既定ではモデル固有の compact cache layout を使えます。たとえば Ideogram 4.0 は、cache file に書き込む前に 13 層の Qwen hidden-state stack を transformer の凍結された `llm_cond_norm` と `llm_cond_proj` で投影します。これらの layer は LoRA と full transformer training の両方で凍結されます。
-- **使用タイミング**: cache 互換性のデバッグ、raw で未投影の text encoder features が必要な場合、または text projection が固定済み pretrained component ではない Ideogram 風 architecture を scratch training に適用する場合に有効化します。
+- **理由**: 公式の Ideogram 4.0 と 4.6 は既定でそれぞれ独立した凍結済みの投影コンポーネントを使い、Qwen の 13 層分の特徴量を圧縮してキャッシュします。カスタムの 4.6 チェックポイントや `main` 以外のリビジョンでは、それぞれの投影重みを使います。
+- **使用タイミング**: キャッシュの互換性を調べる場合や、投影層も含めてゼロから学習する場合に有効にします。テキストエンコーダーを学習する場合や `llm_cond_norm` または `llm_cond_proj` に LoRA を適用する場合は、自動的に投影前の特徴量を保存します。
 
 ### `--text_cache_ondemand`
 

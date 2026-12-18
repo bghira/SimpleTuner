@@ -189,7 +189,13 @@ In `after/bottle-001.txt`, put one instruction on one line. For example, “Chan
 simpletuner train
 ```
 
-The first run builds the metadata, VAE latent caches, and text embed cache before the first training step. Keep separate cache directories for the before and after inputs and for each split. Don't reuse 4.0 caches or resume a 4.0 run with 4.6. The latent normalization changed. By default, 4.6 projects the cached 13-layer Qwen features through the transformer's frozen `llm_cond_norm` and `llm_cond_proj` layers, reducing each token from 53,248 features to 4,608. A 512-token caption is roughly 4.5 MiB in BF16 instead of about 104 MiB raw. Set `--text_embed_full_cache` to cache raw features, or skip projection when training the text encoder or targeting `llm_cond_norm`/`llm_cond_proj` with LoRA.
+The first run builds the metadata, VAE latent caches, and text embed cache before the first training step. Keep separate cache directories for the before and after inputs and for each split. Don't reuse 4.0 caches or resume a 4.0 run with 4.6. The latent normalization changed.
+
+For official 4.6 models on `main`, SimpleTuner loads a separate text projection ([BF16](https://huggingface.co/SimpleTuner/ideogram4.6-component-text-projection-bf16) / [FP8](https://huggingface.co/SimpleTuner/ideogram4.6-component-text-projection-fp8) / [NF4](https://huggingface.co/SimpleTuner/ideogram4.6-component-text-projection-nf4)) before writing the cache. This avoids downloading a transformer shard just to project the 13 layers of Qwen features. Custom 4.6 checkpoints and other revisions use their own projection weights.
+
+Projection reduces each token from 53,248 features to 4,608. A 512-token BF16 caption takes about 4.5 MiB projected or 104 MiB raw. Use `--text_embed_full_cache` to keep raw features. SimpleTuner also keeps them when training the text encoder or targeting `llm_cond_norm` or `llm_cond_proj` with LoRA.
+
+SimpleTuner keys projected caches by projection source and revision. The first run after this update rebuilds older projected 4.6 entries.
 
 4.6 uses CFG-free sampling in SimpleTuner. Start with 12 validation steps and leave the 4.0 upsampler, negative prompts, and separate unconditional transformer off. Compare checkpoints with the same held-out pairs, seed, and resolution. Look at the reference, the training target, and the generated edit side by side. Ask whether the requested detail changed, and then check whether the rest of the image drifted. A pretty sample that ignores the instruction isn't a useful edit.
 
