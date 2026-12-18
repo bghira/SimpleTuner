@@ -786,6 +786,10 @@ class WorkerManager:
         if not preserve_binding:
             await self._check_worker_budget(job, [worker])
         event = await self._submit_event(job, [worker], store=self.job_store)
+        from ..routes.workers import worker_streams
+
+        if getattr(worker_streams.get(worker.worker_id), "transport", None) == "cloudflare":
+            event["attempt"] = job.attempt
         event = volume_event(worker, event, job.user_id, job.config_name)
         event.update(worker.gpu_breaker_options())
 

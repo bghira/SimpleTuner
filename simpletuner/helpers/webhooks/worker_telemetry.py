@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import logging
 import mimetypes
 import os
@@ -6,7 +7,6 @@ import re
 from collections import deque
 from threading import Condition, Thread
 from time import monotonic, sleep
-from urllib.parse import quote
 from uuid import uuid4
 
 import requests
@@ -89,13 +89,16 @@ class WorkerTelemetrySender:
         self._milestone_url = url.removesuffix("/status") + "/milestone"
         self.callback_url = url.partition("/api/workers/job/")[0] + "/callback"
         self._headers = {"X-Worker-Token": token}
+        attempt = os.environ.get("SIMPLETUNER_WORKER_ATTEMPT")
+        self._attempt = int(attempt) if attempt else None
         if session_id:
             self._headers["X-Worker-Session"] = session_id
         resolved_relay = relay_url if relay_url is not None else os.environ.get("SIMPLETUNER_CF_RELAY_URL")
         self._relay_url = resolved_relay.rstrip("/") if resolved_relay else None
         self._relay_token = relay_token or os.environ.get("SIMPLETUNER_CF_RELAY_TOKEN") or token
         self._job_id = job_id or os.environ.get("SIMPLETUNER_JOB_ID")
-        self._r2_media_disabled = False
+        if self._relay_url:
+            self._headers["X-SimpleTuner-Worker-Token"] = os.environ.get("SIMPLETUNER_CF_WORKER_TOKEN", "")
         self._pending: dict[str, dict] = {}
         self._deliveries: deque[tuple[str, dict]] = deque(maxlen=_DELIVERY_QUEUE_SIZE)
         self._condition = Condition()
@@ -123,6 +126,8 @@ class WorkerTelemetrySender:
         return reports
 
     def enqueue(self, report: dict) -> None:
+        if self._attempt is not None:
+            report = {**report, "attempt": self._attempt}
         kind = next((key for key in ("rank_observation", "validation", "stage") if key in report), "progress")
         with self._condition:
             if self._closed:
@@ -182,14 +187,11 @@ class WorkerTelemetrySender:
                 send_after = monotonic() + interval
 
     def _upload_validation_media_to_r2(self, session: requests.Session, report: dict) -> dict:
-        """Upload validation binaries directly to the Cloudflare Relay R2 proxy.
-
-        Returns a compact manifest referencing R2 object keys when the relay
-        has an R2 bucket bound, or falls back to the original inline report
-        if R2 is unavailable so validation outputs are never dropped.
-        """
-        if not self._relay_url or not self._job_id or self._r2_media_disabled:
+        """Keep binary payloads off the relay, including when signing or upload fails."""
+        if not self._relay_url:
             return report
+        if not self._job_id:
+            raise ValueError("Relay validation requires a job ID")
         if report.get("media_storage") == "cloudflare_r2":
             return report
         if not any(report.get(kind) for kind in ("images", "videos", "audios")):
@@ -213,36 +215,39 @@ class WorkerTelemetrySender:
                 continue
             entries: list[dict] = []
             for idx, item in enumerate(items):
-                try:
-                    raw_bytes, mime, filename, meta = _decode_media_item(item, kind, idx)
-                except Exception:
-                    return report
-                key = f"validations/{self._job_id}/{step_segment}/{delivery_id}/{filename}"
-                upload_url = f"{self._relay_url}/api/media/{quote(key, safe='/')}"
-                try:
-                    resp = session.put(
-                        upload_url,
-                        headers={
-                            "X-Worker-Token": self._relay_token,
-                            "Content-Type": mime,
-                        },
-                        data=raw_bytes,
-                        timeout=_MEDIA_UPLOAD_TIMEOUT,
-                        allow_redirects=False,
-                    )
-                    if resp.status_code == 501:
-                        self._r2_media_disabled = True
-                        logging.info("Cloudflare relay has no R2 bucket bound; using inline validation delivery")
-                        return report
-                    resp.raise_for_status()
-                except requests.RequestException as exc:
-                    logging.warning("R2 validation media upload failed (%s); falling back to inline delivery", exc)
-                    return report
+                if isinstance(item, dict) and str(item.get("src", "")).startswith(("https://", "http://")):
+                    entries.append({"src": item["src"]})
+                    continue
+                raw_bytes, mime, filename, meta = _decode_media_item(item, kind, idx)
+                key = f"validations/{self._job_id}/{step_segment}/{delivery_id}/{kind}-{idx}/{filename}"
+                signed = session.post(
+                    f"{self._relay_url}/api/workers/job/{self._job_id}/validation-upload",
+                    headers={
+                        "X-Relay-Token": self._relay_token,
+                        "X-Worker-Token": self._headers["X-SimpleTuner-Worker-Token"],
+                        "X-Worker-Session": self._headers.get("X-Worker-Session", ""),
+                    },
+                    json={"key": key, "content_type": mime},
+                    timeout=_DELIVERY_TIMEOUT,
+                    allow_redirects=False,
+                )
+                signed.raise_for_status()
+                resp = session.put(
+                    signed.json()["url"],
+                    headers={"Content-Type": mime},
+                    data=raw_bytes,
+                    timeout=_MEDIA_UPLOAD_TIMEOUT,
+                    allow_redirects=False,
+                )
+                resp.raise_for_status()
+                if not 200 <= resp.status_code < 300:
+                    raise requests.HTTPError("R2 upload redirected", response=resp)
                 entry = {
                     "key": key,
                     "name": filename,
                     "content_type": mime,
                     "size": len(raw_bytes),
+                    "sha256": hashlib.sha256(raw_bytes).hexdigest(),
                     **meta,
                 }
                 entries.append(entry)
@@ -264,18 +269,24 @@ class WorkerTelemetrySender:
                         return
                     url, report = self._deliveries.popleft()
 
-                payload = self._upload_validation_media_to_r2(session, report) if url == self._validation_url else report
-
                 for attempt in range(_DELIVERY_ATTEMPTS):
                     try:
+                        payload = (
+                            self._upload_validation_media_to_r2(session, report) if url == self._validation_url else report
+                        )
                         self._post(session, url, payload, timeout=_DELIVERY_TIMEOUT)
+                    except (ValueError, KeyError) as exc:
+                        logging.warning("Invalid validation media or R2 signing response (%s)", type(exc).__name__)
+                        break
                     except requests.RequestException as exc:
                         response = exc.response
                         retryable = isinstance(
                             exc, (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError)
                         ) or (response is not None and (response.status_code in {408, 429} or response.status_code >= 500))
                         if not retryable or attempt + 1 == _DELIVERY_ATTEMPTS:
-                            logging.warning("Could not deliver worker validation output or milestone: %s", exc)
+                            logging.warning(
+                                "Could not deliver worker validation output or milestone (%s)", type(exc).__name__
+                            )
                             break
                         sleep(_RETRY_INTERVAL)
                     else:

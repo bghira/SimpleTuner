@@ -12,12 +12,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import datetime, timezone
+import re
 from typing import Any
 from urllib.parse import quote
 
 import aiohttp
 import httpx
+from fastapi import FastAPI, HTTPException
+from pydantic import ValidationError
 
 from simpletuner.worker_transport import http_to_ws_url
 
@@ -37,6 +39,8 @@ class CloudflareRelayBridge:
         self._connected: bool = False
         self._last_error: str | None = None
         self._dispatch_tasks: set[asyncio.Task] = set()
+        self._worker_api: FastAPI | None = None
+        self._staging: dict[tuple, asyncio.Task] = {}
 
     @property
     def is_connected(self) -> bool:
@@ -65,10 +69,10 @@ class CloudflareRelayBridge:
     async def load_config_from_store(self) -> tuple[str | None, str | None]:
         """Load the configured relay URL and orchestrator token from persistent storage."""
         try:
-            from .cloud.container import get_job_store
+            from .cloud.async_job_store import AsyncJobStore
             from .cloudflare_relay import get_relay_connection_config
 
-            cfg = await get_relay_connection_config(get_job_store())
+            cfg = await get_relay_connection_config(await AsyncJobStore.get_instance())
             if not cfg:
                 return None, None
             return cfg["url"], cfg["orchestrator_token"]
@@ -149,7 +153,12 @@ class CloudflareRelayBridge:
                                     logger.warning("Ignoring invalid JSON from Cloudflare relay")
                                     continue
                                 if isinstance(envelope, dict):
-                                    await self.handle_relay_event(envelope)
+                                    try:
+                                        await self.handle_relay_event(envelope)
+                                    except (HTTPException, ValidationError) as exc:
+                                        logger.warning(
+                                            "Rejected relay event %s (%s)", envelope.get("type"), type(exc).__name__
+                                        )
                             elif msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
                                 break
             except asyncio.CancelledError:
@@ -186,7 +195,7 @@ class CloudflareRelayBridge:
         for entry in data.get("workers") or []:
             worker_id = entry.get("worker_id")
             if worker_id and entry.get("connected"):
-                self._attach_relay_worker(worker_id)
+                await self.send_command(worker_id, {"type": "reconnect"})
 
     def _attach_relay_worker(
         self,
@@ -216,7 +225,7 @@ class CloudflareRelayBridge:
             checkpoint_inference=_as_bool("checkpoint_inference", False),
             model_inventory=_as_bool("model_inventory", False),
             transport="cloudflare",
-            command_dispatcher=lambda cmd, wid=worker_id: self.dispatch_command_nowait(wid, cmd),
+            command_dispatcher=lambda cmd, wid=worker_id: self.dispatch_command_nowait(wid, cmd or {"type": "shutdown"}),
         )
         self._relay_workers[worker_id] = stream
         workers_route.worker_streams[worker_id] = stream
@@ -224,6 +233,8 @@ class CloudflareRelayBridge:
             workers_route.manual_control_workers.add(worker_id)
         if _as_bool("runtime_config", True):
             workers_route.runtime_config_workers.add(worker_id)
+        if _as_bool("checkpoint_browsing", False):
+            workers_route.checkpoint_browsing_workers.add(worker_id)
         if _as_bool("dataset_config", True):
             workers_route.dataset_config_workers.add(worker_id)
         return stream
@@ -237,6 +248,7 @@ class CloudflareRelayBridge:
             workers_route.manual_control_workers.discard(worker_id)
             workers_route.runtime_config_workers.discard(worker_id)
             workers_route.dataset_config_workers.discard(worker_id)
+            workers_route.checkpoint_browsing_workers.discard(worker_id)
 
     def _detach_all_relay_workers(self) -> None:
         for worker_id in list(self._relay_workers.keys()):
@@ -323,17 +335,17 @@ class CloudflareRelayBridge:
 
             manager = get_sse_manager()
             if manager is not None and hasattr(manager, "broadcast"):
-                await manager.broadcast(event_type, data)
+                await manager.broadcast(data=data, event_type=event_type)
         except Exception:
             logger.debug("Could not broadcast %s over SSE", event_type, exc_info=True)
 
     async def handle_relay_event(self, envelope: dict[str, Any]) -> None:
         """Process an inbound event emitted by ``WorkerPoolDO`` or forwarded from ``JobDO``."""
         event_type = envelope.get("type")
-        if event_type in ("worker.connected", "worker_connected"):
-            worker_id = envelope.get("worker_id")
-            if worker_id:
-                self._attach_relay_worker(worker_id)
+        if event_type == "worker.request":
+            task = asyncio.create_task(self._reply_to_worker(envelope))
+            self._dispatch_tasks.add(task)
+            task.add_done_callback(self._dispatch_tasks.discard)
             return
 
         if event_type in ("worker.disconnected", "worker_disconnected"):
@@ -352,13 +364,6 @@ class CloudflareRelayBridge:
             payload = envelope.get("payload")
             if isinstance(payload, dict):
                 await self._handle_worker_message(envelope.get("worker_id"), payload)
-            return
-
-        if event_type in ("job.status", "job_status"):
-            await self._handle_worker_message(
-                envelope.get("worker_id"),
-                {"type": "job_status", "job_id": envelope.get("job_id"), "payload": envelope.get("payload") or {}},
-            )
             return
 
         if event_type == "job.validation":
@@ -387,79 +392,142 @@ class CloudflareRelayBridge:
         if event_type in ("worker_register", "heartbeat"):
             await self._handle_worker_message(envelope.get("worker_id"), envelope)
 
-    async def _handle_worker_message(self, worker_id: str | None, msg: dict[str, Any]) -> None:
-        msg_type = msg.get("type")
-        from ..models.worker import WorkerStatus
-        from .worker_repository import get_worker_repository
+    def _expire_transfer(self, key, task):
+        if self._staging.get(key) is task:
+            del self._staging[key]
+            if not task.cancelled() and task.exception() is None:
+                client, params = task.result()
+                cleanup = asyncio.create_task(asyncio.to_thread(client.delete_object, **params))
+                self._dispatch_tasks.add(cleanup)
+                cleanup.add_done_callback(self._dispatch_tasks.discard)
 
-        repo = get_worker_repository()
+    async def _worker_request(self, msg: dict) -> tuple[int, dict]:
+        """Only authenticated worker JSON operations may cross the outbound socket."""
+        from ..routes import workers
 
-        if msg_type == "worker_register":
-            token = msg.get("worker_token")
-            worker = await repo.get_worker_by_token_hash(repo.hash_token(token)) if token else None
-            if worker is None and worker_id:
-                worker = await repo.get_worker(worker_id)
-            if worker is None:
-                logger.warning("Ignoring relay registration for unknown worker %s", worker_id)
-                return
-            reg = msg.get("registration") or {}
-            now = datetime.now(timezone.utc)
-            updates: dict[str, Any] = {
-                "last_heartbeat": now,
-                "connected_at": now,
-                "status": WorkerStatus.BUSY if reg.get("current_job_id") else WorkerStatus.IDLE,
+        path = msg.get("path", "")
+        token = msg.get("worker_token") or ""
+        if path == "socket":
+            worker = await workers.validate_worker_token(token)
+            if worker.worker_id != msg.get("worker_id") or worker.session_id != msg.get("session_id"):
+                raise HTTPException(403, "Worker connection does not match registration")
+            return 200, {"ok": True}
+
+        transfer = re.fullmatch(r"job/([A-Za-z0-9_-]+)/(dataset-copy|resume-checkpoint)", path)
+        if transfer:
+            from .cloud.storage.job_repository import get_job_repository
+            from .cloudflare_media import stage_worker_input
+
+            job_id, operation = transfer.groups()
+            worker = await workers.validate_worker_token(token)
+            job = await workers._assigned_job(get_job_repository(), job_id, worker, reports_progress=False)
+            if job.status not in workers.WORKER_JOB_ACTIVE_STATUSES or job.user_id != worker.user_id:
+                raise HTTPException(409, "Input is not available to this worker")
+            key = (job_id, job.attempt, worker.worker_id, worker.session_id, operation)
+            task = self._staging.get(key)
+            if not task:
+                task = asyncio.create_task(stage_worker_input(job_id, token, operation))
+                self._staging[key] = task
+                task.add_done_callback(
+                    lambda done: asyncio.get_running_loop().call_later(300, self._expire_transfer, key, done)
+                )
+            if not task.done():
+                return 202, {"pending": True}
+            del self._staging[key]
+            client, params = task.result()
+            return 200, {
+                "url": client.generate_presigned_url("get_object", Params=params, ExpiresIn=300),
+                "cleanup": client.generate_presigned_url("delete_object", Params=params, ExpiresIn=3600),
             }
-            for key in ("gpu_info", "revision", "package_version", "code_revision", "session_id", "update_enabled"):
-                if key in reg and reg[key] is not None:
-                    updates[key] = reg[key]
-            await repo.update_worker(worker.worker_id, updates)
-            self._attach_relay_worker(
-                worker.worker_id,
-                session_id=msg.get("session_id") or reg.get("session_id"),
-                worker_uptime_seconds=msg.get("worker_uptime_seconds"),
-                capabilities=msg.get("capabilities"),
-            )
+
+        archive = re.fullmatch(r"job/([A-Za-z0-9_-]+)/output-archive/([a-f0-9]{32})", path)
+        if archive:
+            from uuid import UUID
+
+            from .cloudflare_media import return_archive_part
+
+            job_id, archive_id = archive.groups()
+            body = msg["body"]
+            if body.get("discard"):
+                await workers.discard_worker_archive(job_id, UUID(archive_id), token)
+            elif "size" in body:
+                await workers.finish_worker_archive(
+                    job_id, UUID(archive_id), workers.WorkerArchiveReceipt.model_validate(body), token
+                )
+            else:
+                return 200, await return_archive_part(job_id, archive_id, token, body)
+            return 200, {"ok": True}
+
+        job_access = re.fullmatch(r"job/([A-Za-z0-9_-]+)/authorize", path)
+        if job_access:
+            job, worker = await workers._job_output_worker(job_access[1], token, output="relay data")
+            if (
+                worker.session_id != msg.get("session_id")
+                or job.metadata.get("worker_session_id", worker.session_id) != worker.session_id
+            ):
+                raise HTTPException(409, "Worker session changed")
+            return 200, {"ok": True}
+
+        if not re.fullmatch(
+            r"register|enroll|queue|update-failed|(?:latency|throughput|dataset-preflight|model-cache)-result|"
+            r"job/[A-Za-z0-9_-]+/(?:status|milestone|runtime-config|durable-checkpoint|datasets|checkpoints|validation-upload)",
+            path,
+        ):
+            raise HTTPException(404, "Unknown worker operation")
+        if self._worker_api is None:
+            self._worker_api = FastAPI()
+            self._worker_api.include_router(workers.router)
+        headers = {"X-Worker-Token": token}
+        if msg.get("session_id"):
+            headers["X-Worker-Session"] = msg["session_id"]
+        if path == "enroll":
+            headers["X-Worker-Claim"] = msg.get("claim") or ""
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=self._worker_api), base_url="http://relay.internal"
+        ) as client:
+            if path == "queue":
+                response = await client.get("/api/workers/queue", headers=headers, params={"worker_id": msg["worker_id"]})
+            else:
+                response = await client.post(f"/api/workers/{path}", headers=headers, json=msg["body"])
+        return response.status_code, response.json() if response.content else {}
+
+    async def _reply_to_worker(self, msg: dict) -> None:
+        ws = self._ws
+        try:
+            status, body = await self._worker_request(msg)
+        except HTTPException as exc:
+            status, body = exc.status_code, {"detail": exc.detail}
+        except Exception:
+            logger.exception("Cloudflare worker request failed")
+            status, body = 500, {"detail": "Worker request failed"}
+        if ws is not None and not ws.closed:
+            await ws.send_json({"type": "worker.response", "id": msg["id"], "status": status, "body": body})
+
+    async def _handle_worker_message(self, worker_id: str | None, msg: dict[str, Any]) -> None:
+        from ..routes import workers
+        from .worker_manager import get_worker_manager
+
+        if msg.get("type") not in {"worker_register", "heartbeat"}:
+            return
+        token = msg.get("worker_token") or ""
+        worker = await workers.validate_worker_token(token)
+        if worker.worker_id != worker_id or (worker.session_id and worker.session_id != msg.get("session_id")):
+            raise HTTPException(403, "Worker connection does not match registration")
+        if msg["type"] == "heartbeat":
+            request = workers.HeartbeatRequest.model_validate({**msg["payload"], "worker_id": worker_id})
+            await workers.worker_heartbeat(request, token)
             return
 
-        if msg_type == "heartbeat":
-            token = msg.get("worker_token")
-            worker = await repo.get_worker_by_token_hash(repo.hash_token(token)) if token else None
-            if worker is None and worker_id:
-                worker = await repo.get_worker(worker_id)
-            if worker is None:
-                return
-            hb = msg.get("payload") or {}
-            updates = {"last_heartbeat": datetime.now(timezone.utc)}
-            if hb.get("system_sample") is not None:
-                updates["system_sample"] = hb["system_sample"]
-            await repo.update_worker(worker.worker_id, updates)
-            return
-
-        if msg_type == "job_status":
-            job_id = msg.get("job_id")
-            payload = msg.get("payload") or {}
-            if not job_id or not isinstance(payload, dict):
-                return
-            try:
-                from .cloud.storage.job_repository import get_job_repository
-
-                job_repo = get_job_repository()
-                job = await job_repo.get(job_id)
-                if job is None:
-                    return
-                status_val = payload.get("status")
-                updates: dict[str, Any] = {}
-                if status_val in ("starting", "running", "completed", "failed", "cancelled"):
-                    updates["status"] = "running" if status_val == "starting" else status_val
-                    if status_val in ("completed", "failed", "cancelled"):
-                        updates["completed_at"] = datetime.now(timezone.utc).isoformat()
-                if payload.get("error"):
-                    updates["error"] = str(payload["error"])
-                if updates:
-                    await job_repo.update(job_id, updates)
-                await self._broadcast_sse("job_status", {"job_id": job_id, "payload": payload})
-            except Exception as exc:
-                logger.warning("Failed to apply relay job_status for %s: %s", job_id, exc)
+        stream = self._attach_relay_worker(
+            worker_id,
+            session_id=msg.get("session_id"),
+            worker_uptime_seconds=msg.get("worker_uptime_seconds"),
+            capabilities=msg.get("capabilities"),
+        )
+        if worker.status == workers.WorkerStatus.IDLE and not await workers._switch_transport(worker, stream):
+            manager = get_worker_manager()
+            if manager:
+                await manager.dispatch_pending_jobs()
 
 
 _bridge: CloudflareRelayBridge | None = None

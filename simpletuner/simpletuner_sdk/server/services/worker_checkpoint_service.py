@@ -188,6 +188,19 @@ async def get_checkpoint_assets(
         raise CheckpointsServiceError("Invalid gallery page.", 400)
     job = await get_checkpoint_job(environment, user, job_id)
     if job is not None and lead_checkpoint_worker(job):
+        from .cloudflare_media import fetch_r2_validation_gallery
+
+        durable = await fetch_r2_validation_gallery(
+            job.job_id,
+            checkpoint_name=checkpoint_name,
+            offset=offset,
+            limit=limit,
+            images_only=images_only,
+            include_inline_data=images_only,
+            user_id=job.user_id,
+        )
+        if durable is not None:
+            return durable
         page = await _request_worker(
             job, "page", checkpoint_name=checkpoint_name, offset=offset, limit=limit, images_only=images_only
         )
@@ -220,7 +233,7 @@ async def get_checkpoint_assets(
                     limit=limit,
                     images_only=images_only,
                     include_inline_data=images_only,
-                    user_id=user.id,
+                    user_id=job.user_id,
                 )
                 if r2_page is not None:
                     return r2_page

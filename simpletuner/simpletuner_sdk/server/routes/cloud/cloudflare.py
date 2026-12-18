@@ -20,7 +20,7 @@ from ...services.cloudflare_config import (
     save_cloudflare_config,
     verify_cloudflare_account,
 )
-from ...services.cloudflare_media import fetch_r2_media_object, fetch_r2_validation_gallery, validate_media_key
+from ...services.cloudflare_media import fetch_r2_validation_gallery, sign_validation_object, validate_media_key
 from ...services.cloudflare_r2 import Jurisdiction, set_validation_lifecycle_rule
 from ...services.cloudflare_relay import (
     check_relay_health,
@@ -84,6 +84,7 @@ def _r2_targets_for_user(user_id: int) -> list[dict[str, Any]]:
             "jurisdiction": dest.r2_jurisdiction,
             "checkpoints": dest.checkpoints,
             "validations": dest.validations,
+            "datasets": dest.datasets,
         }
         for dest in settings.destinations
         if dest.r2_jurisdiction
@@ -203,10 +204,16 @@ async def test_cloudflare_access(request: Request, user: User = Depends(check_cl
 @router.put("/transport")
 async def update_default_worker_transport(
     payload: CloudflareTransportPayload,
+    request: Request,
     user: User = Depends(manage_cloudflare),
 ) -> dict[str, Any]:
     store = get_job_store()
-    updated = await save_cloudflare_config(store, {"default_worker_transport": payload.default_worker_transport})
+    updates = {"default_worker_transport": payload.default_worker_transport}
+    if payload.default_worker_transport == "direct":
+        from ..workers import _panel_url
+
+        updates["direct_worker_url"] = _panel_url(request)
+    updated = await save_cloudflare_config(store, updates)
     await store.log_audit_event(
         action="cloudflare.transport_default.updated",
         provider="cloudflare",
@@ -393,9 +400,15 @@ async def update_r2_storage_lifecycle(
     store = get_job_store()
     lifecycle_result = None
     if payload.apply_to_bucket:
-        bucket = payload.bucket or (await get_relay_state(store, user_id=user.id)).get("bucket")
+        bound = (await get_relay_state(store, user_id=user.id)).get("bucket")
+        if bound and payload.bucket and payload.bucket != bound:
+            raise HTTPException(409, "The relay bucket changed. Reload Cloudflare settings before applying retention.")
+        bucket = bound
         if not bucket:
-            raise HTTPException(status_code=422, detail="Select an R2 bucket to apply the validation lifecycle rule.")
+            raise HTTPException(status_code=422, detail="Bind an R2 bucket before applying the validation lifecycle rule.")
+        target = next((dest for dest in _r2_targets_for_user(user.id) if dest["bucket"] == bucket), None)
+        if target and target["jurisdiction"] != payload.jurisdiction:
+            raise HTTPException(409, "The bucket jurisdiction changed. Reload Cloudflare settings.")
         remote = getattr(request.app.state, "remote_access", None)
         try:
             async with resolve_cloudflare_api(user.id, remote_access=remote) as (client, account_id, _source):
@@ -438,6 +451,16 @@ async def update_r2_storage_lifecycle(
     }
 
 
+async def _validation_job(job_id, user):
+    from .jobs import _require_job_view
+
+    job = await get_job_store().get_job(job_id)
+    if job is None:
+        raise HTTPException(404, "Job not found")
+    _require_job_view(job, user)
+    return job
+
+
 @router.get("/jobs/{job_id}/validations")
 async def list_r2_job_validations(
     job_id: str,
@@ -448,6 +471,7 @@ async def list_r2_job_validations(
     user: User = Depends(check_cloud_access),
 ) -> dict[str, Any]:
     store = get_job_store()
+    job = await _validation_job(job_id, user)
     page = await fetch_r2_validation_gallery(
         job_id,
         checkpoint_name=checkpoint,
@@ -455,7 +479,7 @@ async def list_r2_job_validations(
         limit=limit,
         images_only=images_only,
         store=store,
-        user_id=user.id,
+        user_id=job.user_id,
     )
     if page is None:
         return {
@@ -470,24 +494,15 @@ async def list_r2_job_validations(
 
 
 @router.get("/media/{key:path}")
-async def proxy_r2_validation_media(
-    key: str,
-    request: Request,
-    user: User = Depends(check_cloud_access),
-) -> Response:
+async def redirect_r2_validation_media(key: str, user: User = Depends(check_cloud_access)) -> Response:
+    from fastapi.responses import RedirectResponse
+
     try:
-        clean_key = validate_media_key(key)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from None
-    store = get_job_store()
-    status_code, body, headers = await fetch_r2_media_object(
-        clean_key,
-        range_header=request.headers.get("range"),
-        store=store,
-        user_id=user.id,
-    )
-    if status_code == 404:
-        raise HTTPException(status_code=404, detail="Validation media object not found.")
-    if status_code not in (200, 206):
-        raise HTTPException(status_code=502, detail=f"Cloudflare R2 media proxy returned HTTP {status_code}.")
-    return Response(content=body, status_code=status_code, headers=headers)
+        prefix, job_id, _ = validate_media_key(key).split("/", 2)
+    except ValueError:
+        raise HTTPException(400, "Invalid validation key") from None
+    if prefix != "validations":
+        raise HTTPException(400, "Expected validation media")
+    job = await _validation_job(job_id, user)
+    url = await sign_validation_object(key, job.user_id, store=get_job_store())
+    return RedirectResponse(url, headers={"Cache-Control": "private, no-store"})

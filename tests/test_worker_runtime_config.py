@@ -35,6 +35,28 @@ class WorkerRuntimeTests(unittest.IsolatedAsyncioTestCase):
         service.prepare_worker_runtime(event, ["leader", "old"])
         self.assertNotIn("runtime_execution", event)
 
+    async def test_cloudflare_runtime_uses_the_same_journal_and_report_route(self):
+        from simpletuner.helpers.training.runtime_config.relay import RuntimeRelay
+        from simpletuner.simpletuner_sdk.server.services.cloudflare_relay_bridge import CloudflareRelayBridge
+        from simpletuner.worker_agent import WorkerConfig
+
+        config = WorkerConfig(
+            "", "token", "test", transport="cloudflare", relay_url="https://relay.test", relay_token="secret"
+        )
+        relay = RuntimeRelay(self.root / "worker.sqlite", self.event["runtime_execution"], "job", config)
+        self.assertEqual(relay.url, "https://relay.test/api/workers/job/job/runtime-config")
+        self.assertEqual(relay.headers, {"X-Worker-Token": "token", "X-Relay-Token": "secret"})
+        ctrl = RuntimeConfigController(trainer())
+        with patch.object(workers, "validate_worker_token", return_value=self.worker):
+            code, reply = await CloudflareRelayBridge()._worker_request(
+                {
+                    "path": "job/job/runtime-config",
+                    "worker_token": "token",
+                    "body": {"execution_id": relay.execution, "snapshot": ctrl.snapshot(), "result": None},
+                }
+            )
+        self.assertEqual((code, reply), (200, {"request": None}))
+
     async def test_remote_ack_reconnect_and_replacement(self):
         ctrl = RuntimeConfigController(trainer())
         execution = self.event["runtime_execution"]

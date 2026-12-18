@@ -7,6 +7,58 @@ Connects to an orchestrator panel and executes training jobs.
 import argparse
 
 
+def add_worker_arguments(parser):
+    parser.add_argument(
+        "--orchestrator-url",
+        help="URL of the orchestrator panel",
+    )
+    parser.add_argument(
+        "--transport",
+        choices=("direct", "cloudflare"),
+        help="Worker control-plane transport ('direct' HTTP/SSE or 'cloudflare' relay WebSocket)",
+    )
+    parser.add_argument(
+        "--relay-url",
+        help="Cloudflare Relay Worker URL (or set SIMPLETUNER_CF_RELAY_URL)",
+    )
+    parser.add_argument(
+        "--relay-token",
+        help="Cloudflare Relay worker secret (or set SIMPLETUNER_CF_RELAY_TOKEN)",
+    )
+    parser.add_argument(
+        "--worker-id",
+        help="Expected enrolled worker ID for Cloudflare relay registration",
+    )
+    parser.add_argument("--worker-token-file", help="Private enrollment file or saved worker credential")
+    parser.add_argument(
+        "--worker-token",
+        help="Worker authentication token",
+    )
+    parser.add_argument(
+        "--name",
+        help="Worker name (defaults to hostname)",
+    )
+    parser.add_argument(
+        "--persistent",
+        action="store_true",
+        help="Run as persistent worker (don't shutdown after job)",
+    )
+    from simpletuner.worker_protocol import parse_worker_lifetime
+
+    parser.add_argument(
+        "--max-lifetime",
+        type=parse_worker_lifetime,
+        metavar="DURATION",
+        help="Checkpoint and drain a supervised worker after this process uptime.",
+    )
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="Enable verbose logging",
+    )
+
+
 def add_workers_parser(subparsers):
     parser = subparsers.add_parser("workers", help="Inspect and operate orchestrator GPU workers")
     actions = parser.add_subparsers(dest="worker_action", required=True)

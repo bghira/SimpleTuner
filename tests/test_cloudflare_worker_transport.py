@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import os
+import shlex
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -99,6 +102,7 @@ class WorkerTransportUnitTests(unittest.TestCase):
                 "SIMPLETUNER_WORKER_TRANSPORT": "cloudflare",
                 "SIMPLETUNER_CF_RELAY_URL": "https://env-relay.workers.dev",
                 "SIMPLETUNER_WORKER_TOKEN": "tok-env",
+                "SIMPLETUNER_CF_RELAY_TOKEN": "relay-secret",
             },
             clear=True,
         ):
@@ -175,6 +179,7 @@ class CloudflareWorkerTransportIntegrationTests(unittest.IsolatedAsyncioTestCase
         )
         self.job_store = AsyncJobStore(self.root)
         await self.job_store._ensure_initialized()
+        self.enterContext(patch.object(AsyncJobStore, "get_instance", return_value=self.job_store))
         self.worker_repo = WorkerRepository(self.root / "workers.db")
 
         self._saved_streams = dict(workers_route.worker_streams)
@@ -186,6 +191,152 @@ class CloudflareWorkerTransportIntegrationTests(unittest.IsolatedAsyncioTestCase
         self._auth_patch.stop()
         self._sqlite_patch.stop()
         self._tmp.cleanup()
+
+    async def test_relay_registration_and_terminal_reports_use_real_worker_routes(self):
+        from simpletuner.simpletuner_sdk.server.services import worker_repository
+        from simpletuner.simpletuner_sdk.server.services.cloud.storage import job_repository
+
+        token = generate_worker_token()
+        worker_id = "worker-enrolled"
+        await self.worker_repo.create_worker(
+            Worker(
+                worker_id=worker_id,
+                name="gpu",
+                worker_type=WorkerType.PERSISTENT,
+                status=WorkerStatus.IDLE,
+                token_hash=hash_token(token),
+                user_id=self.user.id,
+                transport="cloudflare",
+            )
+        )
+        jobs = job_repository.JobRepository(self.root / "reports.db")
+        self.enterContext(patch.object(worker_repository, "get_worker_repository", return_value=self.worker_repo))
+        self.enterContext(patch.object(job_repository, "get_job_repository", return_value=jobs))
+        bridge = CloudflareRelayBridge()
+        session = "a" * 32
+
+        async def call(path, body):
+            return await bridge._worker_request(
+                {"path": path, "worker_token": token, "session_id": session, "worker_id": worker_id, "body": body}
+            )
+
+        for _ in range(2):
+            code, registration = await call(
+                "register", {"session_id": session, "name": "gpu", "persistent": True, "gpu_info": {}}
+            )
+            self.assertEqual(code, 200, registration)
+            self.assertEqual(registration["worker_id"], worker_id)
+            self.assertEqual((await call("socket", {}))[0], 200)
+        with self.assertRaises(workers_route.HTTPException):
+            await bridge._worker_request(
+                {"path": "socket", "worker_token": token, "worker_id": "someone-else", "session_id": session}
+            )
+        for state in ("completed", "cancelled", "failed"):
+            job_id = "relay-" + state
+            job = job_repository.UnifiedJob(
+                job_id=job_id,
+                job_type=job_repository.JobType.CLOUD,
+                provider="worker",
+                status="running",
+                config_name="demo",
+                created_at="2026-12-10T00:00:00Z",
+                user_id=self.user.id,
+                metadata={"worker_id": worker_id, "worker_session_id": session},
+            )
+            await jobs.add(job)
+            await self.worker_repo.update_worker(worker_id, {"status": WorkerStatus.BUSY, "current_job_id": job_id})
+            path = f"job/{job_id}/status"
+            self.assertEqual((await call(path, {"status": "completed", "attempt": job.attempt + 1}))[0], 409)
+            error = "training failed" if state == "failed" else None
+            report = {"status": state, "error": error}
+            self.assertEqual((await call(path, report))[0], 200)
+            self.assertEqual((await call(path, report))[1]["terminal"], state)
+            self.assertEqual((await call(path, {"status": "running"}))[0], 409)
+            await bridge.handle_relay_event(
+                {
+                    "type": "worker.heartbeat",
+                    "worker_id": worker_id,
+                    "payload": {
+                        "worker_token": token,
+                        "session_id": session,
+                        "payload": {"status": "idle", "current_job_id": None},
+                    },
+                }
+            )
+            saved = await jobs.get(job_id)
+            self.assertEqual((saved.status, saved.error_message), (state, error))
+            self.assertIsNotNone(saved.completed_at)
+            worker = await self.worker_repo.get_worker(worker_id)
+            self.assertEqual((worker.status, worker.current_job_id), (WorkerStatus.IDLE, None))
+
+    async def test_idle_default_change_preserves_pinned_transport_and_closes_only_old_stream(self):
+        from simpletuner.simpletuner_sdk.server.services import worker_repository
+
+        self.enterContext(patch.object(worker_repository, "get_worker_repository", return_value=self.worker_repo))
+        self.enterContext(
+            patch.object(
+                workers_route, "_relay_connection", return_value={"url": "https://relay.test", "worker_secret": "secret"}
+            )
+        )
+        await save_cloudflare_config(self.job_store, {"default_worker_transport": "cloudflare"})
+        for choice in ("inherit", "direct"):
+            token = generate_worker_token()
+            worker_id = f"worker-{choice}"
+            await self.worker_repo.create_worker(
+                Worker(
+                    worker_id=worker_id,
+                    name=choice,
+                    worker_type=WorkerType.PERSISTENT,
+                    status=WorkerStatus.IDLE,
+                    token_hash=hash_token(token),
+                    user_id=self.user.id,
+                    transport=choice,
+                )
+            )
+            stream = workers_route.WorkerStream(worker_uptime_seconds=1, transport="direct")
+            workers_route.worker_streams[worker_id] = stream
+            await workers_route.worker_heartbeat(workers_route.HeartbeatRequest(worker_id=worker_id, status="idle"), token)
+            if choice == "direct":
+                self.assertTrue(stream.empty())
+            else:
+                agent = WorkerAgent(WorkerConfig("https://panel.test", token, "gpu"))
+                old = agent.transport
+                old.close = AsyncMock()
+                agent.current_job = {"job_id": "active"}
+                await agent._handle_event(stream.get_nowait())
+                self.assertIs(agent.transport, old)
+                agent.current_job = None
+                agent._send_heartbeat = AsyncMock()
+                with patch.object(CloudflareTransport, "close") as close:
+                    await asyncio.wait_for(agent._heartbeat_loop(), timeout=1)
+                    old.close.assert_awaited_once()
+                    close.assert_not_called()
+                self.assertEqual(agent.config.control_url, "https://relay.test")
+
+    async def test_worker_directives_use_command_handlers_and_acknowledge_processing(self):
+        agent = WorkerAgent(
+            WorkerConfig(
+                "", "worker", "gpu", transport="cloudflare", relay_url="https://relay.example", relay_token="secret"
+            )
+        )
+        agent.current_job = {"job_id": "job"}
+        agent.transport.directives = AsyncMock(
+            side_effect=[
+                [
+                    {"id": 1, "action": "continue", "payload": {}},
+                    {"id": 2, "action": "validate", "payload": {}},
+                    {"id": 3, "action": "runtime_config", "payload": {"execution_id": "active"}},
+                ],
+                [],
+            ]
+        )
+        agent._runtime_relay = SimpleNamespace(execution="active", wake=asyncio.Event())
+        with patch.object(agent, "_signal_manual_action") as signal:
+            await agent._poll_directives("job")
+            await agent._poll_directives("job")
+            signal.assert_called_once_with({"job_id": "job", "type": "job_manual_action", "action": "validation"})
+            self.assertTrue(agent._runtime_relay.wake.is_set())
+            agent.transport.directives.assert_awaited_with("job", [1, 2, 3])
 
     async def test_concurrent_direct_and_cloudflare_workers_dispatch_via_bridge(self):
         direct_token = generate_worker_token()
@@ -273,12 +424,33 @@ class CloudflareWorkerTransportIntegrationTests(unittest.IsolatedAsyncioTestCase
 
     async def test_admin_routes_enrollment_command_configure_and_migrate(self):
         await save_cloudflare_config(self.job_store, {"default_worker_transport": "cloudflare"})
+        from simpletuner.simpletuner_sdk.server.services.output_storage import Destination, OutputStore, StorageSettings
+
+        targets = OutputStore(self.root / "targets.db")
+        targets.save(
+            self.user.id,
+            StorageSettings(
+                destinations=[
+                    Destination(
+                        name="Relay target",
+                        kind="s3",
+                        bucket="relay-data",
+                        r2_jurisdiction="default",
+                        endpoint="https://abc.r2.cloudflarestorage.com",
+                        access_key="key",
+                        secret_key="secret",
+                        checkpoints=True,
+                    )
+                ]
+            ),
+        )
         await save_relay_config(
             self.job_store,
             self.user.id,
             url="https://simpletuner-relay.example.workers.dev",
+            bucket="relay-data",
             orchestrator_token="orch-tok-1234567890",
-            worker_secret="worker-sec-1234567890",
+            worker_secret="-worker-sec-1234567890",
             user_store=self.user_store,
         )
 
@@ -313,9 +485,18 @@ class CloudflareWorkerTransportIntegrationTests(unittest.IsolatedAsyncioTestCase
             created = create_resp.json()
             self.assertIn("--transport cloudflare", created["connection_command"])
             self.assertIn("https://simpletuner-relay.example.workers.dev", created["connection_command"])
-            self.assertIn("--relay-token worker-sec-1234567890", created["connection_command"])
+            self.assertIn("--relay-token=-worker-sec-1234567890", created["connection_command"])
 
             worker_id = created["worker_id"]
+            self.assertEqual(targets.read(self.user.id).resolve("worker", worker_id), "Relay target")
+            from simpletuner.cli import main
+
+            argv = shlex.split(created["connection_command"])
+            self.assertNotIn("--orchestrator-url", argv)
+            self.assertEqual(argv[argv.index("--worker-id") + 1], worker_id)
+            with patch.object(sys, "argv", argv), patch.object(WorkerAgent, "run", new_callable=AsyncMock) as run:
+                self.assertEqual(await asyncio.to_thread(main), 0)
+                run.assert_awaited_once()
 
             # Simulate worker currently connected via direct SSE while idle -> migrate pushes switch_transport.
             stream = workers_route.WorkerStream(worker_uptime_seconds=5.0, transport="direct")
@@ -350,6 +531,17 @@ class CloudflareWorkerTransportIntegrationTests(unittest.IsolatedAsyncioTestCase
         self.assertIn('x-model="workerConfig.transport"', template)
         self.assertIn("migrateWorkerTransport()", template)
 
+    async def test_validation_notification_has_string_event_and_structured_data(self):
+        from simpletuner.simpletuner_sdk.server.services import sse_manager
+
+        manager = sse_manager.SSEManager()
+        connection = await manager.add_connection(SimpleNamespace(client=None, headers={}))
+        with patch.object(sse_manager, "get_sse_manager", return_value=manager):
+            await CloudflareRelayBridge().handle_relay_event({"type": "job.validation", "job_id": "run", "delivery_id": "a"})
+        message = connection.queue.get_nowait()
+        self.assertEqual(message["event"], "job_validation")
+        self.assertEqual(message["data"]["delivery_id"], "a")
+
     async def test_relay_bridge_wire_protocol_matches_worker_js(self):
         import json as _json
 
@@ -367,7 +559,7 @@ class CloudflareWorkerTransportIntegrationTests(unittest.IsolatedAsyncioTestCase
             "worker.disconnected",
             "worker.heartbeat",
             "worker.event",
-            "job.status",
+            "worker.request",
             "job.validation",
             "job.milestone",
         ):
@@ -411,7 +603,7 @@ class CloudflareWorkerTransportIntegrationTests(unittest.IsolatedAsyncioTestCase
 
         bridge._broadcast_sse = _fake_broadcast  # type: ignore[method-assign]
         await bridge.handle_relay_event({"type": "worker.connected", "worker_id": "worker-dot"})
-        self.assertTrue(workers_route.is_worker_connected("worker-dot"))
+        self.assertFalse(workers_route.is_worker_connected("worker-dot"))
         await bridge.handle_relay_event({"type": "job.validation", "job_id": "job-9", "delivery_id": "d1", "step": 10})
         await bridge.handle_relay_event({"type": "job.milestone", "job_id": "job-9", "payload": {"event": "saved"}})
         self.assertEqual([e[0] for e in sse_events], ["job_validation", "job_milestone"])

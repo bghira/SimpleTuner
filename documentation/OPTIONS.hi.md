@@ -2200,3 +2200,9 @@ Assistant LoRA और AnyFlow, teacher, training और validation variants क�
 ### `simpletuner worker --worker-token-file`
 
 `simpletuner worker` में `--worker-token-file PATH` (या `SIMPLETUNER_WORKER_TOKEN_FILE`) लिखने योग्य निजी क्रेडेंशियल फ़ाइल चुनता है। पहली बार वर्कर टिकट का आदान-प्रदान करके फ़ाइल बदलता है। [वर्कर पंजीकरण](experimental/server/WORKERS.hi.md#chat-enrollment) देखें।
+
+### `simpletuner worker --transport`
+
+डिफ़ॉल्ट मोड `direct` (HTTP/SSE) है। `cloudflare` के लिए वर्कर के क्रेडेंशियल के साथ `--relay-url` और `--relay-token` दें। वैकल्पिक `--worker-id` से पंजीकृत पहचान की जाँच होती है। वैलिडेशन नमूने अपलोड करने के लिए जुड़े हुए R2 बकेट को स्टोरेज लक्ष्य बनाकर वैलिडेशन प्रकाशन चालू करें।
+
+`SIMPLETUNER_WORKER_TRANSPORT` · `SIMPLETUNER_CF_RELAY_URL` · `SIMPLETUNER_CF_RELAY_TOKEN` · `SIMPLETUNER_WORKER_ID` · [Cloudflare](experimental/cloud/CLOUDFLARE.md)

@@ -1,4 +1,4 @@
-"""Stream a finished training directory back over the worker's orchestrator URL."""
+"""Return a finished training directory directly or through signed R2 parts."""
 
 import asyncio
 import tarfile
@@ -87,11 +87,12 @@ async def return_worker_outputs(
     worker_token: str,
     job_id: str,
     still_assigned: Callable[[], bool],
+    relay_headers: dict | None = None,
 ) -> None:
     url = f"{orchestrator}/api/workers/job/{quote(job_id, safe='')}/output-archive/{uuid4().hex}"
     chunks = archive_chunks(directory)
     offset = 0
-    async with httpx.AsyncClient(headers={"X-Worker-Token": worker_token}, timeout=60) as client:
+    async with httpx.AsyncClient(headers={"X-Worker-Token": worker_token, **(relay_headers or {})}, timeout=60) as client:
         committed = False
         try:
             while still_assigned():
@@ -100,10 +101,20 @@ async def return_worker_outputs(
                     await _send(client, "POST", url, json={"size": offset})
                     committed = True
                     return
-                await _send(client, "PUT", url, params={"offset": offset}, content=chunk)
+                if relay_headers:
+                    signed = await client.post(url, json={"offset": offset})
+                    signed.raise_for_status()
+                    async with httpx.AsyncClient(timeout=60) as storage:
+                        await _send(storage, "PUT", signed.json()["url"], content=chunk)
+                    await _send(client, "POST", url, json={"offset": offset, "commit": True})
+                else:
+                    await _send(client, "PUT", url, params={"offset": offset}, content=chunk)
                 offset += len(chunk)
         finally:
             chunks.close()
             if not committed:
                 with suppress(httpx.HTTPError):
-                    await client.delete(url, timeout=5)
+                    if relay_headers:
+                        await client.post(url, json={"discard": True}, timeout=5)
+                    else:
+                        await client.delete(url, timeout=5)

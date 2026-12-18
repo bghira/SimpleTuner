@@ -1089,6 +1089,7 @@
 }
 
 #cloud-vast-marketplace .table,
+#cloud-cf-storage .table,
 #cloud-worker-pools .table {
     --bs-table-bg: transparent;
     --bs-table-color: var(--text-primary);

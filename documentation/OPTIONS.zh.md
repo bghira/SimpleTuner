@@ -2205,3 +2205,9 @@ Assistant LoRA 和 AnyFlow 会临时将 Dynamo 每段代码的编译缓存上限
 ### `simpletuner worker --worker-token-file`
 
 运行 `simpletuner worker` 时，使用 `--worker-token-file PATH`（或 `SIMPLETUNER_WORKER_TOKEN_FILE`）指定可写的私有凭据文件。首次使用时，工作节点会兑换注册票据并替换文件。详见[工作节点注册](experimental/server/WORKERS.zh.md#chat-enrollment)。
+
+### `simpletuner worker --transport`
+
+默认模式为 `direct`（HTTP/SSE）。使用 `cloudflare` 时，除了工作节点凭据，还需提供 `--relay-url` 和 `--relay-token`。可选的 `--worker-id` 用于核对注册身份。要上传验证样本，请将绑定的 R2 存储桶添加为存储目标，并启用验证样本发布。
+
+`SIMPLETUNER_WORKER_TRANSPORT` · `SIMPLETUNER_CF_RELAY_URL` · `SIMPLETUNER_CF_RELAY_TOKEN` · `SIMPLETUNER_WORKER_ID` · [Cloudflare](experimental/cloud/CLOUDFLARE.md)

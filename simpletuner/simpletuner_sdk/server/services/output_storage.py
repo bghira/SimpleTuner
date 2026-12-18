@@ -24,12 +24,15 @@ class Destination(BaseModel):
     checkpoints: bool = False
     full_training_state: bool = False
     validations: bool = False
+    datasets: bool = False
     hub_token: SecretStr | None = Field(None, exclude=True)
     access_key: SecretStr | None = Field(None, exclude=True)
     secret_key: SecretStr | None = Field(None, exclude=True)
 
     @model_validator(mode="after")
     def validate_destination(self):
+        if self.datasets and not self.r2_jurisdiction:
+            raise ValueError("Dataset staging requires an R2 bucket.")
         if self.r2_jurisdiction and self.kind != "s3":
             raise ValueError("An R2 jurisdiction requires an object storage target.")
         if self.kind == "directory" and not self.path:

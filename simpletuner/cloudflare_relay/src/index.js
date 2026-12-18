@@ -4,10 +4,10 @@
  * Replaces reverse tunnels for remote GPU workers and orchestrators:
  * - WorkerPoolDO: hibernatable WebSocket hub for outbound orchestrator & GPU worker connections.
  * - JobDO: SQLite-backed per-job state, control directives, milestones, and validation manifests.
- * - R2 streaming proxy (when ARTIFACTS binding is attached): direct zero-buffer media PUT/GET with Range support.
+ * - The orchestrator signs R2 requests. Clients transfer objects directly to storage.
  */
 
-const RELAY_VERSION = "1";
+const RELAY_VERSION = "2";
 const ALLOWED_MEDIA_PREFIX =
   /^(?:validations\/[A-Za-z0-9_-]+\/[A-Za-z0-9._/-]+|jobs\/[A-Za-z0-9_-]+\/(?:validations|checkpoints|artifacts)\/[A-Za-z0-9._/-]+)$/;
 
@@ -55,6 +55,7 @@ function validateMediaKey(key) {
 
 export class WorkerPoolDO {
   constructor(ctx, env) {
+    this.pending = new Map();
     this.ctx = ctx;
     this.env = env;
     this.sql = ctx.storage.sql;
@@ -104,6 +105,25 @@ export class WorkerPoolDO {
   async fetch(request) {
     const url = new URL(request.url);
 
+    if (url.pathname === "/internal/request") {
+      const data = await request.json();
+      const socket = this._socketsByTag("orchestrator").find((ws) => ws.readyState === 1);
+      if (!socket) return jsonResponse({ detail: "Orchestrator disconnected" }, 503);
+      const id = crypto.randomUUID();
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          this.pending.delete(id);
+          resolve(jsonResponse({ detail: "Orchestrator timed out" }, 504));
+        }, 20000);
+        this.pending.set(id, (reply) => {
+          clearTimeout(timer);
+          this.pending.delete(id);
+          resolve(jsonResponse(reply.body, reply.status));
+        });
+        socket.send(JSON.stringify({ ...data, type: "worker.request", id }));
+      });
+    }
+
     if (url.pathname === "/ws/orchestrator") {
       if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
         return jsonResponse({ error: "Expected WebSocket upgrade" }, 426);
@@ -136,6 +156,7 @@ export class WorkerPoolDO {
       );
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
+      for (const prior of this._socketsByTag(`worker:${workerId}`)) prior.close(1000, "Reconnected");
       this.ctx.acceptWebSocket(server, ["worker", `worker:${workerId}`]);
       this._flushPendingForWorker(workerId, server);
       this._broadcastToOrchestrators({ type: "worker.connected", worker_id: workerId, name: workerName, timestamp: now });
@@ -203,9 +224,12 @@ export class WorkerPoolDO {
     } catch {
       return;
     }
+    if (!data || typeof data !== "object") return;
     const tags = this.ctx.getTags(ws);
     if (tags.includes("orchestrator")) {
-      if (data.type === "dispatch" && data.worker_id && data.event) {
+      if (data.type === "worker.response") {
+        this.pending.get(data.id)?.(data);
+      } else if (data.type === "dispatch" && data.worker_id && data.event) {
         const encoded = JSON.stringify(data.event);
         const sockets = this._socketsByTag(`worker:${data.worker_id}`);
         if (sockets.length > 0) {
@@ -244,11 +268,12 @@ export class WorkerPoolDO {
   }
 
   async webSocketClose(ws) {
+    if (ws.readyState === 2) ws.close(1000, "Disconnected");
     const tags = this.ctx.getTags(ws);
     const workerTag = tags.find((t) => t.startsWith("worker:"));
     if (!workerTag) return;
     const workerId = workerTag.slice("worker:".length);
-    if (this._socketsByTag(workerTag).length <= 1) {
+    if (!this._socketsByTag(workerTag).some((other) => other !== ws && other.readyState === 1)) {
       const now = Date.now();
       this.sql.exec("UPDATE workers SET status = 'offline', last_seen_at = ? WHERE worker_id = ?", now, workerId);
       this._broadcastToOrchestrators({ type: "worker.disconnected", worker_id: workerId, timestamp: now });
@@ -302,14 +327,10 @@ export class JobDO {
     );
   }
 
-  _consumeDirectives() {
+  _pendingDirectives() {
     const rows = this.sql
       .exec("SELECT id, action, payload_json, created_at FROM directives WHERE delivered_at IS NULL ORDER BY id ASC")
       .toArray();
-    const now = Date.now();
-    for (const row of rows) {
-      this.sql.exec("UPDATE directives SET delivered_at = ? WHERE id = ?", now, row.id);
-    }
     return rows.map((row) => ({
       id: row.id,
       action: row.action,
@@ -345,15 +366,21 @@ export class JobDO {
     if (suffix === "/status" && request.method === "POST") {
       const report = await request.json();
       this._setState("latest_status", report);
-      const directives = this._consumeDirectives();
-      await this._notifyOrchestrators({ type: "job.status", job_id: jobId, payload: report, timestamp: Date.now() });
-      return jsonResponse({ ok: true, directives });
+      return jsonResponse({ ok: true });
+    }
+
+    if (suffix === "/directives" && request.method === "POST") {
+      const { acknowledged = [] } = await request.json();
+      for (const id of acknowledged) {
+        this.sql.exec("UPDATE directives SET delivered_at = ? WHERE id = ?", Date.now(), id);
+      }
+      return jsonResponse({ directives: this._pendingDirectives() });
     }
 
     if (suffix === "/directive" && request.method === "POST") {
       const body = await request.json();
       const action = body.action || body.kind;
-      if (!["cancel", "checkpoint", "validation", "runtime_config"].includes(action)) {
+      if (!["cancel", "checkpoint", "validate", "validation", "runtime_config", "continue"].includes(action)) {
         return jsonResponse({ error: "Unsupported directive action" }, 400);
       }
       this.sql.exec(
@@ -387,21 +414,19 @@ export class JobDO {
       const images = Array.isArray(body.images) ? body.images : [];
       const videos = Array.isArray(body.videos) ? body.videos : [];
       const audios = Array.isArray(body.audios) ? body.audios : [];
-      const flatMedia = Array.isArray(body.media)
-        ? body.media
-        : [
-            ...images.map((item) => ({ kind: "image", ...(typeof item === "object" ? item : { data: item }) })),
-            ...videos.map((item) => ({ kind: "video", ...(typeof item === "object" ? item : { data: item }) })),
-            ...audios.map((item) => ({ kind: "audio", ...(typeof item === "object" ? item : { data: item }) })),
-          ];
-      const storedManifest = {
-        media_storage: body.media_storage || "inline",
-        images,
-        videos,
-        audios,
-        media: flatMedia,
-      };
-      this.sql.exec(
+      const flatMedia = [
+        ...images.map((item) => ({ ...item, kind: "image" })),
+        ...videos.map((item) => ({ ...item, kind: "video" })),
+        ...audios.map((item) => ({ ...item, kind: "audio" })),
+      ];
+      if (!flatMedia.length || flatMedia.some((entry) => {
+        if (entry.src && /^https?:\/\//.test(entry.src)) return false;
+        return !entry.key?.startsWith(`validations/${jobId}/`) || !validateMediaKey(entry.key) || entry.data || entry.base64;
+      })) {
+        return jsonResponse({ error: "Expected job-scoped R2 media" }, 400);
+      }
+      const storedManifest = { media_storage: "cloudflare_r2", images, videos, audios, media: flatMedia };
+      const inserted = this.sql.exec(
         `INSERT OR IGNORE INTO validations (delivery_id, step, timestamp, message, media_json, created_at)
          VALUES (?, ?, ?, ?, ?, ?)`,
         deliveryId,
@@ -411,12 +436,13 @@ export class JobDO {
         JSON.stringify(storedManifest),
         Date.now(),
       );
+      if (!inserted.rowsWritten) return jsonResponse({ ok: true, delivery_id: deliveryId });
       await this._notifyOrchestrators({
         type: "job.validation",
         job_id: jobId,
         delivery_id: deliveryId,
         step: typeof body.step === "number" ? body.step : null,
-        payload: { ...body, ...storedManifest },
+        payload: { ...storedManifest, message: body.message, timestamp: body.timestamp },
         timestamp: Date.now(),
       });
       return jsonResponse({ ok: true, delivery_id: deliveryId });
@@ -480,6 +506,13 @@ export class JobDO {
   }
 }
 
+function callOrchestrator(env, data) {
+  const pool = env.WORKER_POOL.get(env.WORKER_POOL.idFromName("default"));
+  return pool.fetch("https://relay.internal/internal/request", {
+    method: "POST", body: JSON.stringify(data),
+  });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -493,57 +526,6 @@ export default {
       });
     }
 
-    // Streaming R2 media/artifact object path (zero-buffer Worker -> R2 streaming, Range-capable).
-    const mediaMatch = url.pathname.match(/^\/api\/media\/(.+)$/);
-    if (mediaMatch) {
-      if (!env.ARTIFACTS) {
-        return jsonResponse({ error: "R2 ARTIFACTS bucket is not bound to this relay worker" }, 501);
-      }
-      const key = decodeURIComponent(mediaMatch[1]);
-      if (!validateMediaKey(key)) {
-        return jsonResponse({ error: "Invalid media object key" }, 400);
-      }
-      if (request.method === "PUT") {
-        if (!(await isWorkerAuthorized(request, env))) return jsonResponse({ error: "Unauthorized" }, 401);
-        const contentType = request.headers.get("Content-Type") || "application/octet-stream";
-        const object = await env.ARTIFACTS.put(key, request.body, {
-          httpMetadata: { contentType },
-        });
-        return jsonResponse({ ok: true, key, size: object.size, etag: object.httpEtag }, 201);
-      }
-      if (request.method === "GET" || request.method === "HEAD") {
-        if (!(await isOrchestratorAuthorized(request, env)) && !(await isWorkerAuthorized(request, env))) {
-          return jsonResponse({ error: "Unauthorized" }, 401);
-        }
-        const object = await env.ARTIFACTS.get(key, { range: request.headers });
-        if (!object) return jsonResponse({ error: "Not found" }, 404);
-        const headers = new Headers();
-        object.writeHttpMetadata(headers);
-        headers.set("etag", object.httpEtag);
-        headers.set("Accept-Ranges", "bytes");
-        let status = 200;
-        if (request.headers.has("Range") && object.range) {
-          const totalSize = object.size;
-          const start =
-            typeof object.range.suffix === "number"
-              ? Math.max(0, totalSize - object.range.suffix)
-              : object.range.offset || 0;
-          const length =
-            typeof object.range.length === "number" ? object.range.length : Math.max(0, totalSize - start);
-          const end = Math.min(totalSize - 1, start + length - 1);
-          if (totalSize > 0 && end >= start) {
-            headers.set("Content-Range", `bytes ${start}-${end}/${totalSize}`);
-            headers.set("Content-Length", String(end - start + 1));
-            status = 206;
-          }
-        } else if (typeof object.size === "number") {
-          headers.set("Content-Length", String(object.size));
-        }
-        return new Response(request.method === "HEAD" ? null : object.body, { status, headers });
-      }
-      return jsonResponse({ error: "Method not allowed" }, 405);
-    }
-
     // WorkerPoolDO routes
     if (url.pathname === "/ws/orchestrator" || url.pathname === "/api/workers" || url.pathname === "/api/workers/dispatch") {
       if (!(await isOrchestratorAuthorized(request, env))) return jsonResponse({ error: "Unauthorized" }, 401);
@@ -551,8 +533,28 @@ export default {
       return stub.fetch(request);
     }
 
+    if (url.pathname.startsWith("/api/workers/")) {
+      if (!(await timingSafeEqual(request.headers.get("X-Relay-Token"), env.WORKER_SECRET))) {
+        return jsonResponse({ detail: "Unauthorized" }, 401);
+      }
+      return callOrchestrator(env, {
+        path: url.pathname.slice("/api/workers/".length),
+        worker_id: url.searchParams.get("worker_id"),
+        worker_token: request.headers.get("X-Worker-Token"),
+        session_id: request.headers.get("X-Worker-Session"),
+        claim: request.headers.get("X-Worker-Claim"),
+        body: request.body ? await request.json() : {},
+      });
+    }
+
     if (/^\/ws\/worker\/[A-Za-z0-9_-]+$/.test(url.pathname)) {
       if (!(await isWorkerAuthorized(request, env))) return jsonResponse({ error: "Unauthorized" }, 401);
+      const access = await callOrchestrator(env, {
+        path: "socket", worker_id: url.pathname.split("/").pop(),
+        worker_token: request.headers.get("X-SimpleTuner-Worker-Token"),
+        session_id: url.searchParams.get("session_id"),
+      });
+      if (!access.ok) return access;
       const stub = env.WORKER_POOL.get(env.WORKER_POOL.idFromName("default"));
       return stub.fetch(request);
     }
@@ -567,6 +569,21 @@ export default {
         ? await isOrchestratorAuthorized(request, env)
         : await isWorkerAuthorized(request, env);
       if (!authorized) return jsonResponse({ error: "Unauthorized" }, 401);
+      if (!orchestratorOnly) {
+        if (!["/status", "/milestone", "/validation", "/directives"].includes(suffix)) {
+          return jsonResponse({ error: "Unknown job operation" }, 404);
+        }
+        const report = suffix === "/status" || suffix === "/milestone";
+        const reply = await callOrchestrator(env, {
+          path: "job/" + jobId + (report ? suffix : "/authorize"),
+          worker_token: request.headers.get("X-SimpleTuner-Worker-Token"),
+          session_id: request.headers.get("X-Worker-Session"),
+          body: report ? await request.clone().json() : {},
+        });
+        if (!reply.ok) return reply;
+        const result = await reply.json();
+        if (result.terminal) return jsonResponse(result);
+      }
       const stub = env.JOB_STATE.get(env.JOB_STATE.idFromName(jobId));
       return stub.fetch(request);
     }

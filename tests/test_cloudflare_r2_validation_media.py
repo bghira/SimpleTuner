@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
+import requests
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -34,7 +35,7 @@ from simpletuner.simpletuner_sdk.server.services.cloudflare_r2 import (
     set_validation_lifecycle_rule,
 )
 from simpletuner.simpletuner_sdk.server.services.cloudflare_relay import save_relay_config
-from simpletuner.simpletuner_sdk.server.services.output_storage import OutputStore
+from simpletuner.simpletuner_sdk.server.services.output_storage import Destination, OutputStore, StorageSettings
 
 
 def _fake_user(user_id: int = 1):
@@ -77,6 +78,14 @@ class WorkerTelemetryR2UploadTests(unittest.TestCase):
 
         session.put.side_effect = _fake_put
 
+        def sign(url, **options):
+            self.assertTrue(url.endswith("/api/workers/job/job-77/validation-upload"))
+            return MagicMock(
+                **{"json.return_value": {"url": "https://data.r2.cloudflarestorage.com/bucket/" + options["json"]["key"]}}
+            )
+
+        session.post.side_effect = sign
+
         report = {
             "delivery_id": "deliv-1",
             "step": 1000,
@@ -92,7 +101,7 @@ class WorkerTelemetryR2UploadTests(unittest.TestCase):
         self.assertEqual(len(puts), 3)
         self.assertEqual(puts[0][1], png_bytes)
         self.assertEqual(puts[0][2], "image/png")
-        self.assertIn("/api/media/validations/job-77/step-1000/deliv-1/", puts[0][0])
+        self.assertIn(".r2.cloudflarestorage.com/bucket/validations/job-77/step-1000/deliv-1/", puts[0][0])
         self.assertEqual(puts[1][1], mp4_bytes)
         self.assertTrue(puts[1][0].endswith("/clip.mp4"))
         self.assertEqual(puts[2][1], wav_bytes)
@@ -105,7 +114,7 @@ class WorkerTelemetryR2UploadTests(unittest.TestCase):
         self.assertEqual(manifest["videos"][0]["name"], "clip.mp4")
         self.assertEqual(len(manifest["media"]), 3)
 
-    def test_falls_back_to_inline_when_relay_has_no_r2_bucket(self):
+    def test_unbound_bucket_never_sends_inline_validation(self):
         sender = WorkerTelemetrySender(
             "https://relay.example.workers.dev/api/jobs/job-77/status",
             "relay-worker-tok",
@@ -113,17 +122,12 @@ class WorkerTelemetryR2UploadTests(unittest.TestCase):
             job_id="job-77",
         )
         session = MagicMock()
-        resp = MagicMock()
-        resp.status_code = 501
-        session.put.return_value = resp
-
-        original = {
-            "delivery_id": "deliv-2",
-            "images": [base64.b64encode(b"img").decode()],
-        }
-        result = sender._upload_validation_media_to_r2(session, original)
-        self.assertIs(result, original)
-        self.assertTrue(sender._r2_media_disabled)
+        session.post.return_value.raise_for_status.side_effect = requests.HTTPError("Missing bucket")
+        original = {"delivery_id": "deliv-2", "images": [base64.b64encode(b"img").decode()]}
+        with self.assertRaises(requests.HTTPError):
+            sender._upload_validation_media_to_r2(session, original)
+        session.put.assert_not_called()
+        self.assertNotIn("images", session.post.call_args.kwargs["json"])
 
 
 class CloudflareR2ValidationMediaIntegrationTests(unittest.IsolatedAsyncioTestCase):
@@ -152,6 +156,27 @@ class CloudflareR2ValidationMediaIntegrationTests(unittest.IsolatedAsyncioTestCa
 
     async def asyncTearDown(self):
         self._tmp.cleanup()
+
+    def save_targets(self):
+        self.output_store.save(
+            self.user.id,
+            StorageSettings(
+                destinations=[
+                    Destination(
+                        name=name,
+                        kind="s3",
+                        bucket=bucket,
+                        endpoint="https://abc.r2.cloudflarestorage.com",
+                        r2_jurisdiction="default",
+                        checkpoints=True,
+                        validations=True,
+                        access_key="id",
+                        secret_key="secret",
+                    )
+                    for name, bucket in (("R2 Other", "other-bucket"), ("R2 Relay", "simpletuner-artifacts"))
+                ]
+            ),
+        )
 
     def test_validate_media_key_blocks_traversal(self):
         self.assertEqual(
@@ -219,11 +244,16 @@ class CloudflareR2ValidationMediaIntegrationTests(unittest.IsolatedAsyncioTestCa
         self.assertEqual(len(only_images), 1)
         self.assertEqual(only_images[0]["kind"], "image")
 
+        self.save_targets()
+
         def _handler(request: httpx.Request) -> httpx.Response:
-            self.assertEqual(request.headers.get("X-Orchestrator-Token"), "orch-secret-12345678")
             if request.url.path == "/api/jobs/job-9":
+                self.assertEqual(request.headers.get("X-Orchestrator-Token"), "orch-secret-12345678")
                 return httpx.Response(200, json={"validations": manifests})
-            if request.url.path.startswith("/api/media/validations/job-9/"):
+            if request.url.path.startswith("/simpletuner-artifacts/validations/job-9/"):
+                self.assertNotIn("X-Orchestrator-Token", request.headers)
+                self.assertEqual(request.url.params["X-Amz-Expires"], "300")
+                self.assertEqual(request.url.host, "abc.r2.cloudflarestorage.com")
                 if request.headers.get("Range") == "bytes=0-3":
                     return httpx.Response(
                         206,
@@ -286,24 +316,14 @@ class CloudflareR2ValidationMediaIntegrationTests(unittest.IsolatedAsyncioTestCa
 
     async def test_r2_lifecycle_rule_api_and_default_r2_destination_selection(self):
         # Verify default R2 destination selection prefers the relay bucket.
-        fake_store = MagicMock()
-        fake_store.list_destinations.return_value = [
-            {"name": "Local", "kind": "directory", "path": "/tmp/out"},
-            {"name": "R2 Other", "kind": "s3", "bucket": "other-bucket", "endpoint": "https://abc.r2.cloudflarestorage.com"},
-            {
-                "name": "R2 Relay",
-                "kind": "s3",
-                "bucket": "simpletuner-artifacts",
-                "endpoint": "https://abc.r2.cloudflarestorage.com",
-            },
-        ]
+        self.save_targets()
         chosen = select_default_r2_output_destination(
             self.user.id,
             relay_bucket="simpletuner-artifacts",
-            output_store=fake_store,
+            output_store=self.output_store,
         )
         self.assertIsNotNone(chosen)
-        self.assertEqual(chosen["name"], "R2 Relay")
+        self.assertEqual(chosen.name, "R2 Relay")
 
         # Verify lifecycle API merges with existing unrelated rules.
         captured_put: dict = {}
@@ -362,6 +382,66 @@ class CloudflareR2ValidationMediaIntegrationTests(unittest.IsolatedAsyncioTestCa
             self.assertEqual(response.status_code, 422, response.text)
             self.assertEqual(await cloudflare.get_cloudflare_config(self.job_store), before)
 
+    async def test_disconnected_job_gallery_agent_and_monitor_share_the_manifest(self):
+        from simpletuner.simpletuner_sdk.server.routes.cloud import jobs as routes
+        from simpletuner.simpletuner_sdk.server.services import cloudflare_media as media
+        from simpletuner.simpletuner_sdk.server.services import worker_checkpoint_service as gallery
+        from simpletuner.simpletuner_sdk.server.services import worker_repository
+        from simpletuner.simpletuner_sdk.server.services.agents import validation_review as review
+        from simpletuner.simpletuner_sdk.server.services.cloud.storage import job_repository as jobs
+
+        user = _fake_user(self.user.id)
+        repo = jobs.JobRepository(self.root / "offline.db")
+        workers = worker_repository.WorkerRepository(self.root / "workers.db")
+        job = jobs.UnifiedJob(
+            job_id="done",
+            job_type=jobs.JobType.CLOUD,
+            provider="worker",
+            status="completed",
+            config_name="demo",
+            created_at="2026-01-01T00:00:00Z",
+            user_id=user.id,
+            metadata={"worker_id": "gone"},
+        )
+        await repo.add(job)
+        key = "validations/done/step-4/a/run.png"
+        records = [{"delivery_id": "a", "step": 4, "images": [{"key": key, "content_type": "image/png"}]}]
+        with (
+            patch.object(media, "fetch_job_validation_manifests", return_value=records),
+            patch.object(media, "fetch_r2_media_object", return_value=(200, b"img", {})),
+            patch.object(media, "sign_validation_object", return_value="https://example.invalid/signed"),
+            patch.object(worker_repository, "get_worker_repository", return_value=workers),
+            patch.object(gallery, "get_job_repository", return_value=repo),
+            patch.object(review, "get_job_repository", return_value=repo),
+            patch.object(routes, "get_job_store", return_value=SimpleNamespace(get_job=repo.get)),
+            patch.object(routes, "enrich_jobs_with_queue_info", new=AsyncMock(side_effect=lambda vals: vals)),
+            patch.object(gallery, "_request_worker", side_effect=AssertionError("offline")),
+        ):
+            page = await gallery.get_checkpoint_assets("demo", user, "checkpoint-4", job_id="done")
+            self.assertEqual(page["assets"][0]["key"], key)
+            images = await review.validation_page({"job_id": "done"}, "demo", user)
+            self.assertEqual(images.samples, [("run.png", "data:image/png;base64,aW1n")])
+            detail = await routes.monitor_job("done", user)
+            self.assertEqual(detail["members"][0]["status"], "offline")
+            (event,) = detail["validations"]
+            self.assertEqual(event["outputs"][0]["reference"], page["assets"][0]["url"])
+            response = await routes.download_validation_output("done", event["id"], "image", 1, user)
+            self.assertEqual(response.headers["location"], "https://example.invalid/signed")
+
+    async def test_retention_rejects_stale_binding_before_policy_writes(self):
+        payload = cloudflare.CloudflareStorageLifecyclePayload(
+            validation_retention_days=7, apply_to_bucket=True, bucket="training"
+        )
+        with (
+            patch.object(cloudflare, "get_job_store", return_value=self.job_store),
+            patch.object(cloudflare, "get_relay_state", return_value={"bucket": "relay-data"}),
+            patch.object(cloudflare, "set_validation_lifecycle_rule") as apply,
+            self.assertRaises(cloudflare.HTTPException) as error,
+        ):
+            await cloudflare.update_r2_storage_lifecycle(payload, None, self.user)
+        self.assertEqual(error.exception.status_code, 409)
+        apply.assert_not_awaited()
+
     async def test_cloudflare_lifecycle_and_media_routes_and_template(self):
         app = FastAPI()
         app.include_router(cloudflare_router, prefix="/api/cloud")
@@ -375,10 +455,8 @@ class CloudflareR2ValidationMediaIntegrationTests(unittest.IsolatedAsyncioTestCa
                 "simpletuner.simpletuner_sdk.server.routes.cloud.cloudflare.get_job_store",
                 return_value=self.job_store,
             ),
-            patch(
-                "simpletuner.simpletuner_sdk.server.routes.cloud.cloudflare.fetch_r2_media_object",
-                new=AsyncMock(return_value=(206, b"abc", {"Content-Type": "video/mp4", "Accept-Ranges": "bytes"})),
-            ),
+            patch.object(self.job_store, "get_job", return_value=SimpleNamespace(user_id=user.id)),
+            patch.object(cloudflare, "sign_validation_object", return_value="https://r2.example.invalid/signed"),
         ):
             client = TestClient(app)
             resp = client.put(
@@ -389,10 +467,14 @@ class CloudflareR2ValidationMediaIntegrationTests(unittest.IsolatedAsyncioTestCa
             self.assertEqual(resp.json()["validation_retention_days"], 14)
             self.assertFalse(resp.json()["default_r2_artifacts"])
 
-            media_ok = client.get("/api/cloud/providers/cloudflare/media/jobs/job-1/validations/step-1/d/a.mp4")
-            self.assertEqual(media_ok.status_code, 206)
-            self.assertEqual(media_ok.content, b"abc")
-            self.assertEqual(media_ok.headers["accept-ranges"], "bytes")
+            media_ok = client.get(
+                "/api/cloud/providers/cloudflare/media/validations/job-1/step-1/d/a.mp4",
+                headers={"Range": "bytes=0-2"},
+                follow_redirects=False,
+            )
+            self.assertEqual(media_ok.status_code, 307)
+            self.assertEqual(media_ok.headers["location"], "https://r2.example.invalid/signed")
+            self.assertEqual(media_ok.headers["cache-control"], "private, no-store")
 
             media_bad = client.get("/api/cloud/providers/cloudflare/media/not-jobs/secret.txt")
             self.assertEqual(media_bad.status_code, 400)

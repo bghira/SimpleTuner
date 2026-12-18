@@ -285,6 +285,200 @@ class ApiKeysModalTestCase(WebUITestCase):
         self.for_each_browser("clear_revoked_keys", scenario)
 
 
+class CloudflareWebUITestCase(WebUITestCase):
+    SERVER_MODE = ServerMode.UNIFIED
+
+    def test_gallery_selects_media_by_type_and_key(self):
+        import io
+        import wave
+
+        sample = io.BytesIO()
+        with wave.open(sample, "wb") as wav:
+            wav.setparams((1, 1, 8000, 0, "NONE", ""))
+            wav.writeframes(bytes([128]) * 8000)
+        audio_url = "data:audio/wav;base64," + base64.b64encode(sample.getvalue()).decode()
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 15)
+            driver.get(self.base_url + "/web/trainer#checkpoints")
+            self.dismiss_onboarding(driver)
+            heading = wait.until(EC.presence_of_element_located((By.ID, "checkpoint-details")))
+            wait.until(
+                lambda d: d.execute_script("return Alpine.$data(arguments[0]).loading?.checkpoints === false", heading)
+            )
+            driver.execute_script(
+                """
+                const state = Alpine.$data(arguments[0]);
+                const fetch = ApiClient.fetch.bind(ApiClient);
+                ApiClient.fetch = (url, opts) => {
+                    if (url.startsWith('/api/checkpoints?')) {
+                        return Promise.resolve(Response.json({
+                            source:'cloudflare_r2', job_id:'offline',
+                            checkpoints:[{name:'checkpoint-4', step:4, validation_only:true, size_bytes:4096}]
+                        }));
+                    }
+                    if (url.startsWith('/api/checkpoints/checkpoint-4/assets?')) {
+                        return Promise.resolve(Response.json({assets:[
+                            {key:'one',name:'sample',mime:'video/mp4',url:'data:video/mp4;base64,AA=='},
+                            {key:'two',name:'sample',mime:'audio/wav',url:arguments[1]}
+                        ],next_offset:null}));
+                    }
+                    return fetch(url, opts);
+                };
+                return state.loadCheckpoints();
+            """,
+                heading,
+                audio_url,
+            )
+            self.dismiss_onboarding(driver)
+            card = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".checkpoint-card")))
+            self.assertIn("R2 validation media", card.text)
+            self.assertNotIn("No validation images", card.text)
+            card.click()
+            wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, ".gallery-media video")))
+            self.assertIn("cannot resume training", heading.text)
+            audio = wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, ".gallery-media .fa-headphones")))
+            self.dismiss_onboarding(driver)
+            button = audio.find_element(By.XPATH, "..")
+            driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", button)
+            button.click()
+            player = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "audio[controls]")))
+            wait.until(lambda d: d.execute_script("return arguments[0].duration === 1", player))
+            size = driver.get_window_size()
+            self.addCleanup(driver.set_window_size, size["width"], size["height"])
+            driver.set_window_size(390, 800)
+            wait.until(
+                lambda d: d.execute_script(
+                    """
+                    const player = arguments[0].getBoundingClientRect();
+                    return [...document.querySelectorAll('#checkpoint-lightbox .lightbox-nav')]
+                        .every(arrow => arrow.getBoundingClientRect().top > player.bottom);
+                    """,
+                    player,
+                )
+            )
+
+        self.for_each_browser("relay_gallery", scenario)
+
+    def test_storage_revision_and_bound_bucket(self):
+        def scenario(d, _):
+            wait = WebDriverWait(d, 15)
+            d.get(self.base_url + "/web/trainer#cloud")
+            time.sleep(2)
+            self.dismiss_onboarding(d)
+
+            def click(id):
+                el = wait.until(EC.element_to_be_clickable((By.ID, id)))
+                d.execute_script('arguments[0].scrollIntoView({block:"center"})', el)
+                time.sleep(0.35)
+                el.click()
+
+            click("cloud-provider-tab-cloudflare")
+            wait.until(
+                lambda d: d.execute_script(
+                    "return Alpine.$data(document.querySelector('#cf-tab-storage')).cfSettings !== null"
+                )
+            )
+            click("cf-tab-storage")
+            self.assertFalse(d.find_element(By.ID, "cf-r2-new-bucket").is_displayed())
+            click("cf-tab-overview")
+            d.execute_script(
+                """
+            const state=Alpine.$data(document.querySelector('#cf-tab-storage'));
+            const fetch0=window.fetch.bind(window);
+            const respond=(json,status=200)=>Promise.resolve(new Response(JSON.stringify(json),{status,headers:{'Content-Type':'application/json'}}));
+            const demo={...state.cfSettings,configured:true,account_id:'a'.repeat(32),relay:{bucket:'relay-data',url:'https://relay.example.invalid'}};
+            window.requests=[];
+            window.fetch=(url,init={})=>{
+              if(url==='/api/cloud/providers/cloudflare/settings')return respond(demo);
+              if(url==='/api/storage')return respond({settings:{revision:1,destinations:[]},workers:[],local_cache:true});
+              if(typeof url==='string' && url.startsWith('/api/storage/r2/buckets?'))return respond({account:demo.account_id,buckets:['aaa-training','relay-data']});
+              if(url==='/api/storage/r2/targets'||url==='/api/cloud/providers/cloudflare/storage/lifecycle'){
+                window.requests.push({url,body:JSON.parse(init.body)});
+                return respond({detail:'Fixture intercepted.'},409);
+              }
+              return fetch0(url,init);
+            };
+            state.loadCloudflareSettings();
+            """
+            )
+            wait.until(
+                lambda d: d.execute_script(
+                    "return Alpine.$data(document.querySelector('#cf-tab-storage')).relayBucket==='relay-data'"
+                )
+            )
+            click("cf-tab-storage")
+            wait.until(
+                lambda d: d.execute_script("return Alpine.$data(document.querySelector('#cf-tab-storage')).r2BucketsLoaded")
+            )
+            d.find_element(By.ID, "cf-r2-target-name").send_keys("Second Target")
+            bucket = Select(d.find_element(By.ID, "cf-r2-bucket"))
+            self.assertEqual(bucket.first_selected_option.get_attribute("value"), "relay-data")
+            bucket.select_by_value("aaa-training")
+            dataset = d.find_element(By.CSS_SELECTOR, '[x-model="r2TargetDatasets"]')
+            self.assertFalse(dataset.is_selected())
+            d.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", dataset)
+            dataset.click()
+            click("cf-r2-save-target")
+            wait.until(lambda d: d.execute_script("return window.requests.length===1"))
+            click("cf-r2-apply-lifecycle")
+            wait.until(lambda d: d.execute_script("return window.requests.length===2"))
+            requests = d.execute_script("return window.requests")
+            self.assertEqual(requests[0]["body"]["revision"], 1)
+            self.assertTrue(requests[0]["body"]["datasets"])
+            self.assertEqual(requests[0]["body"]["bucket"], "aaa-training")
+            self.assertEqual(requests[1]["body"]["bucket"], "relay-data")
+
+        self.for_each_browser("cloudflare_storage", scenario)
+
+    def test_save_transport_before_reconnecting(self):
+        def scenario(d, _):
+            d.get(self.base_url + "/web/trainer#workers")
+            wait = WebDriverWait(d, 12)
+            table = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#workers-tab-content table")))
+            time.sleep(1.5)
+            self.dismiss_onboarding(d)
+            d.execute_script(
+                """
+            const orig=window.fetch.bind(window);
+            const worker={worker_id:'gpu-test',name:'Review GPU',worker_type:'persistent',status:'idle',connected:true,active_transport:'direct',effective_transport:'direct',transport:'direct',provider:'worker'};
+            window.writes=[];
+            window.fetch=async(url,params={})=>{
+              if(url==='/api/admin/workers') return Response.json({workers:[worker]});
+              if(typeof url==='string' && url.startsWith('/api/admin/workers/gpu-test') && params.method){
+                 window.writes.push([params.method,url,params.body||null]);
+                 if(params.method==='PATCH') worker.effective_transport=JSON.parse(params.body).transport;
+                 return Response.json({effective_transport:worker.effective_transport,pushed:true});
+              }
+              return orig(url,params)
+            }
+            """
+            )
+
+            def click(sel):
+                e = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, sel)))
+                d.execute_script('arguments[0].scrollIntoView({block:"center"})', e)
+                time.sleep(0.25)
+                e.click()
+
+            click('#workers-tab-content button[title="Refresh workers"]')
+            wait.until(lambda _: "Review GPU" in table.text)
+            click('#workers-tab-content button[title="Configure Worker"]')
+            selector = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, 'dialog[open] select[name="transport"]')))
+            self.assertEqual(selector.get_attribute("value"), "direct")
+            button = 'dialog[open] section[data-tab="Network"] button.btn-outline-info'
+            self.assertFalse(d.find_element(By.CSS_SELECTOR, button).is_displayed())
+            Select(selector).select_by_value("cloudflare")
+            click(button)
+            wait.until(lambda _: d.execute_script("return window.writes.length===2"))
+            saved, reconnect = d.execute_script("return window.writes")
+            self.assertEqual(saved[:2], ["PATCH", "/api/admin/workers/gpu-test"])
+            self.assertEqual(json.loads(saved[2]), {"transport": "cloudflare"})
+            self.assertEqual(reconnect[:2], ["POST", "/api/admin/workers/gpu-test/migrate-transport"])
+
+        self.for_each_browser("migration", scenario)
+
+
 class ConfigureWorkerTestCase(WebUITestCase):
     SERVER_MODE = ServerMode.UNIFIED
 
@@ -5637,6 +5831,7 @@ class LocalCheckpointGalleryTestCase(WebUITestCase):
                 EC.element_to_be_clickable((By.CSS_SELECTOR, '[aria-label="Open validation gallery for step 10"]'))
             )
             driver.execute_script("arguments[0].scrollIntoView({ block: 'center' });", preview)
+            self.dismiss_onboarding(driver)
             preview.click()
             wait.until(lambda d: d.execute_script("return !!window.releaseGalleryResponse"))
             gallery = (By.CSS_SELECTOR, '[aria-labelledby="checkpoint-gallery-heading"]')
@@ -18941,7 +19136,16 @@ class StorageTestCase(WebUITestCase):
             driver.find_element(By.CSS_SELECTOR, "[aria-label='New bucket name']").send_keys("new-bucket")
             click("Create bucket")
             wait.until(lambda _: bucket.first_selected_option.text == "new-bucket")
+            staging = driver.find_element(By.CSS_SELECTOR, "#storage-panel-targets [x-model='draft.datasets']")
+            self.assertFalse(staging.is_selected())
+            driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", staging)
+            staging.click()
             click("Save target")
+            wait.until(
+                lambda d: d.execute_script(
+                    "return window.providerCalls.some(c=>c.url.endsWith('/r2/targets') && c.body.datasets)"
+                )
+            )
             row = wait.until(EC.visibility_of_element_located((By.XPATH, "//table//tr[th='R2 test']")))
             self.assertIn("Cloudflare R2", row.text)
             self.assertIn("s3://new-bucket/", row.text)

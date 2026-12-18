@@ -12,7 +12,7 @@ bindings = [
 tag = "v1"
 new_sqlite_classes = ["WorkerPoolDO", "JobDO"]
 
-# Optional R2 bucket binding for streaming validation media, checkpoints, and artifacts:
+# Bind the same bucket as the R2 storage target on the orchestrator.
 # [[r2_buckets]]
 # binding = "ARTIFACTS"
 # bucket_name = "simpletuner-artifacts"
