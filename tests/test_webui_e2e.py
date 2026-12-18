@@ -12294,6 +12294,74 @@ class CloudWorkerPoolsTestCase(_CloudProviderPageMixin, WebUITestCase):
 
         self.for_each_browser("pool_history_navigation", scenario)
 
+    def test_cloudflare_pool_quotes_follow_transport_and_clear_stale_approval(self):
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#cloud")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 15)
+
+            def field(element_id):
+                element = wait.until(EC.element_to_be_clickable((By.ID, element_id)))
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", element)
+                return element
+
+            driver.execute_script(
+                """
+                const original = window.fetch.bind(window);
+                const base = '/api/cloud/worker-pools';
+                const member = {provider:'replicate', target:'h100:relay-trainer'};
+                window.fetch = async (url, options={}) => {
+                    if (!url.startsWith?.(base)) return original(url, options);
+                    const path = url.slice(base.length);
+                    if (!path) return Response.json({pools:{Training:[member]}, pricing_policies:{},
+                        default_transport:'cloudflare', profiles:[{id:'h100', label:'H100', num_gpus:1}]});
+                    if (path.startsWith('/replicate/versions?')) {
+                        window.versionTransport = new URL(url, location.href).searchParams.get('transport');
+                        return Response.json(['relay-trainer']);
+                    }
+                    if (path === '/quotes') {
+                        const transport = JSON.parse(options.body).transport;
+                        window.lastTransport = transport;
+                        return Response.json({transport:transport === 'inherit' ? 'cloudflare' : transport,
+                            pricing_policy:'lowest_total', unavailable:[], notes:[], offers:[
+                                {member, offer_id:'relay-trainer', hardware:'H100', usd_per_hour:1,
+                                base_usd_per_hour:1, transfer_usd_per_hour:0}
+                            ]});
+                    }
+                    if (path === '/deployments' && options.method === 'POST') {
+                        window.approval = JSON.parse(options.body);
+                        return Response.json({});
+                    }
+                    if (path === '/deployments') return Response.json([{request_id:'abc',pool:'Training',
+                        pricing_policy:'lowest_total', transport:window.approval.quoted_transport,
+                        phase:'connecting', attempts:1}]);
+                    throw new Error('Unexpected request');
+                };
+                """
+            )
+            field("cloud-provider-tab-cloudflare").click()
+            field("cloud-open-pools").click()
+            self.assertIn("Cloudflare", Select(field("pool-transport")).first_selected_option.text)
+            field("pool-compare").click()
+            field("pool-start")
+            self.assertEqual(driver.execute_script("return window.lastTransport"), "inherit")
+            Select(field("pool-transport")).select_by_value("direct")
+            wait.until(EC.invisibility_of_element_located((By.ID, "pool-start")))
+            self.assertIn("Remote Access", field("pool-transport-help").text)
+            Select(field("pool-transport")).select_by_value("cloudflare")
+            field("pool-members").click()
+            self.assertEqual(field("pool-provider").get_property("value"), "replicate")
+            wait.until(lambda d: d.execute_script("return window.versionTransport === 'cloudflare'"))
+            field("pool-deploy").click()
+            field("pool-compare").click()
+            field("pool-start").click()
+            wait.until(EC.text_to_be_present_in_element((By.ID, "pool-panel-history"), "Cloudflare"))
+            body = driver.execute_script("return window.approval")
+            self.assertEqual((body["transport"], body["quoted_transport"]), ("cloudflare", "cloudflare"))
+            self.assertFalse(driver.execute_script("return Alpine.store('trainer').formDirty"))
+
+        self.for_each_browser("cloudflare_pool", scenario)
+
     def test_mixed_pool_approval_and_cancel_from_either_provider(self):
         def scenario(driver, _browser):
             driver.get(f"{self.base_url}/web/trainer#cloud")

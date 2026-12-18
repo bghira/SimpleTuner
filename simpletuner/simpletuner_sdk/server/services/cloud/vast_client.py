@@ -86,13 +86,35 @@ def check_vast_worker_version(worker) -> None:
         raise VastOfferConflict(VAST_IMAGE_UPDATE_MESSAGE)
 
 
-def worker_environment(worker_id: str, token: str, url: str) -> dict[str, str]:
-    return {
-        "SIMPLETUNER_ORCHESTRATOR_URL": url,
+def relay_worker_image() -> str | None:
+    """Operators can pin a trusted build before the next release image ships."""
+    image = os.environ.get("SIMPLETUNER_CF_VAST_IMAGE")
+    if image:
+        if not re.fullmatch(r"[a-zA-Z0-9._:/-]+@sha256:[a-f0-9]{64}", image):
+            raise ValueError("Pin SIMPLETUNER_CF_VAST_IMAGE by its SHA-256 digest.")
+        return image
+    version = VAST_IMAGE_TAG.fullmatch(VAST_WORKER_TAG)
+    if version and tuple(map(int, version.groups()[:3])) > (5, 2, 0):
+        return VAST_WORKER_IMAGE
+    return None
+
+
+def worker_environment(worker_id: str, token: str, url: str, *, relay_token: str | None = None) -> dict[str, str]:
+    env = {
         "SIMPLETUNER_WORKER_TOKEN": token,
         "SIMPLETUNER_WORKER_NAME": worker_id,
         "SIMPLETUNER_WORKER_PERSISTENT": "true",
     }
+    if relay_token:
+        env.update(
+            SIMPLETUNER_WORKER_TRANSPORT="cloudflare",
+            SIMPLETUNER_WORKER_ID=worker_id,
+            SIMPLETUNER_CF_RELAY_URL=url,
+            SIMPLETUNER_CF_RELAY_TOKEN=relay_token,
+        )
+    else:
+        env["SIMPLETUNER_ORCHESTRATOR_URL"] = url
+    return env
 
 
 def worker_connection_error(env: dict, worker_id: str, token_hash: str, url: str) -> str | None:
@@ -576,6 +598,7 @@ class VastClient:
         volume_id: int | None,
         volume_data: bool = False,
         image: str = VAST_WORKER_IMAGE,
+        relay_token: str | None = None,
         disk_gb: int = VAST_WORKER_DISK_GB,
     ) -> int:
         payload = {
@@ -585,7 +608,7 @@ class VastClient:
             "disk": disk_gb,
             "runtype": "args",
             "args": volume_worker_args() if volume_data else ["simpletuner", "worker"],
-            "env": worker_environment(worker_id, token, url),
+            "env": worker_environment(worker_id, token, url, relay_token=relay_token),
             "target_state": "stopped" if storage_only else "running",
             "cancel_unavail": not storage_only,
         }

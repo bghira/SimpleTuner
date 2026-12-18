@@ -2211,3 +2211,7 @@ Assistant LoRA 和 AnyFlow 会临时将 Dynamo 每段代码的编译缓存上限
 默认模式为 `direct`（HTTP/SSE）。使用 `cloudflare` 时，除了工作节点凭据，还需提供 `--relay-url` 和 `--relay-token`。可选的 `--worker-id` 用于核对注册身份。要上传验证样本，请将绑定的 R2 存储桶添加为存储目标，并启用验证样本发布。
 
 `SIMPLETUNER_WORKER_TRANSPORT` · `SIMPLETUNER_CF_RELAY_URL` · `SIMPLETUNER_CF_RELAY_TOKEN` · `SIMPLETUNER_WORKER_ID` · [Cloudflare](experimental/cloud/CLOUDFLARE.md)
+
+### `SIMPLETUNER_CF_VAST_IMAGE`
+
+在编排器上，通过 SHA-256 摘要指定支持中继的可信 Vast.ai 工作池镜像。此设置仅影响通过 Cloudflare 启动的工作池节点。 [Cloudflare](experimental/cloud/CLOUDFLARE.md#vastai-image-setup)

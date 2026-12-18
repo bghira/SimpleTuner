@@ -197,6 +197,14 @@ class OutputStore(BaseSQLiteStore):
             )
         return StorageSettings.model_validate(saved.model_dump())
 
+    def set_worker_destination(self, owner, worker_id, choice):
+        settings = self.read(owner)
+        if choice:
+            settings.workers[worker_id] = choice
+        elif not settings.workers.pop(worker_id, None):
+            return
+        self.save(owner, StorageSettings.model_validate(settings.model_dump()))
+
     def remember_output(self, owner, worker_id, launch):
         settings = self.read(owner)
         if settings.revision != launch.revision:
