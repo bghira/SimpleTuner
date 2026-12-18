@@ -158,6 +158,10 @@ export class WorkerPoolDO {
       const [client, server] = Object.values(pair);
       for (const prior of this._socketsByTag(`worker:${workerId}`)) prior.close(1000, "Reconnected");
       this.ctx.acceptWebSocket(server, ["worker", `worker:${workerId}`]);
+      server.serializeAttachment({
+        session: url.searchParams.get("session_id"),
+        healthProbe: url.searchParams.get("health_probe") === "1",
+      });
       this._flushPendingForWorker(workerId, server);
       this._broadcastToOrchestrators({ type: "worker.connected", worker_id: workerId, name: workerName, timestamp: now });
       return new Response(null, { status: 101, webSocket: client });
@@ -172,7 +176,10 @@ export class WorkerPoolDO {
           name: row.name,
           capabilities: JSON.parse(row.capabilities_json || "{}"),
           status: row.status,
-          connected: this._socketsByTag(`worker:${row.worker_id}`).length > 0,
+          connected: this._socketsByTag(`worker:${row.worker_id}`).some(ws => ws.readyState === 1),
+          health_probe: this._socketsByTag(`worker:${row.worker_id}`).some(
+            ws => ws.readyState === 1 && ws.deserializeAttachment()?.healthProbe,
+          ),
           connected_at: row.connected_at,
           last_seen_at: row.last_seen_at,
         }));
@@ -229,6 +236,22 @@ export class WorkerPoolDO {
     if (tags.includes("orchestrator")) {
       if (data.type === "worker.response") {
         this.pending.get(data.id)?.(data);
+      } else if (data.type === "health.probe" && /^[a-f0-9]{32}$/.test(data.id)) {
+        // Signed reads must never enter pending_commands or outlive this worker session.
+        const fail = reason => ws.send(JSON.stringify({ type: "health.error", id: data.id, reason }));
+        let object;
+        try {
+          object = await this.env.ARTIFACTS.head(`health/${data.id}`);
+        } catch {
+          return fail("binding");
+        }
+        if (!object) return fail("bucket");
+        const target = this._socketsByTag(`worker:${data.worker_id}`).find(socket => {
+          const info = socket.deserializeAttachment();
+          return socket.readyState === 1 && info?.healthProbe && info.session === data.session_id;
+        });
+        if (!target) return fail("session");
+        target.send(JSON.stringify({ type: "health.probe", id: data.id, url: data.url }));
       } else if (data.type === "dispatch" && data.worker_id && data.event) {
         const encoded = JSON.stringify(data.event);
         const sockets = this._socketsByTag(`worker:${data.worker_id}`);
@@ -523,6 +546,7 @@ export default {
         service: "simpletuner-cloudflare-relay",
         version: RELAY_VERSION,
         r2_bound: Boolean(env.ARTIFACTS),
+        health_probe: true,
       });
     }
 

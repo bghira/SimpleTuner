@@ -296,11 +296,13 @@
             </div>
 
             <div class="small" x-show="cfSettings?.relay?.url">
-                <div><span class="text-muted">Relay URL:</span> <code x-text="cfSettings?.relay?.url"></code></div>
+                <div><span class="text-muted">Relay URL:</span> <code class="text-break" x-text="cfSettings?.relay?.url"></code></div>
                 <div x-show="cfSettings?.relay?.bucket"><span class="text-muted">R2 binding:</span> <code x-text="cfSettings?.relay?.bucket"></code></div>
                 <div class="d-flex flex-wrap gap-2 mt-2">
                     <button type="button" class="btn btn-sm btn-outline-secondary" id="cf-relay-health"
-                            :disabled="cfBusy" @click="checkRelayHealth()">Test relay health</button>
+                            x-show="cfSettings?.can_manage_transport && cfSettings?.relay?.configured"
+                            :disabled="cfBusy" @click="checkRelayHealth()"
+                            x-text="relayChecking ? 'Checking relay…' : 'Test relay health'"></button>
                     <button type="button" class="btn btn-sm btn-outline-warning" id="cf-relay-rotate"
                             x-show="cfSettings?.can_manage_transport && cfSettings?.relay?.deployed_at"
                             :disabled="cfBusy" @click="rotateRelayTokens()">
@@ -311,12 +313,15 @@
                         Disconnect relay
                     </button>
                 </div>
-                <div class="mt-2 small" x-show="relayHealth">
+                <div class="mt-2 small" id="cf-relay-result" role="status" x-show="relayHealth">
                     <span class="badge" :class="relayHealth?.healthy ? 'text-bg-success' : 'text-bg-danger'"
                           x-text="relayHealth?.healthy ? 'Healthy' : relayHealth?.reachable ? 'Setup incomplete' : 'Unreachable'"></span>
                     <span class="ms-2" x-show="relayHealth?.healthy"
-                          x-text="'Workers connected: ' + (relayHealth?.workers_connected ?? 0) + ' / ' + (relayHealth?.workers_total ?? 0) + (relayHealth?.r2_bound ? ' · R2 bound' : '')"></span>
+                          x-text="'Workers connected: ' + (relayHealth?.workers_connected ?? 0) + ' / ' + (relayHealth?.workers_total ?? 0) + ' · Worker round trip and R2 verified'"></span>
                     <span class="ms-2 text-danger" x-show="relayHealth && !relayHealth.healthy" x-text="relayHealth?.detail"></span>
+                </div>
+                <div class="mt-2 text-muted" x-show="cfSettings?.can_manage_transport && cfSettings?.relay?.configured">
+                    The health check asks one worker to read a temporary 32-byte R2 object, then deletes it.
                 </div>
             </div>
 

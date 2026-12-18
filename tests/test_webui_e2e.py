@@ -360,6 +360,56 @@ class CloudflareWebUITestCase(WebUITestCase):
 
         self.for_each_browser("relay_gallery", scenario)
 
+    def test_relay_health_replaces_previous_result_on_failure(self):
+        def scenario(driver, _):
+            driver.get(self.base_url + "/web/trainer#cloud")
+            wait = WebDriverWait(driver, 15)
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
+            self.dismiss_onboarding(driver)
+
+            def click(element_id):
+                el = wait.until(EC.element_to_be_clickable((By.ID, element_id)))
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", el)
+                el.click()
+
+            click("cloud-provider-tab-cloudflare")
+            wait.until(
+                lambda d: d.execute_script("return Alpine.$data(document.querySelector('#cf-tab-relay')).cfSettings != null")
+            )
+            driver.execute_script(
+                """
+                const state = Alpine.$data(document.querySelector('#cf-tab-relay'));
+                state.cfSettings = {...state.cfSettings, can_manage_transport:true, relay:{
+                    configured:true, bucket:'training', url:'https://outbound-training-relay.example.workers.dev'
+                }};
+                const original = window.fetch.bind(window);
+                let attempts = 0;
+                window.fetch = async (url, options) => {
+                    if (url !== '/api/cloud/providers/cloudflare/relay/health' || options.method !== 'POST')
+                        return original(url, options);
+                    if (++attempts === 1)
+                        return Response.json({healthy:true, workers_connected:1, workers_total:2});
+                    if (attempts === 2)
+                        return Response.json({healthy:false, reachable:true, detail:'R2 bucket mismatch.'});
+                    return Response.json({detail:'Relay disconnected.'}, {status:409});
+                };
+                """
+            )
+            click("cf-tab-relay")
+            result = (By.ID, "cf-relay-result")
+            click("cf-relay-health")
+            wait.until(EC.text_to_be_present_in_element(result, "R2 verified"))
+            self.assertIn("1 / 2", driver.find_element(*result).text)
+            click("cf-relay-health")
+            wait.until(EC.text_to_be_present_in_element(result, "R2 bucket mismatch"))
+            self.assertNotIn("Healthy", driver.find_element(*result).text)
+            self.assertFalse(driver.find_element(By.CSS_SELECTOR, "#cloud-cloudflare-panel .alert-success").is_displayed())
+            click("cf-relay-health")
+            wait.until(EC.invisibility_of_element_located(result))
+            wait.until(EC.text_to_be_present_in_element((By.ID, "cloud-cloudflare-panel"), "Relay disconnected."))
+
+        self.for_each_browser("relay_health", scenario)
+
     def test_storage_revision_and_bound_bucket(self):
         def scenario(d, _):
             wait = WebDriverWait(d, 15)

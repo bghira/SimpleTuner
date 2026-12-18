@@ -40,6 +40,7 @@ window.cloudCloudflarePanel = function() {
         relayOrchToken: '',
         relayWorkerSecret: '',
         relayHealth: null,
+        relayChecking: false,
 
         selectCfTab(tab) {
             this.cfTab = tab;
@@ -363,6 +364,8 @@ window.cloudCloudflarePanel = function() {
         async checkRelayHealth() {
             if (this.cfBusy) return;
             this.cfBusy = true;
+            this.relayChecking = true;
+            this.relayHealth = null;
             this.cfError = '';
             this.cfNotice = '';
             try {
@@ -373,12 +376,10 @@ window.cloudCloudflarePanel = function() {
                     return;
                 }
                 this.relayHealth = data;
-                this.cfNotice = data.healthy
-                    ? `Relay healthy (${data.workers_connected ?? 0} connected workers).`
-                    : data.detail || 'Relay health check reported an issue.';
             } catch {
                 this.cfError = 'Unable to reach relay health endpoint.';
             } finally {
+                this.relayChecking = false;
                 this.cfBusy = false;
             }
         },
@@ -395,6 +396,7 @@ window.cloudCloudflarePanel = function() {
                     this.cfError = data.detail || 'Could not rotate relay tokens.';
                     return;
                 }
+                this.relayHealth = null;
                 this.cfNotice = 'Relay tokens rotated and redeployed. Reconnect workers with the updated relay secret.';
                 await this.loadCloudflareSettings();
             } catch {

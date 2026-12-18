@@ -49,7 +49,7 @@ Upgrade the orchestrator and worker agents together and redeploy the packaged re
 
 - **Deploy to Cloudflare:** Deploys the packaged Worker + SQLite Durable Objects (`simpletuner/cloudflare_relay/`) directly via the Cloudflare Workers API (applying the initial `new_sqlite_classes` migration on first deploy and optionally binding your R2 bucket as `ARTIFACTS`), generates random `ORCHESTRATOR_TOKEN` and `WORKER_SECRET` secrets, and stores them encrypted in the user credential vault.
 - **Connect an existing `wrangler`-deployed relay:** You can alternatively deploy `simpletuner/cloudflare_relay/` yourself with Wrangler (`wrangler deploy` + `wrangler secret put ORCHESTRATOR_TOKEN` / `WORKER_SECRET`) and save the HTTPS URL and secrets manually.
-- **Test relay health:** Verifies `/health`, orchestrator token auth, connected worker count, and R2 binding status.
+- **Test relay health** as the relay owner with permission to manage the platform configuration. Redeploy the packaged relay and reconnect an updated worker registered to your account. Enable validation media on the bound R2 target. The check writes a random 32-byte object under `health/`, verifies that the relay can see it, and asks one connected worker to read it through a signed URL. A healthy result requires the matching digest and successful deletion. If cleanup fails, the result identifies the key to remove. The check can run during training.
 - **Rotate tokens:** Generates fresh `ORCHESTRATOR_TOKEN` and `WORKER_SECRET` values, redeploys the Cloudflare-managed relay, and reconnects the orchestrator bridge.
 - **Disconnect relay:** Clears stored relay metadata and tokens and stops the outbound orchestrator bridge.
 

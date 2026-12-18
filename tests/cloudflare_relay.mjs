@@ -46,6 +46,49 @@ function setup() {
   return { messages, send };
 }
 
+test("health probes verify the bound bucket and only reach the live matching session", async () => {
+  const id = "a".repeat(32);
+  const messages = [];
+  const admin = { send: data => messages.push(JSON.parse(data)) };
+  const worker = {
+    readyState: 1,
+    deserializeAttachment: () => ({ session: "current", healthProbe: true }),
+    send: data => messages.push(JSON.parse(data)),
+  };
+  const ctx = {
+    storage: storage(),
+    getWebSockets: tag => tag === "worker:gpu" ? [worker] : [admin],
+    getTags: ws => ws === admin ? ["orchestrator"] : ["worker", "worker:gpu"],
+  };
+  const env = { ARTIFACTS: { head: async key => {
+    assert.equal(key, "health/" + id);
+    return { size: 32 };
+  } } };
+  const pool = new WorkerPoolDO(ctx, env);
+  const probe = { type: "health.probe", id, worker_id: "gpu", session_id: "current", url: "signed" };
+  const send = (socket, data) => pool.webSocketMessage(socket, JSON.stringify(data));
+  await send(admin, probe);
+  assert.deepEqual(messages.pop(), { type: "health.probe", id, url: "signed" });
+  await send(worker, { type: "health.result", id, digest: "digest" });
+  const reply = messages.pop();
+  assert.equal(reply.type, "worker.event");
+  assert.equal(reply.worker_id, "gpu");
+  assert.equal(reply.payload.id, id);
+  await send(admin, { ...probe, session_id: "expired" });
+  assert.deepEqual(messages.pop(), { type: "health.error", id, reason: "session" });
+  worker.readyState = 3;
+  await send(admin, probe);
+  assert.equal(messages.pop().reason, "session");
+  assert.deepEqual(ctx.storage.sql.exec("SELECT * FROM pending_commands").toArray(), []);
+  worker.readyState = 1;
+  env.ARTIFACTS.head = async () => null;
+  await send(admin, probe);
+  assert.deepEqual(messages.pop(), { type: "health.error", id, reason: "bucket" });
+  await send(worker, probe);
+  assert.equal(messages.pop().type, "worker.event");
+  assert.equal(messages.length, 0);
+});
+
 test("worker authentication and registration round-trip through the outbound socket", async () => {
   const { messages, send } = setup();
   const path = "/api/workers/register";

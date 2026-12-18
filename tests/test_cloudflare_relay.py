@@ -2,21 +2,26 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
+import boto3
 import httpx
+from botocore.config import Config
 from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from jinja2 import Environment, FileSystemLoader
 from pydantic import SecretStr
 
 from simpletuner.cloudflare_relay import RELAY_WORKER_SCRIPT, RELAY_WRANGLER_TOML
+from simpletuner.simpletuner_sdk.server.models.worker import WorkerStatus
 from simpletuner.simpletuner_sdk.server.routes.cloud import cloudflare as cf_routes
+from simpletuner.simpletuner_sdk.server.services import cloudflare_media, cloudflare_relay_bridge, worker_repository
 from simpletuner.simpletuner_sdk.server.services.cloud.async_job_store import AsyncJobStore
 from simpletuner.simpletuner_sdk.server.services.cloud.auth import UserStore
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.stores.base import BaseAuthStore
@@ -32,6 +37,159 @@ from simpletuner.simpletuner_sdk.server.services.cloudflare_relay import (
 )
 from simpletuner.simpletuner_sdk.server.services.output_storage import OutputStore
 from simpletuner.simpletuner_sdk.server.services.worker_repository import WorkerRepository
+from simpletuner.worker_transport import CloudflareTransport
+
+
+class RelayProbeTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.base = "https://relay.example.com"
+        self.roster = [{"worker_id": "gpu", "connected": True, "health_probe": True}]
+        self.worker = SimpleNamespace(worker_id="gpu", session_id="current", user_id=7, status=WorkerStatus.BUSY)
+        self.repo = AsyncMock()
+        self.repo.get_worker.return_value = self.worker
+        self.repo.get_worker_by_token_hash.return_value = self.worker
+        self.enterContext(patch.object(worker_repository, "get_worker_repository", return_value=self.repo))
+        self.bridge = cloudflare_relay_bridge.CloudflareRelayBridge()
+        self.bridge._connected = True
+        self.bridge._relay_url = self.base
+        self.bridge._orchestrator_token = "admin"
+        self.bridge._relay_workers["gpu"] = SimpleNamespace(session_id="current")
+        self.bridge._ws = SimpleNamespace(closed=False, send_json=AsyncMock(side_effect=self.dispatch))
+        self.enterContext(patch.object(cloudflare_relay_bridge, "_bridge", self.bridge))
+        self.transport = CloudflareTransport(self.base, "private-worker-token")
+        self.socket = SimpleNamespace(closed=False, send_json=AsyncMock(side_effect=self.reply))
+
+        client = boto3.client(
+            "s3",
+            endpoint_url="https://example.r2.cloudflarestorage.com",
+            region_name="auto",
+            aws_access_key_id="example",
+            aws_secret_access_key="private-signing-key",
+            config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
+        )
+        self.bucket = self.enterContext(patch.object(cloudflare_media, "relay_bucket", return_value=(client, "bound")))
+        self.http = MagicMock()
+        self.http.put.return_value.__aenter__.return_value.status = 200
+        self.read = self.http.get.return_value.__aenter__.return_value
+        self.read.status = 200
+        self.read.content_length = 32
+        self.delete = self.http.delete.return_value.__aenter__.return_value
+        self.delete.status = 204
+        session = self.enterContext(patch("aiohttp.ClientSession"))
+        session.return_value.__aenter__.return_value = self.http
+
+    async def dispatch(self, message):
+        self.assertEqual(message["type"], "health.probe")
+        self.assertEqual(message["session_id"], "current")
+        self.assertNotIn("admin", message["url"])
+        data = self.http.put.call_args.kwargs["data"]
+        self.read.content.readexactly.return_value = data
+        await self.transport._answer_probe(self.http, self.socket, "current", message)
+
+    async def reply(self, payload):
+        await self.bridge.handle_relay_event({"type": "worker.event", "worker_id": "gpu", "payload": payload})
+
+    async def check(self):
+        def handle(request):
+            if request.url.path == "/health":
+                return httpx.Response(200, json={"ok": True, "version": "2", "health_probe": True, "r2_bound": True})
+            return httpx.Response(200, json={"workers": self.roster, "orchestrators_connected": 1})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            result = await check_relay_health(self.base, "admin", user_id=7, client=client)
+        for private in ("X-Amz", "private-", "admin", "cloudflarestorage.com"):
+            self.assertNotIn(private, json.dumps(result))
+        self.assertFalse(self.bridge._health_probes)
+        return result
+
+    async def test_real_signed_round_trip_and_cleanup_without_job_effects(self):
+        result = await self.check()
+        self.assertTrue(result["healthy"], result)
+        self.bucket.assert_awaited_once_with(7, purpose="validations")
+        paths = set()
+        for operation in (self.http.put, self.http.get, self.http.delete):
+            call = operation.call_args
+            url = call.args[0]
+            self.assertEqual(url.query["X-Amz-Expires"], "60")
+            self.assertTrue(url.query["X-Amz-Signature"])
+            self.assertFalse(call.kwargs["allow_redirects"])
+            paths.add(url.path)
+        self.assertEqual(len(paths), 1)
+        self.assertRegex(paths.pop(), r"^/bound/health/[a-f0-9]{32}$")
+        self.assertEqual(len(self.http.put.call_args.kwargs["data"]), 32)
+        self.repo.update_worker.assert_not_called()
+        self.assertEqual(self.worker.status, WorkerStatus.BUSY)
+
+    async def test_stale_foreign_and_unsupported_workers_never_receive_urls(self):
+        for obj, field, bad in (
+            (self.worker, "session_id", "stale"),
+            (self.worker, "user_id", 8),
+            (self.worker, "status", WorkerStatus.OFFLINE),
+            (self.bridge, "_orchestrator_token", "different"),
+        ):
+            with self.subTest(field=field), patch.object(obj, field, bad):
+                self.assertFalse((await self.check())["healthy"])
+        self.roster[0]["health_probe"] = False
+        self.assertIn("Update", (await self.check())["detail"])
+        self.bucket.assert_not_awaited()
+        self.http.put.assert_not_called()
+
+    async def test_probe_rejects_untrusted_read_url_and_misconfigured_target(self):
+        probe = {"id": "a" * 32, "url": "https://example.invalid/health/" + "a" * 32 + "?X-Amz-Signature=secret"}
+        await self.transport._answer_probe(self.http, self.socket, "current", probe)
+        self.http.get.assert_not_called()
+        self.assertIsNone(self.socket.send_json.call_args.args[0]["digest"])
+        self.bucket.side_effect = HTTPException(409, "Add the relay bucket as an R2 storage target.")
+        self.assertIn("storage target", (await self.check())["detail"])
+        self.http.put.assert_not_called()
+
+    async def test_write_error_does_not_contact_worker(self):
+        self.http.put.return_value.__aenter__.return_value.status = 403
+        self.assertIn("write failed", (await self.check())["detail"])
+        self.bridge._ws.send_json.assert_not_awaited()
+
+    async def test_worker_read_failure_and_bad_digest_still_delete_object(self):
+        self.read.status = 403
+        self.assertIn("read", (await self.check())["detail"])
+        self.read.status = 200
+        self.read.content.readexactly.side_effect = [b"x" * 32]
+        self.assertIn("different data", (await self.check())["detail"])
+        self.assertEqual(self.http.delete.call_count, 2)
+
+    async def test_wrong_bucket_timed_out_worker_and_cleanup_failure(self):
+        async def mismatch(message):
+            await self.bridge.handle_relay_event({"type": "health.error", "reason": "bucket", "id": message["id"]})
+
+        self.bridge._ws.send_json.side_effect = mismatch
+        self.assertIn("mismatch", (await self.check())["detail"])
+        self.bridge._ws.send_json.side_effect = None
+        with patch.object(cloudflare_relay_bridge, "HEALTH_PROBE_TIMEOUT", 0.01):
+            self.assertIn("timed out", (await self.check())["detail"])
+        self.assertEqual(self.http.delete.call_count, 2)
+        self.bridge._ws.send_json.side_effect = self.dispatch
+        self.delete.status = 403
+        self.assertIn("cleanup failed", (await self.check())["detail"])
+
+    async def test_only_matching_authenticated_reply_completes_live_probe(self):
+        sent = asyncio.Event()
+        self.bridge._ws.send_json.side_effect = lambda message: sent.set()
+        task = asyncio.create_task(self.bridge.probe_worker("gpu", "current", "probe", "signed"))
+        await asyncio.wait_for(sent.wait(), timeout=1)
+        reply = {
+            "type": "health.result",
+            "worker_token": "token",
+            "session_id": "current",
+            "id": "probe",
+            "digest": "result",
+        }
+        await self.reply({**reply, "id": "other"})
+        with self.assertRaises(HTTPException):
+            await self.reply({**reply, "session_id": "old"})
+        self.assertFalse(task.done())
+        await self.reply(reply)
+        self.assertEqual(await task, {"digest": "result"})
+        await self.reply(reply)
+        self.assertFalse(self.bridge._health_probes)
 
 
 class CloudflareRelayTests(unittest.IsolatedAsyncioTestCase):
@@ -219,10 +377,14 @@ class CloudflareRelayTests(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(404)
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(relay_handler)) as mock_relay:
-            healthy = await check_relay_health(deployed["relay"]["url"], orch, client=mock_relay)
-            rejected = await check_relay_health(deployed["relay"]["url"], "wrong-token", client=mock_relay)
+            healthy = await check_relay_health(deployed["relay"]["url"], orch, client=mock_relay, user_id=self.user.id)
+            rejected = await check_relay_health(
+                deployed["relay"]["url"], "wrong-token", client=mock_relay, user_id=self.user.id
+            )
 
-        self.assertTrue(healthy["healthy"])
+        # The older v2 relay exposes counts and a binding flag but cannot verify a worker.
+        self.assertFalse(healthy["healthy"])
+        self.assertIn("redeploy", healthy["detail"])
         self.assertEqual(healthy["workers_connected"], 1)
         self.assertEqual(healthy["workers_total"], 2)
         self.assertTrue(healthy["r2_bound"])
@@ -262,11 +424,23 @@ class CloudflareRelayTests(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(200, json={"workers": [], "orchestrators_connected": 0})
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
-            result = await check_relay_health("https://relay.example.com", "token", client=client)
+            result = await check_relay_health("https://relay.example.com", "token", client=client, user_id=self.user.id)
         self.assertTrue(result["reachable"])
         self.assertFalse(result["healthy"])
         for reason in ("orchestrator", "worker", "R2"):
             self.assertIn(reason, result["detail"])
+
+    async def test_previous_owner_cannot_probe_new_relay(self):
+        state = {"owner_user_id": self.user.id + 1, "url": "https://relay.example.com"}
+        with (
+            patch.object(cf_routes, "get_relay_state", return_value=state),
+            patch.object(cf_routes, "get_relay_tokens", return_value=("old-token", "old-worker-secret")),
+            patch.object(cf_routes, "check_relay_health") as check,
+            self.assertRaises(HTTPException) as denied,
+        ):
+            await cf_routes.test_cloudflare_relay_health(user=self.user)
+        self.assertEqual(denied.exception.status_code, 403)
+        check.assert_not_awaited()
 
     async def test_manual_relay_configuration_and_template_controls(self):
         result = await cf_routes.configure_cloudflare_relay(

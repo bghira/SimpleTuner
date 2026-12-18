@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import secrets
@@ -9,7 +10,11 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlparse
 
+import aiohttp
 import httpx
+from botocore.exceptions import BotoCoreError
+from fastapi import HTTPException
+from yarl import URL
 
 from simpletuner.cloudflare_relay import RELAY_WORKER_SCRIPT
 
@@ -262,10 +267,57 @@ async def clear_relay_config(store: AsyncJobStore, user_id: int, user_store: Use
     return await get_relay_state(store, user_id=user_id, user_store=user_store)
 
 
+async def _probe_relay(base_url: str, token: str, user_id: int, workers: list[dict]) -> str | None:
+    from .cloudflare_media import relay_bucket
+    from .cloudflare_relay_bridge import get_cloudflare_relay_bridge
+
+    bridge = get_cloudflare_relay_bridge()
+    worker_id, session_id = await bridge.health_target(base_url, token, user_id, workers)
+    client, bucket = await relay_bucket(user_id, purpose="validations")
+    probe_id = secrets.token_hex(16)
+    params = {"Bucket": bucket, "Key": f"health/{probe_id}"}
+    payload = secrets.token_bytes(32)
+    put, get, delete = (
+        client.generate_presigned_url(operation, Params=params, ExpiresIn=60)
+        for operation in ("put_object", "get_object", "delete_object")
+    )
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as session:
+        try:
+            async with session.put(URL(put, encoded=True), data=payload, allow_redirects=False) as response:
+                if response.status != 200:
+                    return "R2 write failed. Check the storage target and its write permissions."
+            result = await bridge.probe_worker(worker_id, session_id, probe_id, get)
+        except TimeoutError:
+            return "Relay or R2 probe timed out. Check connectivity and reconnect the worker."
+        except (aiohttp.ClientError, ConnectionError):
+            return "Connection lost. Check the relay and R2 storage endpoint."
+        finally:
+            try:
+                async with session.delete(URL(delete, encoded=True), allow_redirects=False) as response:
+                    deleted = response.status == 204
+            except (aiohttp.ClientError, TimeoutError):
+                deleted = False
+            if not deleted:
+                raise HTTPException(409, f"R2 cleanup failed. Check delete permissions and remove {params['Key']}.")
+
+    if result.get("reason") == "bucket":
+        return "R2 bucket mismatch. Bind the relay to the bucket configured for validation storage."
+    if result.get("reason") == "binding":
+        return "Could not read the relay's R2 binding. Check ARTIFACTS and redeploy the relay."
+    if result.get("reason") == "session":
+        return "Worker session changed. Reconnect the worker and test again."
+    if not result.get("digest"):
+        return "Worker could not read the R2 probe. Check worker connectivity and R2 read permissions."
+    if result["digest"] != hashlib.sha256(payload).hexdigest():
+        return "Worker returned different data. Check the R2 storage target and relay binding."
+    return None
+
+
 async def check_relay_health(
     relay_url: str,
     orchestrator_token: str,
     *,
+    user_id: int,
     client: httpx.AsyncClient | None = None,
 ) -> dict[str, Any]:
     base_url = normalize_relay_url(relay_url)
@@ -290,18 +342,27 @@ async def check_relay_health(
         connected = sum(1 for item in workers if item.get("connected"))
         orchestrators = workers_data.get("orchestrators_connected", 0)
         missing = []
-        if health.get("version") != "2":
-            missing.append("relay protocol v2 (redeploy the relay)")
+        if health.get("version") != "2" or not health.get("health_probe"):
+            missing.append("v2 relay health probe support (redeploy the relay)")
         if not orchestrators:
             missing.append("orchestrator connection")
         if not connected:
             missing.append("connected worker")
         if not health.get("r2_bound"):
             missing.append("R2 binding")
+        if missing:
+            detail = "Missing " + ", ".join(missing)
+        else:
+            try:
+                detail = await _probe_relay(base_url, orchestrator_token, user_id, workers)
+            except HTTPException as exc:
+                detail = exc.detail
+            except (BotoCoreError, ValueError):
+                detail = "Check the R2 validation storage target and its credentials."
         return {
-            "healthy": not missing,
+            "healthy": detail is None,
             "reachable": True,
-            "detail": "Missing " + ", ".join(missing) if missing else None,
+            "detail": detail,
             "version": health.get("version"),
             "r2_bound": bool(health.get("r2_bound")),
             "workers_total": len(workers),
