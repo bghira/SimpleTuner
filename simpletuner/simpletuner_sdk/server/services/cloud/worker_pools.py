@@ -4,6 +4,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Annotated, Literal, Protocol
 from uuid import UUID
@@ -12,6 +13,11 @@ import httpx
 from pydantic import BaseModel, Field, FiniteFloat, StringConstraints
 
 from ...models.worker import WorkerType
+from ..cloudflare_config import WorkerTransport, get_cloudflare_config
+from ..cloudflare_media import select_default_r2_output_destination
+from ..cloudflare_relay import get_relay_connection_config
+from ..cloudflare_relay_bridge import get_cloudflare_relay_bridge
+from ..output_storage import OutputStore
 from ..worker_credentials import create_worker_credentials
 from .async_job_store import AsyncJobStore
 from .spending import BudgetDenied
@@ -29,6 +35,7 @@ class Member(BaseModel, frozen=True, extra="forbid"):
 
 class Requirements(BaseModel, extra="forbid"):
     pool: PoolName
+    transport: Literal["inherit", "direct", "cloudflare"] = "inherit"
     num_gpus: int = Field(ge=1, le=8)
     min_vram_gb: int = Field(ge=1)
     min_hours: int = Field(ge=1)
@@ -55,6 +62,7 @@ class Offer(Choice):
 
 class Start(Requirements):
     request_id: UUID
+    quoted_transport: WorkerTransport | None = None
     pricing_policy: PricingPolicy = "lowest_total"
     max_usd_per_hour: Rate
     timeout_minutes: int = Field(ge=1, le=60)
@@ -71,12 +79,62 @@ class Rejected(Exception):
     """The provider declined the offer and created no resource."""
 
 
+@dataclass(frozen=True, slots=True)
+class PoolConnection:
+    url: str
+    relay_token: str | None = field(default=None, repr=False)
+    destination: str = ""
+
+    @property
+    def transport(self) -> WorkerTransport:
+        return "cloudflare" if self.relay_token else "direct"
+
+
+class PoolSetupError(ValueError):
+    """An unmet prerequisite to show before renting a worker."""
+
+
+async def resolve_pool_transport(preference: Literal["inherit", "direct", "cloudflare"] = "inherit") -> WorkerTransport:
+    if preference != "inherit":
+        return preference
+    return (await get_cloudflare_config(await AsyncJobStore.get_instance()))["default_worker_transport"]
+
+
+async def pool_connection(req: Start, user_id: int, remote_url: Callable) -> PoolConnection:
+    transport = await resolve_pool_transport(req.transport)
+    if req.quoted_transport and req.quoted_transport != transport:
+        raise PoolSetupError("The platform transport changed. Compare offers again.")
+    if transport == "direct":
+        url = remote_url()
+        if not url:
+            raise PoolSetupError("Connect Remote Access or choose Cloudflare before deploying a worker.")
+        return PoolConnection(url)
+
+    store = await AsyncJobStore.get_instance()
+    relay = await get_relay_connection_config(store)
+    bridge = get_cloudflare_relay_bridge()
+    if not relay or not relay["bucket"] or not bridge.is_connected or bridge.relay_url != relay["url"]:
+        raise PoolSetupError("Connect the Cloudflare relay and bind an R2 bucket in Cloud → Cloudflare → Relay.")
+    outputs = OutputStore()
+    if not any(
+        d.r2_jurisdiction and d.bucket == relay["bucket"] and d.validations for d in outputs.read(user_id).destinations
+    ):
+        raise PoolSetupError("Enable validation media for the relay bucket in Cloud → Cloudflare → Storage.")
+    destination = ""
+    if (await get_cloudflare_config(store))["default_r2_artifacts"]:
+        target = select_default_r2_output_destination(user_id, relay_bucket=relay["bucket"], output_store=outputs)
+        if not target:
+            raise PoolSetupError("Enable checkpoint publishing for the relay bucket in Cloud → Cloudflare → Storage.")
+        destination = target.name
+    return PoolConnection(relay["url"], relay["worker_secret"], destination)
+
+
 class PoolProvider(Protocol):
     worker_type: WorkerType
 
     async def quotes(self, targets: list[str], requirements: Requirements) -> list[Offer]: ...
 
-    async def launch(self, offer: Offer, worker_id: str, token: str, url: str) -> Rental: ...
+    async def launch(self, offer: Offer, worker_id: str, token: str, connection: PoolConnection) -> Rental: ...
 
     async def release(self, resource: Rental, worker_id: str) -> bool:
         """Return true only after observing termination of the exact allocation."""
@@ -136,6 +194,13 @@ class PoolScheduler:
         self.connected = connected
         self.remote_url = remote_url
 
+    async def _discard_worker(self, state):
+        if not await self.repo.delete_worker(state.worker_id, expected_job_id=None):
+            return False
+        if state.request.quoted_transport == "cloudflare":
+            OutputStore().set_worker_destination(state.user_id, state.worker_id, "")
+        return True
+
     async def advance(self, state: Placement, cancel: bool = False):
         if state.phase == "queued":
             if cancel:
@@ -159,7 +224,7 @@ class PoolScheduler:
                 state.phase = "releasing"
                 state.message = "Waiting for the provider to confirm termination."
             else:
-                if worker and not await self.repo.delete_worker(state.worker_id, expected_job_id=None):
+                if worker and not await self._discard_worker(state):
                     return
                 provider = self.providers[state.selected.member.provider]
                 if not await provider.release(state.resource, state.worker_id):
@@ -181,7 +246,10 @@ class PoolScheduler:
         members = (await self.store.settings(state.user_id)).pools.get(req.pool, [])
         approved = {(q.member, q.offer_id) for q in req.offers if q not in state.attempted}
         eligible = [m for m in members if m not in state.timed_out and any(m == member for member, _ in approved)]
-        quotes, unavailable = await rank_offers(self.providers, eligible, req, req.pricing_policy)
+        if not req.quoted_transport:
+            req.quoted_transport = await resolve_pool_transport(req.transport)
+        requirements = req.model_copy(update={"transport": req.quoted_transport})
+        quotes, unavailable = await rank_offers(self.providers, eligible, requirements, req.pricing_policy)
         offer = next(
             (q for q in quotes if (q.member, q.offer_id) in approved and q.usd_per_hour <= req.max_usd_per_hour), None
         )
@@ -192,10 +260,11 @@ class PoolScheduler:
                 state.message += " Could not refresh " + ", ".join(unavailable) + "."
             return await self.store.save(state)
 
-        url = self.remote_url()
-        if not url:
+        try:
+            connection = await pool_connection(req, state.user_id, self.remote_url)
+        except PoolSetupError as exc:
             state.phase = "failed"
-            state.message = "Reconnect Remote Access before deploying."
+            state.message = str(exc)
             return await self.store.save(state)
 
         state.attempted.append(Choice(member=offer.member, offer_id=offer.offer_id))
@@ -215,12 +284,21 @@ class PoolScheduler:
             worker_type=provider.worker_type,
             provider=offer.member.provider,
             labels=labels,
+            transport=req.transport,
         )
+        if connection.destination:
+            try:
+                OutputStore().set_worker_destination(state.user_id, state.worker_id, connection.destination)
+            except ValueError:
+                await self.repo.delete_worker(state.worker_id, expected_job_id=None)
+                state.phase = "failed"
+                state.message = "Storage settings changed. Review your R2 destination and compare offers again."
+                return await self.store.save(state)
         try:
             name = offer.member.provider
             spending = (await AsyncJobStore.get_instance()).spending
             async with spending.authorize(name, state.user_id, offer.usd_per_hour / 60) as hold:
-                state.resource = await provider.launch(offer, state.worker_id, credentials.token, url)
+                state.resource = await provider.launch(offer, state.worker_id, credentials.token, connection)
                 resource = ("instance-" if name == "vast" else "") + state.resource.id
                 await spending.track(
                     name,
@@ -232,7 +310,7 @@ class PoolScheduler:
                     committed=hold.amount,
                 )
         except BudgetDenied as exc:
-            await self.repo.delete_worker(state.worker_id, expected_job_id=None)
+            await self._discard_worker(state)
             state.phase = (
                 "queued"
                 if any(q.member.provider != name and (q.member, q.offer_id) in approved for q in quotes)
@@ -240,7 +318,7 @@ class PoolScheduler:
             )
             state.message = str(exc)
         except Rejected:
-            await self.repo.delete_worker(state.worker_id, expected_job_id=None)
+            await self._discard_worker(state)
             state.phase = "queued"
             state.message = "Offer declined. Checking remaining pool members."
         except Exception:

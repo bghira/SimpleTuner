@@ -2209,3 +2209,7 @@ Assistant LoRA と AnyFlow は、教師・学習・検証のバリアント用�
 既定は `direct`（HTTP/SSE）です。`cloudflare` ではワーカーの認証情報に加えて `--relay-url` と `--relay-token` を指定します。任意の `--worker-id` で登録済みの ID を照合できます。検証サンプルをアップロードするには、連携した R2 バケットを保存先に追加し、検証サンプルの公開を有効にします。
 
 `SIMPLETUNER_WORKER_TRANSPORT` · `SIMPLETUNER_CF_RELAY_URL` · `SIMPLETUNER_CF_RELAY_TOKEN` · `SIMPLETUNER_WORKER_ID` · [Cloudflare](experimental/cloud/CLOUDFLARE.md)
+
+### `SIMPLETUNER_CF_VAST_IMAGE`
+
+オーケストレーターで、リレー対応の信頼できる Vast.ai プール用イメージを SHA-256 ダイジェストで固定します。Cloudflare 経由のプール起動にのみ適用されます。 [Cloudflare](experimental/cloud/CLOUDFLARE.md#vastai-image-setup)

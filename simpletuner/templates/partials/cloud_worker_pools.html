@@ -48,6 +48,17 @@
                         <span x-show="pricingPolicy !== 'lowest_total'">Ties favor the lower total.</span>
                     </p>
                 </div>
+                <div class="mb-3">
+                    <label class="form-label" for="pool-transport">Worker transport</label>
+                    <select class="form-select" id="pool-transport" :value="transport"
+                            @change="changeTransport($event.target.value)" aria-describedby="pool-transport-help">
+                        <option value="inherit" x-text="defaultTransport === 'cloudflare' ? 'Platform default (Cloudflare)' : 'Platform default (Direct)'"></option>
+                        <option value="direct">Direct</option>
+                        <option value="cloudflare">Cloudflare</option>
+                    </select>
+                    <p class="small text-muted mt-1 mb-0" id="pool-transport-help"
+                       x-text="resolvedTransport === 'cloudflare' ? 'This launch uses the outbound relay and R2. No tunnel required.' : 'This launch needs a reachable Remote Access URL.'"></p>
+                </div>
                 <section id="pool-panel-members" role="tabpanel" aria-labelledby="pool-members" x-show="page === 'members'">
                     <div x-show="!name" class="mb-3">
                         <h4 class="h6">Create a worker pool</h4>
@@ -93,7 +104,7 @@
                                 <template x-for="v in versions || []" :key="v"><option :value="v" :title="v" x-text="v.length > 16 ? v.slice(0, 12) + '…' + v.slice(-4) : v"></option></template>
                             </select>
                             <p class="small text-muted mt-2">Replicate starts an Advanced Trainer prediction for up to six hours.</p>
-                            <p x-show="versions?.length === 0" class="text-warning small">No published version supports GPU workers on this endpoint.</p>
+                            <p x-show="versions?.length === 0" class="text-warning small">No published version supports this worker transport on this endpoint.</p>
                         </div>
                     </div>
                     <div class="d-flex flex-wrap gap-2 justify-content-end mt-3">
@@ -149,6 +160,9 @@
                             </div>
                             <p class="small text-warning mt-2" x-show="preview.unavailable.length"
                                x-text="'Check credentials or service availability for ' + preview.unavailable.join(', ')"></p>
+                            <template x-for="note in preview.notes" :key="note">
+                                <p class="small text-warning text-break mt-2" x-text="note"></p>
+                            </template>
                             <p class="text-muted mt-2" x-show="!preview.offers.length">No eligible offers match these requirements.</p>
                             <div x-show="preview.offers.length">
                                 <div class="pool-limits">
@@ -199,6 +213,7 @@
                                         </template>
                                     </tbody>
                                 </table>
+                                <p class="small fw-semibold" x-text="preview.transport === 'cloudflare' ? 'Connect through Cloudflare and R2' : 'Connect through Remote Access'"></p>
                                 <p class="small">Before each attempt, SimpleTuner refreshes prices and ranks offers within your limit. After a connection timeout, it verifies termination and skips that member. Startup and transfers can incur charges. Actual costs depend on usage.</p>
                                 <button type="button" id="pool-start" class="btn btn-primary" @click="deploy()"
                                         :disabled="!approved.length || !Number.isInteger(timeout) || timeout < 1 || timeout > 60">Start paid worker</button>
@@ -217,6 +232,7 @@
             <template x-for="job in deployments" :key="job.request_id">
                 <div class="border-top py-2">
                     <strong x-text="job.pool + ' · ' + job.phase"></strong>
+                    <span x-text="job.transport === 'cloudflare' ? ' · Cloudflare' : ' · Direct'"></span>
                     <span x-text="' · ' + pricingLabels[job.pricing_policy] + ' · Attempts ' + job.attempts"></span>
                     <p class="mb-1 small text-break" x-text="job.message"></p>
                     <p class="mb-1 small text-break" x-show="job.selected" x-text="job.selected && describe(job.selected.member) + (job.resource ? (job.selected.member.provider === 'vast' ? ' · Instance #' : ' · Prediction ') + job.resource : '')"></p>

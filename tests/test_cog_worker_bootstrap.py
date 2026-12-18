@@ -95,6 +95,45 @@ assert not {"simpletuner.cog", "torch", "diffusers"}.intersection(sys.modules)
                     predictor, worker_orchestrator_url="https://orchestrator.example", worker_token=secret, config_json="{}"
                 )
 
+    def test_cloudflare_worker_is_ephemeral_and_receives_only_relay_settings(self):
+        from cog import Secret
+
+        from predict import Predictor
+
+        inputs = dict(
+            worker_name="pool",
+            worker_token=Secret("worker"),
+            worker_relay_token=Secret("relay"),
+            worker_relay_url="https://relay.example/",
+        )
+        with (
+            patch.dict(
+                os.environ,
+                SIMPLETUNER_ORCHESTRATOR_URL="https://stale.example",
+                SIMPLETUNER_WORKER_PERSISTENT="true",
+                SIMPLETUNER_WORKER_ID="stale",
+            ),
+            patch("subprocess.Popen") as spawn,
+        ):
+            spawn.return_value.wait.return_value = 0
+            predict(Predictor(), **inputs)
+            env = spawn.call_args.kwargs["env"]
+            self.assertEqual(env["SIMPLETUNER_WORKER_TRANSPORT"], "cloudflare")
+            self.assertEqual(env["SIMPLETUNER_CF_RELAY_URL"], "https://relay.example")
+            self.assertEqual(env["SIMPLETUNER_CF_RELAY_TOKEN"], "relay")
+            self.assertEqual(env["SIMPLETUNER_WORKER_TOKEN"], "worker")
+            for key in ("SIMPLETUNER_ORCHESTRATOR_URL", "SIMPLETUNER_WORKER_PERSISTENT", "SIMPLETUNER_WORKER_ID"):
+                self.assertNotIn(key, env)
+            for invalid in (
+                {"worker_token": None},
+                {"worker_relay_token": None},
+                {"worker_relay_url": "http://relay.example"},
+                {"worker_orchestrator_url": "https://direct.example"},
+            ):
+                with self.assertRaises(ValueError):
+                    predict(Predictor(), **(inputs | invalid))
+            spawn.assert_called_once()
+
     def test_training_without_worker_inputs_still_uses_the_cog_runner(self):
         from predict import Predictor
 

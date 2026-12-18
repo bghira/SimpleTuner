@@ -104,18 +104,23 @@ class Predictor(BasePredictor):
         )
 
     @staticmethod
-    def _run_worker(orchestrator_url: str, token: str, name: str | None, address: str | None) -> str:
-        parsed = urlparse(orchestrator_url)
+    def _run_worker(url: str, token: str, name: str | None, address: str | None, *, relay_token: str | None = None) -> str:
+        parsed = urlparse(url)
         if (
-            parsed.scheme not in {"https", "http"}
+            parsed.scheme not in ({"https"} if relay_token else {"https", "http"})
             or not parsed.hostname
             or parsed.username is not None
             or parsed.query
             or parsed.fragment
         ):
-            raise ValueError("worker_orchestrator_url must be an HTTP(S) endpoint without credentials or query parameters.")
+            raise ValueError("Use a worker endpoint without credentials, query or fragment. Cloudflare requires HTTPS.")
         env = os.environ.copy()
         for key in (
+            "SIMPLETUNER_ORCHESTRATOR_URL",
+            "SIMPLETUNER_WORKER_TRANSPORT",
+            "SIMPLETUNER_CF_RELAY_TOKEN",
+            "SIMPLETUNER_CF_RELAY_URL",
+            "SIMPLETUNER_WORKER_ID",
             "SIMPLETUNER_WORKER_TOKEN_FILE",
             "SIMPLETUNER_WORKER_UPDATE_CHECKOUT",
             "SIMPLETUNER_WORKER_PERSISTENT",
@@ -124,7 +129,14 @@ class Predictor(BasePredictor):
         ):
             env.pop(key, None)
         env["SIMPLETUNER_SKIP_TORCH"] = "1"
-        env["SIMPLETUNER_ORCHESTRATOR_URL"] = orchestrator_url.rstrip("/")
+        if relay_token:
+            env.update(
+                SIMPLETUNER_WORKER_TRANSPORT="cloudflare",
+                SIMPLETUNER_CF_RELAY_URL=url.rstrip("/"),
+                SIMPLETUNER_CF_RELAY_TOKEN=relay_token,
+            )
+        else:
+            env["SIMPLETUNER_ORCHESTRATOR_URL"] = url.rstrip("/")
         env["SIMPLETUNER_WORKER_TOKEN"] = token
         if name:
             env["SIMPLETUNER_WORKER_NAME"] = name
@@ -223,6 +235,14 @@ class Predictor(BasePredictor):
             description="Start this prediction as an ephemeral worker connected to this orchestrator URL.",
             default=None,
         ),
+        worker_relay_url: Optional[str] = Input(
+            description="Cloudflare relay HTTPS URL for an outbound worker connection.",
+            default=None,
+        ),
+        worker_relay_token: Optional[Secret] = Input(
+            description="Cloudflare relay worker secret for this prediction.",
+            default=None,
+        ),
         worker_token: Optional[Secret] = Input(
             description="Private SimpleTuner enrollment credential for this worker prediction.",
             default=None,
@@ -242,9 +262,26 @@ class Predictor(BasePredictor):
     ) -> str:
         """Launch a SimpleTuner training job and return the output location."""
 
-        if any(value is not None for value in (worker_orchestrator_url, worker_token, worker_name, worker_address)):
-            if not worker_orchestrator_url or worker_token is None or not worker_token.get_secret_value():
-                raise ValueError("Worker predictions require both worker_orchestrator_url and worker_token.")
+        worker_inputs = (
+            worker_orchestrator_url,
+            worker_token,
+            worker_name,
+            worker_address,
+            worker_relay_url,
+            worker_relay_token,
+        )
+        if any(value is not None for value in worker_inputs):
+            if worker_relay_url is not None or worker_relay_token is not None:
+                if worker_orchestrator_url is not None:
+                    raise ValueError("Choose one worker connection, either Cloudflare or a direct orchestrator URL.")
+                if not worker_relay_url or worker_relay_token is None or not worker_relay_token.get_secret_value():
+                    raise ValueError("Cloudflare workers require both worker_relay_url and worker_relay_token.")
+            if (
+                not (worker_orchestrator_url or worker_relay_url)
+                or worker_token is None
+                or not worker_token.get_secret_value()
+            ):
+                raise ValueError("Worker predictions require both a connection URL and worker_token.")
             if any(
                 value is not None
                 for value in (
@@ -265,6 +302,14 @@ class Predictor(BasePredictor):
                 )
             ):
                 raise ValueError("Worker predictions get their training configuration from the orchestrator.")
+            if worker_relay_url:
+                return self._run_worker(
+                    worker_relay_url,
+                    worker_token.get_secret_value(),
+                    worker_name,
+                    worker_address,
+                    relay_token=worker_relay_token.get_secret_value(),
+                )
             return self._run_worker(worker_orchestrator_url, worker_token.get_secret_value(), worker_name, worker_address)
 
         token_value = hf_token.get_secret_value() if hf_token else None

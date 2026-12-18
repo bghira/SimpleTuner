@@ -14,16 +14,21 @@ from ...services.cloud.auth.models import User
 from ...services.cloud.pool_providers import ReplicatePoolProvider, pool_providers
 from ...services.cloud.replicate_profiles import REPLICATE_HARDWARE_PROFILES, list_replicate_hardware_profiles
 from ...services.cloud.storage.worker_pools import WorkerPoolStore
+from ...services.cloud.vast_client import relay_worker_image
 from ...services.cloud.worker_pools import (
     Member,
     Placement,
     PoolName,
     PoolScheduler,
+    PoolSetupError,
     PricingPolicy,
     Requirements,
     Start,
+    pool_connection,
     rank_offers,
+    resolve_pool_transport,
 )
+from ...services.cloudflare_config import WorkerTransport
 from ...services.worker_repository import get_worker_repository
 
 logger = logging.getLogger(__name__)
@@ -39,6 +44,7 @@ async def get_pool_store() -> WorkerPoolStore:
 class Membership(BaseModel):
     pool: PoolName
     member: Member
+    transport: WorkerTransport = "direct"
 
 
 class PoolPricing(BaseModel, extra="forbid"):
@@ -49,7 +55,9 @@ class PoolPricing(BaseModel, extra="forbid"):
 @router.get("")
 async def pools(user: User = Depends(manage_workers), store: WorkerPoolStore = Depends(get_pool_store)):
     settings = await store.settings(user.id)
+
     return {
+        "default_transport": await resolve_pool_transport(),
         "pools": settings.pools,
         "pricing_policies": settings.pricing_policies,
         "profiles": list_replicate_hardware_profiles(),
@@ -69,11 +77,11 @@ async def set_pricing_policy(
 
 
 @router.get("/replicate/versions")
-async def versions(profile: str, user: User = Depends(manage_workers)):
+async def versions(profile: str, user: User = Depends(manage_workers), transport: WorkerTransport = "direct"):
     if profile not in REPLICATE_HARDWARE_PROFILES:
         raise HTTPException(422, "Unknown Replicate hardware profile.")
     try:
-        return await ReplicatePoolProvider(user.id).versions(profile)
+        return await ReplicatePoolProvider(user.id).versions(profile, transport)
     except (ValueError, httpx.HTTPError) as exc:
         raise HTTPException(502, "Check your Replicate credential and profile access.") from exc
 
@@ -85,7 +93,7 @@ async def add_member(
     member = body.member
     if member.provider == "replicate":
         profile, _, version = member.target.partition(":")
-        if version not in await versions(profile, user):
+        if version not in await versions(profile, user, body.transport):
             raise HTTPException(409, "Choose a worker-compatible Advanced Trainer version.")
     elif member.provider == "vast":
         if not member.target.isascii() or not member.target.isdigit() or member.target.startswith("0"):
@@ -112,17 +120,33 @@ async def remove_member(
 async def quotes(body: Requirements, user: User = Depends(manage_workers), store: WorkerPoolStore = Depends(get_pool_store)):
     settings = await store.settings(user.id)
     policy = settings.pricing_policy(body.pool)
-    offers, unavailable = await rank_offers(pool_providers(user.id), settings.pools.get(body.pool, []), body, policy)
-    return {"offers": offers, "unavailable": unavailable, "pricing_policy": policy}
+    transport = await resolve_pool_transport(body.transport)
+    members = settings.pools.get(body.pool, [])
+    requirements = body.model_copy(update={"transport": transport})
+    offers, unavailable = await rank_offers(pool_providers(user.id), members, requirements, policy)
+    notes = []
+    if transport == "cloudflare":
+        if any(m.provider == "vast" for m in members) and "vast" not in unavailable and not relay_worker_image():
+            notes.append("Vast.ai needs a relay-capable image. Ask the server operator to set SIMPLETUNER_CF_VAST_IMAGE.")
+        if any(m.provider == "replicate" for m in members) and not any(q.member.provider == "replicate" for q in offers):
+            notes.append("Check that your Replicate trainer version supports Cloudflare workers.")
+    return {"offers": offers, "unavailable": unavailable, "pricing_policy": policy, "transport": transport, "notes": notes}
+
+
+def _remote_url(app):
+    remote = getattr(app.state, "remote_access", None)
+    return remote.advertised_url if remote else None
 
 
 @router.post("/deployments", status_code=202)
 async def deploy(
     body: Start, request: Request, user: User = Depends(manage_workers), store: WorkerPoolStore = Depends(get_pool_store)
 ):
-    remote = getattr(request.app.state, "remote_access", None)
-    if not remote or not remote.advertised_url:
-        raise HTTPException(409, "Connect Remote Access before deploying a worker.")
+    try:
+        connection = await pool_connection(body, user.id, lambda: _remote_url(request.app))
+    except PoolSetupError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    body.quoted_transport = connection.transport
     dispatcher = getattr(request.app.state, "pool_dispatch", None)
     if dispatcher is None or dispatcher.done():
         raise HTTPException(503, "Worker pool scheduler is unavailable.")
@@ -146,6 +170,7 @@ async def deployments(user: User = Depends(manage_workers), store: WorkerPoolSto
             "request_id": state.request.request_id,
             "pool": state.request.pool,
             "pricing_policy": state.request.pricing_policy,
+            "transport": state.request.quoted_transport or "direct",
             "phase": state.phase,
             "worker_id": state.worker_id if state.attempted else None,
             "attempts": len(state.attempted),
@@ -179,7 +204,7 @@ async def dispatch_pool_workers(app):
             get_worker_repository(),
             pool_providers(state.user_id),
             is_worker_connected,
-            lambda: app.state.remote_access.advertised_url,
+            lambda: _remote_url(app),
         )
         try:
             if state.phase == "queued" and not cancel:

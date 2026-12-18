@@ -2209,3 +2209,7 @@ En `simpletuner worker`, `--worker-token-file PATH` (o `SIMPLETUNER_WORKER_TOKEN
 El modo predeterminado es `direct` (HTTP/SSE). Para usar `cloudflare`, indique `--relay-url` y `--relay-token` junto con la credencial del trabajador. El parámetro opcional `--worker-id` comprueba la identidad registrada. Para subir muestras de validación, añada el bucket R2 vinculado como destino y active la publicación de validaciones.
 
 `SIMPLETUNER_WORKER_TRANSPORT` · `SIMPLETUNER_CF_RELAY_URL` · `SIMPLETUNER_CF_RELAY_TOKEN` · `SIMPLETUNER_WORKER_ID` · [Cloudflare](experimental/cloud/CLOUDFLARE.md)
+
+### `SIMPLETUNER_CF_VAST_IMAGE`
+
+En el orquestador, fija por su resumen SHA-256 una imagen de confianza para el grupo de Vast.ai compatible con el relé. Solo afecta a los lanzamientos del grupo mediante Cloudflare. [Cloudflare](experimental/cloud/CLOUDFLARE.md#vastai-image-setup)

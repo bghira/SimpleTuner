@@ -44,6 +44,7 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         )
         self.jobs = AsyncJobStore(root)
         await self.jobs._ensure_initialized()
+        self.enterContext(patch.object(AsyncJobStore, "_instance", self.jobs))
         self.addAsyncCleanup(self.jobs.close)
         self.user = SimpleNamespace(id=7, is_active=True, is_admin=False, has_permission=lambda scope: True)
         self.worker = Worker(

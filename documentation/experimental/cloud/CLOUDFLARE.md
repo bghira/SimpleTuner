@@ -93,6 +93,19 @@ To migrate an existing connected worker between transports without interrupting 
 
 ---
 
+## Start a worker from a GPU pool
+
+1. Connect the relay and add its R2 bucket as a storage target for your account. Enable validation media. If automatic R2 publishing is on, also enable checkpoints for the bucket.
+2. Open **Cloud → Worker Pools** and choose **Cloudflare** under **Worker transport**, or leave **Platform default** selected if it already shows Cloudflare. This selection applies to the new worker. It leaves the saved pool membership and existing workers unchanged.
+3. Add a compatible member. On **Replicate**, choose a published Advanced Trainer version built with the updated Cog predictor. It must expose `worker_relay_url` and `worker_relay_token` alongside `worker_name` and `worker_token`. On **Vast.ai**, add the desired host and use the image setup below.
+4. Select **Compare offers**, review the connection and hourly limit, then select **Start paid worker**. Check **Launch history** for the connection and rental status. The scheduler checks the approved transport again after each price refresh. If the inherited default changes before launch, compare offers again.
+
+Both providers receive the worker credential and relay worker secret. Only rent hosts you trust. The relay URL and credentials reach the provider at launch without a tunnel, webhook or inbound orchestrator connection. The scheduler retains the transport choice without saving tokens in launch history.
+
+### Vast.ai image setup
+
+The pinned 5.2.0 container predates relay support. For Cloudflare launches, the server operator can set `SIMPLETUNER_CF_VAST_IMAGE` to a trusted, publicly pullable Linux AMD64 build of this repository's Dockerfile. Use an immutable reference of the form `registry.example.org/team/simpletuner@sha256:<64 lowercase hex digits>` in the orchestrator environment. Verify that the image runs `simpletuner worker --help` with the relay options. Without a compatible image, Cloudflare comparisons exclude Vast.ai offers. Direct rentals keep the standard image.
+
 ## API Reference
 
 All routes are mounted under `/api/cloud/providers/cloudflare`:

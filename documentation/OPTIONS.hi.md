@@ -2206,3 +2206,7 @@ Assistant LoRA और AnyFlow, teacher, training और validation variants क�
 डिफ़ॉल्ट मोड `direct` (HTTP/SSE) है। `cloudflare` के लिए वर्कर के क्रेडेंशियल के साथ `--relay-url` और `--relay-token` दें। वैकल्पिक `--worker-id` से पंजीकृत पहचान की जाँच होती है। वैलिडेशन नमूने अपलोड करने के लिए जुड़े हुए R2 बकेट को स्टोरेज लक्ष्य बनाकर वैलिडेशन प्रकाशन चालू करें।
 
 `SIMPLETUNER_WORKER_TRANSPORT` · `SIMPLETUNER_CF_RELAY_URL` · `SIMPLETUNER_CF_RELAY_TOKEN` · `SIMPLETUNER_WORKER_ID` · [Cloudflare](experimental/cloud/CLOUDFLARE.md)
+
+### `SIMPLETUNER_CF_VAST_IMAGE`
+
+ऑर्केस्ट्रेटर पर रिले का समर्थन करने वाली भरोसेमंद Vast.ai पूल इमेज को उसके SHA-256 डाइजेस्ट से तय करें। यह सेटिंग केवल Cloudflare से शुरू किए गए पूल वर्कर पर लागू होती है। [Cloudflare](experimental/cloud/CLOUDFLARE.md#vastai-image-setup)

@@ -2232,3 +2232,7 @@ For `simpletuner worker`, `--worker-token-file PATH` (or `SIMPLETUNER_WORKER_TOK
 Select the control-plane transport for `simpletuner worker`: `direct` (default HTTP/SSE directly to `--orchestrator-url`) or `cloudflare` (outbound WebSocket + Durable Object telemetry through a Cloudflare Relay Worker). Can also be configured via `SIMPLETUNER_WORKER_TRANSPORT`.
 
 Cloudflare requires `--relay-url` (`SIMPLETUNER_CF_RELAY_URL`) and `--relay-token` (`SIMPLETUNER_CF_RELAY_TOKEN`) alongside the worker credential. The optional `--worker-id` (`SIMPLETUNER_WORKER_ID`) checks the enrolled identity. For validation uploads, add the bound R2 bucket as a target with validation publishing enabled. See [Cloudflare integration](experimental/cloud/CLOUDFLARE.md).
+
+### `SIMPLETUNER_CF_VAST_IMAGE`
+
+On the orchestrator, pin a trusted, relay-capable Vast.ai pool image by digest. This setting affects only Cloudflare pool launches. [Cloudflare](experimental/cloud/CLOUDFLARE.md#vastai-image-setup)

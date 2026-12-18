@@ -42,10 +42,7 @@ async def set_initial_destination(repo, owner, worker_id, choice):
     if not choice:
         return
     try:
-        store = OutputStore()
-        settings = store.read(owner)
-        settings.workers[worker_id] = choice
-        store.save(owner, StorageSettings.model_validate(settings.model_dump()))
+        OutputStore().set_worker_destination(owner, worker_id, choice)
     except ValueError as exc:
         await repo.delete_worker(worker_id, expected_job_id=None)
         raise HTTPException(409, "Storage settings changed. Review your destination and register again.") from exc
