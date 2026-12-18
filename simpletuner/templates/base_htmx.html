@@ -712,7 +712,7 @@
             // Initialize SSE Manager
             window.sseManager = window.SSEManager.init({
                 url: window.ServerConfig.getEndpointUrl(
-                    document.getElementById('eventWorkerFilter') ? '/api/events?worker_logs=true' : '/api/events'
+                    '/api/events?compact_replay=true' + (document.getElementById('eventWorkerFilter') ? '&worker_logs=true' : '')
                 ),
                 maxRetries: 10,
                 baseRetryDelay: 1000,

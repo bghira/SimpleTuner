@@ -187,7 +187,7 @@ class TestMonitorValidationDownloads(unittest.IsolatedAsyncioTestCase):
             ),
             patch(
                 "simpletuner.simpletuner_sdk.server.services.callback_service.get_default_callback_service",
-                return_value=Mock(stream_since=Mock(return_value=[event])),
+                return_value=Mock(get_by_index=Mock(side_effect=lambda index: event if index == event.index else None)),
             ) as callbacks,
         ):
             with self.assertRaises(PermissionDeniedError):

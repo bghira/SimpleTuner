@@ -1099,7 +1099,7 @@
     }
 
     function connectFallbackSSE() {
-        const source = new EventSource(window.ServerConfig.getEndpointUrl('/api/events'), { withCredentials: true });
+        const source = new EventSource(window.ServerConfig.getEndpointUrl('/api/events?compact_replay=true'), { withCredentials: true });
 
         source.addEventListener('message', function(event) {
             try {

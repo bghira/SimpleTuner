@@ -7,22 +7,19 @@ import errno
 import os
 import stat
 from contextlib import contextmanager
-from io import BytesIO
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import status
-from PIL import Image
 
 from simpletuner.helpers.utils.checkpoint_manager import CheckpointManager
 from simpletuner.simpletuner_sdk.server.services.cloud.base import UnifiedJob
 from simpletuner.simpletuner_sdk.server.services.config_store import ConfigStore
+from simpletuner.simpletuner_sdk.server.services.validation_media import gallery_thumbnail
 from simpletuner.simpletuner_sdk.server.services.webui_state import WebUIStateStore
 
 GALLERY_PAGE_SIZE = 4
 GALLERY_CHUNK_SIZE = 1024 * 1024
-GALLERY_MAX_THUMBNAIL_PIXELS = 24_000_000
-GALLERY_MAX_THUMBNAIL_SOURCE_BYTES = 32 * 1024 * 1024
 CHECKPOINT_PREVIEW_BUDGET = 8 * 1024 * 1024
 ASSET_MIMES = {
     ".png": "image/png",
@@ -36,7 +33,6 @@ ASSET_MIMES = {
     ".mov": "video/quicktime",
     ".webm": "video/webm",
 }
-THUMBNAIL_FORMATS = ("PNG", "JPEG", "WEBP", "GIF")
 
 
 class CheckpointsServiceError(Exception):
@@ -287,30 +283,14 @@ class CheckpointsService:
                     with self._gallery_file(directory, name) as (handle, size):
                         asset = {"name": name, "mime": mime, "size": size}
                         if images_only:
-                            thumbnail = self._gallery_thumbnail(handle, size)
+                            thumbnail = gallery_thumbnail(handle, size, 640)
                             if thumbnail is not None:
                                 asset["mime"] = "image/jpeg"
-                                asset["data"] = thumbnail
+                                asset["data"] = "data:image/jpeg;base64," + base64.b64encode(thumbnail).decode("ascii")
                         assets.append(asset)
                 except CheckpointsServiceError:
                     continue
         return {"assets": assets, "next_offset": offset + limit if offset + limit < len(candidates) else None}
-
-    @staticmethod
-    def _gallery_thumbnail(handle, size: int) -> str | None:
-        if size > GALLERY_MAX_THUMBNAIL_SOURCE_BYTES:
-            return None
-        try:
-            # The JPEG XL plugin decodes before reporting dimensions.
-            with Image.open(handle, formats=THUMBNAIL_FORMATS) as image:
-                if image.width * image.height > GALLERY_MAX_THUMBNAIL_PIXELS:
-                    return None
-                image.thumbnail((640, 640))
-                thumbnail = BytesIO()
-                image.convert("RGB").save(thumbnail, format="JPEG", quality=80)
-        except (OSError, ValueError, Image.DecompressionBombError):
-            return None
-        return "data:image/jpeg;base64," + base64.b64encode(thumbnail.getvalue()).decode("ascii")
 
     def gallery_chunk(self, output_dir: Path, checkpoint_name: str, name: str, offset: int) -> dict:
         if offset < 0:
