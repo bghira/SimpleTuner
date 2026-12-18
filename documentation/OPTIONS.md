@@ -163,8 +163,8 @@ Number of uncached captions encoded per forward pass when precomputing text embe
 
 - **What**: Stores the full raw text encoder output in the text embed cache.
 - **Default**: `False`
-- **Why**: The default allows model-specific compact cache layouts. For example, Ideogram 4.0 projects its 13-layer Qwen hidden-state stack through the transformer's frozen `llm_cond_norm` and `llm_cond_proj` layers before writing cache files; those layers stay frozen for both LoRA and full transformer training.
-- **When to use**: Enable this for cache compatibility debugging, when you intentionally need raw unprojected text encoder features, or when adapting an Ideogram-style architecture for scratch training where the text projection is not a fixed pretrained component.
+- **Why**: The default allows model-specific compact cache layouts. For example, Ideogram 4.0 projects its 13-layer Qwen hidden-state stack through its separate frozen text projection component, and Ideogram 4.6 reads the matching `llm_cond_norm` and `llm_cond_proj` layers directly from its transformer checkpoint before writing cache files. Those layers stay frozen for both LoRA and full transformer training.
+- **When to use**: Enable this for cache compatibility debugging, when you intentionally need raw unprojected text encoder features, or when adapting an Ideogram-style architecture for scratch training where the text projection is not a fixed pretrained component. Ideogram 4.6 also falls back to raw features when training the text encoder or targeting `llm_cond_norm`/`llm_cond_proj` with LoRA.
 
 ### `--text_cache_ondemand`
 

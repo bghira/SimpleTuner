@@ -189,7 +189,7 @@ In `after/bottle-001.txt`, put one instruction on one line. For example, “Chan
 simpletuner train
 ```
 
-The first run builds the metadata, VAE latent caches, and text embed cache before the first training step. Keep separate cache directories for the before and after inputs and for each split. Don't reuse 4.0 caches or resume a 4.0 run with 4.6. The latent normalization changed. 4.6 also caches the raw 13-layer Qwen features, roughly 104 MiB for a 512-token caption before serialization, so check disk space if you're working with long captions or a large dataset.
+The first run builds the metadata, VAE latent caches, and text embed cache before the first training step. Keep separate cache directories for the before and after inputs and for each split. Don't reuse 4.0 caches or resume a 4.0 run with 4.6. The latent normalization changed. By default, 4.6 projects the cached 13-layer Qwen features through the transformer's frozen `llm_cond_norm` and `llm_cond_proj` layers, reducing each token from 53,248 features to 4,608. A 512-token caption is roughly 4.5 MiB in BF16 instead of about 104 MiB raw. Set `--text_embed_full_cache` to cache raw features, or skip projection when training the text encoder or targeting `llm_cond_norm`/`llm_cond_proj` with LoRA.
 
 4.6 uses CFG-free sampling in SimpleTuner. Start with 12 validation steps and leave the 4.0 upsampler, negative prompts, and separate unconditional transformer off. Compare checkpoints with the same held-out pairs, seed, and resolution. Look at the reference, the training target, and the generated edit side by side. Ask whether the requested detail changed, and then check whether the rest of the image drifted. A pretty sample that ignores the instruction isn't a useful edit.
 
@@ -213,4 +213,4 @@ SimpleTuner validation shows the raw model output. Upstream Ideogram 4.6 and the
 
 ## Ideogram 4.0
 
-Use `model_flavour=fp8` or `model_flavour=nf4` to keep training Ideogram 4.0. An explicit official 4.0 repository also selects its legacy flavour if none is set. For a custom 4.0 checkpoint, set the flavour explicitly. 4.0 is text-to-image only, can use the projected text cache, and does not load the 4.6 assistant. The old prompt upsampler and asymmetric CFG options apply to 4.0 only.
+Use `model_flavour=fp8` or `model_flavour=nf4` to keep training Ideogram 4.0. An explicit official 4.0 repository also selects its legacy flavour if none is set. For a custom 4.0 checkpoint, set the flavour explicitly. 4.0 is text-to-image only, uses its own projected text cache component, and does not load the 4.6 assistant. The old prompt upsampler and asymmetric CFG options apply to 4.0 only.

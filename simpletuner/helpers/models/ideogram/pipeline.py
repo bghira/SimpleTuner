@@ -16,6 +16,7 @@ from diffusers.utils import USE_PEFT_BACKEND, get_adapter_name, is_peft_version
 from huggingface_hub import hf_hub_download
 from huggingface_hub.errors import EntryNotFoundError
 from PIL import Image
+from safetensors import safe_open
 from safetensors.torch import load_file
 from torch.nn.functional import pad
 from transformers import AutoConfig, AutoModel, AutoTokenizer
@@ -283,6 +284,60 @@ def _load_indexed_or_single_state_dict(repo_id: str, index_filename: str) -> dic
             else Path(hf_hub_download(repo_id=repo_id, filename=single_filename))
         )
         return load_file(single_path)
+
+
+def _read_safetensors_subset(path: Path, keys: Sequence[str] | None, prefixes: Sequence[str] | None):
+    with safe_open(path, framework="pt", device="cpu") as weights:
+        selected = keys if keys is not None else [key for key in weights.keys() if key.startswith(tuple(prefixes or ()))]
+        return {key: weights.get_tensor(key) for key in selected}
+
+
+def _load_indexed_or_single_state_dict_subset(
+    repo_id: str,
+    index_filename: str,
+    prefixes: Sequence[str],
+    revision: str | None = None,
+) -> dict[str, torch.Tensor]:
+    """Load only the checkpoint tensors matching ``prefixes`` from a sharded or single file."""
+    local_repo = Path(repo_id)
+    local_index_path = local_repo / index_filename
+    weight_map = None
+    if local_index_path.is_file():
+        with open(local_index_path, "r", encoding="utf-8") as handle:
+            weight_map = json.load(handle)["weight_map"]
+    elif not local_repo.is_dir():
+        try:
+            index_path = Path(hf_hub_download(repo_id=repo_id, filename=index_filename, revision=revision))
+            with open(index_path, "r", encoding="utf-8") as handle:
+                weight_map = json.load(handle)["weight_map"]
+        except EntryNotFoundError:
+            pass
+    if weight_map is None:
+        single_filename = index_filename.removesuffix(".index.json")
+        local_single_path = local_repo / single_filename
+        single_path = (
+            local_single_path
+            if local_single_path.is_file()
+            else Path(hf_hub_download(repo_id=repo_id, filename=single_filename, revision=revision))
+        )
+        return _read_safetensors_subset(single_path, None, prefixes)
+
+    by_shard: dict[str, list[str]] = {}
+    for key, shard in weight_map.items():
+        if key.startswith(tuple(prefixes)):
+            by_shard.setdefault(shard, []).append(key)
+    selected: dict[str, torch.Tensor] = {}
+    shard_dir = _posix_dirname(index_filename)
+    for shard, keys in by_shard.items():
+        shard_path = _posix_join(shard_dir, shard) if shard_dir else shard
+        local_shard_path = Path(repo_id) / shard_path
+        resolved = (
+            local_shard_path
+            if local_shard_path.is_file()
+            else Path(hf_hub_download(repo_id=repo_id, filename=shard_path, revision=revision))
+        )
+        selected.update(_read_safetensors_subset(resolved, keys, None))
+    return selected
 
 
 @dataclass

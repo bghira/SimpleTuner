@@ -80,8 +80,10 @@ class ModelDiskUseTest(unittest.TestCase):
     def test_ideogram_projection(self):
         projected = disk.disk_use_estimator({"model_family": "ideogram", "model_flavour": "4.0"})
         current = disk.disk_use_estimator({"model_family": "ideogram"})
+        raw = disk.disk_use_estimator({"model_family": "ideogram", "text_embed_full_cache": True})
         self.assertEqual(projected.text_bytes({}), 2048 * 4608 * 2)
-        self.assertEqual(current.text_bytes({}), 2048 * 13 * 4096 * 2)
+        self.assertEqual(current.text_bytes({}), 2048 * 4608 * 2)
+        self.assertEqual(raw.text_bytes({}), 2048 * 13 * 4096 * 2)
 
 
 class WorkerMediaCacheTest(unittest.TestCase):

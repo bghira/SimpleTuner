@@ -14,8 +14,6 @@ class DiskUseEstimator(SpatialDiskUseEstimator):
     @property
     def text_width(self):
         full = 4096 * len(QWEN3_VL_ACTIVATION_LAYERS)
-        if self.per_file_dropout:
-            return full
         if any(_is_truthy(self.config.get(key)) for key in ("text_embed_full_cache", "train_text_encoder")):
             return full
         if self.config.get("model_type") == "lora":

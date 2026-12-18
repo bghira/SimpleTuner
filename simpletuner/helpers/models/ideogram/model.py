@@ -27,6 +27,7 @@ from simpletuner.helpers.models.ideogram.pipeline import (
     _build_transformer,
     _load_autoencoder,
     _load_indexed_or_single_state_dict,
+    _load_indexed_or_single_state_dict_subset,
     _load_qwen3_vl,
     _tokenize_prompt,
 )
@@ -292,7 +293,8 @@ class Ideogram4(ImageModelFoundation):
     def text_embed_cache_namespace(self) -> str | None:
         namespace = super().text_embed_cache_namespace()
         if self._is_v46():
-            return f"ideogram-4.6:{namespace or 'raw'}"
+            base = f"ideogram-4.6:{namespace or 'raw'}"
+            return f"{base}:projected" if self._should_project_text_cache() else base
         return namespace
 
     def text_embed_cache_context_key(self, metadata: dict, *, prompt=None) -> str | None:
@@ -511,18 +513,20 @@ class Ideogram4(ImageModelFoundation):
                 return known_flavour
         return "fp8"
 
-    def _text_projection_component_id(self) -> str:
+    def _text_projection_override(self) -> str | None:
         override = getattr(self.config, "pretrained_text_projection_model_name_or_path", None) or getattr(
             self.config, "ideogram_text_projection_component", None
         )
-        if override not in (None, "", "None"):
-            return str(override)
+        return str(override) if override not in (None, "", "None") else None
+
+    def _text_projection_component_id(self) -> str:
+        override = self._text_projection_override()
+        if override is not None:
+            return override
         flavour = self._text_projection_flavour()
         return self.TEXT_PROJECTION_COMPONENTS[flavour]
 
     def _should_project_text_cache(self) -> bool:
-        if self._is_v46():
-            return False
         if getattr(self.config, "text_embed_full_cache", False):
             return False
         if getattr(self.config, "train_text_encoder", False):
@@ -535,24 +539,59 @@ class Ideogram4(ImageModelFoundation):
         targets = self.get_lora_target_layers()
         return not any("llm_cond_norm" in target or "llm_cond_proj" in target for target in targets)
 
+    def _load_text_projection_from_checkpoint(
+        self,
+        *,
+        repo_id: str,
+        device: torch.device,
+        dtype: torch.dtype,
+    ) -> Ideogram4TextProjection:
+        pipe_config = Ideogram4PipelineConfig(weights_repo=repo_id, is_v46=True)
+        state_dict = _load_indexed_or_single_state_dict_subset(
+            repo_id,
+            pipe_config.conditional_index_filename,
+            self.TEXT_PROJECTION_MODULE_NAMES,
+            revision=getattr(self.config, "revision", None),
+        )
+        required = {"llm_cond_norm.weight", "llm_cond_proj.weight", "llm_cond_proj.bias"}
+        missing = sorted(required - state_dict.keys())
+        if missing:
+            raise ValueError(f"Ideogram 4.6 text projection weights are missing from {repo_id}: {missing}")
+        config = Ideogram4TextProjectionConfig(
+            llm_features_dim=int(state_dict["llm_cond_norm.weight"].shape[0]),
+            emb_dim=int(state_dict["llm_cond_proj.bias"].shape[0]),
+            source_repo=repo_id,
+            source_revision=getattr(self.config, "revision", None),
+        )
+        projector = Ideogram4TextProjection(config)
+        projector.load_component_state_dict(state_dict, device=device, dtype=dtype)
+        projector.eval()
+        return projector
+
     def _get_text_projection_component(
         self,
         *,
         device: torch.device,
         dtype: torch.dtype,
     ) -> Ideogram4TextProjection:
-        component_id = self._text_projection_component_id()
-        cache_key = (component_id, str(device), dtype)
+        use_checkpoint_weights = self._is_v46() and self._text_projection_override() is None
+        component_id = self._repo_id() if use_checkpoint_weights else self._text_projection_component_id()
+        cache_key = ("checkpoint" if use_checkpoint_weights else "component", component_id, str(device), dtype)
         if getattr(self, "_text_projection_component_cache_key", None) == cache_key:
             return self._text_projection_component
 
-        logger.info("Loading Ideogram text projection component for text embed cache: %s", component_id)
-        self._text_projection_component = Ideogram4TextProjection.from_pretrained(
-            component_id,
-            device=device,
-            dtype=dtype,
-            revision=getattr(self.config, "revision", None),
-        )
+        if use_checkpoint_weights:
+            logger.info("Loading Ideogram 4.6 text projection weights from checkpoint: %s", component_id)
+            projector = self._load_text_projection_from_checkpoint(repo_id=component_id, device=device, dtype=dtype)
+        else:
+            logger.info("Loading Ideogram text projection component for text embed cache: %s", component_id)
+            projector = Ideogram4TextProjection.from_pretrained(
+                component_id,
+                device=device,
+                dtype=dtype,
+                revision=getattr(self.config, "revision", None),
+            )
+        self._text_projection_component = projector
         self._text_projection_component_cache_key = cache_key
         return self._text_projection_component
 

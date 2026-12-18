@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -351,13 +352,113 @@ class Ideogram46Tests(unittest.TestCase):
             model.text_embed_cache_namespace(),
             _model("fp8").text_embed_cache_namespace(),
         )
-        self.assertFalse(model._should_project_text_cache())
+        self.assertTrue(model._should_project_text_cache())
+        raw_model = _model(model_type="full", text_embed_full_cache=True)
+        self.assertFalse(raw_model._should_project_text_cache())
+        self.assertNotEqual(model.text_embed_cache_namespace(), raw_model.text_embed_cache_namespace())
+        custom_target_model = _model(
+            model_type="lora",
+            lora_type="standard",
+            peft_lora_target_modules=["llm_cond_proj"],
+        )
+        self.assertFalse(custom_target_model._should_project_text_cache())
         tokenizer = mock.Mock(return_value={"input_ids": torch.ones(1, 2, dtype=torch.int64)})
         cfg = Ideogram4PipelineConfig(weights_repo=IDEOGRAM_46_REPOS["4.6"])
         _tokenize_prompt(tokenizer, cfg, prompt, has_reference=True)
         self.assertTrue(tokenizer.call_args.args[0].endswith("<|im_end|>\n"))
         _tokenize_prompt(tokenizer, cfg, prompt)
         self.assertTrue(tokenizer.call_args.args[0].endswith("<|im_start|>assistant\n"))
+
+    def test_text_cache_projection_uses_v46_checkpoint_weights(self):
+        transformer = Ideogram4Transformer(_config())
+        with torch.no_grad():
+            transformer.llm_cond_norm.weight.copy_(torch.randn(16).abs() + 0.5)
+            transformer.llm_cond_proj.weight.normal_(0.0, 0.05)
+            transformer.llm_cond_proj.bias.normal_(0.0, 0.05)
+        transformer.eval()
+        with tempfile.TemporaryDirectory() as directory:
+            transformer_dir = Path(directory) / "transformer"
+            transformer_dir.mkdir()
+            save_file(
+                transformer.state_dict(),
+                str(transformer_dir / "diffusion_pytorch_model.safetensors"),
+            )
+            model = _model(pretrained_model_name_or_path=directory, model_type="full")
+            attention_mask = torch.tensor([[True, True, False]])
+            raw_features = torch.randn(1, 3, 16) * attention_mask.unsqueeze(-1).float()
+            packed = model.pack_text_embeddings_for_cache({"prompt_embeds": raw_features, "attention_mask": attention_mask})
+
+            self.assertEqual(packed["prompt_embeds"].shape, (1, 3, 24))
+            expected = transformer.llm_cond_proj(transformer.llm_cond_norm(raw_features))
+            expected = expected * attention_mask.unsqueeze(-1).float()
+            torch.testing.assert_close(packed["prompt_embeds"], expected)
+
+            indicator = torch.tensor(
+                [[LLM_TOKEN_INDICATOR, LLM_TOKEN_INDICATOR, OUTPUT_IMAGE_INDICATOR]],
+                dtype=torch.long,
+            )
+            with torch.no_grad():
+                common = {
+                    "x": torch.randn(1, 3, 128),
+                    "t": torch.tensor([0.25], dtype=torch.float32),
+                    "position_ids": torch.zeros(1, 3, 3, dtype=torch.long),
+                    "segment_ids": torch.ones(1, 3, dtype=torch.long),
+                    "indicator": indicator,
+                }
+                raw_output = transformer(llm_features=raw_features, **common)
+                projected_output = transformer(llm_features=packed["prompt_embeds"], **common)
+            torch.testing.assert_close(projected_output, raw_output, atol=1e-6, rtol=1e-5)
+
+    def test_text_cache_projection_reads_only_needed_checkpoint_shard(self):
+        transformer = Ideogram4Transformer(_config())
+        state_dict = transformer.state_dict()
+        projection_keys = {
+            key: value for key, value in state_dict.items() if key.startswith(Ideogram4.TEXT_PROJECTION_MODULE_NAMES)
+        }
+        other_key = next(key for key in state_dict if key not in projection_keys)
+        with tempfile.TemporaryDirectory() as directory:
+            transformer_dir = Path(directory) / "transformer"
+            transformer_dir.mkdir()
+            shard_name = "diffusion_pytorch_model-00001-of-00002.safetensors"
+            save_file(projection_keys, str(transformer_dir / shard_name))
+            weight_map = {key: shard_name for key in projection_keys}
+            weight_map[other_key] = "diffusion_pytorch_model-00002-of-00002.safetensors"
+            with open(transformer_dir / "diffusion_pytorch_model.safetensors.index.json", "w", encoding="utf-8") as handle:
+                json.dump({"weight_map": weight_map}, handle)
+            model = _model(pretrained_model_name_or_path=directory, model_type="full")
+            attention_mask = torch.ones(1, 3, dtype=torch.bool)
+            raw_features = torch.randn(1, 3, 16)
+            packed = model.pack_text_embeddings_for_cache({"prompt_embeds": raw_features, "attention_mask": attention_mask})
+
+        expected = transformer.llm_cond_proj(transformer.llm_cond_norm(raw_features))
+        self.assertEqual(packed["prompt_embeds"].shape, (1, 3, 24))
+        torch.testing.assert_close(packed["prompt_embeds"], expected)
+
+    def test_text_cache_projection_reads_fp8_checkpoint_weights(self):
+        transformer = Ideogram4Transformer(_config())
+        state_dict = transformer.state_dict()
+        quantized, scale = quantize_weight_to_fp8(state_dict.pop("llm_cond_proj.weight"))
+        state_dict["llm_cond_proj.weight"] = quantized
+        state_dict["llm_cond_proj.weight_scale"] = scale
+        with tempfile.TemporaryDirectory() as directory:
+            transformer_dir = Path(directory) / "transformer"
+            transformer_dir.mkdir()
+            save_file(state_dict, str(transformer_dir / "diffusion_pytorch_model.safetensors"))
+            model = _model(
+                "4.6-fp8",
+                pretrained_model_name_or_path=directory,
+                model_type="full",
+                weight_dtype=torch.float32,
+            )
+            attention_mask = torch.ones(1, 3, dtype=torch.bool)
+            raw_features = torch.randn(1, 3, 16)
+            packed = model.pack_text_embeddings_for_cache({"prompt_embeds": raw_features, "attention_mask": attention_mask})
+
+        expected = torch.nn.functional.rms_norm(raw_features, (16,), state_dict["llm_cond_norm.weight"], 1e-6)
+        dequantized = quantized.float() * scale.float().unsqueeze(1)
+        expected = torch.nn.functional.linear(expected, dequantized, state_dict["llm_cond_proj.bias"])
+        self.assertEqual(packed["prompt_embeds"].shape, (1, 3, 24))
+        torch.testing.assert_close(packed["prompt_embeds"], expected, atol=1e-5, rtol=1e-5)
 
     def test_reference_validation_uses_one_transformer_pass_and_decodes_only_targets(
         self,
