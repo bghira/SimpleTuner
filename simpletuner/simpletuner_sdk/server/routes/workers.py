@@ -1577,7 +1577,7 @@ async def update_job_status(
     job_id: str,
     request: JobStatusUpdate,
     x_worker_token: str = Header(..., alias="X-Worker-Token"),
-    x_worker_session: str | None = Header(default=None, alias="X-Worker-Session"),
+    x_worker_session: Annotated[str | None, Header(alias="X-Worker-Session")] = None,
 ) -> Dict[str, Any]:
     """Worker reports job progress.
 
@@ -1592,14 +1592,10 @@ async def update_job_status(
     Raises:
         HTTPException: 401 if token is invalid, 404 if job not found
     """
-    worker = await validate_worker_token(x_worker_token)
-    return await apply_worker_status(job_id, request, worker, x_worker_session)
-
-
-async def apply_worker_status(job_id, request: JobStatusUpdate, worker: Worker, x_worker_session: str | None):
     from ..services.cloud.base import CloudJobStatus
     from ..services.cloud.storage.job_repository import get_job_repository
 
+    worker = await validate_worker_token(x_worker_token)
     job_repo = get_job_repository()
     job = await _assigned_job(
         job_repo, job_id, worker, reports_progress=bool(request.progress) and request.status in (None, "running")

@@ -386,11 +386,13 @@ class CloudflareR2ValidationMediaIntegrationTests(unittest.IsolatedAsyncioTestCa
         from simpletuner.simpletuner_sdk.server.routes.cloud import jobs as routes
         from simpletuner.simpletuner_sdk.server.services import cloudflare_media as media
         from simpletuner.simpletuner_sdk.server.services import worker_checkpoint_service as gallery
+        from simpletuner.simpletuner_sdk.server.services import worker_repository
         from simpletuner.simpletuner_sdk.server.services.agents import validation_review as review
         from simpletuner.simpletuner_sdk.server.services.cloud.storage import job_repository as jobs
 
         user = _fake_user(self.user.id)
         repo = jobs.JobRepository(self.root / "offline.db")
+        workers = worker_repository.WorkerRepository(self.root / "workers.db")
         job = jobs.UnifiedJob(
             job_id="done",
             job_type=jobs.JobType.CLOUD,
@@ -408,6 +410,7 @@ class CloudflareR2ValidationMediaIntegrationTests(unittest.IsolatedAsyncioTestCa
             patch.object(media, "fetch_job_validation_manifests", return_value=records),
             patch.object(media, "fetch_r2_media_object", return_value=(200, b"img", {})),
             patch.object(media, "sign_validation_object", return_value="https://example.invalid/signed"),
+            patch.object(worker_repository, "get_worker_repository", return_value=workers),
             patch.object(gallery, "get_job_repository", return_value=repo),
             patch.object(review, "get_job_repository", return_value=repo),
             patch.object(routes, "get_job_store", return_value=SimpleNamespace(get_job=repo.get)),
@@ -419,6 +422,7 @@ class CloudflareR2ValidationMediaIntegrationTests(unittest.IsolatedAsyncioTestCa
             images = await review.validation_page({"job_id": "done"}, "demo", user)
             self.assertEqual(images.samples, [("run.png", "data:image/png;base64,aW1n")])
             detail = await routes.monitor_job("done", user)
+            self.assertEqual(detail["members"][0]["status"], "offline")
             (event,) = detail["validations"]
             self.assertEqual(event["outputs"][0]["reference"], page["assets"][0]["url"])
             response = await routes.download_validation_output("done", event["id"], "image", 1, user)
