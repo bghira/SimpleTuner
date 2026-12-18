@@ -193,10 +193,95 @@ class QwenTrainingTests(unittest.TestCase):
             with self.subTest(attr=attr), patch.object(self.model.config, attr, value), self.assertRaises(ValueError):
                 self.model.load_model()
 
-    def test_int8_expert_storage_and_gradients(self):
-        from torch.nn.utils import parametrize
+    def test_decoder_regions_share_graph_and_replay_dropout_outside_compile(self):
+        import logging
+        from functools import partial
 
+        from torch.utils.checkpoint import checkpoint
+        from transformers.modeling_layers import GradientCheckpointingLayer
+
+        from simpletuner.helpers.models.qwen4.memory import compile_decoder_layers
+        from simpletuner.helpers.musubi_block_swap import MusubiBlockSwapManager
+
+        class Decoder(GradientCheckpointingLayer):
+            def __init__(self):
+                super().__init__()
+                self.proj = torch.nn.Linear(8, 8)
+                self.dropout = torch.nn.Dropout(0.2)
+
+            def forward(self, inputs, *, mask):
+                return self.proj(self.dropout(inputs)) * mask
+
+        graphs = []
+
+        def backend(graph, inputs):
+            graphs.append(graph)
+            return graph.forward
+
+        self.assertTrue(self.model.REGIONAL_COMPILE_REPEATED_BLOCKS)
+        layers = torch.nn.ModuleList([Decoder(), Decoder()])
+        keys = list(layers.state_dict())
+        inputs = torch.randn(4, 8)
+        mask = torch.rand(4, 1)
+
+        def run():
+            torch.manual_seed(42)
+            layers.zero_grad()
+            x = inputs.clone().requires_grad_()
+            for layer in layers:
+                x = layer(x, mask=mask)
+            x.sum().backward()
+            return x.detach(), [p.grad.clone() for p in layers.parameters()]
+
+        expected = run()
+        compile_decoder_layers(layers, backend=backend, fullgraph=True)
+        calls = Mock(wraps=partial(checkpoint, use_reentrant=False))
+        swap = MusubiBlockSwapManager([1], torch.device("cpu"), logging.getLogger(__name__))
+        swap.compiled_blocks = True
+        swap._ensure_lifecycle_hooks(layers, torch.device("cpu"), grad_enabled=True)
+        for layer in layers:
+            layer.gradient_checkpointing = True
+            layer._gradient_checkpointing_func = calls
+        with patch.object(swap, "stream_in", wraps=swap.stream_in) as stream_in:
+            torch.testing.assert_close(run(), expected)
+            self.assertEqual(stream_in.call_count, 2)
+        self.assertEqual(calls.call_count, 2)
+        self.assertEqual(len(graphs), 1)
+        self.assertNotIn("tag_activation_checkpoint", graphs[0].code)
+        for layer in layers:
+            layer.gradient_checkpointing = False
+        torch.testing.assert_close(run(), expected)
+        self.assertEqual(calls.call_count, 2)
+        self.assertEqual(list(layers.state_dict()), keys)
+
+    def test_cpp_decoder_replays_the_same_dropout_mask(self):
+        from functools import partial
+
+        from torch.utils.checkpoint import checkpoint
+        from transformers.modeling_layers import GradientCheckpointingLayer
+
+        from simpletuner.helpers.models.qwen4.memory import compile_decoder_layers
+
+        class Decoder(GradientCheckpointingLayer):
+            def forward(self, inputs):
+                return torch.nn.functional.dropout(inputs, p=0.5).square()
+
+        layer = Decoder()
+        layer.gradient_checkpointing = True
+        layer._gradient_checkpointing_func = partial(checkpoint, use_reentrant=False)
+        compile_decoder_layers([layer], backend="inductor", fullgraph=True, options={"cpp_wrapper": True})
+        inputs = torch.ones(128, requires_grad=True)
+        output = layer(inputs)
+        output.sum().backward()
+        self.assertTrue(output.any())
+        torch.testing.assert_close(inputs.grad, 2 * output)
+
+    def test_int8_expert_storage_and_gradients(self):
         from simpletuner.helpers.training.quantisation import pipeline_quantization_presets
+
+        class Experts(torch.nn.Module):
+            def forward(self, x, name):
+                return x @ getattr(self, name).transpose(1, 2)
 
         self.assertNotIn("int8-sdnq", pipeline_quantization_presets("flux"))
         for precision in ("int8-quanto", "int8-torchao", "int8-sdnq"):
@@ -205,21 +290,22 @@ class QwenTrainingTests(unittest.TestCase):
                 self.model.config.base_model_precision = precision
                 self.model.config.quantize_via = "cpu"
                 self.model.check_user_config()
-                experts = torch.nn.Module()
+                experts = Experts()
                 weights = {"gate_up_proj": torch.randn(4, 256, 64), "down_proj": torch.randn(4, 64, 128)}
                 for name, value in weights.items():
                     experts.register_parameter(name, torch.nn.Parameter(value.clone(), requires_grad=False))
                 layer = SimpleNamespace(mlp=SimpleNamespace(experts=experts))
                 qwen.quantize_experts([layer], self.model.config)
                 for name, value in weights.items():
-                    self.assertTrue(parametrize.is_parametrized(experts, name))
-                    packed = experts.parametrizations[name].original
+                    self.assertFalse(hasattr(experts, name))
+                    packed = layer.mlp.experts.weights[name]
                     self.assertFalse(packed.requires_grad)
                     self.assertEqual(packed.shape, value.flatten(0, 1).shape)
-                    restored = getattr(experts, name)
+                    restored = packed.dequantize().view_as(value)
                     self.assertLess((restored - value).norm() / value.norm(), 0.03)
                     x = torch.randn(4, 1, value.size(-1), requires_grad=True)
-                    (x @ restored.transpose(1, 2)).sum().backward()
+                    layer.mlp.experts(x, name).sum().backward()
+                    self.assertFalse(hasattr(experts, name))
                     torch.testing.assert_close(x.grad.squeeze(1), restored.sum(1), atol=1e-4, rtol=1e-4)
 
     def test_ngram_table_stays_on_host_during_block_moves(self):

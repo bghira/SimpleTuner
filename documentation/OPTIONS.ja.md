@@ -70,6 +70,8 @@ Qwen4 の LoRA と LoKr では、`--base_model_precision` (`int8-quanto`, `int8-
 
 デコーダーブロックをオフロードするには `--musubi_blocks_to_swap` (1–39) を、CUDA/ROCm でデコーダーの線形層を転送するには `--ramtorch` を使います。どちらも n-gram テーブルを CPU に保持し、必要な行だけを転送します。`--quantize_via=cpu` を選ぶと、量子化前のベースモデル全体をアクセラレータに読み込まずに済みます。
 
+`--dynamo_backend=inductor --dynamo_use_regional_compilation --dynamo_wrapper=cpp` で Qwen4 のデコーダー内の繰り返し層をコンパイルします。画像エンコーダーと言語モデルの出力層はコンパイルせずに実行します。バッチごとに系列長が異なる場合は、`--dynamo_dynamic` を有効にすると再コンパイルを減らせます。RamTorch のプリフェッチフックをコンパイル済みグラフの外で実行できるように、`--dynamo_fullgraph` は無効にしてください。
+
 ### `--model_flavour`
 
 `--model_family` 内のチェックポイントの種類を選択します。`qwen_image` の既定値は `v2.1`（`Qwen/Qwen-Image-2.1`）です。旧アーキテクチャを学習する場合は `v1.0`、`v2.0`、または既存の `edit-*` を明示してください。アダプター、埋め込みキャッシュ、潜在キャッシュは 2.1 と互換性がありません。[Qwen Image クイックスタート](quickstart/QWEN_IMAGE_2-1.ja.md) を参照してください。

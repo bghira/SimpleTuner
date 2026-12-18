@@ -70,6 +70,8 @@ Qwen4 में LoRA और LoKr के लिए `--base_model_precision` (`int
 
 डिकोडर ब्लॉक ऑफ़लोड करने के लिए `--musubi_blocks_to_swap` (1–39) चुनें या CUDA/ROCm पर डिकोडर की लीनियर लेयर स्ट्रीम करने के लिए `--ramtorch` चुनें। दोनों विकल्प n-gram तालिका को CPU पर रखते हैं और केवल ज़रूरी पंक्तियाँ ट्रांसफ़र करते हैं। `--quantize_via=cpu` चुनने पर पहले पूरा बेस मॉडल एक्सेलरेटर पर लोड नहीं करना पड़ता।
 
+Qwen4 के डिकोडर की दोहराई जाने वाली परतों को कंपाइल करने के लिए `--dynamo_backend=inductor --dynamo_use_regional_compilation --dynamo_wrapper=cpp` का उपयोग करें। विज़न एनकोडर और भाषा मॉडल की आउटपुट परत बिना कंपाइल किए चलती हैं। अगर बैचों के बीच अनुक्रमों की लंबाई बदलती है, तो बार-बार कंपाइल करने की ज़रूरत घटाने के लिए `--dynamo_dynamic` सक्षम करें। RamTorch के साथ `--dynamo_fullgraph` बंद रखें ताकि प्रीफ़ेच हुक कंपाइल किए गए ग्राफ़ के बाहर चल सकें।
+
 ### `--model_flavour`
 
 `--model_family` के भीतर checkpoint का प्रकार चुनता है। `qwen_image` के लिए डिफ़ॉल्ट `v2.1` (`Qwen/Qwen-Image-2.1`) है। पुराने आर्किटेक्चर को प्रशिक्षित करने के लिए `v1.0`, `v2.0` या मौजूदा `edit-*` प्रकार स्पष्ट रूप से सेट करें; adapters और embedding/latent कैश 2.1 के साथ अदला-बदली नहीं किए जा सकते। [Qwen Image quickstart](quickstart/QWEN_IMAGE_2-1.hi.md) देखें।

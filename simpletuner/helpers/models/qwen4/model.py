@@ -153,6 +153,7 @@ class Qwen4Base(ModelFoundation):
 
 class Qwen4(Qwen4Base):
     NAME = "Qwen4"
+    REGIONAL_COMPILE_REPEATED_BLOCKS = True
     SUPPORTED_BASE_PRECISIONS = QWEN4_INT8_PRESETS | {"no_change"}
     MODEL_DESCRIPTION = "Tune Qwen4 on text and conversations with optional images and videos."
     MODEL_LICENSE = "apache-2.0"

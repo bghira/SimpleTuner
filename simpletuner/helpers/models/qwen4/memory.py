@@ -1,8 +1,26 @@
-"""Memory placement for the frozen Qwen4 language backbone."""
+"""Memory placement and checkpointing for the Qwen4 language backbone."""
+
+from functools import partial
 
 import torch
 from torch import nn
-from torch.nn.utils import parametrize
+
+from simpletuner.helpers.training.dynamo import regional_checkpoint_function
+
+
+def _regional_forward(layer, compiled, *args, **kwargs):
+    if layer.gradient_checkpointing and layer.training and torch.is_grad_enabled():
+        checkpoint = regional_checkpoint_function(layer._gradient_checkpointing_func)
+        return checkpoint(compiled, layer, *args, **kwargs)
+    return compiled(layer, *args, **kwargs)
+
+
+def compile_decoder_layers(layers, **kwargs):
+    # Transformers wraps forward in GradientCheckpointingLayer. Keep RNG replay outside
+    # the C++ graph while leaving module hooks (including block swaps) in place.
+    compiled = torch.compile(type(layers[0]).forward.__wrapped__, **kwargs)
+    for layer in layers:
+        layer.forward = partial(_regional_forward, layer, compiled)
 
 
 class FrozenNGramLookup(nn.Module):
@@ -24,13 +42,23 @@ def offload_ngram_tables(layers):
             lookup.ngram_embedding = FrozenNGramLookup(lookup.ngram_embedding)
 
 
-class _ExpertWeight(nn.Module):
-    def __init__(self, shape):
-        super().__init__()
-        self.shape = shape
+class _PackedExperts(nn.Module):
+    """Keep one module type across decoder layers so Dynamo can reuse each compiled region."""
 
-    def forward(self, weight):
-        return weight.dequantize().view(self.shape)
+    def __init__(self, experts, projections):
+        super().__init__()
+        self.experts = experts
+        self.weights = nn.ParameterDict()
+        self.shapes = {}
+        for name, projection in projections.items():
+            if type(projection.weight) is not nn.Parameter:
+                self.shapes[name] = getattr(experts, name).shape
+                self.weights[name] = projection.weight.requires_grad_(False)
+                delattr(experts, name)
+
+    def forward(self, *args, **kwargs):
+        weights = {name: weight.dequantize().view(self.shapes[name]) for name, weight in self.weights.items()}
+        return torch.func.functional_call(self.experts, weights, args, kwargs)
 
 
 def _expert_quantizer(config):
@@ -74,9 +102,4 @@ def quantize_experts(layers, config):
             projection.weight = nn.Parameter(weight, requires_grad=False)
             projections[name] = projection
         convert(projections)
-        for name, projection in projections.items():
-            shape = getattr(experts, name).shape
-            if type(projection.weight) is nn.Parameter:
-                continue
-            setattr(experts, name, projection.weight.requires_grad_(False))
-            parametrize.register_parametrization(experts, name, _ExpertWeight(shape), unsafe=True)
+        layer.mlp.experts = _PackedExperts(experts, projections)

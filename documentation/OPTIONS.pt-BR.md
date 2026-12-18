@@ -70,6 +70,8 @@ LoRA e LoKr no Qwen4 aceitam `--base_model_precision` (`int8-quanto`, `int8-torc
 
 Use `--musubi_blocks_to_swap` (1–39) para descarregar blocos do decodificador ou `--ramtorch` em CUDA/ROCm para transferir as camadas lineares dele. Ambas as opções mantêm a tabela de n-gramas na CPU e transferem apenas as linhas solicitadas. Escolha `--quantize_via=cpu` para evitar carregar primeiro o modelo base completo no acelerador.
 
+Use `--dynamo_backend=inductor --dynamo_use_regional_compilation --dynamo_wrapper=cpp` para compilar as camadas repetidas do decodificador do Qwen4. O codificador visual e a camada de saída do modelo de linguagem são executados sem compilação. Se o comprimento das sequências variar entre lotes, ative `--dynamo_dynamic` para reduzir as recompilações. Com o RamTorch, mantenha `--dynamo_fullgraph` desativado para que as funções de pré-carregamento sejam executadas fora dos grafos compilados.
+
 ### `--model_flavour`
 
 Seleciona uma variante de checkpoint dentro de `--model_family`. Para `qwen_image`, o padrão é `v2.1` (`Qwen/Qwen-Image-2.1`). Defina explicitamente `v1.0`, `v2.0` ou uma variante `edit-*` existente para treinar uma arquitetura anterior; adapters e caches de embeddings/latentes não são intercambiáveis com 2.1. Veja o [guia do Qwen Image](quickstart/QWEN_IMAGE_2-1.pt-BR.md).

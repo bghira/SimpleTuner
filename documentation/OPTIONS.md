@@ -70,6 +70,8 @@ Qwen4 LoRA and LoKr support `--base_model_precision` (`int8-quanto`, `int8-torch
 
 Use `--musubi_blocks_to_swap` (1–39) to offload decoder blocks, or `--ramtorch` on CUDA/ROCm to stream decoder linear layers. Both keep the n-gram table on CPU and transfer only the requested rows. Choose `--quantize_via=cpu` to avoid loading the dense base onto the accelerator first.
 
+Use `--dynamo_backend=inductor --dynamo_use_regional_compilation --dynamo_wrapper=cpp` to compile the repeated Qwen4 decoder layers. The vision encoder and language model head run eagerly. For batches with varying sequence lengths, enable `--dynamo_dynamic` to reduce recompilation. Leave `--dynamo_fullgraph` off when using RamTorch so its prefetch hooks can run outside compiled graphs.
+
 ### `--model_flavour`
 
 Select a checkpoint variant within `--model_family`. For `qwen_image`, the default is `v2.1` (`Qwen/Qwen-Image-2.1`). Set `v1.0`, `v2.0`, or an existing `edit-*` flavour explicitly to train an earlier architecture; adapters and embedding/latent caches are not interchangeable with 2.1. See the [Qwen Image quickstart](quickstart/QWEN_IMAGE_2-1.md).
