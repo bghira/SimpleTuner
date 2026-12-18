@@ -1021,6 +1021,9 @@ def save_training_config(repo_folder: str = None, config: dict = None):
         raise ValueError("The repo_folder must be specified and not be None.")
     config_path = os.path.join(repo_folder, "simpletuner_config.json")
     serializable_config = make_public_config_serializable(config)
+    if isinstance(serializable_config, dict):
+        home = os.path.expanduser("~") + os.sep
+        serializable_config = {key: value for key, value in serializable_config.items() if home not in str(value)}
     with open(config_path, "w", encoding="utf-8") as f:
         json.dump(serializable_config, f, indent=4)
     logger.debug(f"Saved model config to {config_path}")

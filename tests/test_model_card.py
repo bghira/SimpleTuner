@@ -891,9 +891,35 @@ class TestMetadataFunctions(unittest.TestCase):
                 with Image.open(Path(tmpdir, widget["output"]["url"])) as asset:
                     self.assertEqual(widget["text"], expected[asset.getpixel((0, 0))])
 
+    def test_qwen4_upload_requires_a_complete_peft_adapter(self):
+        manager = object.__new__(HubManager)
+        manager._repo_id = "owner/model"
+        manager.hub_token = None
+        manager._hub_api = MagicMock()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            manager.config = SimpleNamespace(
+                model_family="qwen4", output_dir=tmpdir, push_to_hub=True, learning_rate=0.001, train_batch_size=2
+            )
+            for name in ("adapter_model.safetensors", "README.md", "simpletuner_config.json"):
+                Path(tmpdir, name).touch()
+            with self.assertRaisesRegex(FileNotFoundError, "adapter_config.json"):
+                manager.upload_lora_model(global_step=1, epoch=1)
+            manager._hub_api.upload_file.assert_not_called()
+            Path(tmpdir, "adapter_config.json").touch()
+            manager.upload_lora_model(global_step=1, epoch=1, repo_subfolder="checkpoint-1")
+            self.assertEqual(
+                [call.kwargs["path_in_repo"] for call in manager._hub_api.upload_file.call_args_list],
+                [
+                    f"checkpoint-1/{name}"
+                    for name in ("adapter_model.safetensors", "adapter_config.json", "README.md", "simpletuner_config.json")
+                ],
+            )
+
     def test_save_training_config_sanitizes_public_export(self):
         config = SimpleNamespace(
             output_dir="output/test",
+            data_backend_config=Path.home() / "datasets.json",
+            accelerator_project_config={"logging_dir": Path.home() / "logs"},
             sageattention_usage=AttentionBackendMode.INFERENCE,
             publishing_config=[
                 {
@@ -919,6 +945,9 @@ class TestMetadataFunctions(unittest.TestCase):
             with open(os.path.join(temp_dir, "simpletuner_config.json"), "r", encoding="utf-8") as handle:
                 payload = json.load(handle)
 
+        self.assertNotIn("data_backend_config", payload)
+        self.assertNotIn("accelerator_project_config", payload)
+        self.assertEqual(payload["output_dir"], "output/test")
         self.assertEqual(payload["sageattention_usage"], "inference")
         self.assertNotIsInstance(payload["sageattention_usage"], dict)
         self.assertNotIn("publishing_config", payload)
