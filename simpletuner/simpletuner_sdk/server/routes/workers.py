@@ -1938,12 +1938,13 @@ async def create_worker(
         if worker.effective_transport(default_transport) == "cloudflare":
             from ..services.cloud.container import get_job_store
             from ..services.cloudflare_config import get_cloudflare_config
-            from ..services.cloudflare_media import select_default_r2_output_destination
+            from ..services.cloudflare_media import relay_target
+            from ..services.output_storage import OutputStore
 
             store = get_job_store()
             if (await get_cloudflare_config(store))["default_r2_artifacts"]:
                 relay = await _relay_connection()
-                destination = select_default_r2_output_destination(user.id, relay_bucket=relay["bucket"])
+                destination = relay_target(OutputStore().read(user.id).destinations, relay, purpose="checkpoints")
                 if destination:
                     initial_destination = destination.name
     await set_initial_destination(worker_repo, user.id, worker_id, initial_destination)

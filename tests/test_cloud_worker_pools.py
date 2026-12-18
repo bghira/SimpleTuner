@@ -110,6 +110,7 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
     async def setup_relay(self, *, checkpoints=True):
         await self.jobs.save_provider_config("cloudflare", {"default_worker_transport": "cloudflare"})
         relay = dict(url="https://relay.example", worker_secret="relay-secret", bucket="training")
+        self.relay = relay
         self.enterContext(patch.object(worker_pools, "get_relay_connection_config", return_value=relay))
         self.bridge = SimpleNamespace(is_connected=True, relay_url=relay["url"])
         self.enterContext(patch.object(worker_pools, "get_cloudflare_relay_bridge", return_value=self.bridge))
@@ -196,6 +197,16 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
             self.providers["vast"].quotes.side_effect = disconnect_during_refresh
             self.assertEqual((await self.advance()).phase, "failed")
             self.providers["vast"].launch.assert_not_awaited()
+
+    async def test_wrong_r2_account_blocks_a_pool_before_rental(self):
+        await self.setup_relay()
+        self.relay["account_id"] = "other"
+        await self.store.submit(self.state)
+        result = await self.advance()
+        self.assertEqual(result.phase, "failed")
+        self.assertIn("validation media", result.message)
+        for provider in self.providers.values():
+            provider.launch.assert_not_awaited()
 
     async def test_default_change_after_approval_stops_inherited_pool(self):
         self.start.quoted_transport = "cloudflare"

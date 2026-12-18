@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 from .cloud.auth.credential_encryption import decrypt_credential, encrypt_credential
 from .cloud.storage.base import BaseSQLiteStore
-from .cloudflare_r2 import Jurisdiction
+from .cloudflare_r2 import Jurisdiction, bucket_endpoint
 
 
 class Destination(BaseModel):
@@ -28,6 +28,11 @@ class Destination(BaseModel):
     hub_token: SecretStr | None = Field(None, exclude=True)
     access_key: SecretStr | None = Field(None, exclude=True)
     secret_key: SecretStr | None = Field(None, exclude=True)
+
+    def matches_r2_account(self, account_id: str | None) -> bool:
+        if not self.r2_jurisdiction:
+            return False
+        return account_id is None or self.endpoint.rstrip("/") == bucket_endpoint(account_id, self.r2_jurisdiction)
 
     @model_validator(mode="after")
     def validate_destination(self):

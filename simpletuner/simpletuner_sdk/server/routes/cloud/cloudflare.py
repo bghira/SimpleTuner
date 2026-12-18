@@ -74,7 +74,7 @@ class CloudflareStorageLifecyclePayload(BaseModel):
     apply_to_bucket: bool = False
 
 
-def _r2_targets_for_user(user_id: int) -> list[dict[str, Any]]:
+def _r2_targets_for_user(user_id: int, account_id: str | None) -> list[dict[str, Any]]:
     settings = OutputStore().read(user_id)
     return [
         {
@@ -87,8 +87,15 @@ def _r2_targets_for_user(user_id: int) -> list[dict[str, Any]]:
             "datasets": dest.datasets,
         }
         for dest in settings.destinations
-        if dest.r2_jurisdiction
+        if dest.matches_r2_account(account_id)
     ]
+
+
+def _bucket_jurisdiction(user_id: int, account_id: str, bucket: str) -> Jurisdiction | None:
+    matches = {d["jurisdiction"] for d in _r2_targets_for_user(user_id, account_id) if d["bucket"] == bucket}
+    if len(matches) > 1:
+        raise TunnelError("Multiple jurisdictions have this bucket name. Choose a unique R2 target.")
+    return next(iter(matches), None)
 
 
 async def _worker_summary() -> dict[str, int]:
@@ -140,7 +147,7 @@ async def get_cloudflare_settings(request: Request, auth: AuthContext = Depends(
         "default_r2_artifacts": config["default_r2_artifacts"],
         "relay": relay_state,
         "remote_access": remote_status,
-        "r2_targets": _r2_targets_for_user(auth.user.id),
+        "r2_targets": _r2_targets_for_user(auth.user.id, account_id),
         "worker_summary": await _worker_summary(),
         "can_manage_transport": auth.has_permission("admin.config"),
     }
@@ -236,20 +243,40 @@ async def deploy_cloudflare_relay(
     request: Request,
     user: User = Depends(manage_cloudflare),
 ) -> dict[str, Any]:
+    return await _publish_relay(request, user, payload)
+
+
+async def _publish_relay(
+    request: Request, user: User, payload: CloudflareRelayDeployPayload | None = None
+) -> dict[str, Any]:
     store = get_job_store()
-    existing_state = await get_relay_state(store, user_id=user.id)
-    existing_orch, existing_worker = await get_relay_tokens(user.id)
+    state = await get_relay_state(store, user_id=user.id)
+    rotate = payload is None
+    if rotate:
+        if not state["deployed_at"]:
+            raise HTTPException(409, "For a manual relay, rotate the secrets via Wrangler and save them here.")
+        if state["owner_user_id"] != user.id:
+            raise HTTPException(403, "Only the relay owner can rotate its tokens.")
     remote = getattr(request.app.state, "remote_access", None)
     try:
         async with resolve_cloudflare_api(user.id, remote_access=remote) as (client, account_id, _source):
+            same_owner = state["owner_user_id"] == user.id and state["account_id"] in (None, account_id)
+            previous_url = state["url"] if same_owner and state["deployed_at"] else None
+            orch, worker = await get_relay_tokens(user.id) if previous_url and not rotate else (None, None)
+            bucket = payload.bucket if payload else state["bucket"]
+            jurisdiction = state["jurisdiction"] if rotate else None
+            if bucket and not jurisdiction:
+                jurisdiction = _bucket_jurisdiction(user.id, account_id, bucket)
             deployed = await deploy_relay_worker(
                 client,
                 account_id,
-                script_name=payload.script_name,
-                bucket_name=payload.bucket,
-                orchestrator_token=existing_orch,
-                worker_secret=existing_worker,
-                first_deploy=not bool(existing_state.get("deployed_at")),
+                script_name=payload.script_name if payload else state["script_name"],
+                bucket_name=bucket,
+                jurisdiction=jurisdiction or "default",
+                orchestrator_token=orch,
+                worker_secret=worker,
+                previous_url=previous_url,
+                rotate=rotate,
             )
     except CloudflareDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from None
@@ -258,19 +285,9 @@ async def deploy_cloudflare_relay(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
-    relay_state = await save_relay_config(
-        store,
-        user.id,
-        url=deployed["url"],
-        script_name=deployed["script_name"],
-        bucket=deployed["bucket"],
-        orchestrator_token=deployed["orchestrator_token"],
-        worker_secret=deployed["worker_secret"],
-        status="active",
-        deployed_at=deployed["deployed_at"],
-    )
+    relay_state = await save_relay_config(store, user.id, **deployed)
     await store.log_audit_event(
-        action="cloudflare.relay.deployed",
+        action="cloudflare.relay.tokens_rotated" if rotate else "cloudflare.relay.deployed",
         provider="cloudflare",
         details={"script_name": relay_state["script_name"], "url": relay_state["url"], "bucket": relay_state["bucket"]},
         user_id=str(user.id),
@@ -329,53 +346,7 @@ async def rotate_cloudflare_relay_tokens(
     request: Request,
     user: User = Depends(manage_cloudflare),
 ) -> dict[str, Any]:
-    store = get_job_store()
-    state = await get_relay_state(store, user_id=user.id)
-    if not state.get("deployed_at"):
-        raise HTTPException(
-            status_code=409,
-            detail="Token rotation via API requires a Cloudflare-deployed relay. For wrangler-deployed relays, update secrets via wrangler and save them here.",
-        )
-    remote = getattr(request.app.state, "remote_access", None)
-    try:
-        async with resolve_cloudflare_api(user.id, remote_access=remote) as (client, account_id, _source):
-            deployed = await deploy_relay_worker(
-                client,
-                account_id,
-                script_name=state["script_name"],
-                bucket_name=state.get("bucket"),
-                orchestrator_token=None,
-                worker_secret=None,
-                first_deploy=False,
-            )
-    except CloudflareDenied as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from None
-    except TunnelError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from None
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
-
-    relay_state = await save_relay_config(
-        store,
-        user.id,
-        url=deployed["url"],
-        script_name=deployed["script_name"],
-        bucket=deployed["bucket"],
-        orchestrator_token=deployed["orchestrator_token"],
-        worker_secret=deployed["worker_secret"],
-        status="active",
-        deployed_at=deployed["deployed_at"],
-    )
-    await store.log_audit_event(
-        action="cloudflare.relay.tokens_rotated",
-        provider="cloudflare",
-        details={"script_name": relay_state["script_name"], "url": relay_state["url"]},
-        user_id=str(user.id),
-    )
-    from ...services.cloudflare_relay_bridge import refresh_cloudflare_relay_bridge
-
-    await refresh_cloudflare_relay_bridge()
-    return {"success": True, "relay": relay_state}
+    return await _publish_relay(request, user)
 
 
 @router.delete("/relay")
@@ -402,18 +373,21 @@ async def update_r2_storage_lifecycle(
     store = get_job_store()
     lifecycle_result = None
     if payload.apply_to_bucket:
-        bound = (await get_relay_state(store, user_id=user.id)).get("bucket")
+        relay = await get_relay_state(store, user_id=user.id)
+        bound = relay.get("bucket")
         if bound and payload.bucket and payload.bucket != bound:
             raise HTTPException(409, "The relay bucket changed. Reload Cloudflare settings before applying retention.")
         bucket = bound
         if not bucket:
             raise HTTPException(status_code=422, detail="Bind an R2 bucket before applying the validation lifecycle rule.")
-        target = next((dest for dest in _r2_targets_for_user(user.id) if dest["bucket"] == bucket), None)
-        if target and target["jurisdiction"] != payload.jurisdiction:
-            raise HTTPException(409, "The bucket jurisdiction changed. Reload Cloudflare settings.")
         remote = getattr(request.app.state, "remote_access", None)
         try:
             async with resolve_cloudflare_api(user.id, remote_access=remote) as (client, account_id, _source):
+                if relay.get("account_id") not in (None, account_id):
+                    raise TunnelError("Connect the account that owns the relay before applying retention.")
+                jurisdiction = relay.get("jurisdiction") or _bucket_jurisdiction(user.id, account_id, bucket)
+                if jurisdiction and jurisdiction != payload.jurisdiction:
+                    raise TunnelError("The bucket jurisdiction changed. Reload Cloudflare settings.")
                 lifecycle_result = await set_validation_lifecycle_rule(
                     client,
                     account_id,

@@ -304,7 +304,11 @@ class CloudflareWebUITestCase(WebUITestCase):
             self.dismiss_onboarding(driver)
             heading = wait.until(EC.presence_of_element_located((By.ID, "checkpoint-details")))
             wait.until(
-                lambda d: d.execute_script("return Alpine.$data(arguments[0]).loading?.checkpoints === false", heading)
+                lambda d: d.execute_script(
+                    "const s = Alpine.$data(arguments[0]);"
+                    "return !s.loading?.checkpoints && Boolean(s.checkpointSource || s.checkpointsError)",
+                    heading,
+                )
             )
             driver.execute_script(
                 """
@@ -409,6 +413,61 @@ class CloudflareWebUITestCase(WebUITestCase):
             wait.until(EC.text_to_be_present_in_element((By.ID, "cloud-cloudflare-panel"), "Relay disconnected."))
 
         self.for_each_browser("relay_health", scenario)
+
+    def test_manual_relay_bucket_without_an_account(self):
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 15)
+            driver.get(self.base_url + "/web/trainer#cloud")
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
+            self.dismiss_onboarding(driver)
+
+            def field(name):
+                el = wait.until(EC.element_to_be_clickable((By.ID, name)))
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", el)
+                return el
+
+            field("cloud-provider-tab-cloudflare").click()
+            wait.until(
+                lambda d: d.execute_script("return Alpine.$data(document.querySelector('#cf-tab-relay')).cfSettings != null")
+            )
+            driver.execute_async_script(
+                """
+                const state = Alpine.$data(document.querySelector('#cf-tab-relay'));
+                const original = window.fetch.bind(window);
+                const settings = {...state.cfSettings, can_manage_transport:true, configured:false,
+                    relay:{configured:false, url:null, bucket:null}};
+                window.fetch = async (url, options) => {
+                    if (url === '/api/cloud/providers/cloudflare/settings') return Response.json(settings);
+                    if (url !== '/api/cloud/providers/cloudflare/relay') return original(url, options);
+                    if (options.method === 'PUT') {
+                        const {url, bucket} = JSON.parse(options.body);
+                        settings.relay = {url, bucket, configured:true};
+                    } else if (options.method === 'DELETE') {
+                        settings.relay = {configured:false, url:null, bucket:null};
+                    }
+                    return Response.json({success:true, relay:settings.relay});
+                };
+                state.loadCloudflareSettings().then(arguments[0]);
+                """
+            )
+            field("cf-tab-relay").click()
+            self.assertFalse(driver.find_element(By.ID, "cf-relay-deploy").is_displayed())
+            field("cf-relay-manual").send_keys(Keys.ENTER)
+            field("cf-relay-custom-url").send_keys("https://my-worker.example.org")
+            field("cf-relay-manual-bucket").send_keys("manual-samples")
+            field("cf-relay-orch-token").send_keys("fixture-operator")
+            field("cf-relay-worker-secret").send_keys("fixture-worker")
+            field("cf-relay-save-manual").click()
+            wait.until(EC.text_to_be_present_in_element((By.ID, "cloud-cf-relay"), "manual-samples"))
+            self.assertFalse(driver.find_element(By.ID, "cf-relay-rotate").is_displayed())
+            for name in ("cf-relay-orch-token", "cf-relay-worker-secret"):
+                self.assertEqual(field(name).get_property("value"), "")
+            field("cf-relay-disconnect").click()
+            wait.until(EC.invisibility_of_element_located((By.ID, "cf-relay-health")))
+            self.assertEqual(field("cf-relay-custom-url").get_property("value"), "")
+            self.assertEqual(field("cf-relay-manual-bucket").get_property("value"), "")
+
+        self.for_each_browser("manual_relay", scenario)
 
     def test_storage_revision_and_bound_bucket(self):
         def scenario(d, _):

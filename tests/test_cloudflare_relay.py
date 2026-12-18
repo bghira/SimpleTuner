@@ -35,7 +35,7 @@ from simpletuner.simpletuner_sdk.server.services.cloudflare_relay import (
     normalize_relay_url,
     normalize_script_name,
 )
-from simpletuner.simpletuner_sdk.server.services.output_storage import OutputStore
+from simpletuner.simpletuner_sdk.server.services.output_storage import Destination, OutputStore, StorageSettings
 from simpletuner.simpletuner_sdk.server.services.worker_repository import WorkerRepository
 from simpletuner.worker_transport import CloudflareTransport
 
@@ -287,6 +287,11 @@ class CloudflareRelayTests(unittest.IsolatedAsyncioTestCase):
         seen_metadata = []
 
         def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("/workers/scripts"):
+                scripts = [{"id": "simpletuner-relay"}] if seen_metadata else []
+                return httpx.Response(200, json={"success": True, "result": scripts})
+            if request.url.path.endswith("/settings"):
+                return httpx.Response(200, json={"success": True, "result": seen_metadata[-1]})
             if request.method == "PUT" and request.url.path.endswith("/workers/scripts/simpletuner-relay"):
                 body = request.content.decode("utf-8", errors="ignore")
                 self.assertIn("export class WorkerPoolDO", body)
@@ -305,7 +310,7 @@ class CloudflareRelayTests(unittest.IsolatedAsyncioTestCase):
             base_url="https://api.cloudflare.com/client/v4/", transport=httpx.MockTransport(handler)
         ) as client:
             first = await deploy_relay_worker(
-                client, self.account, script_name="simpletuner-relay", bucket_name="training-artifacts", first_deploy=True
+                client, self.account, script_name="simpletuner-relay", bucket_name="training-artifacts"
             )
             second = await deploy_relay_worker(
                 client,
@@ -314,7 +319,7 @@ class CloudflareRelayTests(unittest.IsolatedAsyncioTestCase):
                 bucket_name="training-artifacts",
                 orchestrator_token=first["orchestrator_token"],
                 worker_secret=first["worker_secret"],
-                first_deploy=False,
+                previous_url=first["url"],
             )
 
         self.assertEqual(first["url"], "https://simpletuner-relay.myteam.workers.dev")
@@ -327,24 +332,25 @@ class CloudflareRelayTests(unittest.IsolatedAsyncioTestCase):
     async def test_relay_routes_deploy_health_and_disconnect(self):
         await save_account_credential(self.user.id, self.account, self.token, user_store=self.user_store)
 
-        def cf_api_handler(request: httpx.Request) -> httpx.Response:
-            if request.method == "PUT" and "/workers/scripts/" in request.url.path:
-                return httpx.Response(200, json={"success": True, "result": {"id": "st-relay"}})
-            if request.method == "POST" and request.url.path.endswith("/subdomain"):
-                return httpx.Response(200, json={"success": True, "result": {"enabled": True}})
-            if request.method == "GET" and request.url.path.endswith("/workers/subdomain"):
-                return httpx.Response(200, json={"success": True, "result": {"subdomain": "team"}})
-            return httpx.Response(404, json={"success": False})
-
-        client_cls = httpx.AsyncClient
-        with patch(
-            "simpletuner.simpletuner_sdk.server.services.cloudflare_config.api_client",
-            side_effect=lambda token: client_cls(
-                base_url="https://api.cloudflare.com/client/v4/",
-                headers={"Authorization": f"Bearer {token}"},
-                transport=httpx.MockTransport(cf_api_handler),
+        _, uploaded = self._mock_account()
+        self.output_store.save(
+            self.user.id,
+            StorageSettings(
+                destinations=[
+                    Destination(
+                        name="Relay",
+                        kind="s3",
+                        bucket="st-r2-bucket",
+                        r2_jurisdiction="eu",
+                        endpoint=f"https://{self.account}.eu.r2.cloudflarestorage.com",
+                        validations=True,
+                        access_key="example",
+                        secret_key="secret",
+                    )
+                ]
             ),
-        ):
+        )
+        with patch.object(cf_routes, "OutputStore", return_value=self.output_store):
             deployed = await cf_routes.deploy_cloudflare_relay(
                 cf_routes.CloudflareRelayDeployPayload(script_name="st-relay", bucket="st-r2-bucket"),
                 request=self._request(),
@@ -352,6 +358,8 @@ class CloudflareRelayTests(unittest.IsolatedAsyncioTestCase):
             )
 
         self.assertTrue(deployed["success"])
+        self.assertEqual(deployed["relay"]["account_id"], self.account)
+        self.assertEqual(deployed["relay"]["jurisdiction"], "eu")
         self.assertEqual(deployed["relay"]["url"], "https://st-relay.team.workers.dev")
         self.assertEqual(deployed["relay"]["bucket"], "st-r2-bucket")
         self.assertTrue(deployed["relay"]["configured"])
@@ -392,15 +400,11 @@ class CloudflareRelayTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("rejected", rejected["detail"])
 
         # Token rotation replaces both encrypted secrets and re-deploys without migration.
-        with patch(
-            "simpletuner.simpletuner_sdk.server.services.cloudflare_config.api_client",
-            side_effect=lambda token: client_cls(
-                base_url="https://api.cloudflare.com/client/v4/",
-                headers={"Authorization": f"Bearer {token}"},
-                transport=httpx.MockTransport(cf_api_handler),
-            ),
-        ):
-            rotated = await cf_routes.rotate_cloudflare_relay_tokens(request=self._request(), user=self.user)
+        rotated = await cf_routes.rotate_cloudflare_relay_tokens(request=self._request(), user=self.user)
+        self.assertNotIn("migrations", uploaded[-1])
+        for upload in uploaded:
+            binding = next(b for b in upload["bindings"] if b["name"] == "ARTIFACTS")
+            self.assertEqual(binding["jurisdiction"], "eu")
         self.assertTrue(rotated["success"])
         new_orch, new_worker = await get_relay_tokens(self.user.id, user_store=self.user_store)
         self.assertIsNotNone(new_orch)
@@ -429,6 +433,113 @@ class CloudflareRelayTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result["healthy"])
         for reason in ("orchestrator", "worker", "R2"):
             self.assertIn(reason, result["detail"])
+
+    def _mock_account(self):
+        self.subdomain = "team"
+        scripts = {"unrelated": []}
+        uploads = []
+
+        def handler(request):
+            path = request.url.path
+            if request.method == "GET":
+                if path.endswith("/workers/subdomain"):
+                    result = {"subdomain": self.subdomain}
+                elif path.endswith("/workers/scripts"):
+                    result = [{"id": name} for name in scripts]
+                elif path.endswith("/settings"):
+                    result = {"bindings": scripts[path.split("/")[-2]]}
+                else:
+                    self.fail(path)
+            elif request.method == "PUT":
+                name = path.split("/")[-1]
+                body = request.content.decode()
+                start = body.index('{"main_module"')
+                metadata = json.loads(body[start : body.index("\r\n--", start)])
+                scripts[name] = metadata["bindings"]
+                uploads.append(metadata)
+                result = {"id": name}
+            else:
+                self.assertTrue(path.endswith("/subdomain"))
+                result = {"enabled": True}
+            return httpx.Response(200, json={"success": True, "result": result})
+
+        def client(token):
+            return httpx.AsyncClient(
+                base_url="https://api.cloudflare.com/client/v4/", transport=httpx.MockTransport(handler)
+            )
+
+        self.enterContext(patch("simpletuner.simpletuner_sdk.server.services.cloudflare_config.api_client", client))
+
+        return scripts, uploads
+
+    async def test_relay_deployment_follows_the_remote_script_and_account(self):
+        await save_account_credential(self.user.id, self.account, self.token, user_store=self.user_store)
+        self.enterContext(patch.object(cloudflare_relay_bridge, "refresh_cloudflare_relay_bridge"))
+        scripts, uploads = self._mock_account()
+
+        async def deploy(name):
+            payload = cf_routes.CloudflareRelayDeployPayload(script_name=name)
+            return await cf_routes.deploy_cloudflare_relay(payload, self._request(), self.user)
+
+        await deploy("first")
+        with self.assertRaises(HTTPException) as forbidden:
+            await cf_routes.rotate_cloudflare_relay_tokens(self._request(), SimpleNamespace(id=self.user.id + 1))
+        self.assertEqual(forbidden.exception.status_code, 403)
+        original = await get_relay_tokens(self.user.id)
+        await deploy("first")
+        self.assertNotIn("migrations", uploads[-1])
+        self.assertEqual(await get_relay_tokens(self.user.id), original)
+        await deploy("second")
+        self.assertIn("migrations", uploads[-1])
+        self.assertNotEqual(await get_relay_tokens(self.user.id), original)
+        await deploy("first")
+        self.assertNotIn("migrations", uploads[-1])
+        with self.assertRaises(HTTPException) as collision:
+            await deploy("unrelated")
+        self.assertEqual(collision.exception.status_code, 409)
+        self.subdomain = "another"
+        with self.assertRaises(HTTPException) as changed:
+            await cf_routes.rotate_cloudflare_relay_tokens(self._request(), self.user)
+        self.assertEqual(changed.exception.status_code, 409)
+        self.assertEqual(len(uploads), 4)
+        scripts.clear()
+        await deploy("first")
+        self.assertIn("migrations", uploads[-1])
+        self.subdomain = None
+        with self.assertRaises(HTTPException):
+            await deploy("first")
+        self.assertEqual(len(uploads), 5)
+
+    async def test_retention_refuses_a_different_account_or_jurisdiction(self):
+        await save_account_credential(self.user.id, self.account, self.token, user_store=self.user_store)
+        payload = cf_routes.CloudflareStorageLifecyclePayload(
+            validation_retention_days=7, apply_to_bucket=True, bucket="training"
+        )
+        for account, jurisdiction in [("c" * 32, "default"), (self.account, "eu")]:
+            state = {"account_id": account, "jurisdiction": jurisdiction, "bucket": "training"}
+            with (
+                patch.object(cf_routes, "get_relay_state", return_value=state),
+                patch.object(cf_routes, "set_validation_lifecycle_rule") as write,
+                self.assertRaises(HTTPException) as denied,
+            ):
+                await cf_routes.update_r2_storage_lifecycle(payload, self._request(), self.user)
+            self.assertEqual(denied.exception.status_code, 409)
+            write.assert_not_awaited()
+
+    async def test_manual_relay_clears_managed_deployment_and_disallows_rotation(self):
+        self.enterContext(patch.object(cloudflare_relay_bridge, "refresh_cloudflare_relay_bridge"))
+        await self.job_store.save_provider_config(
+            "cloudflare", {"relay_deployed_at": "2026-10-01", "relay_status": "active"}
+        )
+        manual = cf_routes.CloudflareRelayManualPayload(
+            url="https://custom.example.org", orchestrator_token="custom-operator", worker_secret="custom-workers"
+        )
+        saved = await cf_routes.configure_cloudflare_relay(manual, self.user)
+        self.assertIsNone(saved["relay"]["deployed_at"])
+        with patch.object(cf_routes, "resolve_cloudflare_api") as api, self.assertRaises(HTTPException) as denied:
+            await cf_routes.rotate_cloudflare_relay_tokens(self._request(), self.user)
+        self.assertEqual(denied.exception.status_code, 409)
+        api.assert_not_called()
 
     async def test_previous_owner_cannot_probe_new_relay(self):
         state = {"owner_user_id": self.user.id + 1, "url": "https://relay.example.com"}

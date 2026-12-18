@@ -209,6 +209,22 @@ async def fetch_r2_validation_gallery(
     }
 
 
+def relay_target(targets, relay, *, purpose):
+    """Resolve one physical R2 bucket even when different accounts reuse a bucket name."""
+    account = relay.get("account_id")
+    jurisdiction = relay.get("jurisdiction")
+    candidates = [
+        d
+        for d in targets
+        if d.matches_r2_account(account)
+        and d.bucket == relay["bucket"]
+        and (not jurisdiction or d.r2_jurisdiction == jurisdiction)
+    ]
+    if len({d.endpoint.rstrip("/") for d in candidates}) != 1:
+        return None
+    return next((d for d in candidates if getattr(d, purpose)), None)
+
+
 async def relay_bucket(user_id, *, purpose, store=None):
     from .cloud.async_job_store import AsyncJobStore
     from .cloudflare_relay import get_relay_connection_config
@@ -224,14 +240,7 @@ async def relay_bucket(user_id, *, purpose, store=None):
 
         outputs = OutputStore()
         owner = user_id if user_id is not None else relay["owner_user_id"]
-        target = next(
-            (
-                d
-                for d in outputs.read(owner).destinations
-                if d.r2_jurisdiction and getattr(d, purpose) and d.bucket == relay["bucket"]
-            ),
-            None,
-        )
+        target = relay_target(outputs.read(owner).destinations, relay, purpose=purpose)
         if target is None:
             raise HTTPException(409, f"Add the relay bucket as an R2 storage target with {purpose} enabled.")
         access, secret = outputs.keys(owner, target)
@@ -360,17 +369,3 @@ async def fetch_r2_media_object(
     finally:
         if owns_client:
             await http.aclose()
-
-
-def select_default_r2_output_destination(
-    user_id: int,
-    *,
-    relay_bucket: str | None = None,
-    output_store: Any = None,
-):
-    """Select a saved R2 publishing target without overriding an explicit choice."""
-    from .output_storage import OutputStore
-
-    targets = (output_store or OutputStore()).read(user_id).destinations
-    r2_targets = [d for d in targets if d.kind == "s3" and d.r2_jurisdiction and d.checkpoints]
-    return next((d for d in r2_targets if d.bucket == relay_bucket), None)
