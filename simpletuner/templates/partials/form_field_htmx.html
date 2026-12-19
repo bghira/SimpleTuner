@@ -952,6 +952,7 @@
                value="{{ field_value }}"
                {% if field.min is defined %}min="{{ field.min }}"{% endif %}
                {% if field.max is defined %}max="{{ field.max }}"{% endif %}
+               {% if field.validation_context %}hx-vals='{{ field.validation_context | tojson }}'{% endif %}
                {% if field.step is defined %}step="{{ field.step }}"{% endif %}
                {% if field.placeholder %}placeholder="{{ field.placeholder }}"{% endif %}
                {% if field.disabled %}disabled{% endif %}

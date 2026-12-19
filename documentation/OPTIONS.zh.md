@@ -64,6 +64,8 @@ simpletuner configure config/foo/config.json
 
 `--model_family=qwen4` — 为 `Qwen/Qwen4-35B-A3B` 设置 `--model_type=lora --lora_type=standard`。仅对可信检查点启用 `--trust_remote_code`。使用[文本数据集](DATALOADER.zh.md#text)。训练会导出 PEFT 适配器并禁用扩散验证。
 
+使用 **Basic → Training Data → Context length** 或 `--tokenizer_max_length`（默认 16,384，范围 2 至 1,048,576）。媒体词元也计入限制，超限会报错。索引注意力每次处理 512 个查询位置，反向传播时重新计算掩码。这能降低峰值内存，但计算量仍随长度呈平方增长。建议先把批大小设为 1 进行测试。
+
 如需使用 LyCORIS LoKr，请设置 `--model_type=lora --lora_type=lycoris --lycoris_config=config/lycoris_config.json`，并将 `{"algo":"lokr","multiplier":1.0,"linear_alpha":1,"full_matrix":true,"factor":16}` 保存到 `config/lycoris_config.json`。默认情况下，LoKr 仅训练语言模型的注意力投影。在 `apply_preset.target_module` 中同时指定 `Attention` 和 `FeedForward`，即可一并训练共享专家的投影。加载适配器时，请将 `pytorch_lora_weights.safetensors` 和 `lycoris_config.json` 放在同一目录下。
 
 Qwen4 的 LoRA 和 LoKr 支持将 `--base_model_precision` (`int8-quanto`, `int8-torchao`, `int8-sdnq`) 与 `--quantize_via` (`cpu`, `accelerator`, `pipeline`) 搭配使用。解码器的投影和打包的专家权重以 INT8 存储。启用 `--gradient_checkpointing` 可减少展开专家权重时的内存占用。不支持自定义量化配置和 FSDP。

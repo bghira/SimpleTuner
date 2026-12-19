@@ -72,12 +72,26 @@ En Dataset pulsa **Add text dataset**, elige una carpeta local y usa **Preview f
 [{"id":"chat","type":"local","dataset_type":"text","instance_data_dir":"data/chat","train_batch_size":1,"shuffle":true}]
 ```
 
-El texto simple entrena todos los tokens siguientes. En pares y chats solo cuentan las respuestas del asistente. Tras el mensaje de sistema opcional, alterna usuario y asistente. El asistente admite `reasoning_content`. Los medios se añaden al primer turno del usuario con rutas relativas a `instance_data_dir`. Para vídeo elige `fps` o `num_frames`. Se rechazan registros que superen `--tokenizer_max_length` (16 384 por defecto, incluidos los medios).
+Usa `record_file` (Record file) para leer un solo archivo relativo, como `train.parquet`, en vez de recorrer la carpeta. Se admiten JSONL, listas JSON, CSV con encabezados y columnas de texto, y Parquet. Las tablas usan espacio temporal en disco para el acceso aleatorio. Se detectan Alpaca (`instruction`, `input` opcional, `output`), ShareGPT (`conversations` con `from` y `value`) y `messages`. Si `prompt` y `completion` son listas de mensajes, solo se entrenan las respuestas del asistente en `completion`.
+
+El texto simple entrena todos los tokens siguientes. En pares y chats solo cuentan las respuestas del asistente. Tras el mensaje de sistema opcional, alterna usuario y asistente. El asistente admite `reasoning_content`. Para vídeo elige `fps` o `num_frames`. Se rechazan registros que superen `--tokenizer_max_length` (16 384 por defecto, incluidos los medios).
+
+Cada turno del usuario puede incluir bloques `text`, `image` y `video` con rutas locales relativas a la carpeta. Los campos `images` y `videos` de nivel superior se añaden al primer turno del usuario salvo que haya marcadores correspondientes. Se admiten `tools`, `tool_calls` del asistente y respuestas `tool` con los mismos identificadores. Se entrenan las llamadas y las respuestas del asistente. Los resultados de las herramientas aportan contexto.
 
 ```jsonl
 {"text":"A robin is a bird."}
 {"prompt":"What is on the table?","completion":"A pear.","images":["photo.jpg"]}
 {"messages":[{"role":"user","content":"What moves?"},{"role":"assistant","content":"A train."}],"videos":["clip.mp4"],"media_kwargs":{"num_frames":8}}
+{"instruction":"Summarize","input":"A train stops.","output":"The train halted."}
+{"conversations":[{"from":"human","value":"Name a color."},{"from":"gpt","value":"Blue."}]}
+{"messages":[{"role":"user","content":[{"type":"image","image":"photo.jpg"},{"type":"text","text":"What fruit?"}]},{"role":"assistant","content":"A pear."}]}
+```
+
+Importa una partición del Hub y comprueba los tokens antes del entrenamiento. Cada `--column TARGET=SOURCE` selecciona una columna. Omite los mapeos para conservarlas todas. Puedes usar `--subset`, `--split`, `--revision` y `--limit`. La inspección ejecuta el procesador Qwen4 de confianza sin cargar los pesos y devuelve un código distinto de cero si hay registros demasiado largos. Usa `--record-file` para un solo archivo.
+
+```bash
+simpletuner text import tatsu-lab/alpaca data/chat/train.jsonl --column instruction=instruction --column input=input --column output=output --limit 100
+simpletuner text inspect data/chat --trust-remote-code --context-length 16384
 ```
 
 ### `caption_file_extensions`

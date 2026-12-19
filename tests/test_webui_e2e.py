@@ -5415,6 +5415,43 @@ class BasicConfigurationFlowTestCase(_TrainerPageMixin, WebUITestCase):
 
         self.for_each_browser("test_qwen4_precision_and_decoder_offload", scenario)
 
+    def test_qwen4_context_length_round_trip(self) -> None:
+        self.with_sample_environment()
+        path = self.config_dir / "test-config" / "config.json"
+        config = {
+            **json.loads(path.read_text()),
+            "--model_family": "qwen4",
+            "--model_flavour": "35b-a3b",
+            "--pretrained_model_name_or_path": "Qwen/Qwen4-35B-A3B",
+        }
+        path.write_text(json.dumps(config), encoding="utf-8")
+
+        def scenario(driver, _browser):
+            wait = WebDriverWait(driver, 10)
+
+            def context_field():
+                self._trainer_page(driver).wait_for_tab("basic")
+                self.dismiss_onboarding(driver)
+                full = driver.find_element(By.CSS_SELECTOR, '#basic-tab-content [data-mode="full"]')
+                if full.is_enabled():
+                    full.click()
+                return wait.until(EC.visibility_of_element_located((By.ID, "tokenizer_max_length")))
+
+            driver.get(f"{self.base_url}/web/trainer#basic")
+            field = context_field()
+            self.assertEqual(field.get_attribute("max"), "1048576")
+            field.clear()
+            field.send_keys("65536", Keys.TAB)
+            save = (By.CSS_SELECTOR, "button[aria-label='Save configuration']")
+            wait.until(EC.element_to_be_clickable(save)).click()
+            wait.until(EC.element_to_be_clickable((By.ID, "confirmSaveConfigButton"))).click()
+            wait.until(lambda d: not d.find_element(*save).is_enabled())
+            driver.refresh()
+            self.assertEqual(context_field().get_property("value"), "65536")
+            self.assertFalse(driver.find_element(By.ID, "field-feedback-tokenizer_max_length").is_displayed())
+
+        self.for_each_browser("qwen_context", scenario)
+
     def test_qwen4_checkpointing_and_attention_round_trip(self) -> None:
         self.with_sample_environment()
         path = self.config_dir / "test-config" / "config.json"
@@ -10945,6 +10982,7 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
         (root / "screenshot.png").touch()
         (root / "video.mp4").touch()
         (root / "tickets.jsonl").write_text(json.dumps(row) + "\n")
+        (root / "alpaca.json").write_text(json.dumps([{"instruction": "Summarize", "input": "Steps", "output": "OK"}]))
         config_path = self.config_dir / "default" / "config.json"
         config = json.loads(config_path.read_text())
         config.update(
@@ -10989,6 +11027,10 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             visible("[data-preview-record]:enabled").click()
             self.assertIn("Conversation 1 response", visible(".dataset-list-item-expanded table tbody tr").text)
             self.assertEqual(visible("[data-record-inputs]").text, "1 image · 1 video")
+            record_file = visible(".dataset-list-item-expanded [data-setting=record_file]")
+            record_file.send_keys("alpaca.json", Keys.TAB)
+            visible("[data-preview-record]:enabled").click()
+            self.assertIn("Alpaca 1 response", visible(".dataset-list-item-expanded table tbody tr").text)
             visible(".dataset-list-item-expanded [data-editor-tab=sampling]").click()
             self.assertFalse(driver.find_elements(By.CSS_SELECTOR, ".dataset-list-item-expanded [id^=regularisation-]"))
             visible(".dataset-list-item-expanded input[data-setting=shuffle]").click()
@@ -10996,6 +11038,7 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             datasets_tab.save_datasets()
             (persisted,) = json.loads(config_path.with_name("multidatabackend.json").read_text())
             self.assertEqual(persisted["dataset_type"], "text")
+            self.assertEqual(persisted["record_file"], "alpaca.json")
             self.assertEqual(persisted["train_batch_size"], 3)
             self.assertFalse(persisted["shuffle"])
             self.assertNotIn("resolution", persisted)
@@ -11005,9 +11048,11 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             page.switch_to_datasets_tab()
             page.wait_for_tab("datasets")
             self.assertEqual(open_editor().get_attribute("value"), str(root))
-            (root / "tickets.jsonl").write_text(json.dumps(row) + "\n")
+            self.assertEqual(
+                visible(".dataset-list-item-expanded [data-setting=record_file]").get_property("value"), "alpaca.json"
+            )
             visible("[data-preview-record]:enabled").click()
-            self.assertIn("Conversation 1 response", visible(".dataset-list-item-expanded table tbody tr").text)
+            self.assertIn("Alpaca 1 response", visible(".dataset-list-item-expanded table tbody tr").text)
             visible(".dataset-list-item-expanded [data-editor-tab=sampling]").click()
             self.assertFalse(visible(".dataset-list-item-expanded input[data-setting=shuffle]").is_selected())
 

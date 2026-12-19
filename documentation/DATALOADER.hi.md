@@ -72,12 +72,26 @@ Dataset में **Add text dataset** चुनें, स्थानीय �
 [{"id":"chat","type":"local","dataset_type":"text","instance_data_dir":"data/chat","train_batch_size":1,"shuffle":true}]
 ```
 
-सादे पाठ में सभी अगले टोकन पर प्रशिक्षण होता है। जोड़ों और बातचीत में केवल सहायक के उत्तरों पर लॉस की गणना होती है। वैकल्पिक सिस्टम संदेश के बाद उपयोगकर्ता और सहायक के संदेश बारी-बारी से रखें। सहायक के उत्तर में `reasoning_content` दे सकते हैं। चित्र और वीडियो पहले उपयोगकर्ता संदेश से जुड़ते हैं। पथ `instance_data_dir` के सापेक्ष दें। वीडियो के लिए `fps` या `num_frames` चुनें। `--tokenizer_max_length` (मीडिया सहित डिफ़ॉल्ट 16,384) से बड़े रिकॉर्ड अस्वीकार होते हैं।
+एक फ़ाइल पढ़ने के लिए `record_file` (Record file) में `train.parquet` जैसा सापेक्ष पथ दें। JSONL, JSON ऐरे, हेडर और टेक्स्ट कॉलम वाला CSV और Parquet समर्थित हैं। तालिकाओं के लिए रैंडम एक्सेस में अस्थायी डिस्क स्थान लगता है। Alpaca (`instruction`, वैकल्पिक `input`, `output`), ShareGPT (`conversations` में `from` और `value`) और `messages` की पहचान अपने आप होती है। जब `prompt` और `completion` संदेश सूचियाँ हैं, तो केवल `completion` में सहायक के उत्तरों पर प्रशिक्षण होता है।
+
+सादे पाठ में सभी अगले टोकन पर प्रशिक्षण होता है। जोड़ों और बातचीत में केवल सहायक के उत्तरों पर लॉस की गणना होती है। वैकल्पिक सिस्टम संदेश के बाद उपयोगकर्ता और सहायक के संदेश बारी-बारी से रखें। सहायक के उत्तर में `reasoning_content` दे सकते हैं। वीडियो के लिए `fps` या `num_frames` चुनें। `--tokenizer_max_length` (मीडिया सहित डिफ़ॉल्ट 16,384) से बड़े रिकॉर्ड अस्वीकार होते हैं।
+
+उपयोगकर्ता के किसी भी संदेश में `text`, `image` और `video` ब्लॉक रख सकते हैं। स्थानीय पथ डेटासेट फ़ोल्डर के सापेक्ष दें। मिलते हुए प्लेसहोल्डर न होने पर शीर्ष स्तर के `images` और `videos` पहले उपयोगकर्ता संदेश में जुड़ते हैं। `tools`, सहायक के `tool_calls` और समान आईडी वाले `tool` उत्तर समर्थित हैं। प्रशिक्षण में कॉल और सहायक के उत्तर शामिल हैं। टूल के नतीजे संदर्भ देते हैं।
 
 ```jsonl
 {"text":"A robin is a bird."}
 {"prompt":"What is on the table?","completion":"A pear.","images":["photo.jpg"]}
 {"messages":[{"role":"user","content":"What moves?"},{"role":"assistant","content":"A train."}],"videos":["clip.mp4"],"media_kwargs":{"num_frames":8}}
+{"instruction":"Summarize","input":"A train stops.","output":"The train halted."}
+{"conversations":[{"from":"human","value":"Name a color."},{"from":"gpt","value":"Blue."}]}
+{"messages":[{"role":"user","content":[{"type":"image","image":"photo.jpg"},{"type":"text","text":"What fruit?"}]},{"role":"assistant","content":"A pear."}]}
+```
+
+Hub से एक स्प्लिट आयात करें और प्रशिक्षण से पहले टोकन गिनें। हर `--column TARGET=SOURCE` एक कॉलम चुनता है। सभी कॉलम रखने के लिए मैपिंग छोड़ दें। `--subset`, `--split`, `--revision` या `--limit` से आयात सीमित करें। जाँच मॉडल के भार लोड किए बिना विश्वसनीय Qwen4 प्रोसेसर का कोड चलाती है और सीमा से लंबा रिकॉर्ड मिलने पर शून्य से अलग स्थिति कोड देती है। एक फ़ाइल के लिए `--record-file` दें।
+
+```bash
+simpletuner text import tatsu-lab/alpaca data/chat/train.jsonl --column instruction=instruction --column input=input --column output=output --limit 100
+simpletuner text inspect data/chat --trust-remote-code --context-length 16384
 ```
 
 ### `caption_file_extensions`

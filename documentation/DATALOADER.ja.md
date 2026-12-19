@@ -72,12 +72,26 @@
 [{"id":"chat","type":"local","dataset_type":"text","instance_data_dir":"data/chat","train_batch_size":1,"shuffle":true}]
 ```
 
-プレーンテキストではすべての次トークンを学習し、ペアや会話ではアシスタントの応答だけを損失に含めます。任意のシステムメッセージの後はユーザーとアシスタントを交互に記述します。応答には `reasoning_content` を指定できます。画像と動画は最初のユーザー発言に付加されます。パスは `instance_data_dir` からの相対パスです。動画には `fps` または `num_frames` を使います。`--tokenizer_max_length`（メディア込みで既定は 16,384）を超える行は拒否されます。
+`record_file`（Record file）に `train.parquet` などの相対パスを指定すると、そのファイルだけを読み込みます。JSONL、JSON 配列、ヘッダーと文字列列を持つ CSV、Parquet に対応します。表形式ではランダムアクセス用に一時ディスク領域を使います。Alpaca（`instruction`、任意の `input`、`output`）、ShareGPT（`conversations` 内の `from` と `value`）、`messages` を自動判別します。`prompt` と `completion` がメッセージ配列の場合、`completion` 内のアシスタントの応答だけが学習対象です。
+
+プレーンテキストではすべての次トークンを学習し、ペアや会話ではアシスタントの応答だけを損失に含めます。任意のシステムメッセージの後はユーザーとアシスタントを交互に記述します。応答には `reasoning_content` を指定できます。動画には `fps` または `num_frames` を使います。`--tokenizer_max_length`（メディア込みで既定は 16,384）を超える行は拒否されます。
+
+ユーザーの各ターンに `text`、`image`、`video` ブロックを指定できます。パスはデータセットのフォルダーからの相対パスです。最上位の `images` と `videos` は対応するプレースホルダーがなければ最初のユーザーターンに入ります。`tools`、アシスタントの `tool_calls`、ID が一致する `tool` 応答に対応します。呼び出しとアシスタントの応答を学習し、ツールの結果は文脈として使います。
 
 ```jsonl
 {"text":"A robin is a bird."}
 {"prompt":"What is on the table?","completion":"A pear.","images":["photo.jpg"]}
 {"messages":[{"role":"user","content":"What moves?"},{"role":"assistant","content":"A train."}],"videos":["clip.mp4"],"media_kwargs":{"num_frames":8}}
+{"instruction":"Summarize","input":"A train stops.","output":"The train halted."}
+{"conversations":[{"from":"human","value":"Name a color."},{"from":"gpt","value":"Blue."}]}
+{"messages":[{"role":"user","content":[{"type":"image","image":"photo.jpg"},{"type":"text","text":"What fruit?"}]},{"role":"assistant","content":"A pear."}]}
+```
+
+Hub の分割データを取り込み、学習前にトークン数を確認できます。`--column TARGET=SOURCE` で列を選択し、省略すると全列を保持します。`--subset`、`--split`、`--revision`、`--limit` で範囲を指定できます。検査はモデルの重みを読み込まず、信頼した Qwen4 プロセッサーのコードを実行します。長さの超過があると終了コードが非ゼロになります。単一ファイルには `--record-file` を使います。
+
+```bash
+simpletuner text import tatsu-lab/alpaca data/chat/train.jsonl --column instruction=instruction --column input=input --column output=output --limit 100
+simpletuner text inspect data/chat --trust-remote-code --context-length 16384
 ```
 
 ### `caption_file_extensions`

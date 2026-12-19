@@ -990,6 +990,13 @@ class CuTeAttentionTests(unittest.TestCase):
                 with self.subTest(width=width, compiled=compiled):
                     self.compare(q, k, v, mask=mask, compiled=compiled)
 
+    def test_qwen4_tiled_gqa_with_short_final_query(self):
+        k, v = [torch.randn(1, 2, 579, 256, device="cuda", dtype=torch.bfloat16) for _ in range(2)]
+        q = torch.randn(1, 16, 67, 256, device="cuda", dtype=torch.bfloat16)
+        mask = torch.ones(1, 1, 67, 579, device="cuda", dtype=torch.bool).tril(diagonal=512)
+        mask[..., 16:32] = False
+        self.compare(q, k, v, mask=mask)
+
     def test_head_dimensions(self):
         for dtype in (torch.float16, torch.bfloat16):
             for dim in (1, 17, 96, 128, 256, 512):

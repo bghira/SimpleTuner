@@ -2,11 +2,16 @@ import torch
 from transformers import Qwen4MoeForConditionalGeneration
 
 from .checkpointing import Qwen4Checkpointing
+from .indexed_attention import install_tiled_attention
 from .model import next_token_loss
 
 
 class Qwen4TrainingModel(Qwen4Checkpointing, Qwen4MoeForConditionalGeneration):
     musubi_block_container = "model.language_model"
+
+    def __init__(self, config):
+        super().__init__(config)
+        install_tiled_attention(self.model.language_model.layers)
 
     def forward(self, input_ids, attention_mask, labels, **media):
         if self._musubi_block_swap is not None:

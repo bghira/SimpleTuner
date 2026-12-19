@@ -324,21 +324,23 @@ function dataloaderSectionComponent() {
         const context = this.modelContext || {};
         return this.normalizeBoolean(context.isVideoModel) || this.normalizeBoolean(context.supportsVideo);
     },
-    recordInputs({images, videos}) {
+    recordInputs({images, videos, tool_calls}) {
         const parts = [];
         if (images) parts.push(images + (images === 1 ? ' image' : ' images'));
         if (videos) parts.push(videos + (videos === 1 ? ' video' : ' videos'));
-        return parts.join(' · ') || 'Text or JSON only';
+        if (tool_calls) parts.push(tool_calls + (tool_calls === 1 ? ' tool call' : ' tool calls'));
+        return parts.join(' · ') || 'Text only';
     },
     async previewRecord(dataset) {
         const path = dataset.instance_data_dir;
         const kind = dataset.dataset_type;
-        const current = () => dataset.instance_data_dir === path && dataset.dataset_type === kind;
+        const file = dataset.record_file || '';
+        const current = () => dataset.instance_data_dir === path && dataset.dataset_type === kind && (dataset.record_file || '') === file;
         dataset._preview = null;
         dataset._previewError = '';
         dataset._previewPending = true;
         try {
-            const response = await fetch('/api/datasets/record-preview?' + new URLSearchParams({path, kind}));
+            const response = await fetch('/api/datasets/record-preview?' + new URLSearchParams({path, kind, record_file: file}));
             const result = await response.json();
             if (!response.ok) throw new Error(result.detail || 'Could not read the first record.');
             if (current()) dataset._preview = result;

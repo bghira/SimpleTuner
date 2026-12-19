@@ -64,6 +64,8 @@ lora の場合、`--lora_type` で PEFT か LyCORIS かが決まります。PixA
 
 `--model_family=qwen4` — `Qwen/Qwen4-35B-A3B` に `--model_type=lora --lora_type=standard` を指定します。`--trust_remote_code` は信頼できる場合のみ有効にします。[テキストデータセット](DATALOADER.ja.md#text)を使用します。PEFT アダプターが出力され、拡散検証は無効になります。
 
+**Basic → Training Data → Context length** または `--tokenizer_max_length` で指定します（既定値 16,384、範囲 2～1,048,576）。メディアも含み、超過するとエラーになります。インデックス付きアテンションはクエリを 512 位置ずつ処理し、逆伝播時にマスクを再計算します。ピークメモリは減りますが、計算量は長さの二乗で増えるため、まずバッチサイズ 1 で試してください。
+
 LyCORIS LoKr を使うには `--model_type=lora --lora_type=lycoris --lycoris_config=config/lycoris_config.json` を指定し、`{"algo":"lokr","multiplier":1.0,"linear_alpha":1,"full_matrix":true,"factor":16}` を `config/lycoris_config.json` に保存します。デフォルトでは言語モデルのアテンションの射影層を学習します。`apply_preset.target_module` に `Attention` と `FeedForward` を指定すると、共有エキスパートの射影層も学習します。アダプターを読み込むときは `pytorch_lora_weights.safetensors` と `lycoris_config.json` を同じディレクトリに置きます。
 
 Qwen4 の LoRA と LoKr では、`--base_model_precision` (`int8-quanto`, `int8-torchao`, `int8-sdnq`) と `--quantize_via` (`cpu`, `accelerator`, `pipeline`) を組み合わせて使えます。デコーダーの射影とパックされたエキスパートの重みは INT8 で保持します。`--gradient_checkpointing` を有効にすると、エキスパートの重みを展開する際のメモリ使用量を抑えられます。カスタム量子化設定と FSDP には対応していません。

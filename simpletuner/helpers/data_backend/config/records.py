@@ -1,4 +1,4 @@
-"""Configuration for local JSONL records."""
+"""Configuration for local text and conversation records."""
 
 from simpletuner.helpers.data_backend.dataset_types import DatasetType, resolve_dataset_train_batch_size
 from simpletuner.helpers.data_backend.records import validate_record_source

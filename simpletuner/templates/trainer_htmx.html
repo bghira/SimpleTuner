@@ -2811,7 +2811,8 @@ function trainerComponent() {
                 if (batchError) validationErrors[datasetId + '.train_batch_size'] = batchError;
 
                 if (normalizedDatasetType === 'text') {
-                    const keys = ['id', 'type', 'dataset_type', 'instance_data_dir', 'disabled', 'shuffle', 'repeats',
+                    if (!cleaned.record_file) delete cleaned.record_file;
+                    const keys = ['id', 'type', 'dataset_type', 'instance_data_dir', 'record_file', 'disabled', 'shuffle', 'repeats',
                                   'probability', 'train_batch_size', 'start_step', 'start_epoch', 'end_step', 'end_epoch'];
                     return Object.fromEntries(keys.filter(key => cleaned[key] != null).map(key => [key, cleaned[key]]));
                 }

@@ -1587,11 +1587,17 @@ _BLUEPRINTS.append(
         backendType="local",
         datasetTypes=["text"],
         label="local text",
-        description="read Qwen4 text with optional images and videos from local JSONL files",
+        description="read text, chats, tool calls and local media from JSONL, JSON, CSV or Parquet",
         defaults={"type": "local", "shuffle": True, "repeats": 0},
         fields=[
             DatasetField(id="id", label="dataset ID", type="text", required=True),
-            DatasetField(id="instance_data_dir", label="JSONL directory", type="text", required=True),
+            DatasetField(id="instance_data_dir", label="Dataset folder", type="text", required=True),
+            DatasetField(
+                id="record_file",
+                label="Record file",
+                type="text",
+                description="One JSONL, JSON, CSV or Parquet file relative to the folder. Leave empty to read all JSONL files.",
+            ),
             DatasetField(id="shuffle", label="shuffle each epoch", type="toggle", defaultValue=True),
             *[
                 field.model_copy(deep=True)

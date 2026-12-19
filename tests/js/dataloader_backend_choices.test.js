@@ -38,8 +38,8 @@ describe('Dataset backend changes', () => {
     });
 
     test('text previews describe referenced inputs without exposing paths', () => {
-        expect(editor.recordInputs({images: 0, videos: 0})).toBe('Text or JSON only');
-        expect(editor.recordInputs({images: 2, videos: 1})).toBe('2 images · 1 video');
+        expect(editor.recordInputs({images: 0, videos: 0})).toBe('Text only');
+        expect(editor.recordInputs({images: 2, videos: 1, tool_calls: 1})).toBe('2 images · 1 video · 1 tool call');
         expect(editor.recordInputs({images: 0, videos: 2})).toBe('2 videos');
     });
 

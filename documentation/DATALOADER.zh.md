@@ -72,12 +72,26 @@
 [{"id":"chat","type":"local","dataset_type":"text","instance_data_dir":"data/chat","train_batch_size":1,"shuffle":true}]
 ```
 
-纯文本训练所有下一个词元。问答对和对话只计算助手回复的损失。可选的系统消息之后，用户和助手轮流发言。助手可包含 `reasoning_content`。图片和视频附在第一条用户消息中，路径相对于 `instance_data_dir`。视频可选 `fps` 或 `num_frames`。超过 `--tokenizer_max_length`（默认 16,384，包含媒体）的记录会被拒绝。
+用 `record_file`（Record file）指定单个相对路径，如 `train.parquet`，即可只读取该文件。支持 JSONL、JSON 数组、带表头的文本列 CSV 和 Parquet。表格数据会用临时磁盘空间实现随机读取。自动识别 Alpaca（`instruction`、可选的 `input`、`output`）、ShareGPT（`conversations` 中的 `from` 和 `value`）及 `messages`。当 `prompt` 和 `completion` 都是消息列表时，仅训练 `completion` 中的助手回复。
+
+纯文本训练所有下一个词元。问答对和对话只计算助手回复的损失。可选的系统消息之后，用户和助手轮流发言。助手可包含 `reasoning_content`。视频可选 `fps` 或 `num_frames`。超过 `--tokenizer_max_length`（默认 16,384，包含媒体）的记录会被拒绝。
+
+任一用户轮次都可以包含 `text`、`image` 和 `video` 块，路径相对于数据集目录。顶层 `images` 和 `videos` 默认放在首个用户轮次，也可以用对应的占位符指定位置。支持 `tools`、助手的 `tool_calls` 和 ID 匹配的 `tool` 回复。训练目标包括工具调用和助手回复，工具结果仅提供上下文。
 
 ```jsonl
 {"text":"A robin is a bird."}
 {"prompt":"What is on the table?","completion":"A pear.","images":["photo.jpg"]}
 {"messages":[{"role":"user","content":"What moves?"},{"role":"assistant","content":"A train."}],"videos":["clip.mp4"],"media_kwargs":{"num_frames":8}}
+{"instruction":"Summarize","input":"A train stops.","output":"The train halted."}
+{"conversations":[{"from":"human","value":"Name a color."},{"from":"gpt","value":"Blue."}]}
+{"messages":[{"role":"user","content":[{"type":"image","image":"photo.jpg"},{"type":"text","text":"What fruit?"}]},{"role":"assistant","content":"A pear."}]}
+```
+
+从 Hub 导入数据划分，在训练前检查词元数。每个 `--column TARGET=SOURCE` 选择一列，省略映射则保留全部列。可用 `--subset`、`--split`、`--revision` 或 `--limit` 限定范围。检查时执行可信的 Qwen4 处理器代码，无需加载模型权重。发现超长样本时返回非零状态码。用 `--record-file` 指定单个文件。
+
+```bash
+simpletuner text import tatsu-lab/alpaca data/chat/train.jsonl --column instruction=instruction --column input=input --column output=output --limit 100
+simpletuner text inspect data/chat --trust-remote-code --context-length 16384
 ```
 
 ### `caption_file_extensions`

@@ -64,6 +64,8 @@ Si se usa lora, `--lora_type` dicta si se usa PEFT o LyCORIS. Algunos modelos (P
 
 `--model_family=qwen4` — Usa `--model_type=lora --lora_type=standard` con `Qwen/Qwen4-35B-A3B`. Activa `--trust_remote_code` solo con fuentes de confianza. Usa [datos de texto](DATALOADER.es.md#text). El entrenamiento exporta un adaptador PEFT y desactiva la validación de difusión.
 
+Ajusta **Basic → Training Data → Context length** o `--tokenizer_max_length` (16 384 por defecto, entre 2 y 1 048 576). El límite incluye los medios y superarlo provoca un error. La atención indexada procesa 512 posiciones de consulta a la vez y vuelve a calcular las máscaras durante la retropropagación. Reduce el pico de memoria, pero el coste de cálculo sigue siendo cuadrático. Prueba primero un lote de un ejemplo.
+
 Para usar LyCORIS LoKr, selecciona `--model_type=lora --lora_type=lycoris --lycoris_config=config/lycoris_config.json`. Guarda `{"algo":"lokr","multiplier":1.0,"linear_alpha":1,"full_matrix":true,"factor":16}` en `config/lycoris_config.json`. Por defecto, LoKr ajusta las proyecciones de atención del modelo de lenguaje. Añade `FeedForward` junto a `Attention` en `apply_preset.target_module` para ajustar también las proyecciones del experto compartido. Mantén juntos `pytorch_lora_weights.safetensors` y `lycoris_config.json` al cargar el adaptador.
 
 LoRA y LoKr en Qwen4 admiten `--base_model_precision` (`int8-quanto`, `int8-torchao`, `int8-sdnq`) con `--quantize_via` (`cpu`, `accelerator`, `pipeline`). Las proyecciones del decodificador y los expertos empaquetados se almacenan en INT8. Activa `--gradient_checkpointing` para limitar la memoria al descomprimir los pesos de los expertos. No se admiten configuraciones de cuantización personalizadas ni FSDP.

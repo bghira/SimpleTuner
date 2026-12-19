@@ -53,6 +53,96 @@ class TextDataTests(unittest.TestCase):
             with self.subTest(row=row), self.assertRaises(ValueError):
                 parse(row)
 
+    def test_common_supervised_formats(self):
+        def parse(row):
+            return parse_record(json.dumps(row), kind="text", root=self.root)
+
+        messages = parse(self.row)["messages"]
+        share = [{"from": "human", "value": "Disk full"}, {"from": "gpt", "value": "Check storage"}]
+        for row in (
+            {"instruction": "Disk full", "input": "", "output": "Check storage"},
+            {"conversations": share},
+            {"conversations": messages},
+            {"prompt": messages[:1], "completion": messages[1:]},
+        ):
+            self.assertEqual(parse(row)["messages"], messages)
+        alpaca = parse(dict(system="Help", instruction="Diagnose", input="Disk full", output="OK"))
+        self.assertEqual(alpaca["messages"][1]["content"], "Diagnose\n\nDisk full")
+        for invalid in (
+            {"instruction": "Read", "input": "missing output"},
+            {"prompt": [], "completion": messages},
+            {"prompt": messages[:1], "completion": []},
+            {"messages": messages, "chosen": "x", "rejected": "y"},
+            {"conversations": [{"from": "invalid", "value": "wrong role"}]},
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                parse(invalid)
+
+    def test_tool_call_order_and_multiturn_local_media(self):
+        user = {"role": "user", "content": "What?"}
+        call = {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [{"id": "t", "type": "function", "function": {"name": "find", "arguments": "{}"}}],
+        }
+        output = {"role": "tool", "content": "42", "tool_call_id": "t"}
+        answer = {"role": "assistant", "content": "OK"}
+        tools = [{"type": "function", "function": {"name": "find"}}]
+        media = {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "img.png"}}]}
+        Image.new("RGB", (20, 20), "blue").save(self.root / "img.png")
+        row = dict(tools=tools, messages=[user, call, output, answer, media, answer])
+        self.path.write_text(json.dumps(row))
+        result = self.dataset()[(0,)]["records"][0]
+        self.assertEqual(result["tools"], tools)
+        self.assertEqual(result["messages"][-2]["content"], [{"type": "image"}])
+        self.assertEqual(result["images"][0].getpixel((0, 0)), (0, 0, 255))
+        for invalid in (
+            dict(messages=[user, output, answer]),
+            dict(messages=[user, call, dict(output, tool_call_id="x"), answer]),
+            dict(messages=[user, call, answer]),
+            dict(messages=[user, dict(answer, tool_calls=[{}])]),
+            dict(messages=[media, answer], images=["img.png"]),
+            dict(messages=[dict(user, content=[{"type": "image", "image": "../outside.png"}]), answer]),
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                parse_record(json.dumps(invalid), kind="text", root=self.root)
+
+    def test_table_file_preview_and_random_access_match(self):
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        rows = [dict(instruction="First", output="Yes"), dict(instruction="Next", output="No")]
+        (self.root / "train.json").write_text(json.dumps(rows))
+        (self.root / "train.csv").write_text('instruction,output\n"First",Yes\nNext,No\n')
+        pq.write_table(pa.Table.from_pylist(rows), self.root / "train.parquet")
+        for name in ("train.json", "train.csv", "train.parquet"):
+            with (
+                self.subTest(name=name),
+                patch.object(routes, "_dataset_browse_scope", return_value=(str(self.root), False)),
+            ):
+                self.config["record_file"] = name
+                preview = routes.preview_record(str(self.root), "text", name)
+                self.assertEqual(preview["format"], "Alpaca")
+                dataset = self.dataset()
+                self.addCleanup(dataset.close)
+                self.assertEqual(len(dataset), 2)
+                batch = dataset[(1, 0, 1)]["records"]
+                self.assertEqual([row["messages"][-1]["content"] for row in batch], ["No", "Yes", "No"])
+        (self.root / "link.json").symlink_to(self.root / "train.json")
+        for name in ("link.json", "../train.json", "/tmp/source.json", ".hidden.csv", "other.txt", "missing.csv"):
+            self.config["record_file"] = name
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                self.dataset()
+
+    def test_qwen4_context_field_does_not_change_caption_limits(self):
+        from simpletuner.simpletuner_sdk.server.services.field_registry import field_registry
+
+        validate = field_registry.validate_field_value
+        for family in ("flux", "qwen4", "flux"):
+            self.assertEqual(bool(validate("tokenizer_max_length", 65536, {"model_family": family})), family != "qwen4")
+        for value in (1, 1048577):
+            self.assertTrue(validate("tokenizer_max_length", value, {"--model_family": "qwen4"}))
+
     def test_media_are_relative_to_dataset_and_part_of_resume_identity(self):
         assets = self.root / "assets"
         assets.mkdir()
@@ -224,9 +314,8 @@ class Qwen4VLProcessor:
             (path / "encoding_qwen4.py").write_text(
                 "class Qwen4ChatEncoder:\n    def __init__(self, tokenizer):\n        self.tokenizer = tokenizer\n"
             )
-            self.model._load_processor(path)
-            self.assertIs(self.model.processor.tokenizer, self.model.tokenizer)
-            self.assertIs(self.model.encoder.tokenizer, self.model.tokenizer)
+            processor, encoder = qwen.load_processor(path)
+            self.assertIs(processor.tokenizer, encoder.tokenizer)
 
     def test_decoder_checkpoint_scopes_and_segment_replay(self):
         from transformers import PretrainedConfig, PreTrainedModel
@@ -620,6 +709,32 @@ class Qwen4VLProcessor:
         loss = qwen.next_token_loss(hidden, weight, labels)
         torch.testing.assert_close(loss, expected)
         torch.testing.assert_close(torch.autograd.grad(loss, hidden)[0], torch.autograd.grad(expected, hidden)[0])
+
+    def test_later_media_and_completion_only_keep_different_label_spans(self):
+        encoder = Mock()
+        encoder.render_tokens_and_labels.return_value = (
+            [1, 2, 1, 3, 1, 4, 1, 5],
+            [-100, -100, -100, 3, -100, -100, -100, 5],
+        )
+        processor = Mock()
+        processor.tokenizer.tokenize_segment.return_value = [1]
+        processor.return_value = {"input_ids": torch.tensor([[1, 2, 1, 3, 1, 4, 4, 4, 1, 5]])}
+        record = {
+            "messages": [
+                {"role": "user", "content": "Ask"},
+                {"role": "assistant", "content": "A"},
+                {"role": "user", "content": [{"type": "image"}]},
+                {"role": "assistant", "content": "B"},
+            ],
+            "images": ["photo"],
+        }
+
+        def labels():
+            return qwen.encode_record(record, encoder, processor, 10)["labels"][0].tolist()
+
+        self.assertEqual(labels(), [-100, -100, -100, 3, -100, -100, -100, -100, -100, 5])
+        record["completion_turns"] = 1
+        self.assertEqual(labels(), [-100] * 9 + [5])
 
     def test_visual_expansion_and_padding_keep_assistant_targets_aligned(self):
         processor = Mock()

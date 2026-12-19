@@ -64,6 +64,8 @@ If lora is used, `--lora_type` dictates whether PEFT or LyCORIS are in use. Some
 
 `--model_family=qwen4` — Use `--model_type=lora --lora_type=standard` with `Qwen/Qwen4-35B-A3B`. Enable `--trust_remote_code` only for trusted checkpoints. Use [text datasets](DATALOADER.md#text). Training exports a PEFT adapter. Diffusion validation is disabled.
 
+Set **Basic → Training Data → Context length** or `--tokenizer_max_length` (default 16,384, range 2–1,048,576). The limit includes media. Excess tokens cause an error. Indexed attention processes 512 query positions at a time and recomputes masks during backward. This reduces peak memory but compute still grows quadratically. Test a batch of one before increasing the limit.
+
 For LyCORIS LoKr, use `--model_type=lora --lora_type=lycoris --lycoris_config=config/lycoris_config.json`. Save `{"algo":"lokr","multiplier":1.0,"linear_alpha":1,"full_matrix":true,"factor":16}` in `config/lycoris_config.json`. By default, LoKr targets the language model’s attention projections. Add `FeedForward` alongside `Attention` in `apply_preset.target_module` to train the shared expert projections too. Keep `pytorch_lora_weights.safetensors` and `lycoris_config.json` together when loading the adapter.
 
 Qwen4 LoRA and LoKr support `--base_model_precision` (`int8-quanto`, `int8-torchao`, `int8-sdnq`) with `--quantize_via` (`cpu`, `accelerator`, `pipeline`). The decoder projections and packed experts use INT8 storage. Enable `--gradient_checkpointing` to limit the memory used when expanding expert weights for training. Custom quantization configs and FSDP are unsupported.

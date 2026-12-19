@@ -217,6 +217,22 @@ class DatasetCopyTest(unittest.IsolatedAsyncioTestCase):
         (shard / "cases.jsonl").write_text(json.dumps({"text": "plain"}))
         self.assertEqual(DatasetInventory(data, self.root).plan()["count"], 1)
 
+    def test_named_text_files_share_only_referenced_inputs(self):
+        (self.folder / "other.jsonl").write_text(json.dumps({"text": "private"}))
+        row = {
+            "messages": [
+                {"role": "user", "content": [{"type": "image", "image": "image.jpg"}]},
+                {"role": "assistant", "content": "OK"},
+            ]
+        }
+        (self.folder / "train.json").write_text(json.dumps([row]))
+        (self.folder / "extra.csv").write_text("text\nlocal\n")
+        data = [dict(self.data[0], dataset_type="text", record_file=name) for name in ("train.json", "extra.csv")]
+        inventory = DatasetInventory(data, self.root)
+        self.assertEqual(set(inventory.files), {"0/train.json", "0/image.jpg", "0/extra.csv"})
+        self.assertEqual(inventory.media_counts[0], 2)
+        self.assertIsNone(DatasetInventory([dict(data[0], record_file="../train.json")], self.root).plan())
+
     async def test_agent_downloads_before_start_and_preserves_authored_paths(self):
         event = await WorkerManager._submit_event(self.job, [self.worker])
         response = await self.fetch()

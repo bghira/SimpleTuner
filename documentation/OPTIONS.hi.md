@@ -64,6 +64,8 @@ simpletuner configure config/foo/config.json
 
 `--model_family=qwen4` — `Qwen/Qwen4-35B-A3B` के साथ `--model_type=lora --lora_type=standard` का उपयोग करें। केवल विश्वसनीय चेकपॉइंट के लिए `--trust_remote_code` सक्षम करें। [टेक्स्ट डेटासेट](DATALOADER.hi.md#text) चुनें। प्रशिक्षण PEFT अडैप्टर निर्यात करता है और डिफ़्यूज़न सत्यापन बंद रहता है।
 
+**Basic → Training Data → Context length** या `--tokenizer_max_length` सेट करें (डिफ़ॉल्ट 16,384, सीमा 2 से 1,048,576)। मीडिया भी इसमें गिना जाता है। सीमा पार करने पर त्रुटि मिलती है। इंडेक्स्ड अटेंशन एक बार में 512 क्वेरी स्थानों पर काम करता है और बैकप्रोपेगेशन में मास्क फिर से बनाता है। इससे अधिकतम मेमोरी घटती है, लेकिन गणना अब भी लंबाई के वर्ग के साथ बढ़ती है। पहले एक उदाहरण के बैच से जाँचें।
+
 LyCORIS LoKr के लिए `--model_type=lora --lora_type=lycoris --lycoris_config=config/lycoris_config.json` का उपयोग करें। `config/lycoris_config.json` में `{"algo":"lokr","multiplier":1.0,"linear_alpha":1,"full_matrix":true,"factor":16}` सहेजें। डिफ़ॉल्ट रूप से LoKr भाषा मॉडल के अटेंशन प्रोजेक्शन को प्रशिक्षित करता है। साझा एक्सपर्ट के प्रोजेक्शन को भी प्रशिक्षित करने के लिए `apply_preset.target_module` में `Attention` के साथ `FeedForward` जोड़ें। अडैप्टर लोड करते समय `pytorch_lora_weights.safetensors` और `lycoris_config.json` को एक ही फ़ोल्डर में रखें।
 
 Qwen4 में LoRA और LoKr के लिए `--base_model_precision` (`int8-quanto`, `int8-torchao`, `int8-sdnq`) के साथ `--quantize_via` (`cpu`, `accelerator`, `pipeline`) का उपयोग कर सकते हैं। डिकोडर के प्रोजेक्शन और पैक किए गए एक्सपर्ट वेट INT8 में रखे जाते हैं। एक्सपर्ट वेट खोलते समय मेमोरी का उपयोग कम करने के लिए `--gradient_checkpointing` चालू करें। कस्टम क्वांटाइज़ेशन कॉन्फ़िग और FSDP समर्थित नहीं हैं।

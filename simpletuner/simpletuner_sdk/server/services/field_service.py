@@ -23,7 +23,8 @@ from ..services.field_registry_wrapper import lazy_field_registry
 from ..utils.paths import resolve_config_path
 from .dataset_plan import DatasetPlanStore
 from .dataset_service import normalize_dataset_config_value
-from .field_registry import FieldType
+from .field_registry import FieldType, ValidationRuleType
+from .field_registry.sections.data import model_tokenizer_length
 
 logger = logging.getLogger(__name__)
 
@@ -1051,10 +1052,17 @@ class FieldService:
             if model_specific and selected_family not in model_specific:
                 continue
             name = field.name
+            if name == "tokenizer_max_length":
+                if selected_family != "qwen4" and not self._is_danger_mode_enabled(combined_config):
+                    continue
+                field = model_tokenizer_length(field, selected_family)
             if selected_family == "qwen4" and (
                 name.startswith(("scheduled_sampling_", "xm_", "nextlat_"))
                 or name
                 in {
+                    "resolution",
+                    "resolution_type",
+                    "caption_dropout_probability",
                     "quantization_config",
                     "quantize_activations",
                     "gradient_checkpointing_offload_attention",
@@ -1281,6 +1289,12 @@ class FieldService:
             "order": getattr(field, "order", 0),
             "documentation": getattr(field, "documentation", None),
         }
+        if field.name == "tokenizer_max_length":
+            field_dict["validation_context"] = {"model_family": self._get_config_value(config_values, "model_family")}
+            bounds = {rule.rule_type: rule.value for rule in field.validation_rules}
+            field_dict["min"] = bounds[ValidationRuleType.MIN]
+            field_dict["max"] = bounds[ValidationRuleType.MAX]
+            field_dict["step"] = 1
         if field.tab in ("hardware", "publishing"):
             field_dict["easy_mode"] = field.name in {
                 "num_processes",

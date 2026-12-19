@@ -25,6 +25,9 @@ REPO = "Qwen/Qwen4-35B-A3B"
 REVISION = "c93e56b88723044caa5fb44d752795e41f7a0cc8"
 
 
+DEFAULT_CONTEXT_LENGTH = 16384
+
+
 def next_token_loss(hidden, weight, labels):
     targets = labels[:, 1:]
     supervised = targets.ne(-100)
@@ -36,19 +39,35 @@ def next_token_loss(hidden, weight, labels):
     )
 
 
+def load_processor(path):
+    processor = get_class_from_dynamic_module("processing_qwen4.Qwen4VLProcessor", str(path), local_files_only=True)
+    # Use the processor's bundled tokenizer directly. AutoTokenizer scans even
+    # the optional XGrammar import in its SGLang generation hook.
+    package = processor.__module__.rpartition(".")[0]
+    tokenizer = import_module(".tokenization_qwen4", package).Qwen4Tokenizer
+    tokenizer = tokenizer.from_pretrained(path, local_files_only=True)
+    processor = processor.from_pretrained(path, tokenizer=tokenizer, local_files_only=True)
+    encoder = import_module(".encoding_qwen4", package).Qwen4ChatEncoder(tokenizer)
+    return processor, encoder
+
+
 def encode_record(record, encoder, processor, max_length):
     tokenizer = processor.tokenizer
+    placed = set()
     if "text" in record:
         ids = tokenizer.tokenize_segment(record["text"], allow_special=False) + [tokenizer.eos_token_id]
         labels = ids
     else:
         messages = record["messages"].copy()
-        visuals = [{"type": kind} for kind in ("image", "video") for _ in record.get(kind + "s", [])]
+        placed = {part["type"] for m in messages if isinstance(m.get("content"), list) for part in m["content"]}
+        visuals = [{"type": kind} for kind in ("image", "video") if kind not in placed for _ in record.get(kind + "s", [])]
         if visuals:
             index = int(messages[0]["role"] == "system")
-            messages[index] = dict(messages[index], content=visuals + [{"type": "text", "text": messages[index]["content"]}])
+            content = messages[index]["content"]
+            parts = content if isinstance(content, list) else [{"type": "text", "text": content}]
+            messages[index] = dict(messages[index], content=visuals + parts)
         reasoning = "high" if any("reasoning_content" in message for message in messages) else "off"
-        ids, labels = encoder.render_tokens_and_labels(messages, reasoning_effort=reasoning)
+        ids, labels = encoder.render_tokens_and_labels(messages, tools=record.get("tools"), reasoning_effort=reasoning)
     inputs = processor(
         input_ids=ids,
         images=record.get("images") or None,
@@ -57,13 +76,23 @@ def encode_record(record, encoder, processor, max_length):
         **record.get("media_kwargs", {}),
     )
     tokens = inputs["input_ids"][0]
-    if len(tokens) > max_length:
+    if max_length is not None and len(tokens) > max_length:
         raise ValueError(
             f"Record needs {len(tokens)} tokens after media expansion. Increase tokenizer_max_length ({max_length}) or shorten the record."
         )
-    # All visual expansion precedes the first response. Align the supervised suffix from the right.
     target = torch.full_like(tokens, -100)
-    target[-len(labels) :] = torch.tensor(labels)
+    if "completion_turns" in record or (len(tokens) != len(labels) and placed.intersection({"image", "video"})):
+        # Vision expansion can move each assistant turn by a different offset.
+        # Only the template can emit this control token.
+        (marker,) = tokenizer.tokenize_segment("<|im_start|>", allow_special=True)
+        starts = [i for i, token in enumerate(ids) if token == marker] + [len(ids)]
+        expanded = tokens.eq(marker).nonzero().flatten().tolist()
+        first = len(expanded) - record.get("completion_turns", len(expanded))
+        for start, end, dest in zip(starts[first:-1], starts[first + 1 :], expanded[first:], strict=True):
+            if any(label != -100 for label in labels[start:end]):
+                target[dest : dest + end - start] = torch.tensor(labels[start:end])
+    else:
+        target[-len(labels) :] = torch.tensor(labels)
     supervised = target.ne(-100)
     if not supervised[1:].any() or not torch.equal(tokens[supervised], target[supervised]):
         raise ValueError("Qwen4 needs at least one correctly aligned next-token target.")
@@ -115,8 +144,8 @@ class Qwen4Base(ModelFoundation):
         supported = self.SUPPORTED_BASE_PRECISIONS
         if self.config.base_model_precision not in supported:
             raise ValueError(f"{self.NAME} supports these base_model_precision values: {', '.join(sorted(supported))}.")
-        if self.config.tokenizer_max_length is not None and self.config.tokenizer_max_length <= 0:
-            raise ValueError(f"{self.NAME} requires a positive tokenizer_max_length.")
+        if self.config.tokenizer_max_length is not None and not 2 <= self.config.tokenizer_max_length <= 1048576:
+            raise ValueError(f"{self.NAME} requires tokenizer_max_length between 2 and 1048576.")
         if self.config.pretrained_model_name_or_path == self.RELEASE and not self.config.revision:
             self.config.revision = self.REVISION
         self.config.validation_disable = True
@@ -127,7 +156,10 @@ class Qwen4Base(ModelFoundation):
         return Path(source) if Path(source).is_dir() else Path(snapshot_download(source, revision=self.config.revision))
 
     def prepare_batch(self, batch, state):
-        encoded = [self._encode_record(record, self.config.tokenizer_max_length or 16384) for record in batch["records"]]
+        encoded = [
+            self._encode_record(record, self.config.tokenizer_max_length or DEFAULT_CONTEXT_LENGTH)
+            for record in batch["records"]
+        ]
         inputs = self.collate_records(encoded, self.tokenizer.pad_token_id, self.accelerator.device)
         return dict(
             inputs,
@@ -202,22 +234,13 @@ class Qwen4(Qwen4Base):
         if self.xm_config.enabled or nextlat_enabled_from_config(self.config):
             raise ValueError("Qwen4 next-token training does not support XM or NextLat.")
 
-    def _load_processor(self, path):
-        processor = get_class_from_dynamic_module("processing_qwen4.Qwen4VLProcessor", str(path), local_files_only=True)
-        # Use the processor's bundled tokenizer directly. AutoTokenizer scans even
-        # the optional XGrammar import in its SGLang generation hook.
-        package = processor.__module__.rpartition(".")[0]
-        tokenizer = import_module(".tokenization_qwen4", package).Qwen4Tokenizer
-        self.tokenizer = tokenizer.from_pretrained(path, local_files_only=True)
-        self.processor = processor.from_pretrained(path, tokenizer=self.tokenizer, local_files_only=True)
-        self.encoder = import_module(".encoding_qwen4", package).Qwen4ChatEncoder(self.tokenizer)
-
     def load_model(self, move_to_device=True):
         path = self.resolve_source()
         from .training import Qwen4TrainingModel
 
         self.MODEL_CLASS = Qwen4TrainingModel
-        self._load_processor(path)
+        self.processor, self.encoder = load_processor(path)
+        self.tokenizer = self.processor.tokenizer
         offload = self.config.musubi_blocks_to_swap or self._ramtorch_enabled()
         kwargs = {}
         if self.config.quantize_via == "pipeline" and self.config.base_model_precision != "no_change":

@@ -59,12 +59,12 @@
 
     <!-- Local Storage -->
     <div class="section-group" x-show="['local','memory'].includes(editingDataset.type)" x-cloak>
-        <h6 class="modal-section-title" x-text="editingDataset.dataset_type === 'text' ? 'Local JSONL files' : 'Filesystem paths'"></h6>
+        <h6 class="modal-section-title" x-text="editingDataset.dataset_type === 'text' ? 'Text and conversation data' : 'Filesystem paths'"></h6>
         <div class="row g-2">
             <div :class="editingDataset.dataset_type === 'text' ? 'col-12' : 'col-md-6'" x-show="!isEmbed(editingDataset)">
-                <label class="form-label small">Instance Data Directory <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#instance_data_dir--aws_data_prefix') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a></label>
+                <label class="form-label small" :for="'instance-dir-' + editingDataset._uiKey"><span x-text="editingDataset.dataset_type === 'text' ? 'Dataset folder' : 'Instance Data Directory'"></span> <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#instance_data_dir--aws_data_prefix') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a></label>
                 <div class="input-group input-group-sm resizable-input-group">
-                    <textarea rows="1"
+                    <textarea rows="1" :id="'instance-dir-' + editingDataset._uiKey"
                               class="form-control form-control-sm resizable-path"
                               :class="{'is-invalid': hasFieldError(editingDataset.id, 'instance_data_dir')}"
                               x-model.lazy="editingDataset.instance_data_dir"
@@ -82,19 +82,26 @@
                      x-text="getFieldError(editingDataset.id, 'instance_data_dir')"></div>
             </div>
             <template x-if="editingDataset.dataset_type === 'text'">
-                <div class="col-12 editor-stack" x-effect="editingDataset.instance_data_dir; editingDataset.dataset_type; editingDataset._preview = null; editingDataset._previewError = ''">
-                    <p class="form-text mb-0">Use one text sample, prompt and completion pair, or conversation per line.
-                        Optional image and video paths start at this folder.
+                <div class="col-12 editor-stack" x-effect="editingDataset.instance_data_dir; editingDataset.record_file; editingDataset.dataset_type; editingDataset._preview = null; editingDataset._previewError = ''">
+                    <div>
+                        <label class="form-label small" :for="'record-file-' + editingDataset._uiKey">Record file (optional)</label>
+                        <input type="text" class="form-control form-control-sm" data-setting="record_file"
+                               :id="'record-file-' + editingDataset._uiKey" x-model="editingDataset.record_file"
+                               @input="markAsUnsaved()" placeholder="All JSONL files in this folder">
+                        <div class="form-text">Choose one JSONL, JSON, CSV or Parquet file by its relative path. Media paths also start at this folder.</div>
+                    </div>
+                    <p class="form-text mb-0">Reads text, prompt pairs, chat, Alpaca and ShareGPT.
                         <a href="{{ docs_url('DATALOADER.md#text') }}" target="_blank">See examples</a>
                     </p>
                     <div>
                         <button type="button" class="btn btn-outline-secondary btn-sm" data-preview-record
                                 :disabled="!editingDataset.instance_data_dir || !!editingDataset._previewPending"
-                                @click="previewRecord(editingDataset)">Preview first record</button>
+                                @click="previewRecord(editingDataset)" x-text="editingDataset._previewPending ? 'Reading…' : 'Preview first record'"></button>
                     </div>
                     <p class="text-danger mb-0" role="alert" x-show="editingDataset._previewError" x-text="editingDataset._previewError"></p>
                     <template x-if="editingDataset._preview">
-                        <table class="table table-sm text-break mb-0" aria-label="First record">
+                        <table class="table table-sm text-break mb-0" aria-label="First record" aria-live="polite"
+                               x-init="$nextTick(() => $el.scrollIntoView({block: 'nearest'}))">
                             <caption class="caption-top py-1" data-record-inputs
                                      x-text="recordInputs(editingDataset._preview)"></caption>
                             <thead><tr><th>Format</th><th>Training target</th></tr></thead>
