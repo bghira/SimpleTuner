@@ -23,6 +23,7 @@ from simpletuner.helpers.training.attention_backend import (
 )
 
 from ..services.field_registry.sections.data import model_tokenizer_length
+from ..services.field_registry.sections.validation import model_validation_field
 from ..services.field_registry_wrapper import lazy_field_registry
 
 logger = logging.getLogger(__name__)
@@ -149,6 +150,9 @@ class ValidationService:
             if value is None or value == "":
                 return True, None
 
+        if field.name == "num_eval_images" and config:
+            field = model_validation_field(field, config.get("model_family") or config.get("--model_family"))
+
         # Use field registry validation rules
         if hasattr(field, "validation_rules") and field.validation_rules:
             for rule in field.validation_rules:
@@ -195,7 +199,7 @@ class ValidationService:
             is_valid, error_msg = self.validate_field(
                 field_name,
                 value,
-                config=config if field_name.lstrip("-") == "tokenizer_max_length" else None,
+                config=config if field_name.lstrip("-") in {"tokenizer_max_length", "num_eval_images"} else None,
                 validate_paths=validate_paths,
             )
             if not is_valid:

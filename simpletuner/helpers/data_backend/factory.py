@@ -1535,12 +1535,15 @@ class FactoryRegistry:
         active_at_start: list[str] = []
         scheduled_later: list[tuple[str, int, int]] = []
         training_seen = False
+        eval_ids = selected_dataset_ids(getattr(self.args, "eval_dataset_id", None))
         for backend in data_backend_config:
             if backend.get("disabled", False) or backend.get("disable", False):
                 continue
             try:
                 dataset_type = _backend_dataset_type(backend, default=DatasetType.IMAGE)
             except ValueError:
+                continue
+            if dataset_type is DatasetType.TEXT and backend.get("id") in eval_ids:
                 continue
             if dataset_type is DatasetType.EVAL or dataset_type not in training_types:
                 continue
@@ -3303,20 +3306,28 @@ class FactoryRegistry:
         storage = create_backend_builder(settings.backend_type, self.accelerator, self.args).build(settings)
         runtime = DatasetRuntime(records.id, storage, records, config)
         runtime.training_dataset = records
-        runtime.sampler = RecordSampler(
-            records.id,
-            records,
-            self.accelerator,
-            config["train_batch_size"],
-            repeats=config["repeats"],
-            shuffle=config["shuffle"],
-            seed=self.args.seed,
-            track_consumed=True,
-        )
+        if records.id in selected_dataset_ids(getattr(self.args, "eval_dataset_id", None)):
+            # Rank zero scores the same prefix once, including the last partial batch.
+            runtime.config["dataset_type"] = DatasetType.EVAL
+            limit = getattr(self.args, "num_eval_images", None)
+            indices = range(min(limit, len(records)) if limit is not None else len(records))
+            sampler = torch.utils.data.BatchSampler(indices, config["train_batch_size"], drop_last=False)
+        else:
+            runtime.sampler = RecordSampler(
+                records.id,
+                records,
+                self.accelerator,
+                config["train_batch_size"],
+                repeats=config["repeats"],
+                shuffle=config["shuffle"],
+                seed=self.args.seed,
+                track_consumed=True,
+            )
+            sampler = runtime.sampler
         runtime.training_dataloader = torch.utils.data.DataLoader(
             records,
             batch_size=None,
-            sampler=runtime.sampler,
+            sampler=sampler,
             generator=torch.Generator().manual_seed(int(self.args.seed or 0)),
         )
         StateTracker.own_dataset_resource(runtime)
@@ -4161,7 +4172,9 @@ class FactoryRegistry:
             data_backend_config = expand_dataset_resolutions(data_backend_config)
             validate_unique_dataset_ids(data_backend_config)
 
-        validate_record_datasets(data_backend_config, getattr(self.args, "model_family", None))
+        validate_record_datasets(
+            data_backend_config, getattr(self.args, "model_family", None), getattr(self.args, "eval_dataset_id", None)
+        )
         data_backend_config = self._inject_i2v_conditioning_configs(data_backend_config)
         data_backend_config = self._inject_grounding_configs(data_backend_config)
         data_backend_config = self._inject_s2v_audio_configs(data_backend_config)

@@ -69,7 +69,16 @@
 在数据集页面选择 **Add text dataset**，指定本地文件夹，点击 **Preview first record**。文件夹及其子目录中 .jsonl 文件的每一行都是一个样本。将 `shuffle` 设为 `false` 可保留顺序。恢复训练时请保持文件和采样设置不变。
 
 ```json
-[{"id":"chat","type":"local","dataset_type":"text","instance_data_dir":"data/chat","train_batch_size":1,"shuffle":true}]
+[
+  {"id":"chat","type":"local","dataset_type":"text","instance_data_dir":"data/chat","train_batch_size":1,"shuffle":true},
+  {"id":"dev","type":"local","dataset_type":"text","instance_data_dir":"data/dev","train_batch_size":1,"shuffle":false}
+]
+```
+
+训练和评估请使用不同的文件夹或不同的 `record_file`。在 **Validation → Held-out text datasets** 中选择评估集 ID，并按步数或轮次设置间隔。以下训练配置每 100 步评估一次，每次最多读取 `dev` 的 64 条记录。
+
+```json
+{"eval_dataset_id":"dev","evaluation_type":"text","eval_steps_interval":100,"num_eval_images":64}
 ```
 
 用 `record_file`（Record file）指定单个相对路径，如 `train.parquet`，即可只读取该文件。支持 JSONL、JSON 数组、带表头的文本列 CSV 和 Parquet。表格数据会用临时磁盘空间实现随机读取。自动识别 Alpaca（`instruction`、可选的 `input`、`output`）、ShareGPT（`conversations` 中的 `from` 和 `value`）及 `messages`。当 `prompt` 和 `completion` 都是消息列表时，仅训练 `completion` 中的助手回复。

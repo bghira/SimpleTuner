@@ -69,7 +69,16 @@ Usa **Dataset Plan** en `simpletuner config [CONFIG_FILE]` para añadir, editar 
 En Dataset pulsa **Add text dataset**, elige una carpeta local y usa **Preview first record**. Cada línea de los archivos .jsonl de la carpeta y sus subcarpetas contiene un ejemplo. Usa `shuffle` en `false` para mantener el orden. Conserva los archivos y el muestreo al reanudar.
 
 ```json
-[{"id":"chat","type":"local","dataset_type":"text","instance_data_dir":"data/chat","train_batch_size":1,"shuffle":true}]
+[
+  {"id":"chat","type":"local","dataset_type":"text","instance_data_dir":"data/chat","train_batch_size":1,"shuffle":true},
+  {"id":"dev","type":"local","dataset_type":"text","instance_data_dir":"data/dev","train_batch_size":1,"shuffle":false}
+]
+```
+
+Usa carpetas o valores de `record_file` distintos para entrenamiento y evaluación. En **Validation → Held-out text datasets**, selecciona los ID de evaluación y un intervalo de pasos o épocas. Esta configuración evalúa hasta 64 registros de `dev` cada 100 pasos.
+
+```json
+{"eval_dataset_id":"dev","evaluation_type":"text","eval_steps_interval":100,"num_eval_images":64}
 ```
 
 Usa `record_file` (Record file) para leer un solo archivo relativo, como `train.parquet`, en vez de recorrer la carpeta. Se admiten JSONL, listas JSON, CSV con encabezados y columnas de texto, y Parquet. Las tablas usan espacio temporal en disco para el acceso aleatorio. Se detectan Alpaca (`instruction`, `input` opcional, `output`), ShareGPT (`conversations` con `from` y `value`) y `messages`. Si `prompt` y `completion` son listas de mensajes, solo se entrenan las respuestas del asistente en `completion`.

@@ -1823,12 +1823,15 @@ class ValidationPreviewer:
         }
         if metadata.stage:
             payload["data"]["stage"] = metadata.stage
+        self.send_preview(payload, images=images, videos=videos)
+
+    def send_preview(self, payload, images=None, videos=None):
         if callable(self._preview_callback):
             self._preview_callback(structured_data=payload, images=images, videos=videos)
         if self._webhook_handler is not None:
             self._webhook_handler.send_raw(
                 structured_data=payload,
-                message_type="validation.image",
+                message_type=payload["type"],
                 images=images,
                 videos=videos,
                 job_id=StateTracker.get_job_id(),
@@ -2435,7 +2438,7 @@ class Validation:
     def _update_state(self):
         """Updates internal state with the latest from StateTracker."""
         self.global_step = StateTracker.get_global_step()
-        self.global_resume_step = StateTracker.get_global_resume_step() or 1
+        self.global_resume_step = StateTracker.get_global_resume_step() or 0
         self.current_epoch = StateTracker.get_epoch()
         self.current_epoch_step = StateTracker.get_epoch_step()
 
@@ -5320,8 +5323,9 @@ class Evaluation:
 
         completed_intervals = math.floor(epoch_progress / epoch_interval)
         if self._epoch_intervals_completed is None:
-            self._epoch_intervals_completed = completed_intervals
-            return False
+            # The first optimizer update can itself cross a fractional (or single-step) epoch.
+            previous_progress = max(0.0, epoch_progress - 1 / float(steps_per_epoch))
+            self._epoch_intervals_completed = math.floor(previous_progress / epoch_interval)
 
         if completed_intervals > self._epoch_intervals_completed:
             self._epoch_intervals_completed = completed_intervals

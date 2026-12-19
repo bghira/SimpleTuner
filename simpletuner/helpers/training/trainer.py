@@ -69,6 +69,7 @@ from simpletuner.helpers.ramtorch import profiling as ramtorch_profile
 from simpletuner.helpers.scheduled_sampling.rollout import apply_scheduled_sampling_rollout
 from simpletuner.helpers.training import _flatten_parameters, trainable_parameter_count
 from simpletuner.helpers.training.attention_backend import AttentionBackendController, AttentionPhase
+from simpletuner.helpers.training.autoregressive import AutoregressiveEvaluation, TextValidation
 from simpletuner.helpers.training.custom_schedule import PeRFlowScheduler, get_lr_scheduler
 from simpletuner.helpers.training.deepspeed import prepare_model_for_deepspeed
 from simpletuner.helpers.training.deepspeed_optimizers import DEFAULT_OPTIMIZER as DS_DEFAULT_OPTIMIZER
@@ -240,7 +241,13 @@ from peft.utils import get_peft_model_state_dict
 from tqdm.auto import tqdm
 
 from simpletuner.helpers.models.anyflow2 import uses_wan_reference_precision
-from simpletuner.helpers.models.common import ImageModelFoundation, ModelFoundation, VideoModelFoundation
+from simpletuner.helpers.models.common import (
+    ImageModelFoundation,
+    ModelFoundation,
+    PipelineTypes,
+    PredictionTypes,
+    VideoModelFoundation,
+)
 from simpletuner.helpers.training.ema import EMAModel
 
 is_optimi_available = False
@@ -4770,11 +4777,25 @@ class Trainer:
             not eval_loss_disable
             and (_normalize_interval(eval_step_interval, int) or _normalize_interval(eval_epoch_interval, float))
         )
+        language = getattr(self.model, "DEFAULT_PIPELINE_TYPE", None) is PipelineTypes.LANGUAGE
+        metric = getattr(self.config, "evaluation_type", None)
+        autoregressive = getattr(self.model, "PREDICTION_TYPE", None) is PredictionTypes.AUTOREGRESSIVE_NEXT_TOKEN
+        if (autoregressive and metric == "clip") or (not language and metric == "text"):
+            raise ValueError("Use evaluation_type=text for language models and clip for image models.")
+        model_evaluator = ModelEvaluator.from_config(args=self.config)
         if has_eval_schedule:
             from simpletuner.helpers.training.validation import Evaluation
 
-            self.evaluation = Evaluation(accelerator=self.accelerator)
-        model_evaluator = ModelEvaluator.from_config(args=self.config)
+            if autoregressive:
+                self.evaluation = AutoregressiveEvaluation(self.accelerator, model_evaluator)
+            else:
+                self.evaluation = Evaluation(accelerator=self.accelerator)
+        if language:
+            metadata = self.validation_prompt_metadata or {}
+            prompts = [entry for entry in metadata.get("validation_prompts", []) if entry.prompt.strip()]
+            self.validation = TextValidation(self.accelerator, self.model, self.config, prompts) if prompts else None
+            self.accelerator.wait_for_everyone()
+            return
         weight_dtype = getattr(self.config, "weight_dtype", torch.float32)
         use_deepspeed_optimizer = getattr(self.config, "use_deepspeed_optimizer", False)
         self.validation = Validation(
@@ -6873,7 +6894,8 @@ class Trainer:
         if should_validate:
             self.mark_optimizer_eval()
             AttentionBackendController.apply(self.config, AttentionPhase.EVAL)
-            self.disable_gradient_checkpointing()
+            if not isinstance(self.validation, TextValidation):
+                self.disable_gradient_checkpointing()
 
         try:
             self.validation.run_validations(
@@ -6890,10 +6912,12 @@ class Trainer:
             root_logger = logging.getLogger()
             root_logger.exception(f"Validation run failed at step {step}: {error}")
 
-        if should_validate:
-            AttentionBackendController.apply(self.config, AttentionPhase.TRAIN)
-            self.enable_gradient_checkpointing()
-            self.mark_optimizer_train()
+        finally:
+            if should_validate:
+                AttentionBackendController.apply(self.config, AttentionPhase.TRAIN)
+                if not isinstance(self.validation, TextValidation):
+                    self.enable_gradient_checkpointing()
+                self.mark_optimizer_train()
 
         return should_validate
 
@@ -6987,6 +7011,8 @@ class Trainer:
                     # Evaluation runs on the main process. Its forward must not broadcast DDP buffers.
                     self.model.set_prepared_model(model.module)
                     stack.callback(self.model.set_prepared_model, model)
+            if isinstance(self.evaluation, AutoregressiveEvaluation):
+                return self.evaluation.execute_eval(model=self.model, prepare_batch=self.prepare_batch)
             return self.evaluation.execute_eval(
                 prepare_batch=self.prepare_batch,
                 model_predict=self.model_predict,
@@ -7711,14 +7737,25 @@ class Trainer:
                     # here we might run eval loss calculations.
                     if self.evaluation is not None and self.evaluation.would_evaluate(self.state):
                         self.mark_optimizer_eval()
-                        all_accumulated_losses = self._execute_eval_loss()
+                        try:
+                            all_accumulated_losses = self._execute_eval_loss()
+                        finally:
+                            self.mark_optimizer_train()
                         if all_accumulated_losses:
                             tracker_table = self.evaluation.generate_tracker_table(
                                 all_accumulated_losses=all_accumulated_losses
                             )
                             logger.debug(f"Tracking information: {tracker_table}")
                             wandb_logs.update(tracker_table)
-                        self.mark_optimizer_train()
+                            if isinstance(self.evaluation, AutoregressiveEvaluation):
+                                self._emit_event(
+                                    {
+                                        "type": "training.metric",
+                                        "title": "Next-token evaluation",
+                                        "message": f"Held-out loss {tracker_table['loss/val/pooled']:.4f}",
+                                        "data": {"global_step": self.state["global_step"], "metrics": tracker_table},
+                                    }
+                                )
 
                     try:
                         self.accelerator.log(
@@ -7920,13 +7957,14 @@ class Trainer:
                 self._emit_event(event)
                 if self.validation is not None:
                     AttentionBackendController.apply(self.config, AttentionPhase.EVAL)
-                    self.disable_gradient_checkpointing()
+                    if not isinstance(self.validation, TextValidation):
+                        self.disable_gradient_checkpointing()
                     # Emit validation start lifecycle event for final validations
                     validation_start_event = lifecycle_stage_event(
                         key="final_validation",
                         label="Running Final Validations",
                         status="running",
-                        message="Generating final validation images...",
+                        message="Generating final validation samples...",
                         job_id=self.job_id,
                     )
                     self._emit_event(validation_start_event)
@@ -7943,7 +7981,7 @@ class Trainer:
                         key="final_validation",
                         label="Running Final Validations",
                         status="completed",
-                        message="Final validation images completed",
+                        message="Final validation samples completed",
                         job_id=self.job_id,
                     )
                     self._emit_event(validation_completed_event)

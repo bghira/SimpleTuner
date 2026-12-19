@@ -1102,12 +1102,15 @@ Muchas configuraciones se establecen a través del [dataloader config](DATALOADE
 
 ### `--evaluation_type`
 
-- **Qué**: Habilita la evaluación CLIP de imágenes generadas durante las validaciones.
-- **Por qué**: Los puntajes CLIP calculan la distancia de las características de la imagen generada al prompt de validación proporcionado. Esto puede dar una idea de si la adherencia al prompt mejora, aunque requiere un gran número de prompts de validación para tener valor significativo.
-- **Opciones**: "none" o "clip"
+- Para imágenes, `clip` mide la correspondencia de las imágenes generadas con las instrucciones. Usa varias para una comparación representativa.
+- En Qwen4, `text` informa de la precisión del siguiente token, la cantidad de tokens supervisados y la perplejidad (la exponencial de la entropía cruzada media). Con `none` solo se calcula la pérdida. Cada token supervisado pesa lo mismo. Se excluyen el relleno y las instrucciones enmascaradas. Se muestran resultados individuales y globales. Activa `--eval_dataset_pooling` para ver solo el global.
 - **Programación**: Usa `--eval_steps_interval` para programación por pasos o `--eval_epoch_interval` para programación por épocas (fracciones como `0.5` se ejecutan varias veces por época). Si ambos están configurados, el trainer registra una advertencia y ejecuta ambos calendarios.
 
 - **Programación**: Usa `--eval_steps_interval` para programación por pasos o `--eval_epoch_interval` para programación por épocas (fracciones como `0.5` se ejecutan varias veces por época). Si ambos están configurados, el trainer registra una advertencia y ejecuta ambos calendarios.
+
+Para generar una respuesta aparte, configura `--validation_prompt` y `--validation_step_interval`. Qwen4 interpreta la instrucción como un mensaje de usuario y genera hasta `--validation_num_inference_steps` tokens nuevos. Guarda las respuestas en `validation_text/` dentro del directorio de salida. Sin instrucción ni biblioteca, solo se evalúa la pérdida programada.
+
+Activa `--validation_preview` para enviar las respuestas a los webhooks de tipo raw y a la WebUI. Usa `--validation_preview_steps=1` para recibir cada token. En el canal SSE `callback:validation`, agrupa los eventos `validation.text` por `data.stream_id` y concatena `data.delta`. Cada evento incluye `data.token_ids`. El último incluye `data.done=true`, el texto completo en `data.text` y `data.finish_reason` (`stop` o `length`).
 
 ### `--eval_loss_disable`
 
@@ -1139,6 +1142,8 @@ Muchas configuraciones se establecen a través del [dataloader config](DATALOADE
   - Si se define, estas entradas se usan como imágenes de entrada de validación en lugar de descubrir muestras desde datasets.
 
 ### `--eval_dataset_id`
+
+Qwen4 reserva estos ID de texto incluso si se desactiva la evaluación. Repite la opción o pasa una lista en JSON. Deja al menos un conjunto de texto activo para entrenar. La evaluación lee en orden los primeros `--num_eval_images` registros de cada conjunto (4 por defecto), sin mezcla ni repeticiones.
 
 - **Qué**: ID de dataset específico a usar para obtener imágenes de evaluación/validación.
 - **Por qué**: Al usar `--validation_using_datasets` o validación basada en conditioning, controla qué dataset provee las imágenes de entrada:

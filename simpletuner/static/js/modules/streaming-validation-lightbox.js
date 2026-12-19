@@ -15,6 +15,7 @@ class StreamingValidationLightbox {
         this.isExpanded = false;
         this.currentImageData = null;
         this.currentVideoData = null;
+        this.textStream = null;
         this.hasNewUpdate = false;
 
         this.init();
@@ -54,7 +55,7 @@ class StreamingValidationLightbox {
                             </button>
                             <button class="streaming-validation-copy"
                                     aria-label="Copy to clipboard"
-                                    title="Copy image to clipboard">
+                                    title="Copy preview to clipboard">
                                 <i class="fas fa-copy"></i>
                             </button>
                             <button class="streaming-validation-close"
@@ -74,6 +75,7 @@ class StreamingValidationLightbox {
                             <img class="streaming-validation-image" src="" alt="" style="display: none;">
                             <video class="streaming-validation-video" style="display: none;"
                                    controls muted playsinline loop></video>
+                            <div class="streaming-validation-text" role="log" aria-label="Generated reply" hidden></div>
                             <div class="streaming-validation-loading">
                                 <i class="fas fa-spinner fa-spin"></i>
                                 <span>Waiting for validation samples...</span>
@@ -136,7 +138,7 @@ class StreamingValidationLightbox {
                     break;
                 case 'c':
                 case 'C':
-                    if (event.ctrlKey || event.metaKey) {
+                    if ((event.ctrlKey || event.metaKey) && !window.getSelection()?.toString()) {
                         event.preventDefault();
                         this.copyToClipboard();
                     }
@@ -169,13 +171,11 @@ class StreamingValidationLightbox {
     }
 
     handleValidationEvent(payload) {
-        if (payload.type !== 'validation.image' || payload.is_replay) return;
-
-        console.log('[StreamingValidationLightbox] Processing validation image');
+        if (payload.is_replay || !['validation.image', 'validation.text'].includes(payload.type)) return;
 
         const data = payload.data || {};
         const step = parseInt(data.step) || 0;
-        const totalSteps = this.extractTotalSteps(data.step_label) || 0;
+        const totalSteps = Number(data.total_steps) || this.extractTotalSteps(data.step_label) || 0;
 
         // Show lightbox if not already visible, restore if minimized
         if (!this.isVisible) {
@@ -214,8 +214,14 @@ class StreamingValidationLightbox {
         const promptElement = this.lightboxElement.querySelector('.streaming-validation-prompt');
         const metaElement = this.lightboxElement.querySelector('.streaming-validation-meta');
 
+        const textElement = this.lightboxElement.querySelector('.streaming-validation-text');
+        const isText = payload.type === 'validation.text';
+        textElement.hidden = !isText;
+        this.lightboxElement.querySelector('.streaming-validation-title').textContent =
+            isText ? 'Text validation' : 'Validation Preview';
+
         // Update prompt
-        promptElement.textContent = data.prompt || payload.body || '';
+        promptElement.textContent = isText ? `Prompt · ${data.prompt}` : data.prompt || payload.body || '';
 
         // Update meta information
         const resolution = data.resolution || [];
@@ -226,7 +232,30 @@ class StreamingValidationLightbox {
             ${resolutionText ? `<span class="badge bg-info">${resolutionText}</span>` : ''}
         `;
 
-        // Update progress bar
+        if (isText) {
+            this.currentImageData = this.currentVideoData = null;
+            imgElement.style.display = videoElement.style.display = loadingElement.style.display = 'none';
+            videoElement.pause();
+            if (this.textStream?.id !== data.stream_id || !this.textStream) {
+                this.textStream = { id: data.stream_id, step: -1, done: false };
+                textElement.textContent = '';
+            }
+            const stream = this.textStream;
+            if (stream.done || step < stream.step || (step === stream.step && !data.done)) return;
+            stream.step = step;
+            stream.done = data.done;
+            const atEnd = textElement.scrollHeight - textElement.scrollTop - textElement.clientHeight < 8;
+            if (data.done && typeof data.text === 'string') {
+                textElement.textContent = data.text;
+            } else {
+                textElement.append(data.delta || '');
+            }
+            if (atEnd) textElement.scrollTop = textElement.scrollHeight;
+            this.updateProgressBar(step, totalSteps, data);
+            return;
+        }
+        this.textStream = null;
+        textElement.textContent = '';
         this.updateProgressBar(step, totalSteps);
 
         // Handle media display
@@ -260,17 +289,19 @@ class StreamingValidationLightbox {
         }
     }
 
-    updateProgressBar(step, totalSteps) {
+    updateProgressBar(step, totalSteps, text = null) {
         const progressBar = this.lightboxElement.querySelector('.streaming-validation-progress-bar');
         const progressFill = this.lightboxElement.querySelector('.streaming-validation-progress-fill');
         const progressLabel = this.lightboxElement.querySelector('.streaming-validation-progress-label');
 
-        const percentage = totalSteps > 0 ? (step / totalSteps) * 100 : 0;
+        const percentage = text?.done ? 100 : totalSteps > 0 ? (step / totalSteps) * 100 : 0;
 
         progressBar.setAttribute('aria-valuenow', percentage);
         progressBar.setAttribute('aria-valuemax', '100');
         progressFill.style.width = `${percentage}%`;
-        progressLabel.textContent = `Step ${step} / ${totalSteps}`;
+        progressLabel.textContent = text
+            ? text.done ? `Complete · ${step} tokens` : `${step} / ${totalSteps} tokens`
+            : `Step ${step} / ${totalSteps}`;
     }
 
     normalizeImageSrc(image) {
@@ -473,8 +504,9 @@ class StreamingValidationLightbox {
         };
 
         try {
-            // Determine what to copy (image or video)
-            if (this.currentImageData) {
+            if (this.textStream) {
+                await copyTextFallback(this.lightboxElement.querySelector('.streaming-validation-text').textContent);
+            } else if (this.currentImageData) {
                 // For images, try to copy the actual image to clipboard
                 if (this.currentImageData.startsWith('data:image/') && canUseClipboardItem) {
                     // Convert data URL to blob

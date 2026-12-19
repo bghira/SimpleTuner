@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional
 
 from .sections import register_all_sections
 from .sections.data import model_tokenizer_length
+from .sections.validation import model_validation_field
 from .types import ConfigField, FieldDependency, FieldType, ImportanceLevel, ValidationRule, ValidationRuleType
 
 logger = logging.getLogger(__name__)
@@ -141,6 +142,8 @@ class FieldRegistry:
 
         if field.name == "tokenizer_max_length" and context:
             field = model_tokenizer_length(field, context.get("model_family") or context.get("--model_family"))
+        if field.name == "num_eval_images" and context:
+            field = model_validation_field(field, context.get("model_family") or context.get("--model_family"))
         errors = []
 
         for rule in field.validation_rules:

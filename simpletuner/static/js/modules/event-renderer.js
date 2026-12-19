@@ -87,10 +87,8 @@
         }
 
         function renderCallbackEvent(category, payload) {
-            // Skip intermediary validation images - these are only for the streaming lightbox
-            // Final validation images (type: 'validation') should still appear in the event list
-            if (payload.type === 'validation.image') {
-                console.log('[EventRenderer] Skipping intermediary validation image for event dock');
+            // Only completed validations belong in the event dock.
+            if (payload.type === 'validation.image' || payload.type === 'validation.text') {
                 return;
             }
 

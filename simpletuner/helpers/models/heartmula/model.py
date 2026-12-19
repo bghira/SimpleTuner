@@ -399,6 +399,11 @@ class HeartMuLa(AudioModelFoundation):
             logs["xm_route_loss"] = loss.detach().item()
         return loss, logs
 
+    def evaluate_tokens(self, batch, evaluator):
+        # Both codebook losses are normalized over the shifted audio frames.
+        count = batch["audio_frame_mask"][:, 1:].sum().item()
+        return self.loss(batch, self.model_predict(batch)).item() * count, count, None
+
     def _autoregressive_token_loss(self, prepared_batch: dict, model_output):
         tokens = prepared_batch["tokens"]
         audio_frame_mask = prepared_batch["audio_frame_mask"]

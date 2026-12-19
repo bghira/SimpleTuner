@@ -1101,10 +1101,13 @@ Webshart के नेटिव सैम्पलर के साथ `round-ro
 
 ### `--evaluation_type`
 
-- **What**: validations के दौरान generated images की CLIP evaluation सक्षम करें।
-- **Why**: CLIP scores validation prompt के साथ generated image features की दूरी निकालते हैं। इससे prompt adherence में सुधार का संकेत मिल सकता है, लेकिन सार्थक परिणामों के लिए बड़ी संख्या में validation prompts चाहिए।
-- **Options**: "none" या "clip"
+- इमेज के लिए `clip` मापता है कि बनी हुई इमेज प्रॉम्प्ट से कितनी मेल खाती है। तुलना के लिए कई प्रॉम्प्ट इस्तेमाल करें।
+- Qwen4 में `text` चुनने पर अगले टोकन की सटीकता, पर्यवेक्षित टोकन की संख्या और परप्लेक्सिटी (औसत क्रॉस-एंट्रॉपी का घातांक) मिलती है। केवल लॉस के लिए `none` चुनें। मास्क किए गए प्रॉम्प्ट और पैडिंग को छोड़कर हर पर्यवेक्षित टोकन को बराबर भार मिलता है। हर डेटासेट और उनके संयुक्त परिणाम दिखते हैं। केवल संयुक्त परिणाम के लिए `--eval_dataset_pooling` चालू करें।
 - **Scheduling**: step‑based scheduling के लिए `--eval_steps_interval` या epoch‑based scheduling के लिए `--eval_epoch_interval` उपयोग करें (fractions जैसे `0.5` प्रति epoch कई बार चलेंगे)। यदि दोनों सेट हों, trainer warning लॉग करेगा और दोनों schedules चलाएगा।
+
+अलग से उत्तर बनाने के लिए `--validation_prompt` और `--validation_step_interval` सेट करें। Qwen4 प्रॉम्प्ट को उपयोगकर्ता का संदेश मानकर अधिकतम `--validation_num_inference_steps` नए टोकन बनाता है। उत्तर आउटपुट फ़ोल्डर के `validation_text/` में सहेजे जाते हैं। प्रॉम्प्ट और लाइब्रेरी दोनों खाली होने पर केवल निर्धारित लॉस मूल्यांकन होता है।
+
+raw वेबहुक और WebUI पर उत्तर की स्ट्रीम के लिए `--validation_preview` चालू करें। हर टोकन पर अपडेट के लिए `--validation_preview_steps=1` रखें। SSE चैनल `callback:validation` पर `validation.text` इवेंट को `data.stream_id` के अनुसार समूहों में बाँटकर `data.delta` जोड़ें। हर इवेंट में `data.token_ids` होता है। अंतिम इवेंट में `data.done=true`, पूरा `data.text` और `data.finish_reason` (`stop` या `length`) होता है।
 
 ### `--eval_loss_disable`
 
@@ -1136,6 +1139,8 @@ Webshart के नेटिव सैम्पलर के साथ `round-ro
   - Set होने पर ये entries datasets से validation samples discover करने के बजाय validation input images के रूप में use होती हैं।
 
 ### `--eval_dataset_id`
+
+मूल्यांकन बंद होने पर भी Qwen4 इन टेक्स्ट डेटासेट को प्रशिक्षण से अलग रखता है। विकल्प दोहराएँ या JSON में सूची दें। प्रशिक्षण के लिए कम से कम एक टेक्स्ट डेटासेट सक्रिय रखें। मूल्यांकन हर डेटासेट के पहले `--num_eval_images` रिकॉर्ड (डिफ़ॉल्ट 4) क्रम से पढ़ता है। इसमें फेरबदल या दोहराव नहीं होता।
 
 - **What**: Evaluation/validation image sourcing के लिए specific dataset ID।
 - **Why**: `--validation_using_datasets` या conditioning-based validation use करते समय, यह control करता है कौन सा dataset input images provide करे:

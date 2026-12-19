@@ -5402,9 +5402,15 @@ function trainerComponent() {
             const bare = this.toBareConfigKey(key);
             delete this.activeEnvironmentConfig[bare];
             delete this.configValues[bare];
-            this.activeEnvironmentConfig[key] = value;
-            this.configValues[key] = value;
-            this.removedConfigFields.delete(key);
+            if (key === '--eval_dataset_id' && Array.isArray(value) && !value.length) {
+                delete this.activeEnvironmentConfig[key];
+                delete this.configValues[key];
+                this.removedConfigFields.add(key);
+            } else {
+                this.activeEnvironmentConfig[key] = value;
+                this.configValues[key] = value;
+                this.removedConfigFields.delete(key);
+            }
             this.changedFieldNames.add(key);
         },
 

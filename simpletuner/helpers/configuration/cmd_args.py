@@ -546,6 +546,8 @@ def _add_argument_from_field(parser: argparse.ArgumentParser, field: ConfigField
         parser.add_argument(*option_strings, **kwargs)
         return
 
+    if field.name == "eval_dataset_id":
+        kwargs["action"] = "append"
     if cli_choices and not field.dynamic_choices:
         kwargs["choices"] = cli_choices
     default = field.default_value
@@ -668,6 +670,8 @@ def parse_cmdline_args(input_args=None, exit_on_error: bool = False):
     try:
         normalized_args = _normalize_input_args(input_args)
         args = parser.parse_args(normalized_args, namespace=argparse.Namespace(validation_num_inference_steps=None))
+        if args.eval_dataset_id and len(args.eval_dataset_id) == 1:
+            args.eval_dataset_id = args.eval_dataset_id[0]
         if args.validation_num_inference_steps is None:
             if args.model_family == "minimaxh3" and args.model_flavour == "h3_image":
                 args.validation_num_inference_steps = 6

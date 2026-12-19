@@ -49,7 +49,8 @@
     width: 420px;
     max-width: calc(100vw - 32px);
     max-height: calc(100vh - 32px);
-    background: white;
+    background: var(--modal-surface);
+    border: 1px solid var(--modal-border);
     border-radius: 12px;
     box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
     overflow: hidden;
@@ -94,16 +95,16 @@
     align-items: center;
     justify-content: space-between;
     padding: 1rem 1.5rem;
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-    color: white;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    background: var(--modal-surface);
+    color: var(--text-primary);
+    border-bottom: 1px solid var(--modal-border);
 }
 
 .streaming-validation-title {
     margin: 0;
     font-size: 1.2rem;
     font-weight: 600;
-    color: white;
+    color: var(--text-primary);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -119,9 +120,9 @@
 .streaming-validation-expand,
 .streaming-validation-copy,
 .streaming-validation-close {
-    background: rgba(255, 255, 255, 0.15);
-    border: none;
-    color: white;
+    background: var(--colors-surface-panel);
+    border: 1px solid var(--modal-border);
+    color: var(--text-primary);
     cursor: pointer;
     padding: 0.5rem;
     border-radius: 6px;
@@ -137,7 +138,7 @@
 .streaming-validation-expand:hover,
 .streaming-validation-copy:hover,
 .streaming-validation-close:hover {
-    background: rgba(255, 255, 255, 0.25);
+    background: var(--colors-blue-bg-20);
     transform: scale(1.05);
 }
 
@@ -158,21 +159,21 @@
     flex-direction: column;
     overflow: auto;
     flex: 1;
-    background: #f8f9fa;
+    background: var(--colors-surface-panel);
 }
 
 /* Progress bar container */
 .streaming-validation-progress-container {
     padding: 1rem 1.5rem;
-    background: white;
-    border-bottom: 1px solid #dee2e6;
+    background: var(--modal-surface);
+    border-bottom: 1px solid var(--modal-border);
 }
 
 .streaming-validation-progress-bar {
     position: relative;
     width: 100%;
     height: 8px;
-    background: #e9ecef;
+    background: var(--colors-border-soft);
     border-radius: 4px;
     overflow: hidden;
     margin-bottom: 0.5rem;
@@ -180,7 +181,7 @@
 
 .streaming-validation-progress-fill {
     height: 100%;
-    background: linear-gradient(90deg, #667eea 0%, #764ba2 100%);
+    background: var(--accent-blue);
     border-radius: 4px;
     transition: width 0.3s ease;
     width: 0%;
@@ -188,7 +189,7 @@
 
 .streaming-validation-progress-label {
     font-size: 0.85rem;
-    color: #6c757d;
+    color: var(--text-secondary);
     font-weight: 500;
     text-align: center;
 }
@@ -203,6 +204,27 @@
     overflow: hidden;
     flex: 1 1 auto;
     min-height: 0; /* Allow flexbox to shrink if needed */
+}
+
+.streaming-validation-media-container:has(.streaming-validation-text:not([hidden])) {
+    background: var(--colors-surface-panel);
+    align-items: stretch;
+    min-height: 6rem;
+}
+
+.streaming-validation-text {
+    width: 100%;
+    overflow: auto;
+    max-height: 40vh;
+    padding: 1rem 1.5rem;
+    color: var(--text-primary);
+    line-height: 1.6;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.expanded .streaming-validation-text {
+    max-height: 60vh;
 }
 
 /* Expanded state - larger media container */
@@ -248,16 +270,18 @@
 /* Info section */
 .streaming-validation-info {
     padding: 1rem 1.5rem;
-    background: white;
-    border-top: 1px solid #dee2e6;
+    background: var(--modal-surface);
+    border-top: 1px solid var(--modal-border);
 }
 
 .streaming-validation-prompt {
     font-size: 0.95rem;
-    color: #212529;
+    color: var(--text-primary);
     margin-bottom: 0.5rem;
     line-height: 1.5;
-    font-style: italic;
+    overflow-wrap: anywhere;
+    max-height: 15vh;
+    overflow-y: auto;
 }
 
 .streaming-validation-prompt:empty {
@@ -334,14 +358,16 @@
     .streaming-validation-content {
         width: calc(100vw - 16px);
         max-height: calc(100vh - 16px);
-        margin: 8px;
+        left: 8px;
+        bottom: 8px;
+        max-width: calc(100vw - 16px);
         border-radius: 8px;
     }
 
     .streaming-validation-lightbox.expanded .streaming-validation-content {
         width: 98vw;
         max-height: 98vh;
-        margin: 0.5rem;
+        margin: 0;
     }
 
     .streaming-validation-header {
@@ -381,49 +407,11 @@
     }
 }
 
-/* Dark mode support */
-@media (prefers-color-scheme: dark) {
-    .streaming-validation-content {
-        background: #2d3748;
-        color: #e2e8f0;
-    }
-
-    .streaming-validation-header {
-        background: linear-gradient(135deg, #4c51bf 0%, #5a3fb9 100%);
-    }
-
-    .streaming-validation-body {
-        background: #1a202c;
-    }
-
-    .streaming-validation-progress-container,
-    .streaming-validation-info {
-        background: #2d3748;
-        border-color: #4a5568;
-    }
-
-    .streaming-validation-progress-bar {
-        background: #4a5568;
-    }
-
-    .streaming-validation-progress-label {
-        color: #a0aec0;
-    }
-
-    .streaming-validation-prompt {
-        color: #e2e8f0;
-    }
-
-    .streaming-validation-loading {
-        color: #cbd5e0;
-    }
-}
-
 /* Focus styles for accessibility */
 .streaming-validation-expand:focus,
 .streaming-validation-copy:focus,
 .streaming-validation-close:focus {
-    outline: 2px solid white;
+    outline: 2px solid var(--accent-blue);
     outline-offset: 2px;
 }
 
@@ -451,7 +439,7 @@
     right: 0;
     width: 48px;
     height: 120px;
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    background: var(--primary-gradient);
     border-radius: 8px 0 0 8px;
     box-shadow: -2px 4px 12px rgba(0, 0, 0, 0.3);
     cursor: pointer;

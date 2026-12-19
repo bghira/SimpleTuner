@@ -271,7 +271,8 @@ class DatasetRuntime:
         return len(self.training_dataloader)
 
     def reset_evaluation(self):
-        self.sampler.reset_evaluation()
+        if self.sampler is not None:
+            self.sampler.reset_evaluation()
 
     @property
     def supports_validation_samples(self):

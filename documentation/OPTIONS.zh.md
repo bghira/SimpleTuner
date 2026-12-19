@@ -1104,10 +1104,13 @@ TRAINING_DYNAMO_BACKEND=inductor
 
 ### `--evaluation_type`
 
-- **内容**：在验证期间启用 CLIP 评估生成图像。
-- **原因**：CLIP 分数计算生成图像特征与验证提示词之间的距离，可用于判断提示词一致性是否提升，但需要大量验证提示词才有意义。
-- **选项**："none" 或 "clip"
+- 图像模型可使用 `clip` 衡量生成图像与提示词的一致性。建议使用多个提示词进行比较。
+- Qwen4 选择 `text` 时会报告下一词元准确率、受监督词元数和困惑度（平均交叉熵的指数）。选择 `none` 时仅计算损失。每个受监督词元权重相同，跳过被屏蔽的提示词和填充。默认同时显示各数据集和汇总结果。启用 `--eval_dataset_pooling` 可仅显示汇总结果。
 - **调度**：使用 `--eval_steps_interval` 进行步数调度，或 `--eval_epoch_interval` 进行 epoch 调度（如 `0.5` 表示每个 epoch 多次）。若两者都设定，训练器会记录警告并同时运行。
+
+如需单独生成回复，请设置 `--validation_prompt` 和 `--validation_step_interval`。Qwen4 将提示词作为用户消息，最多生成 `--validation_num_inference_steps` 个新词元，回复保存在输出目录下的 `validation_text/` 中。未设置提示词或提示词库时，仅按计划评估损失。
+
+启用 `--validation_preview` 可向 raw webhook 和 WebUI 流式发送回复。设置 `--validation_preview_steps=1` 可逐词元更新。在 SSE 频道 `callback:validation` 中，按 `data.stream_id` 对 `validation.text` 事件分组，依次拼接 `data.delta`。每个事件均含 `data.token_ids`。末次事件包含 `data.done=true`、完整的 `data.text` 以及 `data.finish_reason`（`stop` 或 `length`）。
 
 ### `--eval_loss_disable`
 
@@ -1139,6 +1142,8 @@ TRAINING_DYNAMO_BACKEND=inductor
   - 设置后，这些条目会作为验证输入图像使用，而不是从数据集中发现验证样本。
 
 ### `--eval_dataset_id`
+
+即使关闭评估，Qwen4 也会将这些文本数据集排除在训练之外。可重复使用该参数或在 JSON 中提供数组。至少保留一个启用的文本训练集。评估按顺序读取每个数据集的前 `--num_eval_images` 条记录（默认 4 条），不打乱、不重复。
 
 - **内容**：用于评估/验证图像来源的特定数据集 ID。
 - **原因**：使用 `--validation_using_datasets` 或基于条件的验证时，控制哪个数据集提供输入图像：
