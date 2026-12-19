@@ -17,7 +17,8 @@ class CuTeConfigurationTests(unittest.TestCase):
         width = dimension if aligned else dimension + 1
         q = torch.empty(1, heads, 512, width, dtype=dtype)[..., :dimension]
         k = torch.empty(1, heads if kv_heads is None else kv_heads, 512, width, dtype=dtype)[..., :dimension]
-        placeholder = torch.ones(512, 512, dtype=torch.bool) if masked else torch.empty(1, dtype=torch.int32)
+        # native.cpp passes Q in the mask slot for unmasked calls. INT32 denotes packed bits.
+        placeholder = torch.ones(512, 512, dtype=torch.bool) if masked else q
         descriptors = tuple(kernels.descriptor(tensor) for tensor in (q, k, k, placeholder, q, q, q, q))
         kernels._compile_kernel.cache_clear()
         try:
@@ -30,12 +31,27 @@ class CuTeConfigurationTests(unittest.TestCase):
         finally:
             kernels._compile_kernel.cache_clear()
 
-    def test_register_auxiliary_dispatch_requires_b300_bf16_d512_parallel_mha(self):
+    def test_indexed_qwen4_uses_full_width_query_on_qualified_gpus(self):
+        from simpletuner.helpers.training.kohaku_fa_cute import kernels
+
+        q = torch.empty(1, 16, 512, 256, dtype=torch.bfloat16)
+        k = torch.empty(1, 2, 512, 256, dtype=torch.bfloat16)
+        words = torch.empty(1, 1, 512, 16, dtype=torch.int32).expand(1, 16, 512, 16)
+        for capability in ((8, 0), (8, 6), (8, 9), (10, 0), (10, 3), (12, 0), (12, 1)):
+            with (
+                self.subTest(capability=capability),
+                patch.object(torch.cuda, "get_device_capability", return_value=capability),
+            ):
+                desc = tuple(kernels.descriptor(t) for t in (q, k, k, words, q, q, q, q))
+                config = kernels.backward_query_configuration(0, False, True, desc)
+                self.assertEqual(config[1], 256)
+                self.assertEqual(kernels.backward_options(0, False, True, desc, config, None), (4, False))
+
+    def test_register_auxiliary_dispatch_requires_qualified_blackwell_bf16_d512_parallel_mha(self):
         from simpletuner.helpers.training.kohaku_fa_cute.blackwell_register_aux import AdaptiveBackward
 
         for capability, dimension, dtype, heads, kv_heads, expected in (
             ((10, 3), 512, torch.bfloat16, 8, 8, True),
-            ((10, 0), 512, torch.bfloat16, 8, 8, False),
             ((10, 3), 512, torch.float16, 8, 8, False),
             ((10, 3), 256, torch.bfloat16, 8, 8, False),
             ((10, 3), 512, torch.bfloat16, 4, 4, False),
@@ -44,6 +60,16 @@ class CuTeConfigurationTests(unittest.TestCase):
             with self.subTest(capability=capability, dimension=dimension, dtype=dtype, heads=heads, kv_heads=kv_heads):
                 program = self._compiled_program(capability, "backward", dimension, dtype, heads, kv_heads)
                 self.assertEqual(isinstance(program, AdaptiveBackward), expected)
+
+        with patch.object(torch.cuda, "get_device_name", return_value="NVIDIA B200"):
+            for heads, minimum in ((8, 1024), (16, 512)):
+                program = self._compiled_program((10, 0), "backward", 512, torch.bfloat16, heads)
+                self.assertIsInstance(program, AdaptiveBackward)
+                self.assertEqual((program.minimum_length, program.maximum_length), (minimum, 1024))
+        for device in ("NVIDIA B200 MIG", "NVIDIA B100"):
+            with patch.object(torch.cuda, "get_device_name", return_value=device):
+                program = self._compiled_program((10, 0), "backward", 512, torch.bfloat16)
+                self.assertNotIsInstance(program, AdaptiveBackward)
 
     def test_blackwell_forward_and_backward_receive_head_specific_transfer_widths(self):
         for capability in ((10, 0), (10, 3)):
@@ -177,7 +203,7 @@ class CuTeConfigurationTests(unittest.TestCase):
 
         width = dimension if aligned else dimension + 1
         tensors = [torch.empty(1, 2, sequence, width, dtype=torch.bfloat16)[..., :dimension] for _ in range(3)]
-        mask = torch.ones(sequence, sequence, dtype=torch.bool) if masked else torch.empty(1, dtype=torch.int32)
+        mask = torch.ones(sequence, sequence, dtype=torch.bool) if masked else tensors[0]
         return tuple(descriptor(tensor) for tensor in (*tensors, mask, *([tensors[0]] * 4)))
 
     def test_blackwell_pipeline_thresholds_apply_to_forward_and_backward(self):

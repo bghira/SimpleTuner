@@ -1,4 +1,4 @@
-"""Bound Qwen4 training workspace by the query tile, including during backward."""
+"""Tile Qwen4 index scores and bound saved attention masks during training."""
 
 import math
 from functools import partial
@@ -18,6 +18,8 @@ if is_triton_available():
     from .selection_mask import selection_mask
 
 QUERY_TILE = 512
+# One bit per query/key, shared across heads. Cap the saved mask at 8 MiB per sequence.
+MAX_PACKED_LENGTH = 8192
 
 
 @torch.no_grad()
@@ -43,32 +45,92 @@ def _token_positions(counts):
     return torch.searchsorted(counts.contiguous(), ranks, right=True, out_int32=True) - 1
 
 
-def _selection_mask(scores, counts, positions, budget, group_size, length):
-    valid = counts[:, 1:].masked_fill(counts.diff(dim=1) == 0, 0)
+def _valid_counts(counts):
+    return counts[:, 1:].masked_fill(counts.diff(dim=1) == 0, 0)
+
+
+def _select_groups(scores, counts, budget, group_size):
+    valid = _valid_counts(counts)
     complete = valid // group_size
     candidates = torch.arange(scores.shape[-1], device=scores.device)
     groups = select_topk_indices(scores.masked_fill(candidates >= complete.unsqueeze(-1), -torch.inf), budget // group_size)
-    if scores.is_cuda and is_triton_available():
+    return groups, valid
+
+
+def _selection_mask(groups, valid, positions, group_size, length):
+    if groups.is_cuda and is_triton_available():
         return selection_mask(groups, valid, positions, group_size, length)
 
     # The unfinished group contributes only its tokens up to the current query.
-    groups = torch.cat((groups, complete.unsqueeze(-1)), dim=-1)
-    offsets = torch.arange(group_size, device=scores.device)
+    groups = torch.cat((groups, (valid // group_size).unsqueeze(-1)), dim=-1)
+    offsets = torch.arange(group_size, device=groups.device)
     ranks = (groups.unsqueeze(-1) * group_size + offsets).flatten(-2)
     ranks = ranks.masked_fill(ranks >= valid.unsqueeze(-1), -1)
     indices = positions.gather(1, ranks.flatten(1).clamp_min(0)).view_as(ranks)
     return build_selection_mask(indices.masked_fill(ranks < 0, -1), length)
 
 
-def _attention_tile(module, q, k, v, index_q, index_k, counts, positions):
-    indexer = module.indexer
-    scores = torch.matmul(index_q.float(), index_k.transpose(-1, -2).float().unsqueeze(1))
+def _tile_groups(indexer, index, counts, start, end):
+    size = indexer.compress_ratio
+    limit = indexer.token_budget // size
+    tile = counts[:, start : end + 1]
+    if end // size <= limit:
+        # Every complete causal group fits, so neither scores nor tie breaking affect visibility.
+        valid = _valid_counts(tile)
+        groups = torch.arange(min((counts.shape[1] - 1) // size, limit), device=counts.device)
+        return groups.masked_fill(groups >= (valid // size).unsqueeze(-1), -1), valid
+    index_q, index_k = index
+    scores = torch.matmul(index_q[:, start:end].float(), index_k.transpose(-1, -2).float().unsqueeze(1))
     scores = scores.relu().sum(dim=-2) / math.sqrt(indexer.index_head_dim)
-    mask = _selection_mask(scores, counts, positions, indexer.token_budget, indexer.compress_ratio, k.shape[-2]).unsqueeze(1)
-    output, _ = sdpa_attention_forward(
-        module, q, k, v, mask, scaling=module.scaling, dropout=module.attention_dropout if module.training else 0.0
-    )
+    return _select_groups(scores, tile, indexer.token_budget, size)
+
+
+def _packed_backend(q, k, v, dropout, size):
+    if (
+        q.is_cuda
+        and not dropout
+        and size in (1, 2, 4, 8)
+        and q.dtype == k.dtype == v.dtype
+        and q.dtype in (torch.bfloat16, torch.float16)
+    ):
+        from simpletuner.helpers.training import kohaku_fa_cute as cute
+
+        sdpa = torch.nn.functional.scaled_dot_product_attention
+        if sdpa is cute.scaled_dot_product_attention or sdpa is cute.automatic_scaled_dot_product_attention:
+            return cute.indexed_attention
+    return None
+
+
+def _attention_tile(module, q, k, v, index, counts, positions, packed, dropout):
+    end = k.shape[-2]
+    groups, valid = _tile_groups(module.indexer, index, counts, end - q.shape[-2], end)
+    size = module.indexer.compress_ratio
+    if packed is not None:
+        return packed(q, k, v, groups, valid, positions, group_size=size, scale=module.scaling).transpose(1, 2)
+    mask = _selection_mask(groups, valid, positions, size, k.shape[-2]).unsqueeze(1)
+    output, _ = sdpa_attention_forward(module, q, k, v, mask, scaling=module.scaling, dropout=dropout)
     return output
+
+
+def _packed_attention(module, q, k, v, index, counts, positions, packed):
+    # Tile only the scores. One attention call shares K/V and accumulates their gradients once.
+    groups, valid = [], []
+    length = q.shape[-2]
+    for start in range(0, length, QUERY_TILE):
+        end = min(length, start + QUERY_TILE)
+        selected, visible = _tile_groups(module.indexer, index, counts, start, end)
+        groups.append(selected.to(torch.int32))
+        valid.append(visible)
+    return packed(
+        q,
+        k,
+        v,
+        torch.cat(groups, dim=1),
+        torch.cat(valid, dim=1),
+        positions,
+        group_size=module.indexer.compress_ratio,
+        scale=module.scaling,
+    ).transpose(1, 2)
 
 
 def tiled_attention(module, hidden_states, position_embeddings, attention_mask, cache=None, **kwargs):
@@ -82,28 +144,38 @@ def tiled_attention(module, hidden_states, position_embeddings, attention_mask, 
     k = module.k_norm(module.k_proj(hidden_states).view(shape)).transpose(1, 2)
     v = module.v_proj(hidden_states).view(shape).transpose(1, 2)
     q, k = apply_rotary_pos_emb(q, k, *position_embeddings)
-    index_q, index_k = _index_projections(module.indexer, hidden_states, position_embeddings, attention_mask)
+    indexer = module.indexer
+    index = None
+    if length // indexer.compress_ratio > indexer.token_budget // indexer.compress_ratio:
+        index = _index_projections(indexer, hidden_states, position_embeddings, attention_mask)
     positions = _token_positions(attention_mask)
-    outputs = []
-    for start in range(0, length, QUERY_TILE):
-        end = min(length, start + QUERY_TILE)
-        # Keep all candidate scores for identical top-k tie breaking. Only the
-        # causal KV prefix can be selected. Replay the mask instead of saving it.
-        output = checkpoint(
-            _attention_tile,
-            module,
-            q[:, :, start:end],
-            k[:, :, :end],
-            v[:, :, :end],
-            index_q[:, start:end],
-            index_k,
-            attention_mask[:, start : end + 1],
-            positions,
-            use_reentrant=False,
-            preserve_rng_state=bool(module.attention_dropout),
-        )
-        outputs.append(output)
-    output = torch.cat(outputs, dim=1).reshape(batch, length, -1)
+    dropout = module.attention_dropout if module.training else 0.0
+    packed = _packed_backend(q, k, v, dropout, module.indexer.compress_ratio)
+    if packed is not None and length <= MAX_PACKED_LENGTH:
+        output = _packed_attention(module, q, k, v, index, attention_mask, positions, packed)
+    else:
+        outputs = []
+        for start in range(0, length, QUERY_TILE):
+            end = min(length, start + QUERY_TILE)
+            # Keep all candidate scores for identical top-k tie breaking. Only the
+            # causal KV prefix can be selected. Replay the mask instead of saving it.
+            output = checkpoint(
+                _attention_tile,
+                module,
+                q[:, :, start:end],
+                k[:, :, :end],
+                v[:, :, :end],
+                index,
+                attention_mask,
+                positions,
+                packed,
+                dropout,
+                use_reentrant=False,
+                preserve_rng_state=bool(dropout),
+            )
+            outputs.append(output)
+        output = torch.cat(outputs, dim=1)
+    output = output.reshape(batch, length, -1)
     return module.o_proj(output * torch.sigmoid(gate.reshape(batch, length, -1))), None
 
 

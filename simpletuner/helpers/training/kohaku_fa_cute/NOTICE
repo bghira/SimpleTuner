@@ -8,6 +8,10 @@ The implementation is distributed under AGPL-3.0-or-later;
 see LICENSE.AGPL-3.0. SimpleTuner retains its training backend policy,
 package namespaces and public attention adapters.
 
+Qwen4 indexed attention extends this snapshot with compressed group mask
+packing, packed visibility checks and the full-width query gradient from
+KohakuFA-CuTe revision 2f501d63d7f6b6c4979a9825d8dbcca2b0dc49e0.
+
 Explicit 2D neighborhood attention supports shifted boundary windows without
 a NATTEN dependency. It uses normalized dQ and reconstructed dK corrections
 by default, with bounded H100 scheduling and owned-gradient spatial traversal.

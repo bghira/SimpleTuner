@@ -430,7 +430,7 @@ class ValidationService:
         # Attention mechanism availability checks
         attention_mech = str(self._get_config_value(config, "attention_mechanism") or "kohaku-fa-auto")
         if attention_mech.strip().lower().replace("_", "-") == "kohaku-fa":
-            reason = get_kohaku_fa_unavailable_reason()
+            reason = get_kohaku_fa_unavailable_reason(self._get_config_value(config, "model_family"))
             if reason:
                 result.add_error("attention_mechanism", reason)
         if attention_mech == "xformers":

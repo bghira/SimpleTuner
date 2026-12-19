@@ -1485,7 +1485,7 @@ def parse_cmdline_args(input_args=None, exit_on_error: bool = False):
         args.sageattention_usage = AttentionBackendMode.from_raw(args.sageattention_usage)
 
     if normalized_attention_mech == "kohaku-fa":
-        reason = get_kohaku_fa_unavailable_reason()
+        reason = get_kohaku_fa_unavailable_reason(args.model_family)
         if reason:
             raise ValueError(reason)
 
