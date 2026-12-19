@@ -39,6 +39,15 @@ class SetupPlatformDependencyTests(unittest.TestCase):
         self.assertFalse(names.intersection({"lm-eval", "spacy", "onnxruntime"}))
         self.assertIn("onnxruntime-directml", names)
 
+    def test_qwen4_uses_the_shared_transformers_stack(self):
+        setup = load_setup_kwargs()
+        base = {req.name: req.specifier for req in map(Requirement, setup["install_requires"])}
+        self.assertNotIn("qwen4", setup["extras_require"])
+        self.assertNotIn("xgrammar", base)
+        self.assertNotIn("5.24.0", base["transformers"])
+        self.assertIn("5.27.1", base["transformers"])
+        self.assertIn("0.19.1", base["kernels"])
+
     def test_cpu_and_apple_use_torch_versions_compatible_with_kolors(self):
         extras_require = load_setup_kwargs()["extras_require"]
 

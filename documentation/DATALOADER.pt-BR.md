@@ -59,10 +59,40 @@ Use **Dataset Plan** em `simpletuner config [CONFIG_FILE]` para adicionar, edita
 
 ### `dataset_type`
 
-- **Valores:** `image` | `video` | `audio` | `caption` | `text_embeds` | `image_embeds` | `conditioning_image_embeds` | `conditioning`
+- **Valores:** `image` | `video` | `audio` | `caption` | `text` | `text_embeds` | `image_embeds` | `conditioning_image_embeds` | `conditioning`
 - **Descrição:** Datasets `image`, `video` e `audio` contêm as amostras principais de treinamento. `text_embeds` contém as saídas do cache do text encoder, `image_embeds` contém os latentes do VAE (quando um modelo usa um), e `conditioning_image_embeds` armazenam embeddings de imagens de condicionamento em cache (como recursos de visão do CLIP). Quando um dataset é marcado como `conditioning`, é possível pareá-lo ao seu dataset `image` via [a opção conditioning_data](#conditioning_data)
 - **Nota:** Datasets de text embed e image embed são definidos de forma diferente de datasets de imagem. Um dataset de text embed armazena APENAS os objetos de text embed. Um dataset de imagem armazena os dados de treinamento.
 - **Nota:** Não combine imagens e vídeo em um **único** dataset. Separe-os.
+
+### `text`
+
+Em Dataset, clique em **Add text dataset**, escolha uma pasta local e use **Preview first record**. Cada linha dos arquivos .jsonl da pasta e das subpastas contém um exemplo. Use `shuffle` com `false` para manter a ordem. Preserve os arquivos e a amostragem ao retomar.
+
+```json
+[{"id":"chat","type":"local","dataset_type":"text","instance_data_dir":"data/chat","train_batch_size":1,"shuffle":true}]
+```
+
+Defina `record_file` (Record file) para ler um único caminho relativo, como `train.parquet`, em vez de percorrer a pasta. São aceitos JSONL, listas JSON, CSV com cabeçalho e colunas de texto e Parquet. As tabelas usam espaço temporário em disco para acesso aleatório. Há detecção de Alpaca (`instruction`, `input` opcional, `output`), ShareGPT (`conversations` com `from` e `value`) e `messages`. Quando `prompt` e `completion` são listas de mensagens, o treino usa apenas as respostas do assistente em `completion`.
+
+Texto puro treina todos os próximos tokens. Em pares e conversas, só as respostas do assistente entram na perda. Após a mensagem de sistema opcional, alterne usuário e assistente. O assistente aceita `reasoning_content`. Para vídeos, use `fps` ou `num_frames`. Registros acima de `--tokenizer_max_length` (16.384 por padrão, incluindo mídia) são rejeitados.
+
+Os turnos do usuário aceitam blocos `text`, `image` e `video` com caminhos locais relativos à pasta. `images` e `videos` no nível superior entram no primeiro turno do usuário, salvo quando há marcadores correspondentes nas mensagens. Use `tools`, `tool_calls` do assistente e respostas `tool` com IDs correspondentes. O treino inclui chamadas e respostas do assistente. Os resultados das ferramentas fornecem contexto.
+
+```jsonl
+{"text":"A robin is a bird."}
+{"prompt":"What is on the table?","completion":"A pear.","images":["photo.jpg"]}
+{"messages":[{"role":"user","content":"What moves?"},{"role":"assistant","content":"A train."}],"videos":["clip.mp4"],"media_kwargs":{"num_frames":8}}
+{"instruction":"Summarize","input":"A train stops.","output":"The train halted."}
+{"conversations":[{"from":"human","value":"Name a color."},{"from":"gpt","value":"Blue."}]}
+{"messages":[{"role":"user","content":[{"type":"image","image":"photo.jpg"},{"type":"text","text":"What fruit?"}]},{"role":"assistant","content":"A pear."}]}
+```
+
+Importe uma divisão do Hub e confira os tokens antes do treino. Cada `--column TARGET=SOURCE` seleciona uma coluna. Omita os mapeamentos para manter todas. Use `--subset`, `--split`, `--revision` ou `--limit` para restringir a importação. A inspeção executa o processador confiável do Qwen4 sem carregar os pesos e retorna um código diferente de zero para registros longos demais. Use `--record-file` para um único arquivo.
+
+```bash
+simpletuner text import tatsu-lab/alpaca data/chat/train.jsonl --column instruction=instruction --column input=input --column output=output --limit 100
+simpletuner text inspect data/chat --trust-remote-code --context-length 16384
+```
 
 ### `caption_file_extensions`
 
@@ -113,7 +143,7 @@ Na descoberta local de legendas, a saída gerada deve ficar fora do `instance_da
 
 Em datasets de imagens e vídeos, um único inteiro positivo vale para todas as resoluções. Para reduzir o lote em resoluções maiores, combine `"resolution": [512, 1024]` com `"train_batch_size": [8, 2]`. Assim são usadas 8 amostras em 512 e 2 em 1024. As listas devem ter o mesmo comprimento e seguir a mesma ordem. Conte as resoluções repetidas antes de remover as duplicatas e atribua a elas o mesmo tamanho de lote. Na WebUI, digite `8, 2` em **Sampling → Batch Size**.
 
-- **Comportamento de treinamento:** Datasets primários amostrados de forma independente (`image`, `video`, `audio`, `caption`) usam o valor resolvido como tamanho do microbatch de treinamento. `conditioning` é um dado auxiliar pareado; seu valor resolvido ainda pode dimensionar buckets de metadados, mas não cria um microbatch de treinamento independente nem entra separadamente na contagem de amostras da atualização do otimizador.
+- **Comportamento de treinamento:** Datasets primários amostrados de forma independente (`image`, `video`, `audio`, `caption`, `text`) usam o valor resolvido como tamanho do microbatch de treinamento. `conditioning` é um dado auxiliar pareado; seu valor resolvido ainda pode dimensionar buckets de metadados, mas não cria um microbatch de treinamento independente nem entra separadamente na contagem de amostras da atualização do otimizador.
 - **Descrição:** Sobrescreve o `--train_batch_size` global para este dataset. Para datasets primários, o valor resolvido controla o microbatch do sampler, os buckets e a quantidade instantânea de amostras quando selecionado. Para `conditioning`, afeta apenas a preparação de metadados e buckets. Deixe sem definir para usar o valor global.
 - **Acúmulo de gradientes:** Uma janela de acúmulo pode selecionar datasets com tamanhos de microbatch resolvidos diferentes. O total global de amostras de uma atualização do otimizador é a soma dos tamanhos reais dos microbatches locais em todos os microsteps de acúmulo e ranks data-parallel; um dataset selecionado sem override usa o padrão global naquele rank.
 - **Referência global:** O escalonamento da learning rate no trainer e outras configurações estáticas ou relatórios que exigem um único batch size fixo continuam usando o `--train_batch_size` global. Portanto, ao misturar overrides por dataset, a fórmula de batch global/efetivo é uma referência configurada, não a contagem exata de amostras de cada atualização do otimizador.

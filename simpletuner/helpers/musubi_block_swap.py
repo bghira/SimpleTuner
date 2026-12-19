@@ -446,6 +446,7 @@ class MusubiBlockSwapManager:
 
     def __init__(self, block_indices: List[int], offload_device: torch.device, logger: logging.Logger):
         self.block_indices = set(block_indices)
+        self.compiled_blocks = False
         self.offload_device = offload_device
         self._warned_grad = False
         self._warned_device = False
@@ -725,10 +726,10 @@ class MusubiBlockSwapManager:
 
                 return _post_hook
 
-            # Module-level hooks on the block itself can fire too late for saved
-            # tensors inside child ops, so every descendant streams the owning
-            # block back in before its own backward work begins.
-            for hook_module in block.modules():
+            # Eager child ops may need saved tensors before the block hook fires.
+            # A compiled region runs as one autograd op and cannot trace child hooks.
+            hook_modules = (block,) if self.compiled_blocks else block.modules()
+            for hook_module in hook_modules:
                 self._backward_hooks.append(hook_module.register_full_backward_pre_hook(_make_pre_hook(block)))
             # OptimizedModule can bypass its own backward hooks.
             hook_owner = block._orig_mod if is_compiled_module(block) else block

@@ -22,6 +22,7 @@ from simpletuner.helpers.training.attention_backend import (
     xformers_compute_capability_error,
 )
 
+from ..services.field_registry.sections.data import model_tokenizer_length
 from ..services.field_registry_wrapper import lazy_field_registry
 
 logger = logging.getLogger(__name__)
@@ -143,6 +144,11 @@ class ValidationService:
             # If field not in registry, do basic validation
             return self._validate_unknown_field(field_name, value)
 
+        if field_name.lstrip("-") == "tokenizer_max_length" and config:
+            field = model_tokenizer_length(field, config.get("model_family") or config.get("--model_family"))
+            if value is None or value == "":
+                return True, None
+
         # Use field registry validation rules
         if hasattr(field, "validation_rules") and field.validation_rules:
             for rule in field.validation_rules:
@@ -189,7 +195,7 @@ class ValidationService:
             is_valid, error_msg = self.validate_field(
                 field_name,
                 value,
-                config=None,
+                config=config if field_name.lstrip("-") == "tokenizer_max_length" else None,
                 validate_paths=validate_paths,
             )
             if not is_valid:

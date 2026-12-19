@@ -35,10 +35,10 @@
                     {% for type, icon, name in [
                         ('image', 'image', 'Image'), ('video', 'film', 'Video'), ('audio', 'music', 'Audio'),
                         ('caption', 'comment', 'Caption'), ('text_embeds', 'font', 'Text embeds'), ('image_embeds', 'images', 'Image embeds'),
-                        ('conditioning', 'sliders-h', 'Conditioning')
+                        ('conditioning', 'sliders-h', 'Conditioning'), ('text', 'tasks', 'Text')
                     ] %}
                     <button type="button" class="btn btn-outline-secondary add-dataset-btn" data-dataset-type="{{ type }}"
-                            {% if type in ('image', 'video') %}x-show="!isAudioModel"{% elif type == 'audio' %}x-show="isAudioModel"{% endif %}
+                            {% if type in ('image', 'video') %}x-show="!isAudioModel"{% elif type == 'audio' %}x-show="isAudioModel"{% elif type == 'text' %}x-show="$store.trainer.recordDatasetType === 'text'"{% endif %}
                             {% if type == 'conditioning' %}:disabled="!conditioningSupported" :title="conditioningSupported ? null : 'This model does not support conditioning'"{% endif %}
                             @click="addManualDataset('{{ type }}')">
                         <i class="fas fa-{{ icon }}" aria-hidden="true"></i> {{ name }}

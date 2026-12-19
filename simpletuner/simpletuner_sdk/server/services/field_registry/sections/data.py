@@ -1,4 +1,5 @@
 import logging
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 from simpletuner.helpers.image_manipulation.nsfw_classifier import DEFAULT_NSFW_CHECK_MODELS_CSV
@@ -10,6 +11,25 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+
+def model_tokenizer_length(field: ConfigField, model_family: str) -> ConfigField:
+    if model_family != "qwen4":
+        return field
+    return replace(
+        field,
+        ui_label="Context length (tokens)",
+        section="training_data",
+        importance=ImportanceLevel.ESSENTIAL,
+        order=4,
+        placeholder="16384",
+        help_text="Default 16,384 including media. An example over your limit stops training.",
+        tooltip="A higher limit uses more memory when long examples occur. Shorter batches pad to their longest example.",
+        validation_rules=[
+            ValidationRule(ValidationRuleType.MIN, value=2, message="A prediction needs at least two tokens"),
+            ValidationRule(ValidationRuleType.MAX, value=1048576, message="Qwen4 supports up to 1,048,576 positions"),
+        ],
+    )
 
 
 def register_data_fields(registry: "FieldRegistry") -> None:
@@ -553,7 +573,7 @@ def register_data_fields(registry: "FieldRegistry") -> None:
         )
     )
 
-    # Tokenizer Max Length (Danger mode only)
+    # The field service applies the model-specific visibility and limits.
     registry._add_field(
         ConfigField(
             name="tokenizer_max_length",
@@ -569,7 +589,6 @@ def register_data_fields(registry: "FieldRegistry") -> None:
             ],
             help_text="Override the tokenizer sequence length (advanced).",
             tooltip="Only adjust when you understand the model's tokenizer limits.",
-            dependencies=[FieldDependency(field="i_know_what_i_am_doing", operator="equals", value=True, action="show")],
             importance=ImportanceLevel.EXPERIMENTAL,
             order=2,
         )

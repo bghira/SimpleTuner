@@ -23,6 +23,7 @@ from simpletuner.helpers.data_backend.config.validators import (
     validate_webshart_window_shards,
 )
 from simpletuner.helpers.data_backend.dataset_types import DatasetType
+from simpletuner.helpers.data_backend.records import validate_record_datasets
 from simpletuner.helpers.data_backend.resolutions import expand_dataset_resolutions
 from simpletuner.helpers.data_backend.runtime.schedule import dataset_is_active
 from simpletuner.helpers.distillation.registry import DistillationRegistry
@@ -288,6 +289,12 @@ def compute_validations(
                 )
             )
 
+    try:
+        record_dataset = validate_record_datasets(datasets, model_family)
+    except ValueError as exc:
+        validations.append(ValidationMessage(field="datasets", message=str(exc), level="error"))
+        record_dataset = True
+
     # Check if this is a video-only model
     is_video_model = False
     requires_strict_video_inputs = False
@@ -356,7 +363,7 @@ def compute_validations(
                         level="error",
                     )
                 )
-    elif not relax_training_requirement:
+    elif not relax_training_requirement and not record_dataset:
         if image_count == 0:
             validations.append(
                 ValidationMessage(
@@ -367,7 +374,7 @@ def compute_validations(
             )
 
     text_embed_datasets = [dataset for dataset in datasets if _dataset_type(dataset) is DatasetType.TEXT_EMBEDS]
-    if not text_embed_datasets:
+    if not text_embed_datasets and not record_dataset:
         validations.append(
             ValidationMessage(
                 field="text_embeds",
@@ -375,7 +382,7 @@ def compute_validations(
                 level="info",
             )
         )
-    else:
+    elif text_embed_datasets:
         default_count = sum(1 for dataset in text_embed_datasets if bool(dataset.get("default")))
         if default_count == 0:
             validations.append(
@@ -477,7 +484,7 @@ def compute_validations(
     training_datasets = [
         dataset
         for dataset in datasets
-        if _dataset_type(dataset) in {DatasetType.IMAGE, DatasetType.VIDEO, DatasetType.AUDIO}
+        if _dataset_type(dataset) in {DatasetType.IMAGE, DatasetType.VIDEO, DatasetType.AUDIO, DatasetType.TEXT}
         and not (dataset.get("disabled") or dataset.get("disable"))
     ]
     if training_datasets:

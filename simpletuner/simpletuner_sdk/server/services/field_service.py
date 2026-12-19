@@ -23,7 +23,8 @@ from ..services.field_registry_wrapper import lazy_field_registry
 from ..utils.paths import resolve_config_path
 from .dataset_plan import DatasetPlanStore
 from .dataset_service import normalize_dataset_config_value
-from .field_registry import FieldType
+from .field_registry import FieldType, ValidationRuleType
+from .field_registry.sections.data import model_tokenizer_length
 
 logger = logging.getLogger(__name__)
 
@@ -1044,14 +1045,31 @@ class FieldService:
         is_video_model = self._is_video_model(combined_config)
 
         filtered_fields: List[Any] = []
+        selected_family = self._get_config_value(combined_config, "model_family")
 
         for field in fields:
             model_specific = getattr(field, "model_specific", None)
-            if model_specific:
-                selected_family = self._get_config_value(combined_config, "model_family")
-                if not selected_family or selected_family not in model_specific:
-                    continue
+            if model_specific and selected_family not in model_specific:
+                continue
             name = field.name
+            if name == "tokenizer_max_length":
+                if selected_family != "qwen4" and not self._is_danger_mode_enabled(combined_config):
+                    continue
+                field = model_tokenizer_length(field, selected_family)
+            if selected_family == "qwen4" and (
+                name.startswith(("scheduled_sampling_", "xm_", "nextlat_"))
+                or name
+                in {
+                    "resolution",
+                    "resolution_type",
+                    "caption_dropout_probability",
+                    "quantization_config",
+                    "quantize_activations",
+                    "gradient_checkpointing_offload_attention",
+                    "gradient_checkpointing_offload_prefetch",
+                }
+            ):
+                continue
 
             # Skip WebUI-only fields (fields marked with webui_only=True in the registry)
             if getattr(field, "webui_only", False):
@@ -1097,8 +1115,7 @@ class FieldService:
                     continue
 
             if name in {"hidream_use_load_balancing_loss", "hidream_load_balancing_loss_weight"}:
-                model_family = self._get_config_value(combined_config, "model_family")
-                if model_family != "hidream":
+                if selected_family != "hidream":
                     continue
 
             filtered_fields.append(field)
@@ -1272,6 +1289,12 @@ class FieldService:
             "order": getattr(field, "order", 0),
             "documentation": getattr(field, "documentation", None),
         }
+        if field.name == "tokenizer_max_length":
+            field_dict["validation_context"] = {"model_family": self._get_config_value(config_values, "model_family")}
+            bounds = {rule.rule_type: rule.value for rule in field.validation_rules}
+            field_dict["min"] = bounds[ValidationRuleType.MIN]
+            field_dict["max"] = bounds[ValidationRuleType.MAX]
+            field_dict["step"] = 1
         if field.tab in ("hardware", "publishing"):
             field_dict["easy_mode"] = field.name in {
                 "num_processes",
@@ -1583,6 +1606,10 @@ class FieldService:
                     else:
                         normalized_options.append({"value": choice, "label": str(choice)})
 
+                if field.name == "base_model_precision":
+                    supported = getattr(self._get_model_class(config_values), "SUPPORTED_BASE_PRECISIONS", None)
+                    if supported:
+                        normalized_options = [option for option in normalized_options if option["value"] in supported]
                 if (
                     field.name == "report_to"
                     and field_value

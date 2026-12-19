@@ -250,11 +250,51 @@ def register_training_fields(registry: "FieldRegistry") -> None:
             validation_rules=[
                 ValidationRule(ValidationRuleType.CHOICES, value=["torch", "torch-ffn", "unsloth", "unsloth-ffn"]),
             ],
-            help_text="Backend and scope for gradient checkpointing. PyTorch recomputes activations; Unsloth offloads to CPU.",
+            help_text="Unsloth offloads saved activations to CPU (requires CUDA). FFN-only checkpoints the feed-forward network.",
             tooltip="FFN-only variants checkpoint the feed-forward side on supported models for a cheaper memory trade.",
             importance=ImportanceLevel.ADVANCED,
             order=2,
             documentation="OPTIONS.md#--gradient_checkpointing_backend",
+        )
+    )
+
+    # Gradient Checkpointing Interval
+    registry._add_field(
+        ConfigField(
+            name="gradient_checkpointing_interval",
+            arg_name="--gradient_checkpointing_interval",
+            ui_label="Gradient Checkpointing Interval",
+            field_type=FieldType.NUMBER,
+            tab="model",
+            section="memory_optimization",
+            default_value=None,
+            validation_rules=[ValidationRule(ValidationRuleType.MIN, value=1, message="Interval must be at least 1")],
+            dependencies=[FieldDependency(field="gradient_checkpointing", operator="equals", value=True, action="enable")],
+            help_text="Leave blank to checkpoint every block. Set 2 to group blocks in pairs on supported models.",
+            tooltip="For segmented models such as Qwen4, an interval of 2 checkpoints blocks in pairs. With FFN-only checkpointing or Musubi block swap, Qwen4 checkpoints every second block. Add a stride to choose which blocks to skip.",
+            importance=ImportanceLevel.ADVANCED,
+            order=3,
+            documentation="OPTIONS.md#--gradient_checkpointing_interval",
+        )
+    )
+
+    # Gradient Checkpointing Segment Stride
+    registry._add_field(
+        ConfigField(
+            name="gradient_checkpointing_segment_stride",
+            arg_name="--gradient_checkpointing_segment_stride",
+            ui_label="Gradient Checkpointing Segment Stride",
+            field_type=FieldType.NUMBER,
+            tab="model",
+            section="memory_optimization",
+            default_value=None,
+            validation_rules=[ValidationRule(ValidationRuleType.MIN, value=1, message="Stride must be at least 1")],
+            dependencies=[FieldDependency(field="gradient_checkpointing", operator="equals", value=True, action="enable")],
+            help_text="With interval 2 and stride 4, checkpoint two blocks, run two normally, then repeat.",
+            tooltip="Use with interval as segment width. interval=2 and stride=4 checkpoints two blocks, runs the next two blocks normally, and repeats on supported whole-block paths.",
+            importance=ImportanceLevel.ADVANCED,
+            order=4,
+            documentation="OPTIONS.md#--gradient_checkpointing_segment_stride",
         )
     )
 
@@ -270,7 +310,7 @@ def register_training_fields(registry: "FieldRegistry") -> None:
             help_text="Move attention-side saved activations to CPU instead of keeping them in VRAM",
             tooltip="Works on supported attention/FFN split blocks. Best paired with FFN-only checkpointing when attention transfer is cheaper than recompute.",
             importance=ImportanceLevel.ADVANCED,
-            order=3,
+            order=5,
             documentation="OPTIONS.md#--gradient_checkpointing_offload_attention",
         )
     )
@@ -293,7 +333,7 @@ def register_training_fields(registry: "FieldRegistry") -> None:
             help_text="Maximum number of distinct pinned CPU tensor buckets for activation offload",
             tooltip="Set 0 to disable pinned-memory pooling. Once the cap is reached, unseen tensor shapes use normal CPU memory.",
             importance=ImportanceLevel.ADVANCED,
-            order=4,
+            order=6,
             documentation="OPTIONS.md#--gradient_checkpointing_offload_pin_memory_max_buckets",
         )
     )
@@ -315,7 +355,7 @@ def register_training_fields(registry: "FieldRegistry") -> None:
             help_text="Learn activation restore order and prefetch CPU-offloaded tensors back to GPU",
             tooltip="Experimental. Can overlap H2D restore with backward compute after the runtime has observed a stable unpack order.",
             importance=ImportanceLevel.ADVANCED,
-            order=5,
+            order=7,
             documentation="OPTIONS.md#--gradient_checkpointing_offload_prefetch",
         )
     )
@@ -538,6 +578,7 @@ def register_training_fields(registry: "FieldRegistry") -> None:
                 "ltxvideo2",
                 "kandinsky5-video",
                 "kandinsky6_video",
+                "qwen4",
                 "qwen_image",
                 "flux",
                 "flux2",
@@ -571,6 +612,7 @@ def register_training_fields(registry: "FieldRegistry") -> None:
                 "ltxvideo2",
                 "kandinsky5-video",
                 "kandinsky6_video",
+                "qwen4",
                 "qwen_image",
                 "flux",
                 "flux2",
