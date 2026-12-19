@@ -7,6 +7,7 @@ from .base import BaseBackendConfig
 from .distillation_cache import DistillationCacheBackendConfig
 from .image import ImageBackendConfig
 from .image_embed import ImageEmbedBackendConfig
+from .records import RecordBackendConfig
 from .text_embed import TextEmbedBackendConfig
 
 try:  # pragma: no cover - graceful fallback when optional module missing
@@ -34,6 +35,7 @@ except ModuleNotFoundError:  # pragma: no cover - legacy environments
 
 __all__ = [
     "BaseBackendConfig",
+    "RecordBackendConfig",
     "ImageBackendConfig",
     "TextEmbedBackendConfig",
     "ImageEmbedBackendConfig",
@@ -49,6 +51,8 @@ def create_backend_config(backend_dict: dict, args: dict) -> BaseBackendConfig:
     if backend_dict.get("data_generator") is not None and dataset_type is not DatasetType.CAPTION:
         raise ValueError("data_generator is only valid for dataset_type=caption.")
 
+    if dataset_type is DatasetType.TEXT:
+        return RecordBackendConfig.from_dict(backend_dict, args)
     if dataset_type is DatasetType.TEXT_EMBEDS:
         return TextEmbedBackendConfig.from_dict(backend_dict, args)
     elif dataset_type is DatasetType.IMAGE_EMBEDS:

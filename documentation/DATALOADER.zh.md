@@ -59,10 +59,40 @@
 
 ### `dataset_type`
 
-- **取值:** `image` | `video` | `audio` | `caption` | `text_embeds` | `image_embeds` | `conditioning_image_embeds` | `conditioning`
+- **取值:** `image` | `video` | `audio` | `caption` | `text` | `text_embeds` | `image_embeds` | `conditioning_image_embeds` | `conditioning`
 - **说明:** `image`、`video`、`audio` 数据集包含主要训练样本。`text_embeds` 存放文本编码器缓存输出，`image_embeds` 存放 VAE 潜变量（当模型使用时），`conditioning_image_embeds` 存放条件图像嵌入缓存（例如 Wan 2.2 I2V 的 CLIP 视觉特征）。当数据集标记为 `conditioning` 时，可通过 [conditioning_data 选项](#conditioning_data) 与 `image` 数据集配对。
 - **注记:** 文本/图像嵌入数据集的定义不同于图像数据集。文本嵌入数据集只存储文本嵌入对象；图像数据集存储训练数据。
 - **注记:** 不要在**同一个**数据集中混合图片和视频。请分开配置。
+
+### `text`
+
+在数据集页面选择 **Add text dataset**，指定本地文件夹，点击 **Preview first record**。文件夹及其子目录中 .jsonl 文件的每一行都是一个样本。将 `shuffle` 设为 `false` 可保留顺序。恢复训练时请保持文件和采样设置不变。
+
+```json
+[{"id":"chat","type":"local","dataset_type":"text","instance_data_dir":"data/chat","train_batch_size":1,"shuffle":true}]
+```
+
+用 `record_file`（Record file）指定单个相对路径，如 `train.parquet`，即可只读取该文件。支持 JSONL、JSON 数组、带表头的文本列 CSV 和 Parquet。表格数据会用临时磁盘空间实现随机读取。自动识别 Alpaca（`instruction`、可选的 `input`、`output`）、ShareGPT（`conversations` 中的 `from` 和 `value`）及 `messages`。当 `prompt` 和 `completion` 都是消息列表时，仅训练 `completion` 中的助手回复。
+
+纯文本训练所有下一个词元。问答对和对话只计算助手回复的损失。可选的系统消息之后，用户和助手轮流发言。助手可包含 `reasoning_content`。视频可选 `fps` 或 `num_frames`。超过 `--tokenizer_max_length`（默认 16,384，包含媒体）的记录会被拒绝。
+
+任一用户轮次都可以包含 `text`、`image` 和 `video` 块，路径相对于数据集目录。顶层 `images` 和 `videos` 默认放在首个用户轮次，也可以用对应的占位符指定位置。支持 `tools`、助手的 `tool_calls` 和 ID 匹配的 `tool` 回复。训练目标包括工具调用和助手回复，工具结果仅提供上下文。
+
+```jsonl
+{"text":"A robin is a bird."}
+{"prompt":"What is on the table?","completion":"A pear.","images":["photo.jpg"]}
+{"messages":[{"role":"user","content":"What moves?"},{"role":"assistant","content":"A train."}],"videos":["clip.mp4"],"media_kwargs":{"num_frames":8}}
+{"instruction":"Summarize","input":"A train stops.","output":"The train halted."}
+{"conversations":[{"from":"human","value":"Name a color."},{"from":"gpt","value":"Blue."}]}
+{"messages":[{"role":"user","content":[{"type":"image","image":"photo.jpg"},{"type":"text","text":"What fruit?"}]},{"role":"assistant","content":"A pear."}]}
+```
+
+从 Hub 导入数据划分，在训练前检查词元数。每个 `--column TARGET=SOURCE` 选择一列，省略映射则保留全部列。可用 `--subset`、`--split`、`--revision` 或 `--limit` 限定范围。检查时执行可信的 Qwen4 处理器代码，无需加载模型权重。发现超长样本时返回非零状态码。用 `--record-file` 指定单个文件。
+
+```bash
+simpletuner text import tatsu-lab/alpaca data/chat/train.jsonl --column instruction=instruction --column input=input --column output=output --limit 100
+simpletuner text inspect data/chat --trust-remote-code --context-length 16384
+```
 
 ### `caption_file_extensions`
 
@@ -113,7 +143,7 @@
 
 对于图像和视频数据集，单个正整数适用于所有分辨率。若要在高分辨率下减小批大小，可将 `"resolution": [512, 1024]` 与 `"train_batch_size": [8, 2]` 搭配使用。这样，分辨率为 512 时每批使用 8 个样本，1024 时使用 2 个。两个列表的长度必须相同，按顺序一一对应。重复的分辨率也要计入长度，并指定相同的批大小。在 WebUI 的 **Sampling → Batch Size** 中输入 `8, 2`。
 
-- **训练行为:** 独立采样的主要数据集（`image`、`video`、`audio`、`caption`）使用解析后的值作为训练微批大小。`conditioning` 是配对的辅助数据；其解析值仍可用于确定元数据 bucket 的大小，但不会生成独立的训练微批，也不会单独计入优化器更新的样本总数。
+- **训练行为:** 独立采样的主要数据集（`image`、`video`、`audio`、`caption`、`text`）使用解析后的值作为训练微批大小。`conditioning` 是配对的辅助数据；其解析值仍可用于确定元数据 bucket 的大小，但不会生成独立的训练微批，也不会单独计入优化器更新的样本总数。
 - **说明:** 为此数据集覆盖全局 `--train_batch_size`。对于主要数据集，解析后的值控制采样器微批大小、bucket 大小以及每次被选中时的即时样本数；对于 `conditioning`，它只影响元数据和 bucket 准备。不设置时使用全局值。
 - **梯度累积:** 一个累积窗口可以选中解析后微批大小不同的数据集。一次优化器更新的全局样本总数，是所有累积微步和所有数据并行 rank 上实际本地微批大小之和；被选中且没有覆盖值的数据集在对应 rank 上使用全局默认值。
 - **全局参考值:** 训练器级学习率缩放，以及其他必须使用单个固定批大小的静态配置或报告，仍以全局 `--train_batch_size` 为准。因此，混用数据集覆盖值时，常用的全局/有效批大小公式只是配置参考值，并不表示每次优化器更新的准确样本数。

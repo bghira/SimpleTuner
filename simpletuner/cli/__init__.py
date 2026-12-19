@@ -47,6 +47,10 @@ def create_parser() -> argparse.ArgumentParser:
     # --- train command ---
     _add_train_parser(subparsers)
 
+    from . import text
+
+    text.add_parser(subparsers)
+
     # --- examples command ---
     _add_examples_parser(subparsers)
 

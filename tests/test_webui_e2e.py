@@ -5365,6 +5365,163 @@ class BasicConfigurationFlowTestCase(_TrainerPageMixin, WebUITestCase):
 
     MAX_BROWSERS = 1
 
+    def test_qwen4_precision_and_decoder_offload(self) -> None:
+        self.with_sample_environment()
+        path = self.config_dir / "test-config" / "config.json"
+        config = {
+            **json.loads(path.read_text()),
+            "--model_family": "qwen4",
+            "--model_flavour": "35b-a3b",
+            "--pretrained_model_name_or_path": "Qwen/Qwen4-35B-A3B",
+            "--base_model_precision": "int8-sdnq",
+            "--quantize_via": "pipeline",
+            "--musubi_blocks_to_swap": 8,
+        }
+        path.write_text(json.dumps(config), encoding="utf-8")
+
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#model")
+            self._trainer_page(driver).wait_for_tab("model")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 10)
+            tab = driver.find_element(By.ID, "model-tab-content")
+
+            def click(element):
+                driver.execute_script("arguments[0].scrollIntoView({block: 'center', behavior: 'instant'})", element)
+                element.click()
+
+            click(tab.find_element(By.CSS_SELECTOR, '[data-mode="easy"]'))
+            summary = wait.until(EC.visibility_of_element_located((By.XPATH, "//summary[contains(.,'Manual offloading')]")))
+            click(summary)
+            wait.until(EC.visibility_of_element_located((By.ID, "ez_block_swap")))
+            self.assertEqual(driver.find_element(By.ID, "ez_block_swap").get_property("value"), "20")
+            wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, "#ez_ramtorch option[value=decoder]")))
+            Select(driver.find_element(By.ID, "ez_ramtorch")).select_by_value("decoder")
+            wait.until(lambda d: d.find_element(By.ID, "ramtorch").is_selected())
+            self.assertEqual(driver.find_element(By.ID, "musubi_blocks_to_swap").get_property("value"), "0")
+            click(tab.find_element(By.XPATH, ".//button[normalize-space()='50%']"))
+            wait.until(lambda d: not d.find_element(By.ID, "ramtorch").is_selected())
+            click(tab.find_element(By.CSS_SELECTOR, '[data-mode="full"]'))
+            blocks = wait.until(EC.visibility_of_element_located((By.ID, "musubi_blocks_to_swap")))
+            self.assertEqual(blocks.get_property("value"), "20")
+            precision = Select(driver.find_element(By.ID, "base_model_precision"))
+            self.assertEqual(
+                {o.get_attribute("value") for o in precision.options} - {""},
+                {"no_change", "int8-quanto", "int8-torchao", "int8-sdnq"},
+            )
+            self.assertEqual(precision.first_selected_option.get_attribute("value"), "int8-sdnq")
+            self.assertEqual(driver.find_element(By.ID, "quantize_via").get_property("value"), "pipeline")
+            self.assertFalse(tab.find_elements(By.ID, "quantization_config"))
+
+        self.for_each_browser("test_qwen4_precision_and_decoder_offload", scenario)
+
+    def test_qwen4_context_length_round_trip(self) -> None:
+        self.with_sample_environment()
+        path = self.config_dir / "test-config" / "config.json"
+        config = {
+            **json.loads(path.read_text()),
+            "--model_family": "qwen4",
+            "--model_flavour": "35b-a3b",
+            "--pretrained_model_name_or_path": "Qwen/Qwen4-35B-A3B",
+        }
+        path.write_text(json.dumps(config), encoding="utf-8")
+
+        def scenario(driver, _browser):
+            wait = WebDriverWait(driver, 10)
+
+            def context_field():
+                self._trainer_page(driver).wait_for_tab("basic")
+                self.dismiss_onboarding(driver)
+                full = driver.find_element(By.CSS_SELECTOR, '#basic-tab-content [data-mode="full"]')
+                if full.is_enabled():
+                    full.click()
+                return wait.until(EC.visibility_of_element_located((By.ID, "tokenizer_max_length")))
+
+            driver.get(f"{self.base_url}/web/trainer#basic")
+            field = context_field()
+            self.assertEqual(field.get_attribute("max"), "1048576")
+            field.clear()
+            field.send_keys("65536", Keys.TAB)
+            save = (By.CSS_SELECTOR, "button[aria-label='Save configuration']")
+            wait.until(EC.element_to_be_clickable(save)).click()
+            wait.until(EC.element_to_be_clickable((By.ID, "confirmSaveConfigButton"))).click()
+            wait.until(lambda d: not d.find_element(*save).is_enabled())
+            driver.refresh()
+            self.assertEqual(context_field().get_property("value"), "65536")
+            self.assertFalse(driver.find_element(By.ID, "field-feedback-tokenizer_max_length").is_displayed())
+
+        self.for_each_browser("qwen_context", scenario)
+
+    def test_qwen4_checkpointing_and_attention_round_trip(self) -> None:
+        self.with_sample_environment()
+        path = self.config_dir / "test-config" / "config.json"
+        config = {
+            **json.loads(path.read_text()),
+            "--model_family": "qwen4",
+            "--model_flavour": "35b-a3b",
+            "--pretrained_model_name_or_path": "Qwen/Qwen4-35B-A3B",
+            "--gradient_checkpointing": True,
+            "--gradient_checkpointing_backend": "torch",
+            "--attention_mechanism": "native",
+        }
+        path.write_text(json.dumps(config), encoding="utf-8")
+
+        def scenario(driver, _browser):
+            wait = WebDriverWait(driver, 10)
+            save = (By.CSS_SELECTOR, "button[aria-label='Save configuration']")
+
+            def click(element):
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", element)
+                element.click()
+
+            def fields():
+                self._trainer_page(driver).wait_for_tab("model")
+                self.dismiss_onboarding(driver)
+                full = driver.find_element(By.CSS_SELECTOR, '#model-tab-content [data-mode="full"]')
+                if full.is_enabled():
+                    click(full)
+                attention = driver.find_element(By.ID, "attention_mechanism")
+                if not attention.is_displayed():
+                    click(
+                        driver.find_element(
+                            By.CSS_SELECTOR, '[data-bs-target="#advanced-content-memory_optimization_advanced"]'
+                        )
+                    )
+                return [
+                    wait.until(EC.visibility_of_element_located((By.ID, name)))
+                    for name in (
+                        "gradient_checkpointing_backend",
+                        "gradient_checkpointing_interval",
+                        "gradient_checkpointing_segment_stride",
+                        "attention_mechanism",
+                    )
+                ]
+
+            driver.get(f"{self.base_url}/web/trainer#model")
+            backend, interval, stride, attention = fields()
+            self.assertFalse(driver.find_elements(By.ID, "gradient_checkpointing_offload_attention"))
+            selection = Select(attention)
+            self.assertIn("kohaku-fa", [option.get_attribute("value") for option in selection.options])
+            sage_usage = (By.ID, "sageattention_usage")
+            selection.select_by_value("sageattention")
+            wait.until(EC.visibility_of_element_located(sage_usage))
+            selection.select_by_value("kohaku-fa-auto")
+            wait.until(EC.invisibility_of_element_located(sage_usage))
+            Select(backend).select_by_value("unsloth-ffn")
+            for element, value in ((interval, "2"), (stride, "4")):
+                click(element)
+                element.clear()
+                element.send_keys(value, Keys.TAB)
+            click(wait.until(EC.element_to_be_clickable(save)))
+            click(wait.until(EC.element_to_be_clickable((By.ID, "confirmSaveConfigButton"))))
+            wait.until(lambda d: not d.find_element(*save).is_enabled())
+            driver.refresh()
+            self.assertEqual(
+                [field.get_property("value") for field in fields()], ["unsloth-ffn", "2", "4", "kohaku-fa-auto"]
+            )
+
+        self.for_each_browser("qwen_checkpointing", scenario)
+
     def test_z_image_environment_model_selection(self) -> None:
         env_dir = self.config_dir / "z-image-turbo"
         env_dir.mkdir()
@@ -10811,6 +10968,95 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
                 driver.refresh()
 
         self.for_each_browser("dataset_resolution_list", scenario)
+
+    def test_text_dataset_preview_and_save(self) -> None:
+        root = self.config_dir / "texts"
+        root.mkdir()
+        self.seed_defaults(datasets_dir=root)
+        row = {
+            "prompt": "Describe what happened.",
+            "completion": "A training job failed.",
+            "images": ["screenshot.png"],
+            "videos": ["video.mp4"],
+        }
+        (root / "screenshot.png").touch()
+        (root / "video.mp4").touch()
+        (root / "tickets.jsonl").write_text(json.dumps(row) + "\n")
+        (root / "alpaca.json").write_text(json.dumps([{"instruction": "Summarize", "input": "Steps", "output": "OK"}]))
+        config_path = self.config_dir / "default" / "config.json"
+        config = json.loads(config_path.read_text())
+        config.update(
+            {
+                "--model_family": "qwen4",
+                "--model_flavour": "35b-a3b",
+                "--model_type": "lora",
+                "--pretrained_model_name_or_path": "Qwen/Qwen4-35B-A3B",
+                "--trust_remote_code": True,
+            }
+        )
+        config_path.write_text(json.dumps(config))
+
+        def scenario(driver, _browser):
+            page = self._trainer_page(driver)
+            datasets_tab = DatasetsTab(driver, base_url=self.base_url)
+            wait = WebDriverWait(driver, 12)
+
+            def visible(selector):
+                element = wait.until(
+                    lambda d: next((e for e in d.find_elements(By.CSS_SELECTOR, selector) if e.is_displayed()), False)
+                )
+                driver.execute_script("arguments[0].scrollIntoView({block:'center', behavior:'instant'})", element)
+                return element
+
+            def open_editor():
+                toggle = visible(".list-item-toggle")
+                if toggle.get_attribute("aria-expanded") != "true":
+                    toggle.click()
+                visible(".dataset-list-item-expanded [data-editor-tab=storage]").click()
+                return visible(".dataset-list-item-expanded textarea[placeholder='/path/to/data']")
+
+            page.navigate_to_trainer()
+            self.dismiss_onboarding(driver)
+            page.switch_to_datasets_tab()
+            page.wait_for_tab("datasets")
+            add = visible(".dataset-setup-actions .btn-primary")
+            self.assertIn("Add text dataset", add.text)
+            add.click()
+            directory = open_editor()
+            directory.send_keys(str(root), Keys.TAB)
+            visible("[data-preview-record]:enabled").click()
+            self.assertIn("Conversation 1 response", visible(".dataset-list-item-expanded table tbody tr").text)
+            self.assertEqual(visible("[data-record-inputs]").text, "1 image · 1 video")
+            record_file = visible(".dataset-list-item-expanded [data-setting=record_file]")
+            record_file.send_keys("alpaca.json", Keys.TAB)
+            visible("[data-preview-record]:enabled").click()
+            self.assertIn("Alpaca 1 response", visible(".dataset-list-item-expanded table tbody tr").text)
+            visible(".dataset-list-item-expanded [data-editor-tab=sampling]").click()
+            self.assertFalse(driver.find_elements(By.CSS_SELECTOR, ".dataset-list-item-expanded [id^=regularisation-]"))
+            visible(".dataset-list-item-expanded input[data-setting=shuffle]").click()
+            visible(".dataset-list-item-expanded input[data-setting=train_batch_size]").send_keys("3", Keys.TAB)
+            datasets_tab.save_datasets()
+            (persisted,) = json.loads(config_path.with_name("multidatabackend.json").read_text())
+            self.assertEqual(persisted["dataset_type"], "text")
+            self.assertEqual(persisted["record_file"], "alpaca.json")
+            self.assertEqual(persisted["train_batch_size"], 3)
+            self.assertFalse(persisted["shuffle"])
+            self.assertNotIn("resolution", persisted)
+            self.assertNotIn("cache_dir_vae", persisted)
+            page.navigate_to_trainer()
+            self.dismiss_onboarding(driver)
+            page.switch_to_datasets_tab()
+            page.wait_for_tab("datasets")
+            self.assertEqual(open_editor().get_attribute("value"), str(root))
+            self.assertEqual(
+                visible(".dataset-list-item-expanded [data-setting=record_file]").get_property("value"), "alpaca.json"
+            )
+            visible("[data-preview-record]:enabled").click()
+            self.assertIn("Alpaca 1 response", visible(".dataset-list-item-expanded table tbody tr").text)
+            visible(".dataset-list-item-expanded [data-editor-tab=sampling]").click()
+            self.assertFalse(visible(".dataset-list-item-expanded input[data-setting=shuffle]").is_selected())
+
+        self.for_each_browser("test_text_dataset_preview_and_save", scenario)
 
     def test_dataset_train_batch_size_marks_unsaved_and_saves_clean_json(self) -> None:
         """Dataset train_batch_size should only render and serialize for supported dataset types."""

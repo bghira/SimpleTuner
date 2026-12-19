@@ -362,6 +362,15 @@ PIPELINE_PRESET_BUILDERS: dict[str, Callable[[Any, Optional[Mapping[str, Any]], 
 }
 
 
+QWEN4_INT8_PRESETS = frozenset({"int8-quanto", "int8-torchao", "int8-sdnq"})
+
+
+def pipeline_quantization_presets(model_family):
+    if model_family == "qwen4":
+        return QWEN4_INT8_PRESETS
+    return PIPELINE_QUANTIZATION_PRESETS
+
+
 def get_pipeline_quantization_builder(
     preset: Optional[str],
 ) -> Optional[Callable[[Any, Optional[Mapping[str, Any]], str], Any]]:
@@ -480,7 +489,9 @@ def _quanto_model(
     logger.info(f"Quantising {model.__class__.__name__}. Using {model_precision}.")
     weight_quant = _quanto_type_map(model_precision)
     extra_quanto_args = {}
-    if StateTracker.get_args().model_family in ["sd3", "ltxvideo", "wan", "wan_s2v", "infinitetalk"]:
+    if getattr(StateTracker.get_args(), "model_family", None) == "qwen4":
+        extra_quanto_args["include"] = ["model.language_model.layers.*"]
+    elif StateTracker.get_args().model_family in ["sd3", "ltxvideo", "wan", "wan_s2v", "infinitetalk"]:
         extra_quanto_args["exclude"] = [
             # Norm layers of all types
             "*norm*",  # catches *.norm, .norm1, .norm2, .norm_q, .norm_k, .norm_out, etc.
@@ -704,10 +715,12 @@ def _torchao_model(
         logger.warning("Activation quantisation is not used in TorchAO. This will be ignored.")
 
     if model_precision == "int8-torchao":
-        quantize_(
-            model,
-            int8_weight_only_quantized_training(),  # , filter_fn=_torchao_filter_fn
-        )
+        options = {}
+        if getattr(StateTracker.get_args(), "model_family", None) == "qwen4":
+            options["filter_fn"] = lambda mod, name: isinstance(mod, torch.nn.Linear) and name.startswith(
+                "model.language_model.layers."
+            )
+        quantize_(model, int8_weight_only_quantized_training(), **options)
     elif model_precision == "int8dq-torchao":
         quantize_(
             model,
@@ -1003,30 +1016,8 @@ def _default_sdnq_use_quantized_matmul(
     return sdnq_use_torch_compile
 
 
-def _sdnq_model(
-    model,
-    model_precision,
-    base_model_precision=None,
-    quantize_activations: bool = False,
-):
-    """
-    Quantize a model using SDNQ (SD.Next Quantization Engine).
-
-    SDNQ works on AMD, Apple, and NVIDIA hardware without platform-specific gating.
-
-    Precision recommendations from Disty0:
-    - Full finetune: uint8, uint16, fp16
-    - LoRA training (frozen weights): int8, int6, int5, uint5, uint4, uint3, uint2
-    - Below 5 bits: use_svd=True with svd_steps=8 recommended
-    """
-    if model_precision is None:
-        model_precision = base_model_precision
-    if model is None:
-        return model
-    if model_precision == "no_change" or model_precision is None:
-        logger.info(f"...No quantisation applied to {model.__class__.__name__}.")
-        return model
-
+def sdnq_training_options(args, model_precision, model=None):
+    """Build the same training options for in-place and Transformers SDNQ quantization."""
     # Map precision string to SDNQ weights_dtype before importing SDNQ so invalid
     # user input reports as a configuration error, not as an optional dependency
     # error from the installed SDNQ package.
@@ -1049,7 +1040,6 @@ def _sdnq_model(
         raise ValueError(f"Invalid SDNQ precision level: {model_precision}")
 
     configure_sdnq_compile_mode()
-    args = StateTracker.get_args()
 
     try:
         # Silence sdnq startup logs
@@ -1069,7 +1059,6 @@ def _sdnq_model(
     sdnq_tensorwise_fp8_matmul = getattr(sdnq_common, "use_tensorwise_fp8_matmul", False)
     sdnq_use_torch_compile = getattr(sdnq_common, "use_torch_compile", False)
 
-    logger.info(f"Quantising {model.__class__.__name__} using SDNQ. Precision: {model_precision}.")
     weights_dtype = getattr(args, "sdnq_weights_dtype", None) or weights_dtype
 
     # Determine bit depth for SVD recommendation
@@ -1099,7 +1088,9 @@ def _sdnq_model(
     # Only add custom exclusions if needed
     # Use "." prefix for root-level modules (per Disty0's recommendation)
     modules_to_not_convert = []
-    if args.model_family == "flux":
+    if args.model_family == "qwen4":
+        modules_to_not_convert.extend([".lm_head", ".model.visual"])
+    elif args.model_family == "flux":
         # Use ".proj_out" for root level proj_out in Flux (inner layers also have proj_out)
         modules_to_not_convert.append(".proj_out")
     elif args.model_family == "mageflow":
@@ -1176,6 +1167,20 @@ def _sdnq_model(
         "modules_dtype_dict": getattr(args, "sdnq_modules_dtype_dict", None),
         "modules_quant_config": getattr(args, "sdnq_modules_quant_config", None),
     }
+    logger.info(
+        "SDNQ config: weights_dtype=%s, matmul_dtype=%s, group_size=%s, qmm=%s, compile=%s, fp8_mm=%s, tensorwise_fp8=%s, svd=%s, hadamard=%s.",
+        weights_dtype,
+        quantized_matmul_dtype,
+        group_size,
+        use_quantized_matmul,
+        sdnq_use_torch_compile,
+        sdnq_fp8_mm_supported,
+        sdnq_tensorwise_fp8_matmul,
+        use_svd,
+        use_hadamard,
+    )
+    if use_svd:
+        logger.info(f"SDNQ: Using SVD with {svd_steps} steps for {weights_dtype} precision.")
     sdnq_supported_kwargs = set(signature(sdnq_training_post_load_quant).parameters)
     unsupported_requested = []
     if use_hadamard and "use_hadamard" not in sdnq_supported_kwargs:
@@ -1195,24 +1200,40 @@ def _sdnq_model(
         raise ValueError(
             "The installed SDNQ package does not support these SimpleTuner options: " + ", ".join(unsupported_requested)
         )
-    sdnq_kwargs = {key: value for key, value in sdnq_kwargs.items() if key in sdnq_supported_kwargs}
+    return {key: value for key, value in sdnq_kwargs.items() if key in sdnq_supported_kwargs}
+
+
+def _sdnq_model(
+    model,
+    model_precision,
+    base_model_precision=None,
+    quantize_activations: bool = False,
+):
+    """
+    Quantize a model using SDNQ (SD.Next Quantization Engine).
+
+    SDNQ works on AMD, Apple, and NVIDIA hardware without platform-specific gating.
+
+    Precision recommendations from Disty0:
+    - Full finetune: uint8, uint16, fp16
+    - LoRA training (frozen weights): int8, int6, int5, uint5, uint4, uint3, uint2
+    - Below 5 bits: use_svd=True with svd_steps=8 recommended
+    """
+    if model_precision is None:
+        model_precision = base_model_precision
+    if model is None:
+        return model
+    if model_precision == "no_change" or model_precision is None:
+        logger.info(f"...No quantisation applied to {model.__class__.__name__}.")
+        return model
+
+    sdnq_kwargs = sdnq_training_options(StateTracker.get_args(), model_precision, model)
+    from sdnq.training import sdnq_training_post_load_quant
+
+    logger.info(f"Quantising {model.__class__.__name__} using SDNQ. Precision: {model_precision}.")
 
     try:
         model = sdnq_training_post_load_quant(model, **sdnq_kwargs)
-        logger.info(
-            "SDNQ config: weights_dtype=%s, matmul_dtype=%s, group_size=%s, qmm=%s, compile=%s, fp8_mm=%s, tensorwise_fp8=%s, svd=%s, hadamard=%s.",
-            weights_dtype,
-            quantized_matmul_dtype,
-            group_size,
-            use_quantized_matmul,
-            sdnq_use_torch_compile,
-            sdnq_fp8_mm_supported,
-            sdnq_tensorwise_fp8_matmul,
-            use_svd,
-            use_hadamard,
-        )
-        if use_svd:
-            logger.info(f"SDNQ: Using SVD with {svd_steps} steps for {weights_dtype} precision.")
     except Exception as e:
         if "out of memory" in str(e).lower():
             logger.error("GPU ran out of memory during SDNQ quantisation. Use --quantize_via=cpu to use CPU quantisation.")

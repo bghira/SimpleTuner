@@ -19,24 +19,41 @@ def cached_shapes(paths):
                 yield name, weights.get_slice(name).get_shape()
 
 
-def _lokr_parameters(settings, shapes):
-    from lycoris.functional import factorization
-
+def _lokr_parameters(settings, shapes, groups):
     if not isinstance(settings, dict) or settings.get("algo") != "lokr":
         return None
     preset = settings.get("apply_preset") or {}
-    if (
-        not isinstance(preset, dict)
-        or preset.get("target_module") != ["Attention"]
-        or any(preset.get(key) for key in ("target_name", "exclude_name", "name_algo_map"))
+    if not isinstance(preset, dict) or any(
+        preset.get(key) for key in ("target_name", "exclude_name", "name_algo_map", "use_fnmatch")
     ):
         return None
     overrides = preset.get("module_algo_map") or {}
-    if not isinstance(overrides, dict):
+    modules = preset.get("target_module", [])
+    if not isinstance(overrides, dict) or not isinstance(modules, list):
         return None
-    options = {**settings, **overrides.get("Attention", {})}
-    if options["algo"] != "lokr" or options.get("train_norm") or options.get("dora_wd"):
-        return None
+    targets = set(modules) | overrides.keys()
+    if not targets and groups:
+        targets = {"Attention"}
+    if not groups:
+        if modules != ["Attention"]:
+            return None
+        groups = {"Attention": r"(?:^|\.)(?:attn|attention)\d*\."}
+    count = 0
+    for group in targets:
+        if group not in groups:
+            return None
+        options = {**settings, **overrides.get(group, {})}
+        if options["algo"] != "lokr" or options.get("train_norm") or options.get("dora_wd"):
+            return None
+        for name, shape in shapes.items():
+            if len(shape) == 2 and name.endswith(".weight") and re.search(groups[group], name.removesuffix(".weight")):
+                count += _lokr_linear_parameters(options, shape)
+    return count or None
+
+
+def _lokr_linear_parameters(options, shape):
+    from lycoris.functional import factorization
+
     factor = int(options.get("factor", -1))
     rank = int(options.get("dim") or options.get("linear_dim", 4))
     full = _is_truthy(options.get("full_matrix"))
@@ -46,16 +63,11 @@ def _lokr_parameters(settings, shapes):
             return rank * (rows + columns)
         return rows * columns
 
-    count = 0
-    for name, shape in shapes.items():
-        if len(shape) != 2 or not name.endswith(".weight") or not re.search(r"(?:^|\.)(?:attn|attention)\d*\.", name):
-            continue
-        a, b = factorization(shape[0], factor)
-        c, d = factorization(shape[1], factor)
-        if options.get("unbalanced_factorization"):
-            a, b = b, a
-        count += matrix(a, c, options.get("decompose_both")) + matrix(b, d, True)
-    return count or None
+    a, b = factorization(shape[0], factor)
+    c, d = factorization(shape[1], factor)
+    if options.get("unbalanced_factorization"):
+        a, b = b, a
+    return matrix(a, c, options.get("decompose_both")) + matrix(b, d, True)
 
 
 def _checkpoint_counts(config, notes):
@@ -104,6 +116,7 @@ def _checkpoint_counts(config, notes):
 class DiskUseEstimator(ABC):
     """Estimate one cache entry at a time. Dataset discovery and storage placement belong to the caller."""
 
+    lokr_groups = None
     per_file_dropout = False
     latent_label = "VAE latent cache"
     text_label = "Text embedding cache"
@@ -144,7 +157,7 @@ class DiskUseEstimator(ABC):
         if config.get("model_type") != "lora":
             return sum(math.prod(shape) for shape in shapes.values()) or None
         if config.get("lora_type") == "lycoris":
-            return _lokr_parameters(config.get("lycoris_config"), shapes)
+            return _lokr_parameters(config.get("lycoris_config"), shapes, self.lokr_groups)
         if config.get("lora_type", "standard") != "standard":
             return None
         targets = config.get("peft_lora_target_modules") or self.lora_targets(model)

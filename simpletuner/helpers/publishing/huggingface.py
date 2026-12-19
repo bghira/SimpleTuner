@@ -6,6 +6,7 @@ from pathlib import Path
 
 from huggingface_hub import HfApi
 
+from simpletuner.helpers.data_backend.records import RECORD_FAMILIES
 from simpletuner.helpers.publishing.metadata import save_model_card, save_training_config
 from simpletuner.helpers.training.state_tracker import StateTracker
 from simpletuner.helpers.training.validation_images import save_image_with_validation_format
@@ -161,6 +162,9 @@ class HubManager:
     def _commit_message(self, global_step: int | None = None, epoch: int | None = None):
         resolved_epoch = (epoch - 1) if epoch is not None else (StateTracker.get_epoch() - 1)
         resolved_step = global_step if global_step is not None else StateTracker.get_global_step()
+        family = getattr(self.config, "model_family", None)
+        if family in RECORD_FAMILIES:
+            return f"Trained {family} for {resolved_epoch} epochs and {resolved_step} steps.{self._training_batch_string()}"
         return (
             f"Trained for {resolved_epoch} epochs and {resolved_step} steps."
             f"\nTrained with datasets {self.collected_data_backend_str}"
@@ -344,18 +348,25 @@ class HubManager:
         if not self.config.push_to_hub:
             return
         checkpoint_root = override_path or self.config.output_dir
-        lora_weights_path = os.path.join(checkpoint_root, LORA_SAFETENSORS_FILENAME)
-        if not os.path.exists(lora_weights_path):
-            raise FileNotFoundError(f"Missing required artifact: {lora_weights_path}")
+        artifacts = (LORA_SAFETENSORS_FILENAME,)
+        if getattr(self.config, "model_family", None) == "qwen4":
+            if self.config.lora_type.lower() == "lycoris":
+                artifacts = (LORA_SAFETENSORS_FILENAME, "lycoris_config.json")
+            else:
+                artifacts = ("adapter_model.safetensors", "adapter_config.json")
+        for name in artifacts:
+            if not os.path.isfile(os.path.join(checkpoint_root, name)):
+                raise FileNotFoundError(f"Missing required artifact: {os.path.join(checkpoint_root, name)}")
         sla_path = os.path.join(checkpoint_root, SLA_ATTENTION_FILENAME)
         try:
-            self._hub_api.upload_file(
-                repo_id=self._repo_id,
-                path_in_repo=self._path_in_repo(LORA_SAFETENSORS_FILENAME, repo_subfolder),
-                path_or_fileobj=lora_weights_path,
-                commit_message=self._commit_message(global_step=global_step, epoch=epoch),
-                token=self.hub_token,
-            )
+            for name in artifacts:
+                self._hub_api.upload_file(
+                    repo_id=self._repo_id,
+                    path_in_repo=self._path_in_repo(name, repo_subfolder),
+                    path_or_fileobj=os.path.join(checkpoint_root, name),
+                    commit_message=self._commit_message(global_step=global_step, epoch=epoch),
+                    token=self.hub_token,
+                )
             if os.path.exists(sla_path):
                 self._hub_api.upload_file(
                     repo_id=self._repo_id,

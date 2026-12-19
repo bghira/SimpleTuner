@@ -12,6 +12,7 @@ from simpletuner.helpers.configuration.registry import (
     make_required_rule,
 )
 from simpletuner.helpers.data_backend.dataset_types import DatasetType
+from simpletuner.helpers.data_backend.records import validate_record_datasets
 from simpletuner.helpers.distillation.composition import resolve_configured_distiller_requirement_profile
 from simpletuner.helpers.distillation.requirements import (
     DistillerRequirementProfile,
@@ -92,6 +93,14 @@ def _validate_dataloader_specific(config: dict) -> List[ValidationResult]:
     """Custom validation for dataloader configuration."""
     results = []
 
+    datasets = config.get("datasets", [])
+    if isinstance(datasets, list):
+        try:
+            if validate_record_datasets(datasets, config.get("model_family")):
+                return results
+        except ValueError as exc:
+            return [ValidationResult(passed=False, field="datasets", message=str(exc), level="error")]
+
     # Check if caption dropout is disabled
     if config.get("caption_dropout_probability", 0.1) == 0.0:
         results.append(
@@ -104,7 +113,6 @@ def _validate_dataloader_specific(config: dict) -> List[ValidationResult]:
             )
         )
 
-    datasets = config.get("datasets", [])
     profile = _resolve_distiller_profile(config)
     relax_training_requirement = _relaxes_training_requirement(profile)
     requirement_eval = None

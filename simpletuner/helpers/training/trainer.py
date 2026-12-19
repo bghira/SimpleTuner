@@ -108,10 +108,10 @@ from simpletuner.helpers.training.quantisation import (
     MANUAL_FP8_NATIVE_PRESETS,
     MANUAL_TRANSFORMERENGINE_PRESETS,
     PIPELINE_ONLY_PRESETS,
-    PIPELINE_QUANTIZATION_PRESETS,
     mark_fp8_native_ddp_ignore_params,
     mark_torchao_ddp_ignore_params,
     mark_transformerengine_ddp_ignore_params,
+    pipeline_quantization_presets,
 )
 from simpletuner.helpers.training.reporting import normalize_report_to, report_to_contains, report_to_tokens
 from simpletuner.helpers.training.runtime_config import RuntimeConfigController
@@ -220,11 +220,6 @@ from simpletuner.helpers.training.context_parallel import (
     resolve_context_parallel_world_size,
     scale_standalone_context_parallel_loss,
 )
-
-try:
-    from lycoris import LycorisNetwork
-except:
-    print("[ERROR] Lycoris not available. Please install.")
 
 try:
     from peft_singlora import update_singlora_global_step
@@ -2553,7 +2548,9 @@ class Trainer:
 
         gguf_requested = any(_is_gguf_path(path) for path in base_paths if path)
         pipeline_only_precision = base_model_precision in PIPELINE_ONLY_PRESETS
-        pipeline_capable_precision = base_model_precision in PIPELINE_QUANTIZATION_PRESETS
+        pipeline_capable_precision = base_model_precision in pipeline_quantization_presets(
+            getattr(self.config, "model_family", None)
+        )
         base_pipeline_precision = pipeline_only_precision or (quantize_via_pipeline and pipeline_capable_precision)
         self.config.is_quanto = False
         self.config.is_torchao = False
@@ -3142,29 +3139,11 @@ class Trainer:
                     if not pipeline_base_quantization:
                         self.quantise_model(ema=self.ema_model, args=self.config)
                     return
-                self.quantise_model(
-                    model=(
-                        None
-                        if preprocessing_models_only or pipeline_base_quantization
-                        else self.model.unwrap_model(model=self.model.model)
-                    ),
-                    text_encoders=None,
-                    controlnet=None,
-                    ema=self.ema_model if not pipeline_base_quantization else None,
-                    args=self.config,
-                )
-
-                self.quantise_model(
-                    model=(
-                        None
-                        if preprocessing_models_only or pipeline_base_quantization
-                        else self.model.get_trained_component()
-                    ),
-                    text_encoders=self.model.text_encoders,
-                    controlnet=None,
-                    ema=None,
-                    args=self.config,
-                )
+                base = None if preprocessing_models_only else self.model.unwrap_model(model=self.model.model)
+                self.quantise_model(model=base, text_encoders=self.model.text_encoders, ema=self.ema_model, args=self.config)
+                component = None if preprocessing_models_only else self.model.get_trained_component()
+                if component is not None and component is not base:
+                    self.quantise_model(model=component, args=self.config)
         elif self.config.is_torchao:
             with self.accelerator.local_main_process_first():
                 if ema_only:
@@ -3483,38 +3462,32 @@ class Trainer:
                         "temporal compression blending frames across timestep boundaries."
                     )
 
-            multiplier = int(self.lycoris_config.get("multiplier", 1))
-            linear_dim = int(self.lycoris_config.get("linear_dim", 4))
-            linear_alpha = int(self.lycoris_config.get("linear_alpha", 1))
-            tlora_min_rank = int(self.lycoris_config.get("tlora_min_rank", 1))
-            tlora_alpha = float(self.lycoris_config.get("tlora_alpha", 1.0))
-            apply_preset = self.lycoris_config.get("apply_preset", None)
-            if apply_preset is not None and apply_preset != {}:
-                if self.model.supports_grounding() and getattr(self.model, "_data_has_grounding", False):
-                    gligen_targets = self.model.GLIGEN_LYCORIS_TARGET
-                    apply_preset["target_module"] = gligen_targets
-                    if "module_algo_map" in apply_preset:
-                        algo_settings = next(iter(apply_preset["module_algo_map"].values()), {})
-                        apply_preset["module_algo_map"] = {t: dict(algo_settings) for t in gligen_targets}
-                    logger.info(f"GLIGEN: overriding LyCORIS target_module to {gligen_targets}")
-                LycorisNetwork.apply_preset(apply_preset)
-
-            # Remove the positional arguments we extracted.
-            keys_to_remove = ["multiplier", "linear_dim", "linear_alpha", "tlora_min_rank", "tlora_alpha"]
-            for key in keys_to_remove:
-                if key in self.lycoris_config:
-                    del self.lycoris_config[key]
+            network_kwargs = self.lycoris_config.copy()
+            multiplier = float(network_kwargs.pop("multiplier", 1))
+            linear_dim = int(network_kwargs.pop("linear_dim", 4))
+            linear_alpha = float(network_kwargs.pop("linear_alpha", 1))
+            tlora_min_rank = int(network_kwargs.pop("tlora_min_rank", 1))
+            tlora_alpha = float(network_kwargs.pop("tlora_alpha", 1.0))
+            apply_preset = self.model.lycoris_preset(self.lycoris_config)
+            network_kwargs.pop("apply_preset", None)
+            if apply_preset and self.model.supports_grounding() and getattr(self.model, "_data_has_grounding", False):
+                gligen_targets = self.model.GLIGEN_LYCORIS_TARGET
+                apply_preset = dict(apply_preset, target_module=gligen_targets)
+                if "module_algo_map" in apply_preset:
+                    algo_settings = next(iter(apply_preset["module_algo_map"].values()), {})
+                    apply_preset["module_algo_map"] = {t: dict(algo_settings) for t in gligen_targets}
+                logger.info(f"GLIGEN: overriding LyCORIS target_module to {gligen_targets}")
 
             logger.info("Using lycoris training mode")
             self._send_webhook_msg(message="Using lycoris training mode.")
 
-            if "bypass_mode" not in self.lycoris_config:
+            if "bypass_mode" not in network_kwargs:
                 from simpletuner.helpers.models.ideogram.quantized_loading import Fp8Linear
 
                 component = self.model.get_trained_component()
                 if any(isinstance(module, Fp8Linear) for module in component.modules()):
                     logger.info("Enabling LyCORIS bypass_mode for Ideogram FP8 Linear layers.")
-                    self.lycoris_config["bypass_mode"] = True
+                    network_kwargs["bypass_mode"] = True
 
             if self.model.supports_grounding() and getattr(self.model, "_data_has_grounding", False):
                 component = self.model.get_trained_component()
@@ -3553,31 +3526,42 @@ class Trainer:
                         gligen_count = sum(1 for m in component.modules() if isinstance(m, GatedSelfAttentionDense))
                         logger.info(f"GLIGEN: post-hoc injection complete, {gligen_count} fuser layers")
 
-            if self.config.init_lora is not None:
-                from lycoris import create_lycoris_from_weights
+            from simpletuner.helpers.training.lycoris import lycoris_preset_scope
 
-                self.lycoris_wrapped_network = create_lycoris_from_weights(
-                    multiplier,
-                    self.config.init_lora,
-                    self.model.get_trained_component(),
-                    weights_sd=None,
-                    **self.lycoris_config,
-                )[0]
-            else:
-                self.lycoris_wrapped_network = create_lycoris(
-                    self.model.get_trained_component(),
-                    multiplier,
-                    linear_dim,
-                    linear_alpha,
-                    **self.lycoris_config,
-                )
+            with lycoris_preset_scope(apply_preset):
+                if self.config.init_lora is not None:
+                    from lycoris import create_lycoris_from_weights
 
-                if self.config.init_lokr_norm is not None:
-                    init_lokr_network_with_perturbed_normal(
-                        self.lycoris_wrapped_network,
-                        scale=self.config.init_lokr_norm,
+                    self.lycoris_wrapped_network = create_lycoris_from_weights(
+                        multiplier,
+                        self.config.init_lora,
+                        self.model.get_trained_component(),
+                        weights_sd=None,
+                        **network_kwargs,
+                    )[0]
+                else:
+                    self.lycoris_wrapped_network = create_lycoris(
+                        self.model.get_trained_component(),
+                        multiplier,
+                        linear_dim,
+                        linear_alpha,
+                        **network_kwargs,
                     )
 
+                    if self.config.init_lokr_norm is not None:
+                        init_lokr_network_with_perturbed_normal(
+                            self.lycoris_wrapped_network,
+                            scale=self.config.init_lokr_norm,
+                        )
+
+            if not self.lycoris_wrapped_network.loras:
+                raise ValueError("No LyCORIS modules matched the model. Check the target modules and names in apply_preset.")
+            if getattr(self.config, "model_family", None) == "qwen4" and (
+                self.config.is_quantized or self._ramtorch_enabled()
+            ):
+                # Loading existing LoKr weights ignores the network constructor options.
+                for adapter in self.lycoris_wrapped_network.loras:
+                    adapter.bypass_mode = True
             self.lycoris_wrapped_network.apply_to()
             if self.lycoris_config.get("algo") == "tlora":
                 self._tlora_active = True
@@ -5543,6 +5527,18 @@ class Trainer:
         # Get the block swap manager if it exists
         block_swap_manager = getattr(model, "_musubi_block_swap", None)
 
+        # Transformers models can nest the decoder stack below a multimodal backbone.
+        block_path = getattr(model, "musubi_block_container", None)
+        if block_path and block_swap_manager is not None:
+            parent = model
+            for part in block_path.split("."):
+                parent._apply(lambda tensor: tensor.to(target_device), recurse=False)
+                for name, child in parent.named_children():
+                    if name != part:
+                        block_swap_manager.move_module(child, target_device)
+                parent = parent.get_submodule(part)
+            model = parent
+
         # Collect all transformer blocks in the same order as the musubi manager
         # For Kandinsky: text_transformer_blocks + visual_transformer_blocks
         # For Flux: transformer_blocks + single_transformer_blocks
@@ -6954,7 +6950,9 @@ class Trainer:
 
     @staticmethod
     def _registered_training_datasets():
-        return StateTracker.get_datasets(DatasetType.IMAGE, DatasetType.VIDEO, DatasetType.AUDIO, DatasetType.CAPTION)
+        return StateTracker.get_datasets(
+            DatasetType.IMAGE, DatasetType.VIDEO, DatasetType.AUDIO, DatasetType.CAPTION, DatasetType.TEXT
+        )
 
     def _training_datasets(self):
         eval_ids = selected_dataset_ids(getattr(self.config, "eval_dataset_id", None))

@@ -40,7 +40,7 @@
 
 `gradient_checkpointing_offload_pin_memory_max_buckets` 控制 offloaded saved tensors 的 pinned CPU pooling。默认是 `12` 个不同 tensor buckets；设为 `0` 时只使用普通 CPU memory。
 
-`torch-ffn` 和 `unsloth-ffn` 目前支持 Chroma、Flux、Krea 2、LTXVideo2、MageFlow、Wan 和 Z-Image。其他模型族会明确报错，直到它们的 block 暴露同样安全的边界。
+`torch-ffn` 和 `unsloth-ffn` 目前支持 Chroma、Flux、Krea 2、LTXVideo2、MageFlow、Qwen4、Wan 和 Z-Image。其他模型族会明确报错，直到它们的 block 暴露同样安全的边界。
 
 ## 它交换了什么
 

@@ -362,6 +362,7 @@ def delete_all_model_caches(accelerator) -> int:
 
 
 class PipelineTypes(Enum):
+    LANGUAGE = "language"
     IMG2IMG = "img2img"
     TEXT2IMG = "text2img"
     TEXT2AUDIO = "text2audio"
@@ -968,6 +969,10 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
                 normalized.append(candidate)
 
         return normalized or None
+
+    @staticmethod
+    def lycoris_preset(settings):
+        return settings.get("apply_preset")
 
     def get_lora_target_layers(self):
         manual_targets = self._get_peft_lora_target_modules()

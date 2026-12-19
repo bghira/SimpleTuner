@@ -916,6 +916,30 @@ class TestTrainer(unittest.TestCase):
         self.assertFalse(trainer.config.flow_matching)
         self.assertIsNone(trainer.noise_scheduler)
 
+    def test_quanto_converts_each_component_once(self):
+        trainer = object.__new__(Trainer)
+        trainer.config = SimpleNamespace(
+            weight_dtype=torch.float32,
+            base_model_precision="int8-quanto",
+            disable_accelerator=True,
+            is_quanto=True,
+            is_sdnq=False,
+            quantize_via="cpu",
+        )
+        trainer.accelerator = MagicMock()
+        trainer.ema_model = None
+        base = torch.nn.Linear(4, 4)
+        trainer.model = Mock(model=base, text_encoders=[torch.nn.Linear(4, 4)])
+        trainer.model.unwrap_model.return_value = base
+        for component in (base, torch.nn.Linear(4, 4)):
+            with self.subTest(shared=component is base):
+                trainer.model.get_trained_component.return_value = component
+                trainer.quantise_model = Mock()
+                trainer.init_precision()
+                calls = trainer.quantise_model.call_args_list
+                self.assertEqual([c.kwargs["model"] for c in calls], [base] if component is base else [base, component])
+                self.assertIs(calls[0].kwargs["text_encoders"], trainer.model.text_encoders)
+
     def test_musubi_placement_supports_wan_blocks_and_root_parameters(self):
         class ToyWan(torch.nn.Module):
             def __init__(self):

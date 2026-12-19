@@ -37,6 +37,20 @@ describe('Dataset backend changes', () => {
         });
     });
 
+    test('text previews describe referenced inputs without exposing paths', () => {
+        expect(editor.recordInputs({images: 0, videos: 0})).toBe('Text only');
+        expect(editor.recordInputs({images: 2, videos: 1, tool_calls: 1})).toBe('2 images · 1 video · 1 tool call');
+        expect(editor.recordInputs({images: 0, videos: 2})).toBe('2 videos');
+    });
+
+    test('text records only expose the local record and scheduling controls', () => {
+        const row = {dataset_type: 'text', type: 'aws', _backend: 'aws', aws_bucket_name: 'images'};
+        editor.onDatasetTypeChange(row);
+        expect(row.type).toBe('local');
+        expect(row).not.toHaveProperty('aws_bucket_name');
+        expect(editor.availableDatasetSections(row).map(section => section.id)).toEqual(['storage', 'sampling', 'scheduling']);
+    });
+
     test('switching to video leaves WebShart and keeps a compatible instance prompt', () => {
         const row = {
             dataset_type: 'video', type: 'webshart', _backend: 'webshart',

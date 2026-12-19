@@ -9,9 +9,9 @@ from simpletuner.helpers.configuration.cmd_args import parse_cmdline_args
 from simpletuner.helpers.training.state_tracker import StateTracker
 
 
-def _base_args():
+def _base_args(family="pixart"):
     return [
-        "--model_family=pixart",
+        f"--model_family={family}",
         "--output_dir=/tmp/output",
         "--model_type=lora",
         "--optimizer=adamw_bf16",
@@ -39,6 +39,15 @@ class TestQuantizationConfigParsing(unittest.TestCase):
             os.environ["SDNQ_USE_TORCH_COMPILE"] = self.original_sdnq_compile
         self.sdnq_compile._CONFIGURED_MODE = self.original_configured_mode
         self.sdnq_compile._IMPORT_WARNING_EMITTED = self.original_import_warning_emitted
+
+    def test_qwen4_preserves_int8_loading_mode(self):
+        for via in ("pipeline", "accelerator", "cpu"):
+            for precision in ("int8-quanto", "int8-torchao", "int8-sdnq"):
+                with self.subTest(via=via, precision=precision):
+                    args_list = _base_args("qwen4") + [f"--quantize_via={via}", f"--base_model_precision={precision}"]
+                    args = parse_cmdline_args(input_args=args_list, exit_on_error=True)
+                    self.assertEqual((args.quantize_via, args.base_model_precision), (via, precision))
+                    self.assertTrue(args.is_quantized)
 
     def test_pipeline_quantize_via_rejects_manual_precision(self):
         args_list = _base_args() + ["--quantize_via=pipeline", "--base_model_precision=int8-sdnq"]

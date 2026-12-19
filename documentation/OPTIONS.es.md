@@ -62,6 +62,20 @@ Si se usa lora, `--lora_type` dicta si se usa PEFT o LyCORIS. Algunos modelos (P
 - **Qué**: Determina qué arquitectura de modelo se está entrenando.
 - Usa un identificador registrado como `pixart`, `cosmos`, `hdit_plus` o `z_image`. La ayuda del entrenador enumera los identificadores válidos en `--model_family`.
 
+`--model_family=qwen4` — Usa `--model_type=lora --lora_type=standard` con `Qwen/Qwen4-35B-A3B`. Activa `--trust_remote_code` solo con fuentes de confianza. Usa [datos de texto](DATALOADER.es.md#text). El entrenamiento exporta un adaptador PEFT y desactiva la validación de difusión.
+
+Ajusta **Basic → Training Data → Context length** o `--tokenizer_max_length` (16 384 por defecto, entre 2 y 1 048 576). El límite incluye los medios y superarlo provoca un error. La atención indexada procesa 512 posiciones de consulta a la vez y vuelve a calcular las máscaras durante la retropropagación. Reduce el pico de memoria, pero el coste de cálculo sigue siendo cuadrático. Prueba primero un lote de un ejemplo.
+
+Para usar LyCORIS LoKr, selecciona `--model_type=lora --lora_type=lycoris --lycoris_config=config/lycoris_config.json`. Guarda `{"algo":"lokr","multiplier":1.0,"linear_alpha":1,"full_matrix":true,"factor":16}` en `config/lycoris_config.json`. Por defecto, LoKr ajusta las proyecciones de atención del modelo de lenguaje. Añade `FeedForward` junto a `Attention` en `apply_preset.target_module` para ajustar también las proyecciones del experto compartido. Mantén juntos `pytorch_lora_weights.safetensors` y `lycoris_config.json` al cargar el adaptador.
+
+LoRA y LoKr en Qwen4 admiten `--base_model_precision` (`int8-quanto`, `int8-torchao`, `int8-sdnq`) con `--quantize_via` (`cpu`, `accelerator`, `pipeline`). Las proyecciones del decodificador y los expertos empaquetados se almacenan en INT8. Activa `--gradient_checkpointing` para limitar la memoria al descomprimir los pesos de los expertos. No se admiten configuraciones de cuantización personalizadas ni FSDP.
+
+Usa `--musubi_blocks_to_swap` (1–39) para descargar bloques del decodificador o `--ramtorch` en CUDA/ROCm para transferir sus capas lineales. Ambas opciones mantienen la tabla de n-gramas en la CPU y transfieren solo las filas solicitadas. Elige `--quantize_via=cpu` para evitar cargar primero el modelo base completo en el acelerador.
+
+En Qwen4, `--attention_mechanism=kohaku-fa-auto` usa KohakuFA-CuTe para las operaciones de entrenamiento compatibles en las GPU NVIDIA admitidas. Para exigir KohakuFA, usa `--attention_mechanism=kohaku-fa` con BF16 o FP16. CuTe comparte las dos cabezas de clave y valor entre las 16 cabezas de consulta y conserva la máscara booleana del indexador. La atención visual también usa el backend elegido. La atención lineal recurrente no cambia.
+
+Usa `--dynamo_backend=inductor --dynamo_use_regional_compilation --dynamo_wrapper=cpp` para compilar las capas repetidas del decodificador de Qwen4. El codificador visual y la capa de salida del modelo de lenguaje se ejecutan sin compilar. Si la longitud de las secuencias varía entre lotes, activa `--dynamo_dynamic` para reducir las recompilaciones. Con RamTorch, deja desactivado `--dynamo_fullgraph` para que las funciones de precarga se ejecuten fuera de los grafos compilados.
+
 ### `--model_flavour`
 
 Selecciona una variante de checkpoint dentro de `--model_family`. Para `qwen_image`, el valor predeterminado es `v2.1` (`Qwen/Qwen-Image-2.1`). Indique explícitamente `v1.0`, `v2.0` o una variante `edit-*` existente para entrenar una arquitectura anterior; los adaptadores y las cachés de embeddings/latentes no son intercambiables con 2.1. Consulte la [guía de Qwen Image](quickstart/QWEN_IMAGE_2-1.es.md).
@@ -214,9 +228,9 @@ Número de captions sin caché que se codifican en cada pasada durante el precá
 
 ### `--musubi_blocks_to_swap`
 
-- **Qué**: Intercambio de bloques Musubi para LongCat-Video, Wan, LTXVideo, Kandinsky5-Video, Qwen-Image, Flux, Flux.2, zlab i1, Cosmos2Image, HunyuanVideo y Krea 2: mantiene los últimos N bloques del transformer en CPU y transmite pesos por bloque durante el forward.
+- **Qué**: Intercambio de bloques Musubi para LongCat-Video, Wan, LTXVideo, Kandinsky5-Video, Qwen-Image, Qwen4, Flux, Flux.2, zlab i1, Cosmos2Image, HunyuanVideo y Krea 2: mantiene los últimos N bloques del transformer en CPU y transmite pesos por bloque durante el forward.
 - **Predeterminado**: `0` (desactivado)
-- **Notas**: Offload de pesos estilo Musubi; reduce VRAM con coste en rendimiento y se omite cuando los gradientes están habilitados.
+- **Notas**: La descarga ahorra VRAM a costa del rendimiento. Qwen4 permite intercambiar bloques al entrenar adaptadores con gradientes activos.
 
 ### `--musubi_block_swap_device`
 
@@ -337,7 +351,7 @@ Número de captions sin caché que se codifican en cada pasada durante el precá
 ### `--gradient_checkpointing_interval`
 
 - **Qué**: Intervalo dependiente del modelo para checkpointing de bloques transformer. Un valor de 1 equivale básicamente a dejar `--gradient_checkpointing` habilitado.
-- **Nota**: Flux, Flux.2, Flux.3 Image Klein, Krea 2, LTXVideo2, MageFlow, Qwen Image 2.1, Z-Image y Wan usan chunks contiguos de *n* bloques en rutas whole-block. Otras familias que exponen esta opción pueden seguir usando el comportamiento anterior de "checkpoint cada *n* bloques". Los grupos contiguos mayores guardan menos estados de frontera, pero siguen recalculando los bloques con checkpoint. Mide el equilibrio entre velocidad y pico de memoria; consulta [Segmented Checkpointing](experimental/SEGMENTED_CHECKPOINTING.es.md#qwen-image-21).
+- **Nota**: Flux, Flux.2, Flux.3 Image Klein, Krea 2, LTXVideo2, MageFlow, Qwen4, Qwen Image 2.1, Z-Image y Wan usan chunks contiguos de *n* bloques en rutas whole-block. Otras familias que exponen esta opción pueden seguir usando el comportamiento anterior de "checkpoint cada *n* bloques". Los grupos contiguos mayores guardan menos estados de frontera, pero siguen recalculando los bloques con checkpoint. Mide el equilibrio entre velocidad y pico de memoria; consulta [Segmented Checkpointing](experimental/SEGMENTED_CHECKPOINTING.es.md#qwen-image-21).
 
 ### `--gradient_checkpointing_segment_stride`
 
@@ -353,7 +367,7 @@ Número de captions sin caché que se codifican en cada pasada durante el precá
   - `torch-ffn`: checkpoint solo del lado feed-forward en modelos con un límite FFN limpio.
   - `unsloth`: checkpoint del bloque completo compatible y offload de tensores guardados a CPU.
   - `unsloth-ffn`: checkpoint solo del lado feed-forward y offload de sus tensores guardados a CPU.
-- **Nota**: Solo efectivo cuando `--gradient_checkpointing` está habilitado. Las variantes `unsloth` requieren CUDA. Las variantes FFN-only soportan actualmente Chroma, Flux, Krea 2, Kandinsky 6 Video, LTXVideo2, MageFlow, Wan y Z-Image, y fallan de forma explícita si no existe ese scope. Consulta [Unsloth-style checkpointing](experimental/UNSLOTH_CHECKPOINTING.md) para tradeoffs medidos.
+- **Nota**: Solo efectivo cuando `--gradient_checkpointing` está habilitado. Las variantes `unsloth` requieren CUDA. Las variantes FFN-only soportan actualmente Chroma, Flux, Krea 2, Kandinsky 6 Video, LTXVideo2, MageFlow, Qwen4, Wan y Z-Image, y fallan de forma explícita si no existe ese scope. Consulta [Unsloth-style checkpointing](experimental/UNSLOTH_CHECKPOINTING.md) para tradeoffs medidos.
 
 ### `--gradient_checkpointing_offload_attention`
 
@@ -387,6 +401,7 @@ Número de captions sin caché que se codifican en cada pasada durante el precá
   - En `accelerator`, puede funcionar moderadamente más rápido con el riesgo de posibles OOM en tarjetas de 24G para un modelo tan grande como Flux.
   - En `cpu`, la cuantización tarda unos 30 segundos. (**Predeterminado**)
   - `pipeline` delega la cuantización a Diffusers usando `--quantization_config` o presets compatibles con pipeline (p. ej., `nf4-bnb`, `int8-torchao`, `fp8-torchao`, `int8-quanto`, o checkpoints `.gguf`).
+  - Qwen4 usa Transformers para cargar cualquiera de los tres ajustes de INT8.
 
 ### `--adapter_model_precision`
 

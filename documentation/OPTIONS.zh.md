@@ -62,6 +62,20 @@ simpletuner configure config/foo/config.json
 - **内容**：指定训练的模型架构。
 - 使用已注册的系列 ID，例如 `pixart`、`cosmos`、`hdit_plus` 或 `z_image`。训练器帮助的 `--model_family` 条目列出了可用 ID。
 
+`--model_family=qwen4` — 为 `Qwen/Qwen4-35B-A3B` 设置 `--model_type=lora --lora_type=standard`。仅对可信检查点启用 `--trust_remote_code`。使用[文本数据集](DATALOADER.zh.md#text)。训练会导出 PEFT 适配器并禁用扩散验证。
+
+使用 **Basic → Training Data → Context length** 或 `--tokenizer_max_length`（默认 16,384，范围 2 至 1,048,576）。媒体词元也计入限制，超限会报错。索引注意力每次处理 512 个查询位置，反向传播时重新计算掩码。这能降低峰值内存，但计算量仍随长度呈平方增长。建议先把批大小设为 1 进行测试。
+
+如需使用 LyCORIS LoKr，请设置 `--model_type=lora --lora_type=lycoris --lycoris_config=config/lycoris_config.json`，并将 `{"algo":"lokr","multiplier":1.0,"linear_alpha":1,"full_matrix":true,"factor":16}` 保存到 `config/lycoris_config.json`。默认情况下，LoKr 仅训练语言模型的注意力投影。在 `apply_preset.target_module` 中同时指定 `Attention` 和 `FeedForward`，即可一并训练共享专家的投影。加载适配器时，请将 `pytorch_lora_weights.safetensors` 和 `lycoris_config.json` 放在同一目录下。
+
+Qwen4 的 LoRA 和 LoKr 支持将 `--base_model_precision` (`int8-quanto`, `int8-torchao`, `int8-sdnq`) 与 `--quantize_via` (`cpu`, `accelerator`, `pipeline`) 搭配使用。解码器的投影和打包的专家权重以 INT8 存储。启用 `--gradient_checkpointing` 可减少展开专家权重时的内存占用。不支持自定义量化配置和 FSDP。
+
+使用 `--musubi_blocks_to_swap` (1–39) 卸载解码器块，或在 CUDA/ROCm 上使用 `--ramtorch` 按需传输解码器线性层。两者都会将 n-gram 表保留在 CPU 上，只传输所需的行。选择 `--quantize_via=cpu` 可避免先将整个未量化的基础模型加载到加速器。
+
+对于 Qwen4，`--attention_mechanism=kohaku-fa-auto` 会在受支持的 NVIDIA GPU 上对兼容的训练操作使用 KohakuFA-CuTe。若要强制使用 KohakuFA，请设置 `--attention_mechanism=kohaku-fa` 并使用 BF16 或 FP16。CuTe 让 16 个查询头共享 2 个键值头，并保留索引器生成的布尔掩码。视觉注意力也使用所选后端。循环线性注意力保持不变。
+
+使用 `--dynamo_backend=inductor --dynamo_use_regional_compilation --dynamo_wrapper=cpp` 编译 Qwen4 解码器中重复的层。视觉编码器和语言模型输出层仍以即时模式运行。如果不同批次的序列长度不同，可启用 `--dynamo_dynamic` 减少重新编译。使用 RamTorch 时，请关闭 `--dynamo_fullgraph`，以便在编译后的图之外运行预取钩子。
+
 ### `--model_flavour`
 
 选择 `--model_family` 中的检查点变体。`qwen_image` 的默认值是 `v2.1`（`Qwen/Qwen-Image-2.1`）。若要训练旧架构，请明确设置 `v1.0`、`v2.0` 或现有的 `edit-*` 版本；适配器、嵌入缓存和潜变量缓存不能与 2.1 互换。参阅 [Qwen Image 快速入门](quickstart/QWEN_IMAGE_2-1.zh.md)。
@@ -213,9 +227,9 @@ HDiT+ 使用默认的 logit-normal 分布训练时，此选项指定每个样本
 
 ### `--musubi_blocks_to_swap`
 
-- **内容**：为 LongCat-Video、Wan、LTXVideo、Kandinsky5-Video、Qwen-Image、Flux、Flux.2、zlab i1、Cosmos2Image、HunyuanVideo、Krea 2 提供 Musubi 块交换。将最后 N 个 Transformer 块保留在 CPU，并在前向中按块流式加载权重。
+- **内容**：为 LongCat-Video、Wan、LTXVideo、Kandinsky5-Video、Qwen-Image、Qwen4、Flux、Flux.2、zlab i1、Cosmos2Image、HunyuanVideo、Krea 2 提供 Musubi 块交换。将最后 N 个 Transformer 块保留在 CPU，并在前向中按块流式加载权重。
 - **默认**：`0`（禁用）
-- **说明**：Musubi 风格权重卸载，会降低吞吐以换取显存节省，且在启用梯度时会跳过。
+- **说明**：块交换以吞吐量为代价节省显存。Qwen4 支持在启用梯度的适配器训练中交换块。
 - **说明**：Musubi 风格权重卸载，通过降低吞吐换取显存节省；启用梯度时会跳过。
 
 ### `--musubi_block_swap_device`
@@ -337,7 +351,7 @@ HDiT+ 使用默认的 logit-normal 分布训练时，此选项指定每个样本
 ### `--gradient_checkpointing_interval`
 
 - **内容**：transformer block checkpointing 的模型相关 interval。1 基本等同于启用 `--gradient_checkpointing`。
-- **说明**：Flux、Flux.2、Flux.3 Image Klein、Krea 2、LTXVideo2、MageFlow、Qwen Image 2.1、Z-Image 和 Wan 在 whole-block 路径上使用连续的 *n* 个 block chunk。其他支持此选项的模型族可能仍使用旧的“每第 *n* 个 block checkpoint”行为。更大的连续分组保存更少的边界状态，但仍需重算 checkpoint 内的 block。请测量速度与峰值显存的取舍，参见 [Segmented Checkpointing](experimental/SEGMENTED_CHECKPOINTING.zh.md#qwen-image-21)。
+- **说明**：Flux、Flux.2、Flux.3 Image Klein、Krea 2、LTXVideo2、MageFlow、Qwen4、Qwen Image 2.1、Z-Image 和 Wan 在 whole-block 路径上使用连续的 *n* 个 block chunk。其他支持此选项的模型族可能仍使用旧的“每第 *n* 个 block checkpoint”行为。更大的连续分组保存更少的边界状态，但仍需重算 checkpoint 内的 block。请测量速度与峰值显存的取舍，参见 [Segmented Checkpointing](experimental/SEGMENTED_CHECKPOINTING.zh.md#qwen-image-21)。
 
 ### `--gradient_checkpointing_segment_stride`
 
@@ -353,7 +367,7 @@ HDiT+ 使用默认的 logit-normal 分布训练时，此选项指定每个样本
   - `torch-ffn`：在有清晰 FFN 边界的模型上，只 checkpoint feed-forward 部分。
   - `unsloth`：checkpoint 整个受支持 block，并把保存的 tensor 卸载到 CPU。
   - `unsloth-ffn`：只 checkpoint feed-forward 部分，并把保存的 tensor 卸载到 CPU。
-- **说明**：仅在启用 `--gradient_checkpointing` 时生效。`unsloth` 变体需要 CUDA。FFN-only 变体目前支持 Chroma、Flux、Krea 2、Kandinsky 6 Video、LTXVideo2、MageFlow、Wan 和 Z-Image；模型不支持该 scope 时会直接报错。实测 tradeoff 见 [Unsloth-style checkpointing](experimental/UNSLOTH_CHECKPOINTING.md)。
+- **说明**：仅在启用 `--gradient_checkpointing` 时生效。`unsloth` 变体需要 CUDA。FFN-only 变体目前支持 Chroma、Flux、Krea 2、Kandinsky 6 Video、LTXVideo2、MageFlow、Qwen4、Wan 和 Z-Image；模型不支持该 scope 时会直接报错。实测 tradeoff 见 [Unsloth-style checkpointing](experimental/UNSLOTH_CHECKPOINTING.md)。
 
 ### `--gradient_checkpointing_offload_attention`
 
@@ -387,6 +401,7 @@ HDiT+ 使用默认的 logit-normal 分布训练时，此选项指定每个样本
   - `accelerator` 可能稍快，但在 Flux 等大模型上 24G 卡可能 OOM。
   - `cpu` 量化约需 30 秒。（**默认**）
   - `pipeline` 将量化交给 Diffusers，通过 `--quantization_config` 或管线可用的预设（如 `nf4-bnb`、`int8-torchao` `fp8-torchao`、`int8-quanto`、`.gguf` 检查点）。
+  - Qwen4 通过 Transformers 加载三种 INT8 预设。
 
 ### `--adapter_model_precision`
 

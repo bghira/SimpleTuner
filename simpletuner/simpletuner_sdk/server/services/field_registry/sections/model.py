@@ -262,8 +262,8 @@ def register_model_fields(registry: "FieldRegistry") -> None:
                 ValidationRule(ValidationRuleType.REQUIRED, message="Model type is required"),
                 ValidationRule(ValidationRuleType.CHOICES, value=["full", "lora"]),
             ],
-            help_text="Choose between full model training or LoRA adapter training",
-            tooltip="Full training updates all model weights. LoRA only trains small adapter matrices, using less memory and producing smaller files.",
+            help_text="Select full training or a LoRA adapter. Qwen4 supports standard PEFT LoRA and LyCORIS LoKr.",
+            tooltip="Full training updates the trainable model weights. LoRA trains small adapter matrices.",
             importance=ImportanceLevel.ESSENTIAL,
             order=1,
             documentation="OPTIONS.md#--model_type",
@@ -554,46 +554,6 @@ def register_model_fields(registry: "FieldRegistry") -> None:
             )
         )
 
-    # Gradient Checkpointing Interval
-    registry._add_field(
-        ConfigField(
-            name="gradient_checkpointing_interval",
-            arg_name="--gradient_checkpointing_interval",
-            ui_label="Gradient Checkpointing Interval",
-            field_type=FieldType.NUMBER,
-            tab="model",
-            section="memory_optimization",
-            default_value=None,
-            validation_rules=[ValidationRule(ValidationRuleType.MIN, value=1, message="Interval must be at least 1")],
-            dependencies=[FieldDependency(field="gradient_checkpointing", operator="equals", value=True, action="enable")],
-            help_text="Adjust checkpoint spacing or chunk size for supported transformer blocks (leave blank for per-block checkpointing)",
-            tooltip="Flux, Flux.2, Flux.3 Image Klein, Krea 2, LTXVideo2, MageFlow, Z-Image, and Wan whole-block paths use contiguous chunks of N blocks. Larger chunks retain fewer boundary activations but still recompute their blocks. Other families may checkpoint every N-th block.",
-            importance=ImportanceLevel.ADVANCED,
-            order=16,
-            documentation="OPTIONS.md#--gradient_checkpointing_interval",
-        )
-    )
-
-    # Gradient Checkpointing Segment Stride
-    registry._add_field(
-        ConfigField(
-            name="gradient_checkpointing_segment_stride",
-            arg_name="--gradient_checkpointing_segment_stride",
-            ui_label="Gradient Checkpointing Segment Stride",
-            field_type=FieldType.NUMBER,
-            tab="model",
-            section="memory_optimization",
-            default_value=None,
-            validation_rules=[ValidationRule(ValidationRuleType.MIN, value=1, message="Stride must be at least 1")],
-            dependencies=[FieldDependency(field="gradient_checkpointing", operator="equals", value=True, action="enable")],
-            help_text="Start a checkpointed segment every N blocks on supported segmented paths",
-            tooltip="Use with interval as segment width. interval=2 and stride=4 checkpoints two blocks, runs the next two blocks normally, and repeats on supported whole-block paths.",
-            importance=ImportanceLevel.ADVANCED,
-            order=17,
-            documentation="OPTIONS.md#--gradient_checkpointing_segment_stride",
-        )
-    )
-
     # Offload During Startup
     registry._add_field(
         ConfigField(
@@ -641,7 +601,7 @@ def register_model_fields(registry: "FieldRegistry") -> None:
             subsection="advanced_paths",
             default_value=False,
             help_text="Allow model and tokenizer loaders to execute custom code from the model repository when required",
-            tooltip="Required for ACE-Step v1.5 upstream checkpoints because they ship custom Transformers classes. Enable this only for model repositories you trust.",
+            tooltip="Required for Qwen4 and ACE-Step v1.5 to load custom model and tokenizer code. Enable this only for model repositories you trust.",
             importance=ImportanceLevel.ADVANCED,
             order=19,
             documentation="OPTIONS.md#--trust_remote_code",
@@ -661,13 +621,13 @@ def register_model_fields(registry: "FieldRegistry") -> None:
             choices=[
                 {"value": "cpu", "label": "CPU (Slower but safer)"},
                 {"value": "accelerator", "label": "GPU/Accelerator (Faster)"},
-                {"value": "pipeline", "label": "Diffusers Pipeline"},
+                {"value": "pipeline", "label": "Pipeline (during load)"},
             ],
             dependencies=[
                 FieldDependency(field="model_type", operator="equals", value="lora", action="enable"),
             ],
             help_text="Where to perform model quantization",
-            tooltip="CPU is safer for 24GB cards with large models. GPU is faster but may OOM. Pipeline delegates quantization to Diffusers when supported.",
+            tooltip="CPU uses less accelerator memory. Pipeline quantizes during loading with Diffusers or Transformers.",
             importance=ImportanceLevel.ADVANCED,
             order=18,
             documentation="OPTIONS.md#--quantize_via",

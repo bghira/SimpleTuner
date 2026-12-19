@@ -1630,6 +1630,14 @@
     color: var(--text-primary);
     margin-bottom: 1rem;
 }
+.dataset-editor .table {
+    --bs-table-bg: transparent;
+    --bs-table-color: var(--text-primary);
+    --bs-table-border-color: var(--field-border);
+    table-layout: fixed;
+}
+.dataset-editor .table caption { color: var(--text-secondary); }
+.dataset-editor .form-text a { color: var(--text-primary); }
 .dataset-editor .editor-pair,
 .dataset-editor .section-group .row {
     display: grid;

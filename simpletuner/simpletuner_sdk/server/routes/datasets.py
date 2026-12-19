@@ -13,6 +13,14 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, ConfigDict
 
+from simpletuner.helpers.data_backend.records import (
+    RECORD_FAMILIES,
+    RECORD_TYPES,
+    parse_record,
+    record_files,
+    record_lines,
+    record_schema,
+)
 from simpletuner.helpers.metadata.backends.webshart_membership import IncompleteWebshartMembership
 from simpletuner.simpletuner_sdk.api_state import APIState
 from simpletuner.simpletuner_sdk.server.data.dataset_blueprints import get_dataset_blueprints
@@ -82,6 +90,10 @@ def _ensure_text_embed_dataset(
     datasets: List[Dict[str, Any]], *, model_family: Optional[str] = None
 ) -> List[Dict[str, Any]]:
     """Guarantee at least one text_embeds dataset exists and a single default is selected."""
+    if model_family in RECORD_FAMILIES or any(
+        ds.get("dataset_type") in RECORD_TYPES and not ds.get("disabled") for ds in datasets
+    ):
+        return datasets
     seen_ids = {str(ds.get("id", "")) for ds in datasets if ds.get("id")}
     text_embeds = [ds for ds in datasets if str(ds.get("dataset_type", "")).lower() == "text_embeds"]
     enabled_text_embeds = [ds for ds in text_embeds if not ds.get("disabled") and not ds.get("disable")]
@@ -437,6 +449,37 @@ def _resolve_datasets_dir_and_validate_path(
         )
 
     return path_obj, datasets_dir, allow_outside
+
+
+@router.get("/record-preview")
+def preview_record(path: str, kind: str, record_file: str | None = None, _user: User = Depends(get_current_user)):
+    """Describe the first record without returning its content or paths."""
+    root, _, _ = _resolve_datasets_dir_and_validate_path(path)
+    try:
+        for file in record_files(root, record_file):
+            for _, _, line in record_lines(file, preview=True):
+                if not line.strip():
+                    continue
+                raw = json.loads(line)
+                record = parse_record(raw, kind=kind, root=root)
+                messages = record.get("messages", [])
+                targets = messages[-record["completion_turns"] :] if "completion_turns" in record else messages
+                return {
+                    "images": len(record.get("images", [])),
+                    "videos": len(record.get("videos", [])),
+                    "format": {
+                        "text": "Plain text",
+                        "prompt": "Conversation",
+                        "messages": "Messages",
+                        "instruction": "Alpaca",
+                        "conversations": "ShareGPT",
+                    }[record_schema(raw)],
+                    "responses": sum(m["role"] == "assistant" for m in targets),
+                    "tool_calls": sum(len(m.get("tool_calls") or []) for m in messages),
+                }
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    raise HTTPException(status_code=422, detail="No text records found. Select a file or add JSONL files to the folder.")
 
 
 @router.get("/browse")

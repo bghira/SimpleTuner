@@ -68,7 +68,7 @@ from simpletuner.helpers.data_backend.cache_paths import (
     default_vae_cache_dir,
 )
 from simpletuner.helpers.data_backend.caption_dataset import CaptionDataset
-from simpletuner.helpers.data_backend.caption_sampler import CaptionSampler
+from simpletuner.helpers.data_backend.caption_sampler import CaptionSampler, RecordSampler
 from simpletuner.helpers.data_backend.csv_url_list import CSVDataBackend
 from simpletuner.helpers.data_backend.dataset_types import DatasetType, ensure_dataset_type
 from simpletuner.helpers.data_backend.dataset_types import get_arg_value as _get_arg_value
@@ -77,6 +77,7 @@ from simpletuner.helpers.data_backend.filters import resolve_filter_config
 from simpletuner.helpers.data_backend.huggingface import HuggingfaceDatasetsBackend
 from simpletuner.helpers.data_backend.local import LocalDataBackend
 from simpletuner.helpers.data_backend.memory import MemoryDataBackend
+from simpletuner.helpers.data_backend.records import RecordDataset, validate_record_datasets
 from simpletuner.helpers.data_backend.resolutions import expand_dataset_resolutions, validate_unique_dataset_ids
 from simpletuner.helpers.data_backend.runtime.schedule import (
     normalize_end_epoch,
@@ -212,6 +213,7 @@ def _is_primary_training_backend(backend: Dict[str, Any]) -> bool:
         DatasetType.EVAL,
         DatasetType.VIDEO,
         DatasetType.CAPTION,
+        DatasetType.TEXT,
         DatasetType.GROUNDING,
     }
     raw_type = backend.get("dataset_type")
@@ -232,6 +234,8 @@ def init_backend_config(backend: dict, args: dict, accelerator) -> dict:
     if "disable_vae_cache" in backend:
         raise ValueError(f"(id={backend.get('id')}) disable_vae_cache has been removed. Use vae_cache_disable instead.")
     dataset_type = _backend_dataset_type(backend)
+    if dataset_type is DatasetType.TEXT:
+        return create_backend_config(backend, args).to_dict()
     output = {"id": backend["id"], "config": {}, "dataset_type": dataset_type.value}
     if backend.get("slider_strength") is not None:
         output["config"]["slider_strength"] = backend["slider_strength"]
@@ -1518,12 +1522,15 @@ class FactoryRegistry:
 
         metrics_logger.info(f"Factory metrics: {self.metrics}")
 
+    def _training_dataset_types(self):
+        types = {DatasetType.IMAGE, DatasetType.VIDEO, DatasetType.AUDIO, DatasetType.TEXT, DatasetType.CONDITIONING}
+        if self._caption_batches_supported():
+            types.add(DatasetType.CAPTION)
+        return types
+
     def _validate_schedule_windows(self, data_backend_config: List[Dict[str, Any]]) -> None:
         """Ensure at least one dataset is available at training start and warn about unreachable schedules."""
-        caption_supported = self._caption_batches_supported()
-        training_types = {DatasetType.IMAGE, DatasetType.VIDEO, DatasetType.AUDIO, DatasetType.CONDITIONING}
-        if caption_supported:
-            training_types.add(DatasetType.CAPTION)
+        training_types = self._training_dataset_types()
 
         active_at_start: list[str] = []
         scheduled_later: list[tuple[str, int, int]] = []
@@ -1627,10 +1634,7 @@ class FactoryRegistry:
             raise ValueError("Must provide at least one data backend in the data backend config file.")
 
         data_backend_config = expand_dataset_resolutions(data_backend_config)
-        caption_supported = self._caption_batches_supported()
-        training_types = {DatasetType.IMAGE, DatasetType.VIDEO, DatasetType.AUDIO, DatasetType.CONDITIONING}
-        if caption_supported:
-            training_types.add(DatasetType.CAPTION)
+        training_types = self._training_dataset_types()
 
         def _is_training_backend(entry: Dict[str, Any]) -> bool:
             try:
@@ -1663,6 +1667,7 @@ class FactoryRegistry:
         model_family = getattr(self.args, "model_family", "base")
         try:
             validation_config = {
+                "model_family": model_family,
                 "datasets": data_backend_config,
                 "caption_dropout_probability": getattr(self.args, "caption_dropout_probability", 0.1),
                 "metadata_update_interval": getattr(self.args, "metadata_update_interval", 65),
@@ -2505,6 +2510,7 @@ class FactoryRegistry:
             DatasetType.EVAL,
             DatasetType.VIDEO,
             DatasetType.DISTILLATION_CACHE,
+            DatasetType.TEXT,
             DatasetType.CAPTION,
         }
         for backend in data_backend_config:
@@ -2568,6 +2574,7 @@ class FactoryRegistry:
                 DatasetType.CONDITIONING,
                 DatasetType.EVAL,
                 DatasetType.VIDEO,
+                DatasetType.TEXT,
                 DatasetType.CAPTION,
             }:
                 continue
@@ -2577,6 +2584,9 @@ class FactoryRegistry:
                 continue
 
             data_backend_count += 1
+            if dataset_type is DatasetType.TEXT:
+                self._configure_record_backend(backend)
+                continue
             self._configure_single_data_backend(
                 backend, data_backend_config, vae_cache_dir_paths, text_embed_cache_dir_paths, requires_conditioning_dataset
             )
@@ -3279,6 +3289,39 @@ class FactoryRegistry:
             raise ValueError(
                 f"Backend {init_backend['id']} has caption_strategy=instanceprompt, but no instance_prompt was provided. You must provide an instance_prompt, or change the caption_strategy."
             )
+
+    def _configure_record_backend(self, backend):
+        settings = create_backend_config(backend, vars(self.args))
+        settings.validate(vars(self.args))
+        config = settings.config
+        records = RecordDataset(
+            config,
+            model_source=self.args.pretrained_model_name_or_path,
+            revision=self.args.revision,
+            max_length=self.args.tokenizer_max_length,
+        )
+        storage = create_backend_builder(settings.backend_type, self.accelerator, self.args).build(settings)
+        runtime = DatasetRuntime(records.id, storage, records, config)
+        runtime.training_dataset = records
+        runtime.sampler = RecordSampler(
+            records.id,
+            records,
+            self.accelerator,
+            config["train_batch_size"],
+            repeats=config["repeats"],
+            shuffle=config["shuffle"],
+            seed=self.args.seed,
+            track_consumed=True,
+        )
+        runtime.training_dataloader = torch.utils.data.DataLoader(
+            records,
+            batch_size=None,
+            sampler=runtime.sampler,
+            generator=torch.Generator().manual_seed(int(self.args.seed or 0)),
+        )
+        StateTracker.own_dataset_resource(runtime)
+        StateTracker.register_dataset(runtime)
+        self.datasets[records.id] = runtime
 
     def _create_caption_dataloader(self, backend: Dict[str, Any], init_backend: Dict[str, Any]) -> None:
         """Attach CaptionDataset + CaptionSampler + caption collate to the backend."""
@@ -4118,6 +4161,7 @@ class FactoryRegistry:
             data_backend_config = expand_dataset_resolutions(data_backend_config)
             validate_unique_dataset_ids(data_backend_config)
 
+        validate_record_datasets(data_backend_config, getattr(self.args, "model_family", None))
         data_backend_config = self._inject_i2v_conditioning_configs(data_backend_config)
         data_backend_config = self._inject_grounding_configs(data_backend_config)
         data_backend_config = self._inject_s2v_audio_configs(data_backend_config)
