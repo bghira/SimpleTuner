@@ -418,6 +418,9 @@ class Qwen4VLProcessor:
         from simpletuner.helpers.musubi_block_swap import MusubiBlockSwapManager
 
         class Decoder(GradientCheckpointingLayer):
+            layer_type = "linear_attention"
+            ple = None
+
             def __init__(self):
                 super().__init__()
                 self.proj = torch.nn.Linear(8, 8)
@@ -468,6 +471,49 @@ class Qwen4VLProcessor:
         self.assertEqual(calls.call_count, 2)
         self.assertEqual(list(layers.state_dict()), keys)
 
+    def test_compile_budget_is_shared_within_each_decoder_kind(self):
+        from transformers.modeling_layers import GradientCheckpointingLayer
+
+        from simpletuner.helpers.models.qwen4.checkpointing import compile_decoder_layers
+
+        class Decoder(GradientCheckpointingLayer):
+            def __init__(self, kind, ple=None):
+                super().__init__()
+                self.layer_type = kind
+                self.ple = ple
+
+            def forward(self, inputs):
+                if self.ple is not None:
+                    inputs = self.ple(inputs)
+                return inputs.sin() if self.layer_type == "linear_attention" else inputs.cos()
+
+        layers = [
+            Decoder("linear_attention", torch.nn.SiLU()),
+            Decoder("indexed_attention"),
+            Decoder("linear_attention"),
+            Decoder("indexed_attention"),
+        ]
+        calls = []
+
+        def backend(graph, inputs):
+            def run(*args):
+                calls.append(graph)
+                return graph(*args)
+
+            return run
+
+        compile_decoder_layers(layers, backend=backend, dynamic=False, fullgraph=True, recompile_limit=3)
+        for length in (8, 12, 16, 8):
+            x = torch.randn(length, 4, requires_grad=True)
+            outputs = [layer(x) for layer in layers]
+            expected = [torch.nn.functional.silu(x).sin(), x.cos(), x.sin(), x.cos()]
+            torch.testing.assert_close(outputs, expected)
+            torch.testing.assert_close(
+                torch.autograd.grad(sum(outputs).sum(), x), torch.autograd.grad(sum(expected).sum(), x)
+            )
+        self.assertEqual(len(calls), 16)
+        self.assertEqual(len(set(calls)), 9)
+
     def test_cpp_decoder_replays_the_same_dropout_mask(self):
         from functools import partial
 
@@ -477,6 +523,9 @@ class Qwen4VLProcessor:
         from simpletuner.helpers.models.qwen4.checkpointing import compile_decoder_layers
 
         class Decoder(GradientCheckpointingLayer):
+            layer_type = "linear_attention"
+            ple = None
+
             def forward(self, inputs):
                 return torch.nn.functional.dropout(inputs, p=0.5).square()
 
@@ -707,6 +756,48 @@ class Qwen4VLProcessor:
         labels = torch.tensor([[-100, -100, 2, 3, -100], [1, 2, 3, 4, 5]])
         expected = torch.nn.functional.cross_entropy((hidden[:, :-1] @ weight.T).flatten(0, 1), labels[:, 1:].flatten())
         loss = qwen.next_token_loss(hidden, weight, labels)
+        torch.testing.assert_close(loss, expected)
+        torch.testing.assert_close(torch.autograd.grad(loss, hidden)[0], torch.autograd.grad(expected, hidden)[0])
+
+    def test_shifted_loss_keeps_gradients_for_trainable_head(self):
+        hidden = torch.randn(2, 9, 8, requires_grad=True)
+        weight = torch.randn(17, 8, requires_grad=True)
+        labels = torch.randint(0, 17, (2, 9))
+        labels[:, 3:6] = -100
+        expected = torch.nn.functional.cross_entropy((hidden[:, :-1] @ weight.T).flatten(0, 1), labels[:, 1:].flatten())
+        loss = qwen.next_token_loss(hidden, weight, labels)
+        params = (hidden, weight)
+        torch.testing.assert_close(torch.autograd.grad(loss, params), torch.autograd.grad(expected, params))
+
+    @unittest.skipUnless(torch.cuda.is_available() and torch.cuda.is_bf16_supported(), "Requires CUDA BF16")
+    def test_frozen_bf16_loss_matches_float32_softmax_on_masked_chunks(self):
+        torch.manual_seed(42)
+        device = "cuda"
+        weight = torch.randn(16513, 128, dtype=torch.bfloat16, device=device) * 0.2
+        hidden = torch.randn(2, 665, 128, device=device, requires_grad=True)
+        labels = torch.randint(0, len(weight), hidden.shape[:2], device=device)
+        labels[0, :300] = -100
+        labels[1, -4:] = -100
+        labels[0, -1] = len(weight) - 1
+        logits = hidden[:, :-1].bfloat16().float() @ weight.float().T
+        expected = torch.nn.functional.cross_entropy(logits.flatten(0, 1), labels[:, 1:].flatten())
+        with torch.autocast(device, dtype=torch.bfloat16):
+            loss = qwen.next_token_loss(hidden, weight, labels)
+        torch.testing.assert_close(loss, expected)
+        actual_grad = torch.autograd.grad(loss * 0.5, hidden)[0]
+        expected_grad = torch.autograd.grad(expected * 0.5, hidden)[0]
+        self.assertLess((actual_grad - expected_grad).norm() / expected_grad.norm(), 0.005)
+        self.assertEqual(actual_grad[0, :299].count_nonzero(), 0)
+        self.assertEqual(actual_grad[:, -1].count_nonzero(), 0)
+
+    def test_shifted_loss_matches_bf16_head_with_fp32_hidden_states(self):
+        device = "cuda" if torch.cuda.is_available() and torch.cuda.is_bf16_supported() else "cpu"
+        hidden = torch.randn(2, 5, 4, device=device, requires_grad=True)
+        weight = torch.randn(19, 4, device=device, dtype=torch.bfloat16)
+        labels = torch.tensor([[-100, -100, 2, 3, -100], [1, 2, 3, 4, 5]], device=device)
+        with torch.autocast(device, dtype=torch.bfloat16):
+            expected = qwen.next_token_loss(hidden.bfloat16(), weight, labels)
+            loss = qwen.next_token_loss(hidden, weight, labels)
         torch.testing.assert_close(loss, expected)
         torch.testing.assert_close(torch.autograd.grad(loss, hidden)[0], torch.autograd.grad(expected, hidden)[0])
 

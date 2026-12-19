@@ -74,6 +74,8 @@ Use `--musubi_blocks_to_swap` (1–39) to offload decoder blocks, or `--ramtorch
 
 For Qwen4, `--attention_mechanism=kohaku-fa-auto` uses KohakuFA-CuTe for compatible training calls on supported NVIDIA GPUs. To require KohakuFA, set `--attention_mechanism=kohaku-fa` and use BF16 or FP16. CuTe keeps the two key/value heads shared across 16 query heads and preserves the indexer’s boolean mask. Vision attention also uses the selected backend. Recurrent linear attention is unchanged. Both Kohaku modes support Qwen4 on B200/B300 with the same CuTe dependencies. For sequences of 513 to 8,192 tokens, CuTe processes all indexed queries in one call per layer. Longer sequences use separate attention tiles to bound mask memory.
 
+On CUDA with Triton, Qwen4 trains with a frozen BF16 output head using chunked cross-entropy and FP32 loss reduction.
+
 Use `--dynamo_backend=inductor --dynamo_use_regional_compilation --dynamo_wrapper=cpp` to compile the repeated Qwen4 decoder layers. The vision encoder and language model head run eagerly. For batches with varying sequence lengths, enable `--dynamo_dynamic` to reduce recompilation. Leave `--dynamo_fullgraph` off when using RamTorch so its prefetch hooks can run outside compiled graphs.
 
 ### `--model_flavour`
