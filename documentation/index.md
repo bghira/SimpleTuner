@@ -1,6 +1,6 @@
 # SimpleTuner
 
-**SimpleTuner** is a multi-modal diffusion model fine-tuning toolkit focused on simplicity and ease of understanding.
+Train large language models (LLMs) such as [Qwen4](quickstart/QWEN4.md) alongside image, video and audio models with **SimpleTuner**.
 
 <div class="grid cards" markdown>
 
@@ -100,6 +100,7 @@
 
 ## Features
 
+- **LLM training** — Sample raw text for continued pretraining or fine-tune Qwen4 on answers, conversations and tool calls. Include images and video in user messages.
 - **Multi-modal training** - Image, video, and audio generation models
 - **Web UI & API** - Train via browser or automate with REST
 - **CaptionFlow captioning** - Generate captions with local GPUs through the Web UI job queue
@@ -112,6 +113,7 @@
 
 | Type | Models |
 |------|--------|
+| **Language models** | [Qwen4-35B-A3B](quickstart/QWEN4.md) |
 | **Image** | [HDiT+](quickstart/HDIT_PLUS.md), [MiniMax H3 Image](quickstart/MINIMAX_H3.md), Flux.1/2, [FLUX.3 Image Klein](quickstart/FLUX3_IMAGE.md), [MOSS-Image](quickstart/MOSS_IMAGE.md), SD3, SDXL, Chroma, Auraflow, PixArt, Sana, Lumina2, HiDream, and more |
 | **Video** | Wan, LTX Video, Hunyuan Video, Kandinsky 5, [Kandinsky 6](quickstart/KANDINSKY6_VIDEO.md), LongCat |
 | **Audio** | ACE-Step |

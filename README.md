@@ -2,6 +2,8 @@
 
 > ℹ️ No data is sent to any third parties except through opt-in flag `report_to`, `push_to_hub`, or webhooks which must be manually configured.
 
+Train large language models (LLMs) such as [Qwen4](/documentation/quickstart/QWEN4.md) alongside image, video and audio models with **SimpleTuner**.
+
 **SimpleTuner** is geared towards simplicity, with a focus on making the code easily understood. This codebase serves as a shared academic exercise, and contributions are welcome.
 
 If you'd like to join our community, we can be found [on Discord](https://discord.gg/JGkSwEbjRb) via Terminus Research Group.
@@ -44,13 +46,14 @@ For multi-node distributed training, [this guide](/documentation/DISTRIBUTED.md)
 
 ## Features
 
-SimpleTuner provides comprehensive training support across multiple diffusion model architectures with consistent feature availability:
+SimpleTuner supports diffusion and autoregressive training through the same WebUI, CLI and API.
 
 ### Core Training Features
 
 - **User-friendly web UI** - Manage your entire training lifecycle through a sleek dashboard
 - **Multi-modal training** - Unified pipeline for **Image, Video, and Audio** generative models
-- **Multi-GPU training** - Distributed training across multiple GPUs with automatic optimization
+- **LLM training** — Sample raw text for continued pretraining or fine-tune Qwen4 on answers, conversations and tool calls. Include images and video in user messages.
+- **Multi-GPU and multi-node training** — SimpleTuner charges no fee for distributed training. You supply the hardware or pay your compute provider.
 - **Advanced caching** - Image, video, audio, and caption embeddings cached to disk for faster training
 - **CaptionFlow integration** - Generate dataset captions from local GPUs through the Web UI job queue using [bghira/CaptionFlow](https://github.com/bghira/CaptionFlow); see the [CaptionFlow integration guide](/documentation/CAPTIONFLOW.md)
 - **Aspect bucketing** - Support for varied image/video sizes and aspect ratios
@@ -114,6 +117,7 @@ SimpleTuner supports the following model families. Detailed training feature sup
 | **OmniGen** | 3.8B | MIT | Yes |
 | **PixArt Sigma** | 0.6B-0.9B | OpenRAIL++ | Yes (restricted) |
 | **Qwen Image** | 20B | Apache-2.0 | Yes |
+| **[Qwen4-35B-A3B](/documentation/quickstart/QWEN4.md)** | 35B + 20.5B PLE | Apache-2.0 | Yes |
 | **Sana** | 0.6B-4.8B | Apache-2.0 | Yes |
 | **Sana Video** | 2B | Apache-2.0 | Yes |
 | **SD 1.x/2.x (Legacy)** | 0.9B | OpenRAIL++ | Yes (restricted) |
@@ -184,6 +188,7 @@ Detailed quickstart guides are available for all supported models:
 - **[HiDream Guide](/documentation/quickstart/HIDREAM.md)** - MoE model with advanced features
 - **[Cosmos2 Guide](/documentation/quickstart/COSMOS2IMAGE.md)** - Multi-modal image generation
 - **[OmniGen Guide](/documentation/quickstart/OMNIGEN.md)** - Unified image generation model
+- **[Qwen4 LoRA](/documentation/quickstart/QWEN4.md)** — Fine-tune a LoRA, evaluate held-out text and run inference with the exported PEFT adapter
 - **[Qwen Image Guide](/documentation/quickstart/QWEN_IMAGE.md)** - 20B parameter large-scale training
 - **[Stable Cascade Stage C Guide](/documentation/quickstart/STABLE_CASCADE_C.md)** - Prior LoRAs with combined prior+decoder validation
 - **[Kandinsky 5.0 Image Guide](/documentation/quickstart/KANDINSKY5_IMAGE.md)** - Image generation with Qwen2.5-VL + Flux VAE
@@ -200,6 +205,8 @@ Detailed quickstart guides are available for all supported models:
 - **Apple**: M3 Max+ with 24GB+ unified memory for LoRA training
 
 ### Memory Guidelines by Model Size
+
+**Qwen4** needs about 104 GiB just for the BF16 weights. See the [Qwen4 guide](/documentation/quickstart/QWEN4.md) for INT8 and CPU offload options.
 
 - **Large models (12B+)**: A100-80G for full-rank, 24G+ for LoRA/Lycoris
 - **Medium models (2B-8B)**: 16G+ for LoRA, 40G+ for full-rank training

@@ -7,6 +7,10 @@ En el creador de entornos y el asistente de configuración de la WebUI, seleccio
 
 Guías paso a paso para entrenar cada arquitectura de modelo compatible.
 
+## Modelos de lenguaje
+
+- **[Qwen4-35B-A3B](QWEN4.es.md)** — Entrena una LoRA, evalúa texto reservado y ejecuta inferencia con el adaptador PEFT exportado
+
 ## Modelos de imagen
 
 ### Flow Matching

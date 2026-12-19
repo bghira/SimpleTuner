@@ -2,6 +2,8 @@
 
 > ℹ️ Nenhum dado e enviado a terceiros, exceto por flags opt-in `report_to`, `push_to_hub` ou webhooks que devem ser configurados manualmente.
 
+Treine grandes modelos de linguagem (LLMs) como o [Qwen4](/documentation/quickstart/QWEN4.pt-BR.md) e modelos de imagem, vídeo e áudio com o **SimpleTuner**.
+
 **SimpleTuner** e voltado para simplicidade, com foco em deixar o codigo facil de entender. Este codebase serve como um exercicio academico compartilhado, e contribuicoes sao bem-vindas.
 
 Se voce quiser se juntar a comunidade, estamos [no Discord](https://discord.gg/JGkSwEbjRb) via Terminus Research Group.
@@ -45,13 +47,14 @@ Para treinamento distribuido multi-node, [este guia](/documentation/DISTRIBUTED.
 
 ## Recursos
 
-SimpleTuner oferece suporte de treinamento abrangente em varias arquiteturas de modelos de difusao com disponibilidade consistente de recursos:
+O SimpleTuner oferece treinamento por difusão e autorregressivo na mesma interface web, CLI e API.
 
 ### Recursos centrais de treinamento
 
 - **Web UI amigavel** - Gerencie todo o ciclo de treinamento por um painel elegante
 - **Treinamento multi-modal** - Pipeline unificado para modelos generativos de **Imagem, Video e Audio**
-- **Treinamento multi-GPU** - Treino distribuido em varias GPUs com otimizacao automatica
+- **Treinamento de LLMs** — Use texto puro para continuar o pré-treinamento ou ajuste o Qwen4 com respostas, conversas e chamadas de ferramentas. Inclua imagens e vídeos nas mensagens.
+- **Várias GPUs e vários nós** — O SimpleTuner não cobra pelo treinamento distribuído. Você usa seu próprio equipamento ou paga ao provedor de computação.
 - **Cache avancado** - Embeddings de imagem, video, audio e legenda em disco para treino mais rapido
 - **Integracao com CaptionFlow** - Gere captions de datasets com GPUs locais pela fila de jobs da Web UI usando [bghira/CaptionFlow](https://github.com/bghira/CaptionFlow); veja o [guia de integracao CaptionFlow](/documentation/CAPTIONFLOW.pt-BR.md)
 - **Aspect bucketing** - Suporte a tamanhos e proporcoes variadas de imagem/video
@@ -114,6 +117,7 @@ SimpleTuner suporta as seguintes familias de modelos. O suporte detalhado a recu
 | **MiniMax H3** | 33B | MiniMax H3 Community License | Condicoes aplicaveis (exclusoes territoriais; autorizacao exigida nos EUA/UE/Reino Unido/Coreia do Sul) |
 | **OmniGen** | 3.8B | MIT | Sim |
 | **PixArt Sigma** | 0.6B-0.9B | OpenRAIL++ | Sim (restrito) |
+| **[Qwen4-35B-A3B](/documentation/quickstart/QWEN4.pt-BR.md)** | 35B + 20.5B PLE | Apache-2.0 | Sim |
 | **Qwen Image** | 20B | Apache-2.0 | Sim |
 | **Sana** | 0.6B-4.8B | Apache-2.0 | Sim |
 | **Sana Video** | 2B | Apache-2.0 | Sim |
@@ -184,6 +188,7 @@ Guias detalhados estao disponiveis para todos os modelos suportados:
 - **[Guia HiDream](/documentation/quickstart/HIDREAM.pt-BR.md)** - Modelo MoE com recursos avancados
 - **[Guia Cosmos2](/documentation/quickstart/COSMOS2IMAGE.pt-BR.md)** - Geracao de imagem multi-modal
 - **[Guia OmniGen](/documentation/quickstart/OMNIGEN.pt-BR.md)** - Modelo unificado de geracao de imagens
+- **[Qwen4 LoRA](/documentation/quickstart/QWEN4.pt-BR.md)** — Treine uma LoRA, avalie textos reservados e faça inferência com o adaptador PEFT exportado
 - **[Guia Qwen Image](/documentation/quickstart/QWEN_IMAGE.pt-BR.md)** - Treinamento de larga escala com 20B parametros
 - **[Guia Stable Cascade Stage C](/documentation/quickstart/STABLE_CASCADE_C.pt-BR.md)** - LoRAs de prior com validacao prior+decoder combinada
 - **[Guia Kandinsky 5.0 Image](/documentation/quickstart/KANDINSKY5_IMAGE.pt-BR.md)** - Geracao de imagem com Qwen2.5-VL + Flux VAE
@@ -200,6 +205,8 @@ Guias detalhados estao disponiveis para todos os modelos suportados:
 - **Apple**: M3 Max+ com 24GB+ de memoria unificada para treino LoRA
 
 ### Diretrizes de memoria por tamanho de modelo
+
+O **Qwen4** precisa de cerca de 104 GiB só para os pesos em BF16. Veja as opções de INT8 e transferência para a CPU no [guia do Qwen4](/documentation/quickstart/QWEN4.pt-BR.md).
 
 - **Modelos grandes (12B+)**: A100-80G para full-rank, 24G+ para LoRA/Lycoris
 - **Modelos medios (2B-8B)**: 16G+ para LoRA, 40G+ para treino full-rank

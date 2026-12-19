@@ -2,6 +2,8 @@
 
 > ℹ️ `report_to`, `push_to_hub`, या वेबहुक्स जिन्हें हाथ से कॉन्फ़िगर करना होता है, उनके opt-in फ़्लैग के अलावा किसी भी तीसरे पक्ष को कोई डेटा नहीं भेजा जाता।
 
+**SimpleTuner** से [Qwen4](/documentation/quickstart/QWEN4.hi.md) जैसे बड़े भाषा मॉडल (LLM) के साथ-साथ इमेज, वीडियो और ऑडियो मॉडल भी प्रशिक्षित करें।
+
 **SimpleTuner** सरलता पर केंद्रित है, ताकि कोड आसानी से समझा जा सके। यह कोडबेस एक साझा अकादमिक अभ्यास है, और योगदान का स्वागत है।
 
 यदि आप हमारे समुदाय में शामिल होना चाहते हैं, तो आप हमें Terminus Research Group के [Discord](https://discord.gg/JGkSwEbjRb) पर पा सकते हैं।
@@ -45,13 +47,14 @@
 
 ## विशेषताएँ {#features}
 
-SimpleTuner कई diffusion मॉडल आर्किटेक्चर में एक‑समान फीचर उपलब्धता के साथ व्यापक प्रशिक्षण समर्थन देता है:
+SimpleTuner में एक ही WebUI, CLI और API से डिफ़्यूज़न और ऑटोरेग्रेसिव मॉडल प्रशिक्षित कर सकते हैं।
 
 ### मुख्य प्रशिक्षण विशेषताएँ {#core-training-features}
 
 - **उपयोगकर्ता‑अनुकूल वेब UI** - एक सुव्यवस्थित डैशबोर्ड से अपना पूरा प्रशिक्षण जीवनचक्र प्रबंधित करें
 - **मल्टी‑मोडल प्रशिक्षण** - **छवि, वीडियो, और ऑडियो** जनरेटिव मॉडल्स के लिए एकीकृत पाइपलाइन
-- **मल्टी‑GPU प्रशिक्षण** - स्वचालित ऑप्टिमाइज़ेशन के साथ कई GPUs पर वितरित प्रशिक्षण
+- **LLM प्रशिक्षण** — कच्चे टेक्स्ट के नमूने लेकर प्रीट्रेनिंग जारी रखें या जवाबों, बातचीत और टूल कॉल से Qwen4 को फ़ाइन-ट्यून करें। उपयोगकर्ता के संदेशों में इमेज और वीडियो भी रख सकते हैं।
+- **कई GPU और कई नोड** — SimpleTuner वितरित प्रशिक्षण का शुल्क नहीं लेता। अपने हार्डवेयर का उपयोग करें या कंप्यूट प्रदाता को भुगतान करें।
 - **उन्नत कैशिंग** - तेज़ प्रशिक्षण के लिए छवि, वीडियो, ऑडियो, और कैप्शन एम्बेडिंग्स डिस्क पर कैश
 - **CaptionFlow integration** - Web UI job queue से local GPUs पर [bghira/CaptionFlow](https://github.com/bghira/CaptionFlow) के साथ dataset captions generate करें; [CaptionFlow integration guide](/documentation/CAPTIONFLOW.hi.md) देखें
 - **आस्पेक्ट बकेटिंग** - विविध छवि/वीडियो आकारों और आस्पेक्ट अनुपातों का समर्थन
@@ -114,6 +117,7 @@ SimpleTuner निम्नलिखित मॉडल families का सम�
 | **MiniMax H3** | 33B | MiniMax H3 Community License | शर्तें लागू (territory exclusions; US/EU/UK/KR में authorization आवश्यक) |
 | **OmniGen** | 3.8B | MIT | हाँ |
 | **PixArt Sigma** | 0.6B-0.9B | OpenRAIL++ | हाँ (restricted) |
+| **[Qwen4-35B-A3B](/documentation/quickstart/QWEN4.hi.md)** | 35B + 20.5B PLE | Apache-2.0 | हाँ |
 | **Qwen Image** | 20B | Apache-2.0 | हाँ |
 | **Sana** | 0.6B-4.8B | Apache-2.0 | हाँ |
 | **Sana Video** | 2B | Apache-2.0 | हाँ |
@@ -184,6 +188,7 @@ SimpleTuner निम्नलिखित मॉडल families का सम�
 - **[HiDream Guide](/documentation/quickstart/HIDREAM.md)** - उन्नत फीचर्स वाला MoE मॉडल
 - **[Cosmos2 Guide](/documentation/quickstart/COSMOS2IMAGE.md)** - multi‑modal image generation
 - **[OmniGen Guide](/documentation/quickstart/OMNIGEN.md)** - unified image generation मॉडल
+- **[Qwen4 LoRA](/documentation/quickstart/QWEN4.hi.md)** — LoRA को प्रशिक्षित करें, अलग रखे टेक्स्ट पर मूल्यांकन करें और निर्यात किए गए PEFT अडैप्टर से इन्फ़रेंस चलाएँ
 - **[Qwen Image Guide](/documentation/quickstart/QWEN_IMAGE.md)** - 20B पैरामीटर large‑scale प्रशिक्षण
 - **[Stable Cascade Stage C Guide](/documentation/quickstart/STABLE_CASCADE_C.hi.md)** - combined prior+decoder validation के साथ prior LoRAs
 - **[Kandinsky 5.0 Image Guide](/documentation/quickstart/KANDINSKY5_IMAGE.md)** - Qwen2.5‑VL + Flux VAE के साथ image generation
@@ -200,6 +205,8 @@ SimpleTuner निम्नलिखित मॉडल families का सम�
 - **Apple**: LoRA प्रशिक्षण के लिए 24GB+ unified memory वाला M3 Max+
 
 ### मॉडल आकार के अनुसार मेमोरी दिशानिर्देश
+
+**Qwen4** के केवल BF16 वेट के लिए लगभग 104 GiB चाहिए। INT8 और CPU ऑफ़लोड के लिए [Qwen4 गाइड](/documentation/quickstart/QWEN4.hi.md) देखें।
 
 - **बड़े मॉडल (12B+)**: फुल‑रैंक के लिए A100‑80G, LoRA/Lycoris के लिए 24G+
 - **मध्यम मॉडल (2B-8B)**: LoRA के लिए 16G+, फुल‑रैंक प्रशिक्षण के लिए 40G+

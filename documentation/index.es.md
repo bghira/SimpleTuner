@@ -1,6 +1,6 @@
 # SimpleTuner
 
-**SimpleTuner** es un toolkit de ajuste fino de modelos de difusión multimodal, enfocado en la simplicidad y la facilidad de comprensión.
+Entrena grandes modelos de lenguaje (LLM) como [Qwen4](quickstart/QWEN4.es.md) y modelos de imagen, vídeo y audio con **SimpleTuner**.
 
 <div class="grid cards" markdown>
 
@@ -100,6 +100,7 @@
 
 ## Funcionalidades
 
+- **Entrenamiento de LLM** — Usa texto sin formato para continuar el preentrenamiento o ajusta Qwen4 con respuestas, conversaciones y llamadas a herramientas. Puedes incluir imágenes y vídeos en los mensajes.
 - **Entrenamiento multimodal** - Modelos de generación de imágenes, video y audio
 - **Web UI y API** - Entrena vía navegador o automatiza con REST
 - **Captioning con CaptionFlow** - Genera captions con GPUs locales mediante la cola de jobs de la Web UI
@@ -112,6 +113,7 @@
 
 | Tipo | Modelos |
 |------|--------|
+| **Modelos de lenguaje** | [Qwen4-35B-A3B](quickstart/QWEN4.es.md) |
 | **Imagen** | [HDiT+](quickstart/HDIT_PLUS.es.md), [MiniMax H3 Image](quickstart/MINIMAX_H3.md), Flux.1/2, [FLUX.3 Image Klein](quickstart/FLUX3_IMAGE.es.md), [MOSS-Image](quickstart/MOSS_IMAGE.es.md), SD3, SDXL, Chroma, Auraflow, PixArt, Sana, Lumina2, HiDream y más |
 | **Video** | Wan, LTX Video, Hunyuan Video, Kandinsky 5, [Kandinsky 6](quickstart/KANDINSKY6_VIDEO.es.md), LongCat |
 | **Audio** | ACE-Step |

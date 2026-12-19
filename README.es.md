@@ -2,6 +2,8 @@
 
 > ℹ️ No se envían datos a terceros salvo a través de los flags opt-in `report_to`, `push_to_hub` o webhooks que deben configurarse manualmente.
 
+Entrena grandes modelos de lenguaje (LLM) como [Qwen4](/documentation/quickstart/QWEN4.es.md) y modelos de imagen, vídeo y audio con **SimpleTuner**.
+
 **SimpleTuner** está orientado a la simplicidad, con un enfoque en que el código sea fácil de entender. Esta base de código sirve como un ejercicio académico compartido y se agradecen las contribuciones.
 
 Si quieres unirte a nuestra comunidad, nos puedes encontrar [en Discord](https://discord.gg/JGkSwEbjRb) a través de Terminus Research Group.
@@ -45,13 +47,14 @@ Para entrenamiento distribuido multi-nodo, [esta guía](/documentation/DISTRIBUT
 
 ## Características
 
-SimpleTuner ofrece soporte de entrenamiento integral en múltiples arquitecturas de modelos de difusión con disponibilidad consistente de funciones:
+SimpleTuner ofrece entrenamiento por difusión y autorregresivo desde la misma interfaz web, CLI y API.
 
 ### Características principales de entrenamiento
 
 - **Web UI fácil de usar** - Gestiona todo el ciclo de vida de entrenamiento desde un panel moderno
 - **Entrenamiento multimodal** - Pipeline unificado para modelos generativos de **Imagen, Video y Audio**
-- **Entrenamiento multi-GPU** - Entrenamiento distribuido en múltiples GPUs con optimización automática
+- **Entrenamiento de LLM** — Usa texto sin formato para continuar el preentrenamiento o ajusta Qwen4 con respuestas, conversaciones y llamadas a herramientas. Puedes incluir imágenes y vídeos en los mensajes.
+- **Varias GPU y varios nodos** — SimpleTuner no cobra por el entrenamiento distribuido. Puedes usar tus propios equipos o pagar a tu proveedor de cómputo.
 - **Caché avanzada** - Embeddings de imagen, video, audio y captions en caché en disco para entrenamientos más rápidos
 - **Integración con CaptionFlow** - Genera captions de datasets con GPUs locales desde la cola de jobs de la Web UI usando [bghira/CaptionFlow](https://github.com/bghira/CaptionFlow); consulta la [guía de integración de CaptionFlow](/documentation/CAPTIONFLOW.es.md)
 - **Aspect bucketing** - Soporte para tamaños y relaciones de aspecto variadas en imagen/video
@@ -114,6 +117,7 @@ SimpleTuner es compatible con las siguientes familias de modelos. El soporte det
 | **MiniMax H3** | 33B | MiniMax H3 Community License | Aplican condiciones (exclusiones territoriales; autorización requerida en EE. UU./UE/Reino Unido/Corea del Sur) |
 | **OmniGen** | 3.8B | MIT | Sí |
 | **PixArt Sigma** | 0.6B-0.9B | OpenRAIL++ | Sí (restringido) |
+| **[Qwen4-35B-A3B](/documentation/quickstart/QWEN4.es.md)** | 35B + 20.5B PLE | Apache-2.0 | Sí |
 | **Qwen Image** | 20B | Apache-2.0 | Sí |
 | **Sana** | 0.6B-4.8B | Apache-2.0 | Sí |
 | **Sana Video** | 2B | Apache-2.0 | Sí |
@@ -184,6 +188,7 @@ Hay guías detalladas de inicio rápido disponibles para todos los modelos sopor
 - **[Guía de HiDream](/documentation/quickstart/HIDREAM.md)** - Modelo MoE con funciones avanzadas
 - **[Guía de Cosmos2](/documentation/quickstart/COSMOS2IMAGE.md)** - Generación de imagen multimodal
 - **[Guía de OmniGen](/documentation/quickstart/OMNIGEN.md)** - Modelo unificado de generación de imagen
+- **[Qwen4 LoRA](/documentation/quickstart/QWEN4.es.md)** — Entrena una LoRA, evalúa texto reservado y ejecuta inferencia con el adaptador PEFT exportado
 - **[Guía de Qwen Image](/documentation/quickstart/QWEN_IMAGE.md)** - Entrenamiento a gran escala de 20B parámetros
 - **[Guía de Stable Cascade Stage C](/documentation/quickstart/STABLE_CASCADE_C.es.md)** - LoRAs de prior con validación combinada prior+decoder
 - **[Guía de Kandinsky 5.0 Image](/documentation/quickstart/KANDINSKY5_IMAGE.md)** - Generación de imagen con Qwen2.5-VL + Flux VAE
@@ -200,6 +205,8 @@ Hay guías detalladas de inicio rápido disponibles para todos los modelos sopor
 - **Apple**: M3 Max+ con 24GB+ de memoria unificada para entrenamiento LoRA
 
 ### Guías de memoria por tamaño de modelo
+
+**Qwen4** requiere unos 104 GiB solo para los pesos BF16. Consulta las opciones de INT8 y descarga a CPU en la [guía de Qwen4](/documentation/quickstart/QWEN4.es.md).
 
 - **Modelos grandes (12B+)**: A100-80G para full-rank, 24G+ para LoRA/Lycoris
 - **Modelos medianos (2B-8B)**: 16G+ para LoRA, 40G+ para entrenamiento full-rank

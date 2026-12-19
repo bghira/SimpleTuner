@@ -7,6 +7,16 @@ En el creador de entornos y el asistente de configuración de la WebUI, seleccio
 
 **Nota**: Para configuraciones más avanzadas, consulta el [tutorial](TUTORIAL.md) y la [referencia de opciones](OPTIONS.md).
 
+## Entrenamiento de modelos de texto
+
+La [guía de Qwen4](quickstart/QWEN4.es.md) entrena un clasificador de solicitudes en cuatro pasos y vuelve a cargar el adaptador para inferencia. Elige `qwen4` para generar texto. Qwen Image y Qwen Edit generan imágenes.
+
+**Elige el objetivo.** Usa registros `text` para continuar el preentrenamiento prediciendo cada token siguiente. Para el ajuste supervisado, los pares `prompt` y `completion` o las listas `messages` entrenan las respuestas del asistente. Ambos métodos usan LoRA o LoKr con la base congelada.
+
+**Revisa los datos.** Añade una carpeta local con `dataset_type: "text"` y cuenta los tokens con `simpletuner text inspect`. Los archivos multimedia consumen contexto. Reserva otra carpeta seleccionando su ID en **Validation → Held-out text datasets**.
+
+**Mide el progreso.** Elige `text` en `evaluation_type` y define un intervalo por pasos o épocas para medir pérdida, perplejidad y precisión por token. Activa la vista previa para ver las respuestas al prompt de validación en directo.
+
 ## Guías de inicio rápido por modelo
 
 | Modelo | Parámetros | Guía |
@@ -44,6 +54,7 @@ En el creador de entornos y el asistente de configuración de la WebUI, seleccio
 | MOSS-Image | 5B | [MOSS_IMAGE.md](quickstart/MOSS_IMAGE.es.md) |
 | OmniGen | 3.8B | [OMNIGEN.es.md](quickstart/OMNIGEN.es.md) |
 | PixArt Sigma | 0.6B-0.9B | [SIGMA.es.md](quickstart/SIGMA.es.md) |
+| Qwen4-35B-A3B | 35B + 20.5B PLE | [QWEN4.es.md](quickstart/QWEN4.es.md) |
 | Qwen Image 2.1 / Qwen Image | 7B / 20B | [QWEN_IMAGE_2-1.es.md](quickstart/QWEN_IMAGE_2-1.es.md)<br>[QWEN_IMAGE.es.md](quickstart/QWEN_IMAGE.es.md)<br>[QWEN_EDIT.es.md](quickstart/QWEN_EDIT.es.md) |
 | Sana | 0.6B-4.8B | [SANA.es.md](quickstart/SANA.es.md) |
 | Sana Video | 2B | [SANAVIDEO.es.md](quickstart/SANAVIDEO.es.md) |
@@ -97,6 +108,7 @@ La matriz completa de compatibilidad se divide por área de función para que ca
 | MOSS-Image | ✓ | ✓ | ✓ | ✗ | ✗ |
 | OmniGen | ✓ | ✓ | ✓ | ✗ | ✗ |
 | PixArt Sigma | ✗ | ✓ | ✓ | ✓ | ✗ |
+| Qwen4 | ✓ | ✓ LoKr | ✗ | ✗ | imágenes o vídeo opcionales |
 | Qwen Image | ✓ | ✓ | ✓* | ✗ | ✓ req (Edit) |
 | Sana | ✗ | ✓ | ✓ | ✗ | ✗ |
 | Sana Video | ✓ | ✓ | ✓ | ✗ | ✗ |
@@ -148,6 +160,7 @@ La matriz completa de compatibilidad se divide por área de función para que ca
 | MOSS-Image | int8 / fp8 | bf16 |
 | OmniGen | int8/fp8 optional | bf16 |
 | PixArt Sigma | int8 optional | bf16 |
+| Qwen4 | INT8 (Quanto, TorchAO, SDNQ) | bf16 |
 | Qwen Image 2.1 / Qwen Image | 2.1: opcional; v1.0/v2.0: int8/nf4 | bf16 |
 | Sana | int8 optional | bf16 |
 | Sana Video | not recommended for full | bf16 |
@@ -199,6 +212,7 @@ La matriz completa de compatibilidad se divide por área de función para que ca
 | MOSS-Image | ✓ | ✓ | ✓ | ✓ |
 | OmniGen | ✓ | ✗ | ✗ | ✗ |
 | PixArt Sigma | ✓ | ✓ | ✓ | ✗ |
+| Qwen4 | ✓ | ✓ | ✓ | ✗ |
 | Qwen Image | ✓ | ✓ | ✓ | ✗ |
 | Sana | ✓ | ✓ | ✓ | ✗ |
 | Sana Video | ✓ | ✓ | ✓ | ✗ |
@@ -252,6 +266,7 @@ El post-entrenamiento MixFlow está disponible para todas las filas `flow matchi
 | MOSS-Image | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | OmniGen | flow matching | ✓ | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | PixArt Sigma | epsilon | ✗ | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Qwen4 | predicción del siguiente token | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
 | Qwen Image | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Sana | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Sana Video | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✓ |
@@ -303,6 +318,7 @@ El post-entrenamiento MixFlow está disponible para todas las filas `flow matchi
 | MOSS-Image | Qwen3.5-9B | 9B | FLUX.2 VAE |
 | OmniGen | Integrated OmniGen encoder | not specified | AutoencoderKL |
 | PixArt Sigma | T5 XXL v1.1 | 11B | AutoencoderKL |
+| Qwen4 | Sin codificador separado | — | — |
 | Qwen Image 2.1 / Qwen Image | Qwen3-VL / Qwen2.5-VL | 8B / 7B | Qwen Image 2.1 VAE / Qwen Image VAE |
 | Sana | Gemma2 2B-IT | 2B | Sana AutoencoderDC |
 | Sana Video | Gemma 2 | 2B | Wan VAE |

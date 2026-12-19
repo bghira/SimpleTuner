@@ -1,6 +1,6 @@
 # SimpleTuner
 
-**SimpleTuner** は、シンプルさと理解しやすさに焦点を当てたマルチモーダル拡散モデルファインチューニングツールキットです。
+**SimpleTuner** では画像、動画、音声モデルに加え、[Qwen4](quickstart/QWEN4.ja.md) などの大規模言語モデル（LLM）を学習できます。
 
 <div class="grid cards" markdown>
 
@@ -100,6 +100,7 @@
 
 ## 機能
 
+- **LLM の学習** — 生テキストからサンプリングして継続事前学習を行うか、回答、会話、ツール呼び出しで Qwen4 を微調整します。ユーザーメッセージには画像や動画も含められます。
 - **マルチモーダルトレーニング** - 画像、動画、音声生成モデル
 - **Web UI & API** - ブラウザまたは REST で自動化
 - **CaptionFlow キャプション生成** - Web UI ジョブキューからローカル GPU で captions を生成
@@ -112,6 +113,7 @@
 
 | タイプ | モデル |
 |--------|--------|
+| **言語モデル** | [Qwen4-35B-A3B](quickstart/QWEN4.ja.md) |
 | **画像** | [HDiT+](quickstart/HDIT_PLUS.ja.md), [MiniMax H3 Image](quickstart/MINIMAX_H3.md), Flux.1/2, [FLUX.3 Image Klein](quickstart/FLUX3_IMAGE.ja.md), [MOSS-Image](quickstart/MOSS_IMAGE.ja.md)、SD3、SDXL、Chroma、Auraflow、PixArt、Sana、Lumina2、HiDream など |
 | **動画** | Wan、LTX Video、Hunyuan Video、Kandinsky 5、[Kandinsky 6](quickstart/KANDINSKY6_VIDEO.ja.md)、LongCat |
 | **音声** | ACE-Step |
