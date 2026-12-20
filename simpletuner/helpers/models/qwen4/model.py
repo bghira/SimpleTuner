@@ -2,6 +2,7 @@
 
 import json
 import logging
+from contextlib import contextmanager
 from importlib import import_module
 from pathlib import Path
 
@@ -19,6 +20,10 @@ from simpletuner.helpers.models.qwen4.lokr import lokr_preset
 from simpletuner.helpers.models.qwen4.memory import offload_ngram_tables, quantize_experts
 from simpletuner.helpers.models.registry import ModelRegistry
 from simpletuner.helpers.musubi_block_swap import MusubiBlockSwapManager
+from simpletuner.helpers.training.context_parallel import (
+    normalize_context_parallel_size,
+    normalize_context_parallel_strategy,
+)
 from simpletuner.helpers.training.nextlat import nextlat_enabled_from_config
 from simpletuner.helpers.training.quantisation import QWEN4_INT8_PRESETS, get_pipeline_quantization_builder
 
@@ -36,13 +41,15 @@ def next_token_loss(hidden, weight, labels, evaluator=None):
     labels = targets[rows, tokens]
     if evaluator is not None:
         return evaluator.evaluate(states, weight, labels)
+    if states.shape[0] == 0:
+        # A CP shard can contain only prompt tokens. Keep its backward collectives in the graph.
+        return torch.nn.functional.linear(states, weight).sum()
     if (
         states.is_cuda
         and torch.version.cuda is not None
         and states.dtype == torch.bfloat16
         and states.requires_grad
         and not weight.requires_grad
-        and states.shape[0] > 0
         and is_triton_available()
     ):
         from .frozen_head import FrozenHeadLoss
@@ -248,6 +255,10 @@ class Qwen4(Qwen4Base):
             if not getattr(self.config, "lycoris_config", None):
                 raise ValueError("Qwen4 LoKr requires a LyCORIS configuration file.")
             self.lycoris_preset(json.loads(Path(self.config.lycoris_config).read_text()))
+        if (normalize_context_parallel_size(getattr(self.config, "context_parallel_size", None)) or 1) > 1:
+            strategy = normalize_context_parallel_strategy(getattr(self.config, "context_parallel_comm_strategy", None))
+            if strategy != "allgather":
+                raise ValueError("Qwen4 context parallelism requires context_parallel_comm_strategy=allgather.")
         if self.xm_config.enabled or nextlat_enabled_from_config(self.config):
             raise ValueError("Qwen4 next-token training does not support XM or NextLat.")
 
@@ -324,6 +335,21 @@ class Qwen4(Qwen4Base):
 
     def model_predict(self, prepared_batch, custom_timesteps=None):
         return {"loss": self.model(**self._model_inputs(prepared_batch))}
+
+    @contextmanager
+    def training_step_context(self):
+        if self.accelerator.device.type != "cuda" or torch.version.cuda is None:
+            yield
+            return
+        # Rounding partial BF16 sums in the residual gates can change expert selection
+        # when CP changes the GEMM shape. Use the same reductions during checkpoint replay.
+        matmul = torch.backends.cuda.matmul
+        previous = (matmul.allow_bf16_reduced_precision_reduction, matmul.allow_bf16_reduced_precision_reduction_split_k)
+        matmul.allow_bf16_reduced_precision_reduction = (False, False)
+        try:
+            yield
+        finally:
+            matmul.allow_bf16_reduced_precision_reduction = previous
 
     def evaluate_tokens(self, batch, evaluator):
         count = batch["labels"][:, 1:].ne(-100).sum().item()

@@ -392,6 +392,19 @@ The evaluation set still uses short contexts. To test long-range recall, reserve
 - **Long sequences** cost more even with tiled attention. Start at batch size one. `kohaku-fa-auto` selects compatible CuTe kernels. For repeated shapes try `dynamo_backend: "inductor"` with `dynamo_use_regional_compilation: true`. Measure after warmup.
 - **Multi-GPU and multi-node** training are included at no extra charge. You supply the compute. Follow the [distributed guide](../DISTRIBUTED.md) for data parallelism. Each replica must fit on its device with the selected offload settings. Qwen4 does not support FSDP.
 
+**Context parallelism** splits one long record across GPUs. Under Hardware, set **Context Parallel Size** to `2` for two GPUs and leave **Context Parallel Rotation** at `allgather`. Four GPUs with size `2` train two independent batches. Use size `4` to split each record four ways. The size must divide both the process count and the recurrent key and value head counts.
+
+```json
+{
+  "context_parallel_size": 2,
+  "context_parallel_comm_strategy": "allgather"
+}
+```
+
+Keep `attention_mechanism` at `kohaku-fa-auto`, which uses native SDPA in this mode. Model weights remain replicated. Evaluation and generation run on one GPU, so check that the longest validation example fits there. Keep the same topology when resuming.
+
+Qwen4 uses full-precision accumulation without split-K for CUDA BF16 matrix reductions during training, including on a single GPU. This reduces changes in expert selection when sequence lengths differ across devices. Changing the parallel layout can still change which experts process a token and how the adapter is updated.
+
 ## 8. Compare Qwen4 training workflows
 
 One H100 80 GB, all 40 decoder layers, BF16 LoRA rank 16, batch one, 8,192 input tokens, fused AdamW and the frozen n-gram table on CPU. Both runs used the same pretokenized sequences. The table reports median step throughput over seven updates after two warmups and peak PyTorch allocation including warmup (PyTorch 2.15.0+cu132, Transformers 5.27.1, PEFT 0.22.0, Unsloth Zoo 2026.12.9).

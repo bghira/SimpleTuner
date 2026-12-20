@@ -392,6 +392,19 @@ La evaluación sigue usando contextos cortos. Para medir la memoria a distancia,
 - Las **secuencias largas** cuestan más incluso al dividir la atención. Empieza con lote de uno. `kohaku-fa-auto` selecciona kernels CuTe compatibles. Para formas repetidas prueba `dynamo_backend: "inductor"` con `dynamo_use_regional_compilation: true`. Mide después del calentamiento.
 - El entrenamiento con **varias GPU y varios nodos** está incluido sin cargo. Tú aportas el cómputo. Consulta la [guía distribuida](../DISTRIBUTED.es.md) para paralelismo de datos. Cada réplica debe caber en su dispositivo con la descarga elegida. Qwen4 no admite FSDP.
 
+El **paralelismo de contexto** divide un registro largo entre varias GPU. En Hardware, configura **Context Parallel Size** en `2` para dos GPU y deja **Context Parallel Rotation** en `allgather`. Cuatro GPU con tamaño `2` entrenan dos lotes independientes. Usa `4` para dividir cada registro en cuatro. El tamaño debe dividir el número de procesos y los recuentos de cabezas de clave y de valor de la atención recurrente.
+
+```json
+{
+  "context_parallel_size": 2,
+  "context_parallel_comm_strategy": "allgather"
+}
+```
+
+Mantén `attention_mechanism` en `kohaku-fa-auto`, que usa SDPA nativo en este modo. Los pesos del modelo siguen replicados. La evaluación y la generación se ejecutan en una sola GPU, así que comprueba que el ejemplo de validación más largo quepa en ella. Conserva la misma topología al reanudar.
+
+Durante el entrenamiento, incluso con una sola GPU, Qwen4 acumula en precisión completa sin split-K las multiplicaciones de matrices BF16 en CUDA. Esto reduce los cambios en la selección de expertos al variar la longitud de secuencia entre dispositivos. Cambiar la topología aún puede afectar a los expertos que procesan cada token y a las actualizaciones del adaptador.
+
 ## 8. Compara opciones de entrenamiento de Qwen4
 
 Una H100 de 80 GB, las 40 capas, LoRA BF16 de rango 16, lote de uno, 8192 tokens de entrada, AdamW fusionado y tabla de n-gramas congelada en CPU. Se usaron las mismas secuencias pretokenizadas. Se indica la mediana de rendimiento de siete pasos tras dos de calentamiento y la memoria máxima asignada por PyTorch incluido el calentamiento (PyTorch 2.15.0+cu132, Transformers 5.27.1, PEFT 0.22.0, Unsloth Zoo 2026.12.9).

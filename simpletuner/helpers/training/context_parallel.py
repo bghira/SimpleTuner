@@ -166,13 +166,22 @@ def apply_standalone_context_parallel(
 ) -> bool:
     if module is None or topology is None or topology.cp_size <= 1 or topology.dp_shard_size != 1:
         return False
+    if getattr(module, "_simpletuner_context_parallel_enabled", False):
+        return False
+    if hasattr(module, "enable_context_parallel"):
+        from simpletuner.helpers.data_backend.runtime.context_parallel_sync import get_cp_info
+
+        enabled, group, _, size = get_cp_info(accelerator)
+        if not enabled or group is None or size != topology.cp_size:
+            raise RuntimeError("Model context parallelism requires a matching accelerator process group.")
+        module.enable_context_parallel(group)
+        module._simpletuner_context_parallel_enabled = True
+        return True
     if not hasattr(module, "enable_parallelism"):
         raise ValueError(
             f"{module.__class__.__name__} does not expose enable_parallelism(), so standalone context parallelism "
             "cannot apply its _cp_plan hooks."
         )
-    if getattr(module, "_simpletuner_context_parallel_enabled", False):
-        return False
     if getattr(module, "_cp_plan", None) is None:
         raise ValueError(
             f"{module.__class__.__name__} does not define _cp_plan, so it cannot be used with context_parallel_size."
