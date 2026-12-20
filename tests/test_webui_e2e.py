@@ -5021,10 +5021,14 @@ class TrainingEventsValidationGalleryTestCase(_ImagesEnabledBrowserMixin, WebUIT
     SERVER_MODE = ServerMode.UNIFIED
     MAX_BROWSERS = 1
 
-    def test_refresh_loads_only_visible_thumbnails_and_opens_the_original(self):
+    @staticmethod
+    def _sample_image(size):
         image = BytesIO()
-        Image.new("RGB", (1024, 768), "orange").save(image, format="PNG")
-        encoded = base64.b64encode(image.getvalue()).decode("ascii")
+        Image.new("RGB", size, "orange").save(image, format="PNG")
+        return base64.b64encode(image.getvalue()).decode("ascii")
+
+    def test_refresh_loads_only_visible_thumbnails_and_opens_the_original(self):
+        encoded = self._sample_image((1024, 768))
         for index in range(30):
             requests.post(
                 f"{self.base_url}/callback",
@@ -5070,9 +5074,7 @@ class TrainingEventsValidationGalleryTestCase(_ImagesEnabledBrowserMixin, WebUIT
         self.for_each_browser("validation_replay_lazy_loading", scenario)
 
     def test_validation_gallery_wraps_and_opens_mixed_media_in_lightbox(self):
-        buffer = BytesIO()
-        Image.new("RGB", (768, 1024), "orange").save(buffer, format="PNG")
-        image = base64.b64encode(buffer.getvalue()).decode("ascii")
+        image = self._sample_image((768, 1024))
         clip = Path(__file__).with_name("fixtures") / "validation-preview.webm"
         video = "data:video/webm;base64," + base64.b64encode(clip.read_bytes()).decode("ascii")
         mixed_label = 'Validation "mixed" prompt'
@@ -5209,10 +5211,45 @@ class TrainingEventsValidationGalleryTestCase(_ImagesEnabledBrowserMixin, WebUIT
 
         self.for_each_browser("validation_media_gallery", scenario)
 
+    def test_single_validation_preview_enables_navigation_when_another_arrives(self):
+        image = self._sample_image((64, 64))
+
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer")
+            wait = WebDriverWait(driver, 15)
+            wait.until(lambda d: d.execute_script("return window.sseManager?.getState().connectionState === 'connected'"))
+            self.dismiss_onboarding(driver)
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, '[aria-label="Clear events"]'))).click()
+
+            def send_sample(label):
+                requests.post(
+                    f"{self.base_url}/callback",
+                    json={"type": "training.validation", "message": label, "images": [image]},
+                    timeout=10,
+                ).raise_for_status()
+                tile = (By.CSS_SELECTOR, f'#eventList [data-lightbox-label="{label}"]')
+                return wait.until(EC.presence_of_element_located(tile))
+
+            send_sample("First sample").click()
+            previous = driver.find_element(By.CSS_SELECTOR, ".event-lightbox-prev")
+            next_button = driver.find_element(By.CSS_SELECTOR, ".event-lightbox-next")
+            counter = driver.find_element(By.CSS_SELECTOR, ".event-lightbox-counter")
+            self.assertFalse(previous.is_enabled())
+            self.assertFalse(next_button.is_enabled())
+            send_sample("Second sample")
+            wait.until(EC.element_to_be_clickable(previous))
+            self.assertTrue(next_button.is_enabled())
+            self.assertEqual(counter.text, "2 / 2")
+            self.assertEqual(driver.find_element(By.ID, "event-lightbox-title").text, "First sample")
+            previous.click()
+            self.assertEqual(driver.find_element(By.ID, "event-lightbox-title").text, "Second sample")
+            self.assertEqual(counter.text, "1 / 2")
+            driver.find_element(By.CSS_SELECTOR, ".event-lightbox-close").click()
+
+        self.for_each_browser("validation_gallery_single_preview", scenario)
+
     def test_navigation_includes_previews_beyond_the_first_page_for_the_selected_worker(self):
-        buffer = BytesIO()
-        Image.new("RGB", (32, 32), "orange").save(buffer, format="PNG")
-        image = base64.b64encode(buffer.getvalue()).decode("ascii")
+        image = self._sample_image((32, 32))
 
         def scenario(driver, _):
             driver.get(f"{self.base_url}/web/trainer")
@@ -5226,18 +5263,23 @@ class TrainingEventsValidationGalleryTestCase(_ImagesEnabledBrowserMixin, WebUIT
             self.dismiss_onboarding(driver)
             wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
             wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, '[aria-label="Clear events"]'))).click()
-            driver.execute_script(
-                """
-                const render = (message, workerId, workerName) => EventRenderer.renderEvent('validation', {
-                    message, workerId, workerName, images: [arguments[0]], timestamp: new Date().toISOString(),
-                });
-                for (let index = 0; index < 27; index++) {
-                    render('Gallery preview ' + index, 'gallery-worker', 'Gallery worker');
-                }
-                render('Other worker preview', 'other-gallery-worker', 'Other gallery worker');
-                """,
-                image,
-            )
+
+            def add_previews(*indices):
+                driver.execute_script(
+                    """
+                    const render = (message, workerId, workerName) => EventRenderer.renderEvent('validation', {
+                        message, workerId, workerName, images: [arguments[0]], timestamp: new Date().toISOString(),
+                    });
+                    for (const index of arguments[1]) {
+                        render('Gallery preview ' + index, 'gallery-worker', 'Gallery worker');
+                    }
+                    render('Other worker preview', 'other-gallery-worker', 'Other gallery worker');
+                    """,
+                    image,
+                    indices,
+                )
+
+            add_previews(*range(27))
             worker = Select(driver.find_element(By.ID, "eventWorkerFilter"))
             worker.select_by_visible_text("Gallery worker")
             oldest = driver.find_element(By.CSS_SELECTOR, '#eventList button[data-lightbox-label="Gallery preview 0"]')
@@ -5250,9 +5292,22 @@ class TrainingEventsValidationGalleryTestCase(_ImagesEnabledBrowserMixin, WebUIT
             close.send_keys(Keys.ARROW_LEFT)
             self.assertEqual(counter.text, "27 / 27")
             self.assertEqual(driver.find_element(By.ID, "event-lightbox-title").text, "Gallery preview 0")
+
+            add_previews(27)
             driver.find_element(By.CSS_SELECTOR, ".event-lightbox-next").click()
-            self.assertEqual(counter.text, "1 / 27")
-            self.assertEqual(driver.find_element(By.ID, "event-lightbox-title").text, "Gallery preview 26")
+            self.assertEqual(counter.text, "1 / 28")
+            self.assertEqual(driver.find_element(By.ID, "event-lightbox-title").text, "Gallery preview 27")
+            add_previews(28, 29)
+            close.send_keys(Keys.ARROW_LEFT)
+            self.assertEqual(counter.text, "2 / 30")
+            self.assertEqual(driver.find_element(By.ID, "event-lightbox-title").text, "Gallery preview 28")
+            add_previews(30)
+            close.send_keys(Keys.ARROW_LEFT)
+            self.assertEqual(counter.text, "2 / 31")
+            self.assertEqual(driver.find_element(By.ID, "event-lightbox-title").text, "Gallery preview 29")
+            close.send_keys(Keys.ARROW_LEFT)
+            self.assertEqual(counter.text, "1 / 31")
+            self.assertEqual(driver.find_element(By.ID, "event-lightbox-title").text, "Gallery preview 30")
             close.click()
             worker.select_by_visible_text("All")
 

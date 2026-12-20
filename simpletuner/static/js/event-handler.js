@@ -529,6 +529,9 @@ class EventHandler {
             this.removeEventItem(this.eventList.lastElementChild);
         }
         this.applyEventFilters();
+        if (newest.some(item => item.classList.contains('event-item-validation-media'))) {
+            window.eventLightbox?.onValidationAdded();
+        }
 
         if (nearTop) this.eventList.scrollTop = 0;
     }
