@@ -871,6 +871,22 @@ TRAINING_DYNAMO_BACKEND=inductor
 
 `validation_step_interval`（别名为 `validation_steps`）指定每训练 N 步运行一次验证（默认 `100`）。也可通过 `validation_epoch_interval` 按已完成的轮次调度。设置 `validation_disable: true` 跳过样本生成。通过 `validation_prompt` 使用固定提示词，通过 `num_validation_images` 指定每个提示词的样本数量（默认 `1`）。
 
+#### 为每个提示词设置管线选项
+
+在 `user_prompt_library` 的 JSON 文件中为条目添加 `pipeline_options`，或在提示词编辑器中展开 **Pipeline options**。在内置验证和检查点推理时，SimpleTuner 会将该对象的每个键值对作为关键字参数传给管线。下例中，第二个提示词使用 `guidance_scale=4` 和 `num_inference_steps=30`，第一个提示词沿用本次训练的默认值。
+
+```json
+{
+  "fox": "A fox in a pine forest",
+  "fox_cfg4": {
+    "prompt": "A fox in a pine forest",
+    "pipeline_options": {"guidance_scale": 4, "num_inference_steps": 30}
+  }
+}
+```
+
+请使用管线支持的参数名。嵌套对象会原样保留。只接受显式参数的管线会忽略未知键。SimpleTuner 保留 `generator`、`callback` 和 `callback_on_step_end`。
+
 ### `--validation_resolution`
 
 - **内容**：输出图像分辨率（像素），或 `widthxheight` 格式（如 `1024x1024`）。可用逗号分隔多个分辨率。

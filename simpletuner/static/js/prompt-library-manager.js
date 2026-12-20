@@ -288,9 +288,10 @@
         const row = document.createElement('div');
         row.className = 'row g-2 align-items-start prompt-library-row';
 
-        row._imagePath = entry.image_path || null;
-        row._bboxEntities = entry.bbox_entities || null;
-        row._bboxKeyframes = entry.bbox_keyframes || null;
+        const { shortname, prompt, bbox_entities, bbox_keyframes, pipeline_options, ...metadata } = entry;
+        row._metadata = metadata;
+        row._bboxEntities = bbox_entities || null;
+        row._bboxKeyframes = bbox_keyframes || null;
 
         const createInput = (tag, classes, attrs = {}) => {
             const elm = document.createElement(tag);
@@ -304,7 +305,7 @@
         const shortInput = createInput('input', 'form-control form-control-sm prompt-library-shortname', {
             type: 'text',
             placeholder: 'Shortname',
-            value: entry.shortname || '',
+            value: shortname || '',
         });
         shortInput.addEventListener('input', handleRowInput);
         shortCol.appendChild(shortInput);
@@ -315,9 +316,32 @@
             rows: '2',
             placeholder: 'Validation prompt',
         });
-        promptInput.value = entry.prompt || '';
+        promptInput.value = prompt || '';
         promptInput.addEventListener('input', handleRowInput);
         promptCol.appendChild(promptInput);
+
+        const details = document.createElement('details');
+        details.className = 'mt-1';
+        const summary = document.createElement('summary');
+        summary.className = 'small';
+        const optionsInput = createInput('textarea', 'form-control form-control-sm font-monospace mt-1 prompt-library-options', {
+            rows: '4',
+            'aria-label': 'Pipeline options (JSON)',
+            placeholder: '{"guidance_scale": 4, "num_inference_steps": 30}',
+            spellcheck: 'false',
+        });
+        optionsInput.value = pipeline_options ? JSON.stringify(pipeline_options, null, 2) : '';
+        const updateSummary = () => {
+            summary.textContent = optionsInput.value.trim() ? 'Pipeline options (set)' : 'Pipeline options';
+        };
+        updateSummary();
+        optionsInput.addEventListener('input', updateSummary);
+        optionsInput.addEventListener('input', handleRowInput);
+        const hint = document.createElement('div');
+        hint.className = 'form-text';
+        hint.textContent = 'Enter a JSON object or leave blank to use pipeline defaults.';
+        details.append(summary, optionsInput, hint);
+        promptCol.appendChild(details);
 
         const actionCol = document.createElement('div');
         actionCol.className = (state.bboxEnabled ? 'col-md-2' : 'col-md-1') + ' d-flex align-items-start justify-content-end prompt-library-actions';
@@ -413,14 +437,15 @@
             throw { message: 'Prompt rows are not available.' };
         }
         const rows = Array.from(elements.rowsContainer.querySelectorAll('.prompt-library-row'));
-        const seen = new Set();
-        const entries = [];
+        const entries = Object.create(null);
         rows.forEach((row) => {
             const shortInput = row.querySelector('.prompt-library-shortname');
             const promptInput = row.querySelector('.prompt-library-prompt');
             const shortname = shortInput ? shortInput.value.trim() : '';
             const promptValue = promptInput ? promptInput.value : '';
-            if (!shortname && !promptValue.trim()) {
+            const optionsInput = row.querySelector('.prompt-library-options');
+            const optionsText = optionsInput.value.trim();
+            if (!shortname && !promptValue.trim() && !optionsText) {
                 return;
             }
             if (!shortname) {
@@ -431,20 +456,31 @@
                 promptInput?.classList.add('is-invalid');
                 throw { message: 'Each prompt entry requires a validation prompt.', element: promptInput };
             }
-            if (seen.has(shortname)) {
+            if (Object.hasOwn(entries, shortname)) {
                 shortInput?.classList.add('is-invalid');
                 throw { message: 'Prompt IDs must be unique.', element: shortInput };
             }
-            seen.add(shortname);
-            entries.push({
-                shortname,
-                prompt: promptValue,
-                image_path: row._imagePath,
-                bbox_entities: state.bboxEnabled ? (row._bboxEntities || null) : null,
-                bbox_keyframes: (state.bboxEnabled && state.isVideoModel) ? (row._bboxKeyframes || null) : null,
-            });
+            const entry = { prompt: promptValue, ...row._metadata };
+            if (optionsText) {
+                try {
+                    const options = JSON.parse(optionsText);
+                    if (!options || typeof options !== 'object' || Array.isArray(options)) {
+                        throw new Error();
+                    }
+                    entry.pipeline_options = options;
+                } catch {
+                    optionsInput.closest('details').open = true;
+                    optionsInput.classList.add('is-invalid');
+                    throw { message: 'Pipeline options must be a JSON object.', element: optionsInput };
+                }
+            }
+            if (state.bboxEnabled && row._bboxEntities?.length) entry.bbox_entities = row._bboxEntities;
+            if (state.bboxEnabled && state.isVideoModel && row._bboxKeyframes?.length) {
+                entry.bbox_keyframes = row._bboxKeyframes;
+            }
+            entries[shortname] = Object.keys(entry).length === 1 ? promptValue : entry;
         });
-        if (!entries.length) {
+        if (!Object.keys(entries).length) {
             throw { message: 'Add at least one prompt before saving the library.' };
         }
         return entries;
@@ -551,13 +587,7 @@
                             (value.bbox_keyframes && value.bbox_keyframes.length > 0)) {
                             hasBbox = true;
                         }
-                        createRow({
-                            shortname,
-                            prompt: value.prompt || '',
-                            image_path: value.image_path,
-                            bbox_entities: value.bbox_entities || null,
-                            bbox_keyframes: value.bbox_keyframes || null,
-                        });
+                        createRow({ ...value, shortname });
                     }
                 });
 
@@ -603,10 +633,10 @@
         try {
             entries = collectEntries();
         } catch (error) {
+            showError(error?.message || 'Invalid entries.');
             if (error?.element) {
                 error.element.focus();
             }
-            showError(error?.message || 'Invalid entries.');
             return;
         }
         const libraryName = elements.nameInput.value.trim();
@@ -624,20 +654,7 @@
         elements.nameInput.classList.remove('is-invalid');
         const filename = `${prefixes.library}-${libraryName}.json`;
         const payload = {
-            entries: entries.reduce((acc, entry) => {
-                const hasBbox = entry.bbox_entities && entry.bbox_entities.length > 0;
-                const hasKeyframes = entry.bbox_keyframes && entry.bbox_keyframes.length > 0;
-                if (hasBbox || hasKeyframes || entry.image_path) {
-                    const obj = { prompt: entry.prompt };
-                    if (entry.image_path) obj.image_path = entry.image_path;
-                    if (hasBbox) obj.bbox_entities = entry.bbox_entities;
-                    if (hasKeyframes) obj.bbox_keyframes = entry.bbox_keyframes;
-                    acc[entry.shortname] = obj;
-                } else {
-                    acc[entry.shortname] = entry.prompt;
-                }
-                return acc;
-            }, {}),
+            entries,
             previous_filename: state.previousFilename || undefined,
         };
         const originalText = elements.saveButton.textContent;

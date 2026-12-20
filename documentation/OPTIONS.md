@@ -893,6 +893,22 @@ A lot of settings are instead set through the [dataloader config](DATALOADER.md)
 
 `validation_step_interval` (alias: `validation_steps`) runs validation every N training steps (default: `100`). Set `validation_epoch_interval` to schedule by finished epochs as well. Set `validation_disable: true` to skip generation. Use `validation_prompt` for a fixed prompt and `num_validation_images` for the number of samples per prompt (default: `1`).
 
+#### Pipeline options per prompt
+
+In a `user_prompt_library` JSON file, add `pipeline_options` to an entry or expand **Pipeline options** in the prompt editor. During built-in validation and checkpoint inference, SimpleTuner unpacks this object as keyword arguments to the pipeline. The second prompt below uses `guidance_scale=4` and `num_inference_steps=30`. The first keeps the run defaults.
+
+```json
+{
+  "fox": "A fox in a pine forest",
+  "fox_cfg4": {
+    "prompt": "A fox in a pine forest",
+    "pipeline_options": {"guidance_scale": 4, "num_inference_steps": 30}
+  }
+}
+```
+
+Use argument names supported by your pipeline. Nested objects stay intact. Pipelines with an explicit signature ignore unknown keys. SimpleTuner reserves `generator`, `callback` and `callback_on_step_end`.
+
 ### `--validation_resolution`
 
 - **What**: Output image resolution, measured in pixels, or, formatted as: `widthxheight`, as in `1024x1024`. Multiple resolutions can be defined, separated by commas.

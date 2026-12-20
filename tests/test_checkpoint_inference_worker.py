@@ -84,6 +84,27 @@ class TestCheckpointInferenceWorker(unittest.TestCase):
             CheckpointInferenceRuntime.EMBED_CACHE_FLUSH_TIMEOUT_SECONDS,
         )
 
+    def test_generate_forwards_prompt_pipeline_options(self):
+        runtime = object.__new__(CheckpointInferenceRuntime)
+        config = SimpleNamespace(validation_num_inference_steps=30, validation_guidance=4, validation_resolution="512")
+        runtime.trainer = SimpleNamespace(validation=MagicMock(), config=config)
+        runtime._apply_settings = MagicMock(return_value=123)
+        runtime._prepare_prompt = MagicMock()
+        runtime._save_media = MagicMock()
+        validate = runtime.trainer.validation.validate_prompt
+        validate.return_value = ({}, {"fox": [object()]}, {}, {})
+        options = {"pixel_size": 8, "guidance_scale": 0, "num_inference_steps": 10}
+        runtime.generate(
+            [{"shortname": "fox", "prompt": "A fox", "pipeline_options": options}],
+            filename_style="descriptive",
+            settings={},
+            progress_callback=MagicMock(),
+            abort_callback=lambda: False,
+        )
+        self.assertEqual(validate.call_args.kwargs["pipeline_options"], options)
+        settings = runtime._save_media.call_args.kwargs["settings"]
+        self.assertEqual((settings["guidance_scale"], settings["num_inference_steps"]), (0, 10))
+
     def test_apply_settings_updates_validation_resolutions(self) -> None:
         runtime = object.__new__(CheckpointInferenceRuntime)
         runtime.trainer = SimpleNamespace(

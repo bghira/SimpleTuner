@@ -869,6 +869,22 @@ Muchas configuraciones se establecen a través del [dataloader config](DATALOADE
 
 `validation_step_interval` (alias: `validation_steps`) ejecuta la validación cada N pasos de entrenamiento (valor predeterminado: `100`). Usa `validation_epoch_interval` para programarla también por épocas completadas. Con `validation_disable: true` se omite la generación. Usa `validation_prompt` para fijar el prompt y `num_validation_images` para indicar cuántas muestras generar por prompt (valor predeterminado: `1`).
 
+#### Opciones del pipeline por prompt
+
+Añade `pipeline_options` a una entrada del archivo JSON de `user_prompt_library` o despliega **Pipeline options** en el editor de prompts. Durante la validación integrada y la inferencia con checkpoints, SimpleTuner pasa cada par clave-valor como argumento con nombre al pipeline. El segundo prompt usa `guidance_scale=4` y `num_inference_steps=30`. El primero conserva los valores predeterminados del entrenamiento.
+
+```json
+{
+  "fox": "A fox in a pine forest",
+  "fox_cfg4": {
+    "prompt": "A fox in a pine forest",
+    "pipeline_options": {"guidance_scale": 4, "num_inference_steps": 30}
+  }
+}
+```
+
+Usa nombres de argumentos compatibles con el pipeline. Los objetos anidados se conservan intactos. Los pipelines con una firma explícita ignoran las claves desconocidas. SimpleTuner reserva `generator`, `callback` y `callback_on_step_end`.
+
 ### `--validation_resolution`
 
 - **Qué**: Resolución de imagen de salida, medida en píxeles o en formato `widthxheight`, como `1024x1024`. Se pueden definir múltiples resoluciones separadas por comas.
