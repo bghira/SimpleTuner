@@ -96,8 +96,8 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
     def vast(self, request):
         if request.url.path.endswith("/users/current/"):
             return httpx.Response(200, json={"id": 9})
-        if request.url.path == "/api/v0/instances/" and request.method == "GET":
-            return httpx.Response(200, json={"instances": [self.instance]})
+        if request.url.path == "/api/v1/instances/" and request.method == "GET":
+            return httpx.Response(200, json={"success": True, "instances": [self.instance], "next_token": None})
         self.assertEqual(request.url.path, "/api/v0/instances/42/")
         if request.method == "GET":
             return httpx.Response(200, json={"instances": self.instance})
@@ -983,8 +983,8 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
                 return httpx.Response(200, json=self.detail)
             if path == "/api/v0/users/current/":
                 return httpx.Response(200, json={"id": self.account})
-            if path == "/api/v0/instances/":
-                return httpx.Response(200, json={"instances": self.inventory})
+            if path == "/api/v1/instances/":
+                return httpx.Response(200, json={"success": True, "instances": self.inventory, "next_token": None})
             if path == "/api/v0/bundles/":
                 query = json.loads(request.content)
                 self.assertEqual(query["machine_id"], {"eq": 55})

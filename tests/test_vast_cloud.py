@@ -540,21 +540,27 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(response.json()["missing"])
             self.assertEqual(response.json()["current"], vast.VAST_WORKER_TAG)
 
-    async def test_instance_inventory_only_exposes_hardware_and_state(self):
+    async def test_instance_inventory_reads_all_v1_pages_and_only_exposes_hardware_and_state(self):
         os.environ["VAST_API_KEY"] = "test-key"
         instances = [
             {"id": 22, "host_id": 31, "actual_status": "running", "gpu_name": "H100", "num_gpus": 2, "geolocation": "US"},
             {"id": 23, "host_id": 32, "cur_state": "stopped"},
         ]
 
+        pages = iter([(None, instances[0], "cursor+/="), ("cursor+/=", instances[1], None)])
+
         def handler(request):
-            self.assertEqual((request.method, request.url.path), ("GET", "/api/v0/instances/"))
+            after, item, next_token = next(pages)
+            self.assertEqual(request.method, "GET")
+            self.assertEqual(str(request.url.copy_with(query=None)), "https://console.vast.ai/api/v1/instances/")
+            self.assertEqual(request.url.params.get("after_token"), after)
+            self.assertEqual(request.headers["Authorization"], "Bearer test-key")
             return httpx.Response(
                 200,
                 json={
-                    "instances": [
-                        {**item, "label": "private", "env": {"TOKEN": "secret"}, "ssh_host": "private"} for item in instances
-                    ]
+                    "success": True,
+                    "instances": [{**item, "label": "private", "env": {"TOKEN": "secret"}, "ssh_host": "private"}],
+                    "next_token": next_token,
                 },
             )
 
@@ -565,11 +571,19 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([row.pop("cost")["state"] for row in rows], ["running", "stopped"])
         self.assertEqual([{k: v for k, v in row.items() if v is not None} for row in rows], instances)
 
-    async def test_invalid_inventory_does_not_look_empty(self):
+    async def test_invalid_inventory_does_not_return_partial_results(self):
         os.environ["VAST_API_KEY"] = "test-key"
-        with self.mock_vast(lambda request: httpx.Response(200, json={"success": False, "instances": []})):
-            response = await self.client.get(self.base + "/instances")
-        self.assertEqual(response.status_code, 502)
+        first = {"success": True, "instances": [{"id": 22}], "next_token": "next"}
+        for invalid in (
+            {"success": False, "instances": [], "next_token": None},
+            {"success": True, "instances": [{}], "next_token": None},
+            {"success": True, "instances": []},
+            first,
+        ):
+            pages = iter([first, invalid])
+            with self.subTest(invalid=invalid), self.mock_vast(lambda request: httpx.Response(200, json=next(pages))):
+                response = await self.client.get(self.base + "/instances")
+                self.assertEqual(response.status_code, 502)
 
     async def test_confirmed_worker_rechecks_host_and_price_before_renting(self):
         body = dict(
