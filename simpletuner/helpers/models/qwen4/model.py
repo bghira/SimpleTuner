@@ -333,6 +333,7 @@ class Qwen4(Qwen4Base):
             self.model.model.language_model.layers,
             "model.language_model.layers",
             percent=percent,
+            prefetch_root=self.model.model.language_model,
         )
 
     def _encode_record(self, record, max_length):

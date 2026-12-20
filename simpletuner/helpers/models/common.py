@@ -4204,6 +4204,7 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
         full_ramtorch: bool = False,
         percent: Optional[float] = None,
         force: bool = False,
+        prefetch_root: Optional[torch.nn.Module] = None,
     ) -> int:
         """
         Apply RamTorch to a module's layers.
@@ -4211,6 +4212,7 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
         Args:
             module: The module to apply RamTorch to.
             component_label: Label for logging.
+            prefetch_root: Module whose forward executes the layers if module is a passive container.
             target_patterns: Optional patterns to filter which Linear layers to convert.
             full_ramtorch: If True, convert all supported layer types (Linear, Embedding,
                           Conv, LayerNorm) to bouncing versions. If False, only Linear.
@@ -4225,6 +4227,8 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
         use_full_ramtorch = full_ramtorch and self._ramtorch_extensions_enabled()
         # Check if sync hooks are enabled (default True, disabled via --ramtorch_disable_sync_hooks)
         use_sync_hooks = self._ramtorch_sync_hooks_enabled()
+        if prefetch_root is None:
+            prefetch_root = module
 
         try:
             if use_full_ramtorch:
@@ -4245,7 +4249,7 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
                 if use_sync_hooks:
                     from simpletuner.helpers.ramtorch_extensions import add_ramtorch_prefetch_hooks, add_ramtorch_sync_hooks
 
-                    prefetch_hooks = add_ramtorch_prefetch_hooks(module, component_label=component_label)
+                    prefetch_hooks = add_ramtorch_prefetch_hooks(prefetch_root, component_label=component_label)
                     if not prefetch_hooks:
                         sync_hooks = add_ramtorch_sync_hooks(module)
                 if total:
@@ -4313,7 +4317,7 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
                             add_ramtorch_sync_hooks,
                         )
 
-                        prefetch_hooks = add_ramtorch_prefetch_hooks(module, component_label=component_label)
+                        prefetch_hooks = add_ramtorch_prefetch_hooks(prefetch_root, component_label=component_label)
                         if prefetch_hooks:
                             logger.info(
                                 "Applied RamTorch to %s Linear layers on %s, %d prefetch hooks.",

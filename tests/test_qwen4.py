@@ -645,6 +645,31 @@ class Qwen4VLProcessor:
         manager.stream_in.assert_called_once_with(first, device)
         manager.stream_out.assert_called_once_with(second)
 
+    def test_ramtorch_learns_decoder_execution_order(self):
+        from simpletuner.helpers.ramtorch.modules.linear import CPUBouncingLinear
+        from simpletuner.helpers.training.state_tracker import StateTracker
+
+        class Decoder(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.layers = torch.nn.ModuleList([torch.nn.Linear(4, 4) for _ in range(3)])
+                self.output = torch.nn.Linear(4, 4)
+
+            def forward(self, x):
+                return self.output(self.layers[1](self.layers[2](self.layers[0](x))))
+
+        self.model.config.ramtorch = True
+        base = self.model.model = self._multimodal_model()
+        decoder = base.model.language_model = Decoder().requires_grad_(False)
+        StateTracker.reset_ramtorch_prefetch_orders()
+        self.addCleanup(StateTracker.reset_ramtorch_prefetch_orders)
+        with patch.dict("os.environ", SIMPLETUNER_RAMTORCH_PREFETCH_LEARNED_MIN_OBSERVATIONS="2"):
+            self.assertEqual(self.model.apply_ramtorch_to_transformer(), 3)
+            self.assertNotIsInstance(decoder.output, CPUBouncingLinear)
+            for _ in range(3):
+                decoder(torch.ones(1, 4))
+        self.assertEqual(StateTracker.get_ramtorch_prefetch_successor("model.language_model.layers", "layers.0"), "layers.2")
+
     def test_ramtorch_offloads_only_language_projections_and_trains_lokr(self):
         from simpletuner.helpers.ramtorch.modules.linear import CPUBouncingLinear
 
