@@ -6,7 +6,7 @@
 
 ## 1. 规划内存并安装
 
-[模型](https://huggingface.co/blog/qwen4)主体约有 350 亿参数，n-gram 表另有 205 亿。下载指定版本约需 106 GiB 磁盘空间，另需预留缓存和检查点空间。本例用一张 80 GB H100，权重为 BF16，冻结的表放在主机内存中，换入换出一个解码器块。加载时需要充足的主机内存。其他方案见第 7 节。
+[模型](https://huggingface.co/blog/qwen4)主体约有 350 亿参数，n-gram 表另有 205 亿。下载指定版本约需 106 GiB 磁盘空间，另需预留缓存和检查点空间。本例用一张 80 GB H100，权重为 BF16，冻结的表放在主机内存中，换入换出一个解码器块。加载时需要充足的主机内存。其他方案见第 7 节。 [按显存容量选择单卡配置](#vram-presets)。
 
 以下命令适用于 Linux 和兼容 CUDA 13.2 的驱动。其他平台见[安装指南](../INSTALL.zh.md)。后续命令都在仓库根目录执行。
 
@@ -411,7 +411,127 @@ Qwen4 训练时（包括单卡训练）在 CUDA 上对 BF16 矩阵乘法使用�
 
 **先用最长的训练样本测试，批大小设为 1。** 如果单卡放得下，用数据并行（DDP）同时处理更多样本。如果单条序列需要更多显存，用上下文并行（CP）拆分序列。等张量形状稳定后，再尝试区域编译。
 
-表中给出**所有 GPU 合计的输入 token/s** 和**显存占用最高的 GPU 的峰值（GiB）**。这些短测使用秩为 8 的 LoRA 和重复的合成文本。可据此选择初始配置，然后用自己的数据测量速度和留出集损失。第 9 节另用秩为 16 的基准测试。
+<a id="vram-presets"></a>
+
+<details markdown="1">
+<summary>为 128 个场景选择单卡配置（24–141 GB）</summary>
+
+使用第 4 节的原始配置，批大小为 1、秩为 16、使用 BF16 计算，上限为 1,024 个词元。最长的场景只有 605 个词元。整章训练请参阅第 7 节。
+
+- **24 和 32 GB** · 先试用 `24g` 或 `32g`。在 RTX 3090、4090 和 5090 上，显存占用相近时，使用块交换的 BF16 训练速度约为交换较少块的 INT8 的四倍。
+- **48 GB** · 选择 `48g` 可保留 BF16 权重。使用 `48g-int8` 时解码器常驻 GPU，每次更新耗时在 L40S 上降至原来的一半，在 RTX A6000 上降至三分之一。选择精度前请检查留出集损失。
+- **80 和 141 GB** · `80g` 将 n-gram 表放在 CPU 上并启用激活检查点。在 H200 上，`141g` 将整个模型放在 GPU 上并禁用激活检查点。
+
+请为权重和传输缓冲区预留**主机内存**。在 4090 上，容器仅匿名内存和共享内存的用量就达到 93 GiB（`24g`）和 74 GiB（`24g-int8`）。文件缓存和操作系统还需要额外空间。两者都会下载完整的 106 GiB 检查点。
+
+在 `profile` 中选择预设。在仓库根目录运行一次该命令即可创建独立配置，复用第 3 节的数据文件。对于 48 GB 及以下的显卡，保留留出集评估，省略 256 个词元的生成预览。生成每个词元时交换权重可能耗费大部分时间。第 6 节的独立推理脚本仍需要足够的显存来容纳 BF16 解码器。
+
+```bash
+profile=48g-int8
+python - "$profile" <<'PY' &&
+from pathlib import Path
+import json
+import sys
+
+profile = sys.argv[1]
+table = dict(musubi_blocks_to_swap=0, ramtorch=True, ramtorch_transformer_percent=0)
+int8 = dict(base_model_precision="int8-torchao", quantize_via="pipeline")
+profiles = {
+    "24g": dict(musubi_blocks_to_swap=32),
+    "24g-int8": dict(musubi_blocks_to_swap=28, **int8),
+    "32g": dict(musubi_blocks_to_swap=27),
+    "32g-int8": dict(musubi_blocks_to_swap=18, **int8),
+    "48g": dict(musubi_blocks_to_swap=18),
+    "48g-int8": {**table, **int8},
+    "80g": table,
+    "141g": dict(musubi_blocks_to_swap=0, gradient_checkpointing=False),
+}
+cfg = json.loads(Path("config/qwen4/config.json").read_text())
+cfg.update(profiles[profile])
+if profile.startswith(("24g", "32g", "48g")):
+    cfg.pop("validation_prompt")
+    cfg["validation_preview"] = False
+cfg["output_dir"] = "output/qwen4-" + profile
+dest = Path("config/qwen4-" + profile)
+dest.mkdir()
+(dest / "config.json").write_text(json.dumps(cfg, indent=2) + "\n")
+PY
+simpletuner server --port 8001 --env "qwen4-$profile"
+```
+
+在第 6 节中，只需将 `PeftModel.from_pretrained` 的适配器路径改为 `output/qwen4-<profile>`。保留原始提示词文件。
+
+</details>
+
+<details markdown="1">
+<summary>比较单卡耗时和显存占用</summary>
+
+使用 `kohaku-fa-auto`，按相同的随机顺序输入场景，取优化器第 3–12 次更新的平均耗时。数值越小越快。显存峰值来自每次运行全程每 0.5 秒的采样，短暂的峰值可能更高。主机内存及 PCIe 速度不同，请在同一 GPU 内比较。12 步短测用于检查容量和速度。本次只在 H100 和 H200 上完成了全部 128 个场景的教程。
+
+精度后面的数字是 `musubi_blocks_to_swap`。即使只换出一个块，38.15 GiB 的 n-gram 表也会移到主机内存。**†** 表示使用了 `gradient_checkpointing: false`，其余运行均启用了激活检查点。
+
+标为 **CPU** 的行仅将 n-gram 表卸载到 CPU（`ramtorch: true`、`ramtorch_transformer_percent: 0`，不交换块）。INT8 使用 `int8-torchao` 和 `quantize_via: "pipeline"`。这里的 Qwen4 支持 BF16 和仅权重 INT8。即使显卡支持 FP8 或 NVFP4，目前也无法使用。
+
+| GPU | 权重 · 换出块数 | 秒/更新 | 峰值 GiB |
+| --- | --- | ---: | ---: |
+| 3090 · 24 GB | BF16 · 32 | 16.696 | 18.61 |
+| 3090 · 24 GB | INT8 · 28 | 63.266 | 18.67 |
+| 4090 · 24 GB | BF16 · 32 | 10.365 | 18.76 |
+| 4090 · 24 GB | BF16 · 30 | 9.839 | 21.92 |
+| 4090 · 24 GB | INT8 · 28 | 39.739 | 18.82 |
+| 5090 · 32 GB | BF16 · 32 | 5.437 | 19.02 |
+| 5090 · 32 GB | BF16 · 27 | 4.752 | 26.93 |
+| 5090 · 32 GB | BF16 · 25 | 4.499 | 30.10 |
+| 5090 · 32 GB | INT8 · 18 | 18.958 | 27.04 |
+| RTX A6000 · 48 GB | BF16 · 18 | 14.875 | 40.75 |
+| RTX A6000 · 48 GB | BF16 · 23 | 18.594 | 32.84 |
+| RTX A6000 · 48 GB | INT8 · 0 (CPU) | 4.927 | 40.17 |
+| L40S · 48 GB | BF16 · 18 | 5.823 | 40.93 |
+| L40S · 48 GB | INT8 · 9 | 11.482 | 33.98 |
+| L40S · 48 GB | INT8 · 4 | 6.731 | 37.96 |
+| L40S · 48 GB | INT8 · 0 (CPU) | 2.904 | 40.35 |
+| A100 PCIe · 80 GB | BF16 · 1 | 1.798 | 67.64 |
+| A100 PCIe · 80 GB | BF16 · 0 (CPU) | 1.263 | 67.78 |
+| A100 PCIe · 80 GB | BF16 · 0 (CPU) † | 0.804 | 79.17 |
+| H100 · 80 GB | BF16 · 1 | 0.732 | 67.95 |
+| H100 · 80 GB | BF16 · 0 (CPU) | 0.580 | 68.01 |
+| H100 · 80 GB | BF16 · 0 (CPU) † | 0.356 | 79.17 |
+| H200 · 141 GB | BF16 · 0 | 0.517 | 106.15 |
+| H200 · 141 GB | BF16 · 0 † | 0.334 | 117.56 |
+
+在 24 和 32 GB 显卡上，BF16 预设会留出约 5 GiB 显存。如果最长场景和评估都能放下，可尝试将 4090 的 `musubi_blocks_to_swap` 减至 30，或将 5090 的值减至 25。实测每次更新节省约 5% 的时间，但只剩约 2 GiB 显存。
+
+INT8 也有前期量化开销。在 RTX A6000 上，计入加载、量化、保存和评估后，12 次更新用 `48g-int8` 耗时 **393 秒**，用 `48g` 耗时 **381 秒**。训练越长，INT8 更新更快的优势越明显。
+
+**80 GB 显卡请保留激活检查点。** 关闭时，A100 和 H100 的短测峰值均为 79.17 GiB。H100 的完整训练在两次更新后因 cuBLASLt 错误停止。启用激活检查点且只把 n-gram 表放在 CPU 上时，`80g` 在 162 秒内完成，平均每次更新 0.550 秒，峰值为 68.13 GiB。
+
+在 H200 上，所有权重都留在 GPU 时，关闭激活检查点将 12 步测试中每次更新的耗时从 0.517 秒降至 0.334 秒。权重已下载的情况下，从启动服务器到完成 128 次更新、评估和预览共用 135 秒，峰值为 118.90 GiB。显存更大的卡可以从这组设置开始，增加序列长度后重新测量。本次未测试 B200 或 B300。
+
+</details>
+
+<details markdown="1">
+<summary>在同一张 H100 上比较完整教程训练</summary>
+
+我们在同一张 80 GB H100 上分别用优化前后的版本重跑第 4 节和第 7 节，使用种子 42、秩 16、`kohaku-fa-auto` 和固定版本的权重。统计训练器报告的步耗时时，跳过前两步和中途保存、评估之后的第 65 步。困惑度均由训练器在相同的 2,035 个留出词元上计算。
+
+[`bf967fa3f`](https://github.com/bghira/SimpleTuner/commit/bf967fa3fcca3593d9ae91c9564bf8d4e7fcd0c9) → [`b2cb9c84e`](https://github.com/bghira/SimpleTuner/commit/b2cb9c84ebdf294124787e34f06d46e191f50008) · PyTorch 2.15.0+cu132 · Transformers 5.27.1 · TorchAO 0.18.0 · Triton 3.9.0
+
+| 训练 | 更新次数 | 秒/更新 | 峰值 GiB | 验证集困惑度 |
+| --- | --- | ---: | ---: | ---: |
+| 场景 · 优化前 | 128 | 0.889 | 67.98 | 17.14 |
+| 场景 · 优化后 | 128 | 0.702 | 67.95 | 17.07 |
+| 整章 · 优化前 | 8 | 12.998 | 69.88 | 22.95 |
+| 整章 · 优化后 | 8 | 5.800 | 69.63 | 23.15 |
+
+从启动服务器到训练结束，包括保存检查点、评估和预览，场景训练耗时从 265 秒降至 230 秒。缓存预热后重跑原代码耗时 247 秒。整章训练耗时从 197 秒降至 140 秒。均不包含模型下载时间。
+
+训练 128 个场景时，每次更新耗时**减少了 21%**。训练 8 个完整章节时，同一张 GPU 的速度达到原来的 **2.24 倍**。两次实验的困惑度变化方向相反。单个种子和小型留出集不足以证明写作质量有所提升。
+
+我们还用第 6 节的 SDPA 脚本重新加载了两个场景适配器。两次测试中，基础模型对三个提示词的回答都一致。在电报场景中，旧适配器重复了开头，新适配器直接以对话开始。重新加载后，留出集困惑度分别为 17.21 和 17.05。比较检查点时请固定推理设置。
+
+</details>
+
+**长上下文基准测试。** 表中给出**所有 GPU 合计的输入 token/s** 和**显存占用最高的 GPU 的峰值（GiB）**。这些短测使用秩为 8 的 LoRA 和重复的合成文本。可据此选择初始配置，然后用自己的数据测量速度和留出集损失。第 9 节另用秩为 16 的基准测试。
 
 <details markdown="1">
 <summary>在 H200 上训练 32K 至 128K 的序列</summary>
