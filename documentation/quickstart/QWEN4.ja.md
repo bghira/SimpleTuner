@@ -325,6 +325,19 @@ python infer_qwen4.py
 
 H100 で `kohaku-fa` を指定して学習率 `2e-5` の実験を繰り返しました。書き出した 200 個の LoRA テンソルは自動モードの結果とビット単位で一致しましたが、学習中の質屋の場面のプレビューは異なりました。文章を比較するときは推論バックエンドを固定してください。
 
+両方のモデルを厳密モードの KohakuFA-CuTe で比較するには、`infer_qwen4.py` の `with model.disable_adapter():` の直前に次のコードを挿入します。新しいプロセスで実行してください。設定は両方の推論に適用されます。
+
+```python
+from types import SimpleNamespace
+
+from simpletuner.helpers.training.attention_backend import AttentionBackendController, AttentionPhase
+
+cfg = SimpleNamespace(attention_mechanism="kohaku-fa", model_family="qwen4")
+AttentionBackendController.apply(cfg, AttentionPhase.EVAL)
+```
+
+両方で Kohaku を使うと、パープレキシティは 29.25 から 17.13 に下がりました。今回はベースモデルが書いた質屋の場面の方が好みでした。語り手はメイおばさんの帳簿に自分の取引を 43 件も見つけます。LoRA 版では語り手が自分は死んだと語り、最後にメイおばさんがまだ生きていると書いたメモが登場します。どちらのバックエンドでも損失は下がりましたが、続きの好みは逆転しました。
+
 ## 7. 規模を拡大する
 
 ### 章全体で試す

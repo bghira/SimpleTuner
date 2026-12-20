@@ -325,6 +325,19 @@ For reproducibility, each row names the update count and learning rate. We reloa
 
 We repeated the `2e-5` run on the H100 with `kohaku-fa`. All 200 exported LoRA tensors matched the automatic run bit for bit, yet the trainer generated different pawnshop previews. Keep the inference backend fixed when judging the writing.
 
+To compare both models with strict KohakuFA-CuTe, insert this immediately before `with model.disable_adapter():` in `infer_qwen4.py`. Run it in a fresh process. The setting applies to both passes.
+
+```python
+from types import SimpleNamespace
+
+from simpletuner.helpers.training.attention_backend import AttentionBackendController, AttentionPhase
+
+cfg = SimpleNamespace(attention_mechanism="kohaku-fa", model_family="qwen4")
+AttentionBackendController.apply(cfg, AttentionPhase.EVAL)
+```
+
+With Kohaku on both sides, perplexity fell from 29.25 to 17.13. This time I preferred the base model’s pawnshop scene. The narrator found 43 entries in Aunt May’s ledger. The LoRA had the narrator declare himself dead and ended with a note from Aunt May saying she was still alive. The lower loss held up across backends. My preference for that continuation didn’t.
+
 ## 7. Fit larger runs
 
 ### Try a full chapter

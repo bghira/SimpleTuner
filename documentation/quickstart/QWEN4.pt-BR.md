@@ -325,6 +325,19 @@ Cada linha indica passos e taxa de aprendizado. Recarregamos os adaptadores em u
 
 Repetimos o treino de `2e-5` na H100 com `kohaku-fa`. Os 200 tensores LoRA exportados foram idênticos bit a bit aos do modo automático, embora o treinador tenha gerado prévias diferentes da cena da casa de penhores. Use o mesmo backend de inferência para avaliar a escrita.
 
+Para comparar os dois modelos com KohakuFA-CuTe em modo estrito, insira este bloco logo antes de `with model.disable_adapter():` em `infer_qwen4.py`. Execute o script em um novo processo. O ajuste vale para as duas passagens.
+
+```python
+from types import SimpleNamespace
+
+from simpletuner.helpers.training.attention_backend import AttentionBackendController, AttentionPhase
+
+cfg = SimpleNamespace(attention_mechanism="kohaku-fa", model_family="qwen4")
+AttentionBackendController.apply(cfg, AttentionPhase.EVAL)
+```
+
+Com Kohaku nos dois casos, a perplexidade caiu de 29,25 para 17,13. Desta vez preferi a cena do modelo base. O narrador encontrou 43 registros no livro de contas da tia May. Com a LoRA, o narrador declarou que estava morto e a história terminou com um bilhete da tia May dizendo que continuava viva. A perda caiu nos dois backends, mas minha preferência pela continuação mudou.
+
 ## 7. Amplie o treinamento
 
 ### Experimente um capítulo inteiro

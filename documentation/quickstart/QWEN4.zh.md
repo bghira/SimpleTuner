@@ -325,6 +325,19 @@ python infer_qwen4.py
 
 我们在 H100 上用 `kohaku-fa` 重跑了学习率为 `2e-5` 的训练。导出的 200 个 LoRA 张量与自动模式逐位相同，但训练器生成的当铺故事预览却有差异。比较文笔时请固定推理后端。
 
+若要让两个模型都用严格模式的 KohakuFA-CuTe 进行比较，请在 `infer_qwen4.py` 的 `with model.disable_adapter():` 前插入以下代码，然后启动新进程运行脚本。此设置会应用于两轮推理。
+
+```python
+from types import SimpleNamespace
+
+from simpletuner.helpers.training.attention_backend import AttentionBackendController, AttentionPhase
+
+cfg = SimpleNamespace(attention_mechanism="kohaku-fa", model_family="qwen4")
+AttentionBackendController.apply(cfg, AttentionPhase.EVAL)
+```
+
+两轮都用 Kohaku 时，困惑度从 29.25 降至 17.13。这次我更喜欢基础模型写的当铺场景。叙述者在梅姨的账本里看到了自己的 43 笔记录。LoRA 版中，叙述者说自己已经死了，结尾又出现一张梅姨留下的字条，说她还活着。换了后端，损失依然下降，但我对这段续写的偏好却反了过来。
+
 ## 7. 扩大训练规模
 
 ### 尝试整章训练

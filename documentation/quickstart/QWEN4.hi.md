@@ -325,6 +325,19 @@ python infer_qwen4.py
 
 हमने H100 पर `kohaku-fa` के साथ `2e-5` वाला प्रयोग दोहराया। एक्सपोर्ट किए गए सभी 200 LoRA टेंसर ऑटोमैटिक मोड के परिणाम से बिट दर बिट मिले, फिर भी ट्रेनर ने गिरवी की दुकान के दृश्य के अलग प्रीव्यू बनाए। लेखन की तुलना के लिए इन्फ़रेंस बैकएंड एक ही रखें।
 
+दोनों मॉडलों की तुलना KohakuFA-CuTe के सख्त मोड में करने के लिए `infer_qwen4.py` में `with model.disable_adapter():` से ठीक पहले यह कोड जोड़ें। स्क्रिप्ट को नई प्रक्रिया में चलाएँ। सेटिंग दोनों बार लागू होगी।
+
+```python
+from types import SimpleNamespace
+
+from simpletuner.helpers.training.attention_backend import AttentionBackendController, AttentionPhase
+
+cfg = SimpleNamespace(attention_mechanism="kohaku-fa", model_family="qwen4")
+AttentionBackendController.apply(cfg, AttentionPhase.EVAL)
+```
+
+दोनों के लिए Kohaku इस्तेमाल करने पर परप्लेक्सिटी 29.25 से घटकर 17.13 हो गई। इस बार मुझे बेस मॉडल का गिरवी की दुकान वाला दृश्य ज़्यादा पसंद आया। कथावाचक को आंट मे के बहीखाते में अपने नाम की 43 प्रविष्टियाँ मिलीं। LoRA के संस्करण में कथावाचक ने खुद को मृत बताया और अंत में आंट मे का एक नोट मिला जिसमें उन्होंने लिखा था कि वे अभी ज़िंदा हैं। दोनों बैकएंड पर लॉस घटा, लेकिन कहानी की मेरी पसंद बदल गई।
+
 ## 7. बड़े प्रशिक्षण की तैयारी
 
 ### पूरे अध्याय के साथ आज़माएँ
