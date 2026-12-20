@@ -8,7 +8,7 @@ Choose **supervised fine-tuning** for answers or **continued pretraining** for r
 
 The [model](https://huggingface.co/blog/qwen4) has about 35B main parameters and a 20.5B n-gram table. Budget about 106 GiB of disk for the pinned download, plus caches and checkpoints. This example uses one H100 80 GB with BF16 weights, the frozen table in host RAM and one decoder block swapped. Allow ample host RAM for loading. See section 7 for other setups.
 
-Use the checkout with the [prose preparation script](https://github.com/bghira/SimpleTuner/pull/3989). If it is still under review, run `git fetch origin pull/3989/head` and `git switch --detach FETCH_HEAD` immediately after `cd SimpleTuner` below. These commands target Linux with a CUDA 13.2 compatible driver. See [installation](../INSTALL.md) for other platforms. Run the remaining commands from the repository root.
+These commands target Linux with a CUDA 13.2 compatible driver. See [installation](../INSTALL.md) for other platforms. Run the remaining commands from the repository root.
 
 ```bash
 git clone https://github.com/bghira/SimpleTuner.git
@@ -405,7 +405,199 @@ Keep `attention_mechanism` at `kohaku-fa-auto`, which uses native SDPA in this m
 
 Qwen4 uses full-precision accumulation without split-K for CUDA BF16 matrix reductions during training, including on a single GPU. This reduces changes in expert selection when sequence lengths differ across devices. Changing the parallel layout can still change which experts process a token and how the adapter is updated.
 
-## 8. Compare Qwen4 training workflows
+<a id="performance-tuning"></a>
+
+## 8. Performance Tuning
+
+**Start with your longest training example at batch size one.** If it fits on one GPU, use data parallelism (DDP) to process more examples. If a single sequence needs more memory, split it with context parallelism (CP). Try regional compilation once the shapes are stable.
+
+The tables report **input tokens/s across all GPUs** and **peak GiB on the busiest GPU**. These short rank-8 LoRA runs used repeated synthetic text. Use them to choose a starting point, then measure speed and held-out loss on your data. Section 9 uses a separate rank-16 benchmark.
+
+<details markdown="1">
+<summary>Fit 32K to 128K tokens on H200s</summary>
+
+For 32K on four H200s, merge these fields into the config from section 4. Use a fresh output directory and a dataset with records that long. Raising `tokenizer_max_length` only raises the limit. For 64K or 128K, use `65536` or `131072`. Check validation separately because it runs on one GPU.
+
+```json
+{
+  "lora_rank": 8,
+  "lora_alpha": 8,
+  "attention_mechanism": "diffusers",
+  "gradient_checkpointing": true,
+  "tokenizer_max_length": 32768,
+  "num_processes": 4,
+  "context_parallel_size": 4,
+  "context_parallel_comm_strategy": "allgather",
+  "musubi_blocks_to_swap": 1
+}
+```
+
+Both columns use eager execution, the fused Gated DeltaNet scan and one swapped block. The n-gram table stays in host RAM. The last column shows the balanced run's peak.
+
+| Context | GPUs | Original order | Balanced | Gain | GiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 32K | 1 | 1,915 | — | — | 127.48 |
+| 32K | 2 | 3,014 | 3,638 | +20.7% | 98.73 |
+| 32K | 4 | 5,283 | 6,608 | +25.1% | 84.05 |
+| 64K | 4 | 3,415 | 4,881 | +42.9% | 100.01 |
+| 128K | 4 | 1,990 | 3,072 | +54.4% | 131.89 |
+
+At 32K, four GPUs process one sequence **3.45×** as fast as one GPU. SimpleTuner automatically pairs early and late queries when attention dropout is zero and each half of a CP shard contains whole 512-token tiles. In a separate 32K trace with all weights resident, attention time across four ranks went from 0.55–3.20 s to 1.87 s each. Rank 0 spent 0.10 s in NCCL, down from 2.97 s.
+
+</details>
+
+<details markdown="1">
+<summary>Choose between more examples and a longer context</summary>
+
+On four GPUs with one example per replica and no accumulation, set `context_parallel_size` to `1` for four independent examples, `2` for two examples or `4` for one example. Keep the global batch in mind when comparing updates.
+
+| 4 × H200, 32K | Examples/step | Swapped blocks | Tokens/s | GiB |
+| --- | ---: | ---: | ---: | ---: |
+| DDP | 4 | 1 | 7,640 | 128.34 |
+| CP4 | 1 | 1 | 6,608 | 84.05 |
+| 2 × CP2 | 2 | 0 | 6,072 | 138.96 |
+| Serial split (prototype) | 2 | 0 | 3,862 | 114.69 |
+
+DDP reached 3.99× single-GPU throughput by processing four times as many examples. The last two rows compare the same global batch with all weights resident and the original query order. The research prototype put 20 layers on each GPU in a pair. It sent 1 GiB of activations across the boundary, then gradients back. Only one stage ran at a time. This layout is unavailable in the trainer.
+
+</details>
+
+<details markdown="1">
+<summary>Choose an offload strategy for one H100 80 GB</summary>
+
+For 8K BF16, try keeping just the frozen n-gram table (38.15 GiB) on the CPU. Merge these settings into section 4. The `unsloth` checkpointing backend offloads saved activations to the CPU. Training still runs in SimpleTuner.
+
+```json
+{
+  "lora_rank": 8,
+  "lora_alpha": 8,
+  "attention_mechanism": "diffusers",
+  "gradient_checkpointing": true,
+  "tokenizer_max_length": 8192,
+  "gradient_checkpointing_backend": "unsloth",
+  "musubi_blocks_to_swap": 0,
+  "ramtorch": true,
+  "ramtorch_target_modules": "model.language_model.layers.*",
+  "ramtorch_transformer_percent": 0
+}
+```
+
+Set `ramtorch_transformer_percent` to `100` to stream all 602 eligible projections (3.32 GiB). The packed BF16 experts still occupy about 60 GiB on the GPU. To move whole blocks instead, disable `ramtorch` and set `musubi_blocks_to_swap` to `4`.
+
+| Context | Weights | Offload | Checkpointing | Tokens/s | GiB |
+| --- | --- | --- | --- | ---: | ---: |
+| 4K | BF16 | Table only | torch | 1,231 | 74.76 |
+| 4K | BF16 | Musubi × 4 | torch | 1,062 | 70.02 |
+| 8K | BF16 | RamTorch 100% | torch | Out of memory | — |
+| 8K | BF16 | Musubi × 4 | torch | 899 | 77.89 |
+| 8K | BF16 | Table only | unsloth | 941 | 74.54 |
+| 8K | BF16 | RamTorch 100% | unsloth | 894 | 74.49 |
+| 8K | BF16 | Musubi × 4 | unsloth | 876 | 68.85 |
+| 12K | BF16 | RamTorch 100% | unsloth | 738 | 78.17 |
+| 8K | INT8 | RamTorch 100% | torch | 815 | 53.90 |
+| 8K | INT8 | Musubi × 4 | torch | 604 | 52.23 |
+
+The INT8 runs used `base_model_precision` = `int8-torchao` and `quantize_via` = `pipeline`. Both saved adapters. Different rounding during dequantization can change updates. Check held-out loss before committing to a longer run.
+
+In an eight-step 4K profile, learning the decoder's execution order cut unused prefetches from 1.91 to 0.18 GiB and on-demand forward transfers from 7.52 to 3.69 GiB. For multiple GPUs, check free space in `/dev/shm`. If it is too small, enlarge it or set `SIMPLETUNER_RAMTORCH_SHARED_PARAMETERS=0` to keep a separate CPU copy per process. In an 8K RamTorch run on two H200s, disabling shared weights let CP2 run at 1,398 tokens/s (76.92 GiB peak) in a container with only 64 MiB of shared memory.
+
+</details>
+
+<details markdown="1">
+<summary>Decide when regional compilation pays off</summary>
+
+Time the first step separately. For repeated sequence lengths, merge these settings into a working eager config. Change `dynamo_wrapper` to `python` to compare wrappers.
+
+```json
+{
+  "dynamo_backend": "inductor",
+  "dynamo_use_regional_compilation": true,
+  "dynamo_fullgraph": true,
+  "dynamo_wrapper": "cpp"
+}
+```
+
+| 32K setup | Mode | Step 1 (s) | Later steps (s) | Tokens/s | GiB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 2 × H100 | Eager | 42.84 | 18.98 | 1,727 | 40.2 |
+| 2 × H100 | Python | 48.20 | 16.06 | 2,041 | 45.3 |
+| 2 × H100 | C++ | 48.22 | 15.92 | 2,058 | 40.2 |
+| 4 × H200 | Eager | 6.85 | 4.71 | 6,957 | 123.8 |
+| 4 × H200 | C++ | 108.88 | 3.36 | 9,761 | 124.2 |
+
+Compare rows on the same hardware. The H100 runs used a warm cache, CP2, 39 swapped blocks and the original query order. H200 used a cold cache, CP4, balanced queries and all weights on GPU. C++ saved about 1.35 s per later step on H200. At that rate it takes about 76 more steps to recover the extra 102 s spent on step one.
+
+For the H200 compiler rows, set `musubi_blocks_to_swap` to `0` and leave `ramtorch` off. The 32K example above swaps one block, which saves about 40 GiB per GPU in eager mode.
+
+Both wrappers logged zero graph breaks. After four H200 updates, cosine similarity between the eager and C++ LoRA B matrices was 0.788. Finite weights alone cannot establish equivalent convergence. Compare held-out loss and generations at the same token budget.
+
+</details>
+
+<details markdown="1">
+<summary>Compare H100 and H200 with the same offload settings</summary>
+
+These baseline runs used the original CP implementation, eager execution and 39 swapped blocks. Each row uses all GPUs for one sequence. The numbers include the cost of moving weights. One H100 ran out of memory at 64K, and two ran out at 128K.
+
+| Context | GPUs | H100 tokens/s | H200 tokens/s | H200 gain |
+| --- | ---: | ---: | ---: | ---: |
+| 32K | 1 | 370 | 466 | +26.2% |
+| 32K | 2 | 568 | 710 | +24.8% |
+| 32K | 4 | 835 | 1,000 | +19.8% |
+| 64K | 4 | 589 | 751 | +27.5% |
+| 128K | 4 | 375 | 482 | +28.4% |
+
+Two H100s reached 376 tokens/s at 64K (71.88 GiB per GPU). At 128K, four H100s peaked at 73.67 GiB per GPU.
+
+At 32K on four H100s, reducing swaps to 12 raised throughput from 835 to 918 tokens/s and peak usage from 25.85 to 68.57 GiB. With 39 swaps, checkpoint interval 7 and segment stride 8 used 42.47 GiB at 829 tokens/s. Interval 2 and stride 4 exhausted memory. Spend spare VRAM on keeping weights resident first.
+
+On four H200s at 32K, the fused scan alone took throughput from 1,000 to 2,887 tokens/s with 39 swaps. Keeping all weights on the GPUs raised it to 5,546 before query balancing. One H200 needed offload even at 32K.
+
+</details>
+
+<details markdown="1">
+<summary>Why Gated DeltaNet keeps its recurrent state in FP32</summary>
+
+On one H100, the fused scan took a 32K training run with 39 swaps from 370 to 1,334 tokens/s. The table isolates a single Gated DeltaNet operation with eight value heads, including forward and backward. The eager output and all five input gradients matched Transformers bit for bit.
+
+| Context | Transformers (ms) | Fused (ms) | Speedup |
+| --- | ---: | ---: | ---: |
+| 8K | 96.33 | 5.25 | 18.4× |
+| 32K | 658.16 | 19.04 | 34.6× |
+| 64K | 2,193.11 | 37.28 | 58.8× |
+| 128K | 7,946.59 | 73.56 | 108.0× |
+
+For a 32K input, the fused scan reduced the recurrent computation graph from 8,269 nodes to 79. With C++ Inductor, the isolated 128K operation took 49.66 ms.
+
+The kernel uses BF16 matrix products and FP32 state. We simulated rounding the state every 64 tokens using actual first-layer activations at 32K and a fixed upstream gradient. These are relative L2 errors against FP32. The last column takes the largest of five input-gradient errors.
+
+| State | Output error | Max. gradient error |
+| --- | ---: | ---: |
+| FP32 | 0% | 0% |
+| BF16, nearest | 3.99% | 5.39% |
+| BF16, stochastic | 0.81% | 4.99% |
+| BF16, Kahan compensation | 0.21% | 1.28% |
+| INT8, per column | 8.55% | 30.40% |
+
+Only FP32 state is used in training. Weight-only INT8 leaves that state unchanged.
+
+</details>
+
+<details markdown="1">
+<summary>How to reproduce and interpret these measurements</summary>
+
+The timing runs used `Qwen/Qwen4-35B-A3B`, BF16 compute, LoRA rank and alpha 8, AdamW, native PyTorch SDPA, one example per replica and one accumulation step. We used full activation checkpointing unless specified. The samples repeat a short passage to reach an exact input length. 32K means 32,768 tokens including the prompt.
+
+**Hardware and software used for the long-context runs** · H100 80 GB · H200 141 GB · PyTorch 2.15.0+cu132 · Transformers 5.27.1 · PEFT 0.22.0
+
+The examples here set `attention_mechanism` to `diffusers` to measure native SDPA consistently. With CP, `kohaku-fa-auto` also selects native SDPA. The separate 8K trainer comparison in section 9 uses automatic CuTe dispatch.
+
+Skip step one, then divide total input tokens by total elapsed step time. Count each sequence once across CP ranks. We timed two or three more steps and sampled device memory every one or two seconds. Short peaks may be higher. Loading, saving and evaluation are excluded. Repeat with real examples because text affects expert routing.
+
+</details>
+
+<a id="8-compare-qwen4-training-workflows"></a>
+
+## 9. Compare Qwen4 training workflows
 
 One H100 80 GB, all 40 decoder layers, BF16 LoRA rank 16, batch one, 8,192 input tokens, fused AdamW and the frozen n-gram table on CPU. Both runs used the same pretokenized sequences. The table reports median step throughput over seven updates after two warmups and peak PyTorch allocation including warmup (PyTorch 2.15.0+cu132, Transformers 5.27.1, PEFT 0.22.0, Unsloth Zoo 2026.12.9).
 
@@ -418,7 +610,9 @@ One H100 80 GB, all 40 decoder layers, BF16 LoRA rank 16, batch one, 8,192 input
 
 SimpleTuner used regional compilation and automatic CuTe dispatch. Unsloth 2026.12.11 used recomputation. Unsloth was about 0.7% faster and used 4.75 GiB less in this short test. Loading, data preparation, compilation warmup, saving and evaluation are excluded from throughput. A dash means no matched measurement. These timings cannot predict convergence or end-to-end runtime.
 
-## 9. Troubleshooting
+<a id="9-troubleshooting"></a>
+
+## 10. Troubleshooting
 
 | Symptom | What to check |
 | --- | --- |

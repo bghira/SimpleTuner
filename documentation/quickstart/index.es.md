@@ -9,7 +9,7 @@ Guías paso a paso para entrenar cada arquitectura de modelo compatible.
 
 ## Modelos de lenguaje
 
-- **[Qwen4-35B-A3B](QWEN4.es.md)** — Entrena una LoRA, evalúa texto reservado y ejecuta inferencia con el adaptador PEFT exportado
+- **[Qwen4-35B-A3B](QWEN4.es.md)** — Entrena una LoRA, evalúa texto reservado y ejecuta inferencia con el adaptador PEFT exportado · [Ajusta el rendimiento](QWEN4.es.md#performance-tuning)
 
 ## Modelos de imagen
 
