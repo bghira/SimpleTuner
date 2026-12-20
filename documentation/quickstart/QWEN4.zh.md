@@ -392,6 +392,19 @@ simpletuner server --port 8001 --env qwen4-long
 - **长序列**即使分块注意力也有较高开销。先用批大小 1。`kohaku-fa-auto` 会选择兼容的 CuTe 内核。形状重复时可尝试 `dynamo_backend: "inductor"` 和 `dynamo_use_regional_compilation: true`，预热后测速。
 - **多 GPU 和多节点**功能免费，算力自备。请按[分布式指南](../DISTRIBUTED.zh.md)配置数据并行。卸载后每张卡仍需容纳一个副本。Qwen4 不支持 FSDP。
 
+**上下文并行**将一条长记录分配到多张 GPU 上。使用两张 GPU 时，在 Hardware 中将 **Context Parallel Size** 设为 `2`，**Context Parallel Rotation** 保持为 `allgather`。四张 GPU 设为 `2` 时可训练两个独立批次，设为 `4` 时则将每条记录分成四份。该值必须能整除进程数以及循环注意力的键头数和值头数。
+
+```json
+{
+  "context_parallel_size": 2,
+  "context_parallel_comm_strategy": "allgather"
+}
+```
+
+保持 `attention_mechanism` 为 `kohaku-fa-auto`，此模式使用原生 SDPA。每张 GPU 仍保留一份模型权重。评估和生成在单张 GPU 上运行，请确认最长的验证样本能在单卡上运行。恢复训练时请保持相同的拓扑。
+
+Qwen4 训练时（包括单卡训练）在 CUDA 上对 BF16 矩阵乘法使用全精度累加，并禁用 split-K。这样可以减少因各设备序列长度不同而引起的专家选择变化。改变并行布局仍可能影响处理每个词元的专家以及适配器的更新。
+
 ## 8. 比较 Qwen4 训练方案
 
 单张 H100 80 GB，全部 40 层解码器，BF16 LoRA 秩 16，批大小 1，8,192 个输入词元，融合 AdamW，冻结的 n-gram 表放在 CPU。两次使用相同的预分词序列。表中为预热两步后七步的中位吞吐量，以及含预热的 PyTorch 峰值分配。 (PyTorch 2.15.0+cu132, Transformers 5.27.1, PEFT 0.22.0, Unsloth Zoo 2026.12.9).

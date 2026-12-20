@@ -7239,7 +7239,7 @@ class Trainer:
                             fault_type="circuit_open",
                             gpu_index=self.gpu_circuit_breaker._state.last_failure_gpu_index,
                         )
-                with self.accelerator.accumulate(*training_models):
+                with self.accelerator.accumulate(*training_models), self.model.training_step_context():
                     if self.model.uses_noise_schedule():
                         batch_label = "latents"
                         bsz = prepared_batch["latents"].shape[0]

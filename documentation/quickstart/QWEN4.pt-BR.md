@@ -392,6 +392,19 @@ A avaliação continua com contextos curtos. Para testar a memória de longo alc
 - **Sequências longas** custam mais mesmo dividindo a atenção em blocos. Comece com lote de um. `kohaku-fa-auto` seleciona kernels CuTe compatíveis. Para dimensões repetidas, experimente `dynamo_backend: "inductor"` e `dynamo_use_regional_compilation: true`. Meça após o aquecimento.
 - O treinamento com **várias GPUs e vários nós** é gratuito. Você fornece a infraestrutura. Veja o [guia distribuído](../DISTRIBUTED.pt-BR.md) para paralelismo de dados. Cada réplica deve caber no dispositivo com as transferências escolhidas. O Qwen4 não aceita FSDP.
 
+O **paralelismo de contexto** divide um registro longo entre GPUs. Em Hardware, defina **Context Parallel Size** como `2` para duas GPUs e mantenha **Context Parallel Rotation** em `allgather`. Quatro GPUs com tamanho `2` treinam dois lotes independentes. Use `4` para dividir cada registro em quatro. O tamanho deve dividir o número de processos e as quantidades de cabeças de chave e de valor da atenção recorrente.
+
+```json
+{
+  "context_parallel_size": 2,
+  "context_parallel_comm_strategy": "allgather"
+}
+```
+
+Mantenha `attention_mechanism` em `kohaku-fa-auto`, que usa SDPA nativo nesse modo. Os pesos do modelo continuam replicados. A avaliação e a geração usam uma única GPU, portanto verifique se o maior exemplo de validação cabe nela. Mantenha a mesma topologia ao retomar.
+
+Durante o treinamento, inclusive com uma GPU, o Qwen4 usa acumulação em precisão total sem split-K nas multiplicações de matrizes BF16 no CUDA. Isso reduz as mudanças na seleção de especialistas quando o comprimento das sequências varia entre dispositivos. Mudar a topologia ainda pode alterar quais especialistas processam cada token e como o adaptador é atualizado.
+
 ## 8. Compare opções de treinamento do Qwen4
 
 Uma H100 de 80 GB, todas as 40 camadas, LoRA BF16 de rank 16, lote de um, 8.192 tokens de entrada, AdamW fundido e tabela de n-gramas congelada na CPU. Ambos usaram as mesmas sequências pré-tokenizadas. A tabela mostra a mediana da taxa em sete passos após dois de aquecimento e o pico de alocação do PyTorch incluindo o aquecimento (PyTorch 2.15.0+cu132, Transformers 5.27.1, PEFT 0.22.0, Unsloth Zoo 2026.12.9).

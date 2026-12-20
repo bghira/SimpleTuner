@@ -9,6 +9,7 @@ from typing import Iterator, List, Sequence, Tuple
 
 from torch.utils.data import Sampler
 
+from simpletuner.helpers.data_backend.runtime.context_parallel_sync import get_model_replica_data_info
 from simpletuner.helpers.metadata.backends.caption import CaptionMetadataBackend
 from simpletuner.helpers.multiaspect.state import BucketStateManager
 from simpletuner.helpers.training.exceptions import MultiDatasetExhausted
@@ -40,6 +41,7 @@ class RecordSampler(Sampler):
         self.id = id
         self.metadata_backend = metadata_backend
         self.accelerator = accelerator
+        self._context_parallel, self._data_rank, _, _, self._replicas = get_model_replica_data_info(accelerator)
         self.batch_size = max(int(batch_size or 1), 1)
         self.shuffle = shuffle
         self.seed = int(seed or 0)
@@ -199,6 +201,8 @@ class RecordSampler(Sampler):
         return local_entries
 
     def _num_replicas(self) -> int:
+        if self._context_parallel:
+            return self._replicas
         accelerator = getattr(self, "accelerator", None)
         candidate = getattr(accelerator, "num_processes", None)
         if candidate is None:
@@ -207,6 +211,8 @@ class RecordSampler(Sampler):
         return int(candidate or 1)
 
     def _rank(self) -> int:
+        if self._context_parallel:
+            return self._data_rank
         accelerator = getattr(self, "accelerator", None)
         candidate = getattr(accelerator, "process_index", None)
         if candidate is None:

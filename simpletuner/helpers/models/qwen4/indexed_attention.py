@@ -23,7 +23,7 @@ MAX_PACKED_LENGTH = 8192
 
 
 @torch.no_grad()
-def _index_projections(indexer, hidden, positions, counts):
+def _index_projections(indexer, hidden, positions, counts, cp=None):
     # Top-k returns integer indices only. Project and compress once for all tiles.
     batch, length = hidden.shape[:2]
     heads = indexer.index_n_heads
@@ -32,6 +32,8 @@ def _index_projections(indexer, hidden, positions, counts):
     qk = indexer.index_qk_proj(hidden).view(batch, length, heads + 1, dim)
     queries = apply_rotary_pos_emb(indexer.q_layernorm(qk[:, :, :heads]), cos=cos, sin=sin, unsqueeze_dim=2)
     states = torch.cat((qk[:, :, heads], cos.expand(batch, -1, -1), sin.expand(batch, -1, -1)), dim=-1)
+    if cp is not None:
+        states = cp.gather(states, 1)
     groups, _ = prepare_compression_groups(states, counts, indexer.compress_ratio)
     keys, cos, sin = groups.split((dim, cos.shape[-1], sin.shape[-1]), dim=-1)
     keys = indexer.k_layernorm(keys.float().mean(dim=2).to(keys.dtype))
@@ -70,7 +72,7 @@ def _selection_mask(groups, valid, positions, group_size, length):
     return build_selection_mask(indices.masked_fill(ranks < 0, -1), length)
 
 
-def _tile_groups(indexer, index, counts, start, end):
+def _tile_groups(indexer, index, counts, start, end, offset=0):
     size = indexer.compress_ratio
     limit = indexer.token_budget // size
     tile = counts[:, start : end + 1]
@@ -80,7 +82,7 @@ def _tile_groups(indexer, index, counts, start, end):
         groups = torch.arange(min((counts.shape[1] - 1) // size, limit), device=counts.device)
         return groups.masked_fill(groups >= (valid // size).unsqueeze(-1), -1), valid
     index_q, index_k = index
-    scores = torch.matmul(index_q[:, start:end].float(), index_k.transpose(-1, -2).float().unsqueeze(1))
+    scores = torch.matmul(index_q[:, start - offset : end - offset].float(), index_k.transpose(-1, -2).float().unsqueeze(1))
     scores = scores.relu().sum(dim=-2) / math.sqrt(indexer.index_head_dim)
     return _select_groups(scores, tile, indexer.token_budget, size)
 
@@ -101,9 +103,9 @@ def _packed_backend(q, k, v, dropout, size):
     return None
 
 
-def _attention_tile(module, q, k, v, index, counts, positions, packed, dropout):
+def _attention_tile(module, q, k, v, index, counts, positions, packed, dropout, offset):
     end = k.shape[-2]
-    groups, valid = _tile_groups(module.indexer, index, counts, end - q.shape[-2], end)
+    groups, valid = _tile_groups(module.indexer, index, counts, end - q.shape[-2], end, offset)
     size = module.indexer.compress_ratio
     if packed is not None:
         return packed(q, k, v, groups, valid, positions, group_size=size, scale=module.scaling).transpose(1, 2)
@@ -135,7 +137,8 @@ def _packed_attention(module, q, k, v, index, counts, positions, packed):
 
 def tiled_attention(module, hidden_states, position_embeddings, attention_mask, cache=None, **kwargs):
     batch, length = hidden_states.shape[:2]
-    if length <= QUERY_TILE or cache is not None:
+    cp = kwargs.pop("qwen4_cp", None)
+    if (cp is None and length <= QUERY_TILE) or cache is not None:
         return type(module).forward(module, hidden_states, position_embeddings, attention_mask, cache=cache, **kwargs)
 
     shape = (batch, length, -1, module.head_dim)
@@ -143,33 +146,41 @@ def tiled_attention(module, hidden_states, position_embeddings, attention_mask, 
     q = module.q_norm(q).transpose(1, 2)
     k = module.k_norm(module.k_proj(hidden_states).view(shape)).transpose(1, 2)
     v = module.v_proj(hidden_states).view(shape).transpose(1, 2)
+    offset = 0
+    if cp is not None:
+        offset = cp.rank * length
+        position_embeddings = tuple(x[:, offset : offset + length] for x in position_embeddings)
     q, k = apply_rotary_pos_emb(q, k, *position_embeddings)
+    if cp is not None:
+        k, v = cp.gather(torch.cat((k, v), dim=1), 2).chunk(2, dim=1)
     indexer = module.indexer
     index = None
-    if length // indexer.compress_ratio > indexer.token_budget // indexer.compress_ratio:
-        index = _index_projections(indexer, hidden_states, position_embeddings, attention_mask)
+    if k.shape[-2] // indexer.compress_ratio > indexer.token_budget // indexer.compress_ratio:
+        index = _index_projections(indexer, hidden_states, position_embeddings, attention_mask, cp)
     positions = _token_positions(attention_mask)
     dropout = module.attention_dropout if module.training else 0.0
-    packed = _packed_backend(q, k, v, dropout, module.indexer.compress_ratio)
+    packed = _packed_backend(q, k, v, dropout, module.indexer.compress_ratio) if cp is None else None
     if packed is not None and length <= MAX_PACKED_LENGTH:
         output = _packed_attention(module, q, k, v, index, attention_mask, positions, packed)
     else:
         outputs = []
-        for start in range(0, length, QUERY_TILE):
-            end = min(length, start + QUERY_TILE)
+        # Keep the same global tile boundaries when a shard starts partway through a tile.
+        for tile in range(-(offset % QUERY_TILE), length, QUERY_TILE):
+            start, end = max(0, tile), min(length, tile + QUERY_TILE)
             # Keep all candidate scores for identical top-k tie breaking. Only the
             # causal KV prefix can be selected. Replay the mask instead of saving it.
             output = checkpoint(
                 _attention_tile,
                 module,
                 q[:, :, start:end],
-                k[:, :, :end],
-                v[:, :, :end],
+                k[:, :, : offset + end],
+                v[:, :, : offset + end],
                 index,
                 attention_mask,
                 positions,
                 packed,
                 dropout,
+                offset,
                 use_reentrant=False,
                 preserve_rng_state=bool(dropout),
             )

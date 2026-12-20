@@ -284,6 +284,24 @@ class QwenTrainingTests(unittest.TestCase):
             with self.subTest(attr=attr), patch.object(self.model.config, attr, value), self.assertRaises(ValueError):
                 self.model.load_model()
 
+    def test_training_restores_cublas_reductions_on_error(self):
+        matmul = SimpleNamespace(
+            allow_bf16_reduced_precision_reduction=True, allow_bf16_reduced_precision_reduction_split_k=False
+        )
+        self.model.accelerator.device = torch.device("cuda")
+        with patch.object(torch.version, "cuda", "13.2"), patch.object(torch.backends.cuda, "matmul", matmul):
+            with self.assertRaisesRegex(RuntimeError, "cancelled"), self.model.training_step_context():
+                self.assertEqual(matmul.allow_bf16_reduced_precision_reduction, (False, False))
+                raise RuntimeError("cancelled")
+            self.assertEqual(matmul.allow_bf16_reduced_precision_reduction, (True, False))
+
+    def test_context_parallel_rotation(self):
+        self.model.config.context_parallel_size = 2
+        self.model.check_user_config()
+        self.model.config.context_parallel_comm_strategy = "alltoall"
+        with self.assertRaisesRegex(ValueError, "allgather"):
+            self.model.check_user_config()
+
     def test_checkpoint_tokenizer_does_not_require_generation_dependencies(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict("sys.modules", {"xgrammar": None}):
             path = Path(directory)

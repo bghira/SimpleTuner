@@ -4290,7 +4290,7 @@ class TestTrainer(unittest.TestCase):
         )
         param = torch.nn.Parameter(torch.zeros(4))
         param.grad = torch.tensor([-2.0, -0.25, 0.25, 2.0])
-        trainer.model = Mock()
+        trainer.model = Mock(training_step_context=nullcontext)
         trainer.text_encoders = []
         trainer._compute_model_prediction_loss = Mock(return_value=(torch.tensor(0.5), {}, torch.tensor(0.5), None, None))
         trainer._max_grad_value = Mock(return_value=torch.tensor(2.0))

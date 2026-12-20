@@ -3751,6 +3751,9 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
     def before_accelerator_prepare(self):
         pass
 
+    def training_step_context(self):
+        return contextlib.nullcontext()
+
     @contextlib.contextmanager
     def regional_compilation_context(self):
         """Select declared repeated blocks instead of Accelerate's auxiliary regions."""
