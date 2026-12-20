@@ -163,29 +163,38 @@ def tiled_attention(module, hidden_states, position_embeddings, attention_mask, 
     if packed is not None and length <= MAX_PACKED_LENGTH:
         output = _packed_attention(module, q, k, v, index, attention_mask, positions, packed)
     else:
+        # Exchange only whole query tiles after RoPE. K/V, masks and positions remain in global order.
+        balance = cp is not None and cp.size > 1 and length % (2 * QUERY_TILE) == 0 and not dropout
+        if balance:
+            q = cp.exchange_second_half(q.transpose(1, 2)).transpose(1, 2)
+            if index is not None:
+                index = (cp.exchange_second_half(index[0]), index[1])
         outputs = []
         # Keep the same global tile boundaries when a shard starts partway through a tile.
         for tile in range(-(offset % QUERY_TILE), length, QUERY_TILE):
             start, end = max(0, tile), min(length, tile + QUERY_TILE)
+            tile_offset = cp.mirror_rank * length if balance and start >= length // 2 else offset
             # Keep all candidate scores for identical top-k tie breaking. Only the
             # causal KV prefix can be selected. Replay the mask instead of saving it.
             output = checkpoint(
                 _attention_tile,
                 module,
                 q[:, :, start:end],
-                k[:, :, : offset + end],
-                v[:, :, : offset + end],
+                k[:, :, : tile_offset + end],
+                v[:, :, : tile_offset + end],
                 index,
                 attention_mask,
                 positions,
                 packed,
                 dropout,
-                offset,
+                tile_offset,
                 use_reentrant=False,
                 preserve_rng_state=bool(dropout),
             )
             outputs.append(output)
         output = torch.cat(outputs, dim=1)
+        if balance:
+            output = cp.exchange_second_half(output)
     output = output.reshape(batch, length, -1)
     return module.o_proj(output * torch.sigmoid(gate.reshape(batch, length, -1))), None
 
