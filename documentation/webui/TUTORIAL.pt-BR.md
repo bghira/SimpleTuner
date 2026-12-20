@@ -213,6 +213,8 @@ Se voce optar por publicar seu modelo, lembre-se de selecionar `Private repo` se
 
 <img width="508" height="370" alt="image" src="https://github.com/user-attachments/assets/8d2d282b-e66f-48a8-a40e-4e4ecc2d280b" />
 
+Para compactar o histórico de um modelo existente, abra **Publishing → Repository**, confira o ID completo e selecione **Super-squash history…**. Digite o ID completo para confirmar. O histórico da branch remota `main` é substituído imediatamente por um único commit e os arquivos atuais são mantidos. **Essa ação é irreversível.** Em instalações compartilhadas, apenas administradores podem executá-la.
+
 #### Frequencia de checkpoints
 
 Neste exemplo, um checkpoint é salvo a cada 100 passos e os cinco mais recentes são mantidos. Retome o treinamento a partir de um checkpoint salvo.

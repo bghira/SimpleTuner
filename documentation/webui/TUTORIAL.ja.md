@@ -213,6 +213,8 @@ Cosmos2、Sana、PixArt などの一部の小さなモデルは、量子化を�
 
 <img width="508" height="370" alt="image" src="https://github.com/user-attachments/assets/8d2d282b-e66f-48a8-a40e-4e4ecc2d280b" />
 
+既存モデルの履歴をまとめるには、**Publishing → Repository** でリポジトリ ID 全体を確認し、**Super-squash history…** を選択します。確認のために ID 全体を入力すると、現在のファイルを維持したまま、リモートの `main` ブランチの履歴が直ちに 1 つのコミットに置き換わります。**この操作は取り消せません。** 共有環境では管理者のみが実行できます。
+
 #### チェックポイント頻度
 
 この例では 100 ステップごとにチェックポイントを保存し、最新の 5 個を保持します。保存したチェックポイントから学習を再開できます。
