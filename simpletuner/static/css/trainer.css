@@ -2297,6 +2297,10 @@ dialog.launch-modal .modal-footer {
     border-top: 1px solid var(--bs-secondary);
 }
 
+#hf-squash-dialog .btn-danger {
+    background: color-mix(in srgb, var(--error) 70%, black);
+}
+
 .training-launch-options {
     --field-bg: var(--card-bg);
     --text-muted: var(--text-tertiary);

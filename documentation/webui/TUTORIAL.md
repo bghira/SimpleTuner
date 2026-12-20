@@ -213,6 +213,8 @@ If you do select to publish your model, be mindful to select `Private repo` if y
 
 <img width="508" height="370" alt="image" src="https://github.com/user-attachments/assets/8d2d282b-e66f-48a8-a40e-4e4ecc2d280b" />
 
+To consolidate an existing model’s history, open **Publishing → Repository**, check the full ID and select **Super-squash history…**. Type the full ID to confirm. This immediately replaces the remote `main` history with one commit and keeps the current files. **You cannot undo this.** On shared installations, only administrators can run it.
+
 #### Checkpoint frequency
 
 This example saves a checkpoint every 100 steps and keeps the five newest checkpoints. Resume from a saved checkpoint to continue training.

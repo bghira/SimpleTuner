@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, SecretStr
 
 from simpletuner.helpers.data_backend.hub_credentials import token_names
-from simpletuner.simpletuner_sdk.server.services.cloud.auth.middleware import get_current_user
+from simpletuner.simpletuner_sdk.server.services.cloud.auth.middleware import get_current_user, require_permission
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.models import User
 from simpletuner.simpletuner_sdk.server.services.publishing_service import PUBLISHING_SERVICE, PublishingServiceError
 
@@ -23,6 +23,10 @@ class RepositoryCheckRequest(BaseModel):
     """Request model for repository availability check."""
 
     repo_id: str = Field(..., description="Repository ID in format 'username/repo-name'")
+
+
+class RepositorySquashRequest(RepositoryCheckRequest, extra="forbid"):
+    confirm_repo_id: str = Field(..., description="Retype the full repository ID to permanently replace main's history.")
 
 
 class LicenseRequest(BaseModel):
@@ -68,6 +72,14 @@ async def check_repository(request: RepositoryCheckRequest, _user: User = Depend
         Dictionary with repository availability status.
     """
     return _call_service(PUBLISHING_SERVICE.check_repository, request.repo_id)
+
+
+@router.post("/repository/super-squash")
+def super_squash_repository(
+    request: RepositorySquashRequest, _user: User = Depends(require_permission("*"))
+) -> Dict[str, str]:
+    """Permanently replace a model repository's main branch history using the server's shared Hub token."""
+    return _call_service(PUBLISHING_SERVICE.super_squash_repository, request.repo_id, request.confirm_repo_id)
 
 
 @router.get("/namespaces")

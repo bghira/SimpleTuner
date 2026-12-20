@@ -213,6 +213,8 @@ configs/
 
 <img width="508" height="370" alt="image" src="https://github.com/user-attachments/assets/8d2d282b-e66f-48a8-a40e-4e4ecc2d280b" />
 
+要合并现有模型的提交历史，请打开 **Publishing → Repository**，核对完整的仓库 ID，然后选择 **Super-squash history…**。输入完整的 ID 并确认后，远程 `main` 分支的历史会立即替换为一次提交，当前文件保持不变。**此操作无法撤销。** 在多人共用的环境中，只有管理员可以执行此操作。
+
 #### 检查点频率
 
 本例每 100 步保存一次检查点，并保留最近五个。可以从已保存的检查点恢复训练。

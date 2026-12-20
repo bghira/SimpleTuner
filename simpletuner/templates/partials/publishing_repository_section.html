@@ -29,7 +29,7 @@
                             class="form-select"
                             x-model="selectedNamespace"
                             @change="updateFullRepo"
-                            :disabled="loading">
+                            :disabled="loading || squashing">
                         <!-- Show loading option only while loading and no namespaces yet -->
                         <option value="" x-show="loading && namespaces.length === 0" disabled>Loading…</option>
                         <!-- Show login prompt when not loading and no namespaces available -->
@@ -41,7 +41,7 @@
                     </select>
                     <button type="button"
                             class="btn btn-outline-secondary"
-                            :disabled="loading"
+                            :disabled="loading || squashing"
                             @click.prevent="loadNamespaces(true)"
                             title="Refresh namespaces">
                         <i class="fas fa-sync-alt" :class="{ 'fa-spin': loading }"></i>
@@ -63,6 +63,7 @@
                        class="form-control"
                        placeholder="{{ repo_field.placeholder or 'my-awesome-model' }}"
                        x-model="repoName"
+                       :readonly="squashing"
                        @input="onRepoInput">
             </div>
         </div>
@@ -74,18 +75,55 @@
                     <span class="text-muted me-2">Full repository:</span>
                     <code class="text-info fs-6 text-break" x-text="fullRepo || 'namespace/repository-name'"></code>
                 </div>
-                <button type="button"
-                        class="btn btn-sm btn-outline-info"
-                        @click.prevent="checkAvailability"
-                        :disabled="!fullRepo || checking">
-                    <i class="fas fa-search" :class="{ 'fa-spin': checking }"></i>
-                    <span x-text="checking ? 'Checking...' : 'Check Availability'"></span>
-                </button>
+                <div class="d-flex flex-wrap gap-2">
+                    <button type="button"
+                            class="btn btn-sm btn-outline-info"
+                            @click.prevent="checkAvailability"
+                            :disabled="!fullRepo || checking || squashing">
+                        <i class="fas fa-search" :class="{ 'fa-spin': checking }"></i>
+                        <span x-text="checking ? 'Checking...' : 'Check Availability'"></span>
+                    </button>
+                    <button type="button" class="btn btn-sm btn-outline-danger"
+                            x-show="$store.cloudAuth.shouldShowAdminTab" x-cloak
+                            aria-haspopup="dialog" aria-controls="hf-squash-dialog"
+                            :disabled="!canSquash" @click="squashTarget = fullRepo">
+                        <i class="fas" :class="squashing ? 'fa-spinner fa-spin' : 'fa-compress-alt'" aria-hidden="true"></i>
+                        <span x-text="squashing ? 'Squashing…' : 'Super-squash history…'"></span>
+                    </button>
+                </div>
             </div>
         </div>
 
+        <template x-teleport="body">
+            <dialog id="hf-squash-dialog" class="launch-modal" aria-labelledby="hf-squash-title"
+                    aria-describedby="hf-squash-warning"
+                    x-effect="squashTarget ? $el.showModal() : $el.close()"
+                    @close="squashTarget = ''; squashConfirmation = ''">
+                <div class="modal-header">
+                    <h2 class="modal-title h5" id="hf-squash-title">Super-squash remote history?</h2>
+                </div>
+                <div class="modal-body">
+                    <p id="hf-squash-warning">
+                        This permanently replaces the history of <strong>main</strong> on Hugging Face with one commit.
+                        The current files stay in place. You cannot undo this or merge the rewritten branch back into other branches.
+                    </p>
+                    <label class="form-label" for="hf-squash-confirmation">
+                        Type <strong class="font-monospace text-break" x-text="squashTarget"></strong> to confirm.
+                    </label>
+                    <input id="hf-squash-confirmation" type="text" class="form-control font-monospace"
+                           x-model="squashConfirmation" autocomplete="off" autocapitalize="none" spellcheck="false" autofocus>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" @click="squashTarget = ''">Cancel</button>
+                    <button type="button" class="btn btn-danger" :disabled="!squashConfirmed" @click="superSquash">
+                        Super-squash
+                    </button>
+                </div>
+            </dialog>
+        </template>
+
         <!-- Status Message -->
-        <div class="alert mt-3"
+        <div class="alert mt-3 text-break" role="status"
              x-show="checkStatusMessage"
              x-cloak
              :class="statusAlertClass"

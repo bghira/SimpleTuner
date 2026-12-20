@@ -7672,6 +7672,88 @@ class PublishingCheckpointFlowTestCase(_TrainerPageMixin, WebUITestCase):
         )
         self.dismiss_onboarding(driver)
 
+    def test_super_squash_requires_exact_repository_and_preserves_draft(self):
+        self.with_sample_environment()
+        path = self.config_dir / "test-config" / "config.json"
+        saved = path.read_text()
+
+        def scenario(driver, _browser):
+            wait = WebDriverWait(driver, 15)
+            driver.get(f"{self.base_url}/web/trainer#publishing")
+            self.wait_for_publishing(driver, self._trainer_page(driver))
+            wait.until(EC.element_to_be_clickable((By.ID, "push_to_hub"))).click()
+            refresh = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "button[title='Refresh namespaces']")))
+            driver.execute_script(
+                """
+                const fetch = ApiClient.fetch.bind(ApiClient);
+                window.squashes = [];
+                ApiClient.fetch = (url, options) => {
+                    if (url === '/api/publishing/namespaces') {
+                        return Promise.resolve(Response.json({namespaces: ['team']}));
+                    }
+                    if (url === '/api/publishing/repository/super-squash') {
+                        window.squashes.push([options.method, JSON.parse(options.body)]);
+                        return new Promise(resolve => { window.finishSquash = resolve; });
+                    }
+                    return fetch(url, options);
+                };
+                arguments[0].scrollIntoView({block: 'center'});
+                """,
+                refresh,
+            )
+            refresh.click()
+            launch = driver.find_element(By.CSS_SELECTOR, "[aria-controls=hf-squash-dialog]")
+            self.assertFalse(launch.is_enabled())
+            repo = driver.find_element(By.ID, "repo-name-input")
+            repo.send_keys("team/model")
+            wait.until(EC.element_to_be_clickable(launch))
+            dialog = driver.find_element(By.ID, "hf-squash-dialog")
+            field = dialog.find_element(By.ID, "hf-squash-confirmation")
+            confirm = dialog.find_element(By.CSS_SELECTOR, ".btn-danger")
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center'})", launch)
+            launch.click()
+            wait.until(EC.visibility_of(field))
+            self.assertEqual(driver.switch_to.active_element, field)
+            self.assertIn("team/model", dialog.text)
+            self.assertIn("main", dialog.text)
+            field.send_keys("other/model", Keys.ENTER)
+            self.assertFalse(confirm.is_enabled())
+            field.send_keys(Keys.ESCAPE)
+            wait.until(EC.invisibility_of_element(dialog))
+            self.assertEqual(driver.switch_to.active_element, launch)
+            launch.click()
+            wait.until(EC.visibility_of(field)).send_keys("team/model")
+            wait.until(EC.element_to_be_clickable(confirm))
+            dialog.find_element(By.CSS_SELECTOR, ".btn-outline-secondary").click()
+            wait.until(EC.invisibility_of_element(dialog))
+            self.assertEqual(driver.execute_script("return window.squashes"), [])
+
+            for code, message in [(403, "Permission denied"), (200, "Replaced the history of team/model")]:
+                launch.click()
+                self.assertEqual(wait.until(EC.visibility_of(field)).get_property("value"), "")
+                field.send_keys("team/model")
+                wait.until(EC.element_to_be_clickable(confirm)).click()
+                wait.until(EC.invisibility_of_element(dialog))
+                self.assertFalse(launch.is_enabled())
+                self.assertTrue(repo.get_property("readOnly"))
+                driver.execute_script(
+                    "window.finishSquash(Response.json(arguments[0], {status: arguments[1]}))",
+                    {"message" if code == 200 else "detail": message},
+                    code,
+                )
+                wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, "#section-repository [role=status]"), message))
+                self.assertTrue(launch.is_enabled())
+
+            self.assertEqual(
+                driver.execute_script("return window.squashes"),
+                [["POST", {"repo_id": "team/model", "confirm_repo_id": "team/model"}]] * 2,
+            )
+            self.assertTrue(driver.execute_script("return Alpine.store('trainer').formDirty"))
+            self.assertEqual(driver.find_element(By.ID, "hub_model_id").get_property("value"), "team/model")
+            self.assertEqual(path.read_text(), saved)
+
+        self.for_each_browser("super_squash", scenario)
+
     def test_return_worker_outputs_saves_and_reloads(self):
         self.with_sample_environment()
         config_path = self.config_dir / "test-config" / "config.json"
@@ -7763,6 +7845,8 @@ class PublishingCheckpointFlowTestCase(_TrainerPageMixin, WebUITestCase):
             self.assertFalse(wait.until(EC.visibility_of_element_located(root_only)).is_selected())
             click(checkbox("push_to_hub"))
             wait.until(EC.invisibility_of_element_located(root_only))
+            save()
+            wait.until(lambda d: not d.find_element(*save_button).is_enabled())
 
         self.for_each_browser("test_root_only_checkpoint_setting_survives_save_and_reload", scenario)
 
