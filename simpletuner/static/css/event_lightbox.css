@@ -179,8 +179,8 @@
     line-height: 1;
 }
 
-.event-lightbox-prev:hover,
-.event-lightbox-next:hover {
+.event-lightbox-prev:enabled:hover,
+.event-lightbox-next:enabled:hover {
     background: var(--card-bg-hover);
     transform: scale(1.05);
 }
@@ -193,14 +193,8 @@
 
 .event-lightbox-prev:disabled,
 .event-lightbox-next:disabled {
-    background: #6c757d;
+    opacity: 0.5;
     cursor: not-allowed;
-    transform: none;
-}
-
-.event-lightbox-prev:disabled:hover,
-.event-lightbox-next:disabled:hover {
-    background: #6c757d;
 }
 
 .event-lightbox-counter {
