@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import torch
 import torch.distributed as dist
@@ -59,6 +60,12 @@ def _distributed_shared_buffer_worker(rank: int, world_size: int, rendezvous_pat
     )
     try:
         model = _QuantizedBufferModel(rank)
+        with patch("sys.platform", "linux"), patch("shutil.disk_usage") as usage:
+            # Both ranks must fail before rank zero allocates either payload.
+            usage.return_value.free = 79
+            with unittest.TestCase().assertRaisesRegex(RuntimeError, r"/dev/shm.*SIMPLETUNER_RAMTORCH_SHARED_PARAMETERS=0"):
+                attach_shared_ramtorch_parameters(model)
+
         attached = attach_shared_ramtorch_parameters(model)
         if attached != 2:
             raise AssertionError(f"expected two shared payload storages, got {attached}")
