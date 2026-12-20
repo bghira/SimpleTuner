@@ -62,6 +62,7 @@ class FrozenHeadLoss(torch.autograd.Function):
         grad_hidden = torch.empty_like(hidden)
         losses = hidden.new_empty(total, dtype=torch.float32)
         logits = losses.new_empty((chunk, vocab))
+        grad_chunk = losses.new_empty((chunk, hidden.shape[1]))
         grad_logits = hidden.new_empty((chunk, vocab))
         maxima = losses.new_empty((chunk, tiles))
         sums = torch.empty_like(maxima)
@@ -88,7 +89,9 @@ class FrozenHeadLoss(torch.autograd.Function):
                     block,
                     triton.next_power_of_2(tiles),
                 )
-                torch.mm(grad_logits[:n], weight, out=grad_hidden[rows])
+                # A BF16 output lets cuBLASLt round partial sums across the vocabulary.
+                torch.mm(grad_logits[:n], weight, out_dtype=torch.float32, out=grad_chunk[:n])
+                grad_hidden[rows].copy_(grad_chunk[:n])
         ctx.save_for_backward(grad_hidden)
         return losses.mean()
 
