@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,6 +12,7 @@ import torch.multiprocessing as mp
 from transformers import Qwen4MoeConfig
 
 from simpletuner.helpers.data_backend.caption_sampler import RecordSampler
+from simpletuner.helpers.models.qwen4.context_parallel import Qwen4Context
 from simpletuner.helpers.models.qwen4.training import Qwen4TrainingModel
 from simpletuner.helpers.training.context_parallel import (
     apply_standalone_context_parallel,
@@ -147,6 +149,32 @@ class Qwen4ContextParallelTests(unittest.TestCase):
         group.size.return_value = 3
         with self.assertRaisesRegex(ValueError, "head counts"):
             _model().enable_context_parallel(group)
+
+    def test_compiled_collectives_are_reused_on_checkpoint_thread(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        dist.init_process_group("gloo", init_method=(Path(tmp) / "init").as_uri(), world_size=1, rank=0)
+        self.addCleanup(dist.destroy_process_group)
+        cp = Qwen4Context(dist.group.WORLD)
+        graphs = []
+
+        def backend(graph, inputs):
+            graphs.append(graph)
+            return graph.forward
+
+        def forward(x):
+            heads = cp.to_heads(x).unflatten(-1, (1, 2))
+            return cp.gather(x, 1) + cp.to_sequence(heads).flatten(-2)
+
+        inputs = torch.randn(1, 3, 2, requires_grad=True)
+        compiled = torch.compile(forward, fullgraph=True, backend=backend, isolate_recompiles=True)
+        # The backward worker does not inherit the forward thread's config overrides.
+        with torch.compiler.config.patch(compile_on_one_rank=False):
+            expected = compiled(inputs)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            actual = pool.submit(compiled, inputs).result()
+        self.assertEqual(len(graphs), 1)
+        torch.testing.assert_close(actual, expected)
+        torch.testing.assert_close(torch.autograd.grad(actual.sum(), inputs)[0], torch.full_like(inputs, 2))
 
     def test_two_rank_loss_and_gradients(self):
         with tempfile.TemporaryDirectory() as tmp:

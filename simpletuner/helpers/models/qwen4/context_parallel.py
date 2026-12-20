@@ -14,21 +14,23 @@ from .model import next_token_loss
 class Qwen4Context:
     def __init__(self, group):
         self.group = group
+        # Replaying on an autograd thread should not retrace process-group resolution.
+        self.collective_group = group if torch.compiler.config.compile_on_one_rank else group.group_name
         self.rank = group.rank()
         self.size = group.size()
 
     def gather(self, tensor, dim):
-        return collectives.all_gather_single(tensor.contiguous(), dim, self.group)
+        return collectives.all_gather_single(tensor.contiguous(), dim, self.collective_group)
 
     def to_heads(self, *projections):
         # Pack all projections into a single exchange, preserving grouped key/value heads.
         packed = torch.cat([x.unflatten(-1, (self.size, -1)) for x in projections], dim=-1)
-        received = collectives.all_to_all_single(packed.movedim(2, 0).contiguous(), None, None, self.group)
+        received = collectives.all_to_all_single(packed.movedim(2, 0).contiguous(), None, None, self.collective_group)
         return received.transpose(0, 1).flatten(1, 2)
 
     def to_sequence(self, heads):
         send = heads.unflatten(1, (self.size, -1)).transpose(0, 1).contiguous()
-        received = collectives.all_to_all_single(send, None, None, self.group)
+        received = collectives.all_to_all_single(send, None, None, self.collective_group)
         return received.movedim(0, 2).flatten(2, 3)
 
     def loss(self, hidden, weight, labels):
