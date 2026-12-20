@@ -71,6 +71,15 @@ class PromptLibraryRoutesTestCase(_WebUIBaseTestCase, unittest.TestCase):
         self.assertEqual(self.client.put(url, json={"entries": entries}).status_code, 200)
         self.assertEqual(self.client.get(url).json()["entries"], entries)
 
+    def test_pipeline_options_round_trip(self) -> None:
+        url = "/api/prompt-libraries/user_prompt_library-grid.json"
+        options = {"pixel_size": 4, "custom": {"enabled": False, "values": [0, None]}}
+        entries = {"fox": {"prompt": "A fox", "pipeline_options": options}}
+        self.assertEqual(self.client.put(url, json={"entries": entries}).status_code, 200)
+        self.assertEqual(self.client.get(url).json()["entries"], entries)
+        entries["fox"]["pipeline_options"] = []
+        self.assertEqual(self.client.put(url, json={"entries": entries}).status_code, 422)
+
     def test_save_prompt_library_with_adapter_strength(self) -> None:
         payload = {"entries": {"slider": {"prompt": "hello", "adapter_strength": 0.25}}}
         response = self.client.put("/api/prompt-libraries/user_prompt_library-slider.json", json=payload)

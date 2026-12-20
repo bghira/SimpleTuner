@@ -27,7 +27,12 @@ class TestValidationEmbedCacheKeys(unittest.TestCase):
             Image.new("L", (3, 4), 87).save(image_path)
             library = root / "prompts.json"
             library.write_text(
-                json.dumps({"plain": "draw a tree", "edit": {"prompt": "restyle", "image_path": "source.png"}})
+                json.dumps(
+                    {
+                        "plain": "draw a tree",
+                        "edit": {"prompt": "restyle", "image_path": "source.png", "pipeline_options": {"strength": 0.7}},
+                    }
+                )
             )
             args = SimpleNamespace(
                 model_family="edit",
@@ -52,6 +57,8 @@ class TestValidationEmbedCacheKeys(unittest.TestCase):
                 validation = Validation.__new__(Validation)
                 validation.validation_prompt_metadata = metadata
                 plain, edit = validation._prepare_validation_work_items(metadata["validation_prompts"])
+                self.assertIsNone(plain.pipeline_options)
+                self.assertEqual(edit.pipeline_options, {"strength": 0.7})
                 self.assertEqual((plain.shortname, plain.conditioning), ("plain", None))
                 self.assertEqual((edit.shortname, edit.prompt, edit.image_path), ("edit", "restyle", str(image_path)))
                 self.assertEqual(edit.conditioning.getpixel((0, 0)), (87, 87, 87))

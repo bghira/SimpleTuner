@@ -869,6 +869,22 @@ Webshart のネイティブサンプラーで `round-robin` を使うと、短�
 
 `validation_step_interval`（別名 `validation_steps`）で N 学習ステップごとに検証を実行します（既定値 `100`）。完了したエポック数でも実行する場合は `validation_epoch_interval` を指定します。`validation_disable: true` でサンプルの生成を省略します。固定プロンプトは `validation_prompt`、プロンプトあたりの生成数は `num_validation_images`（既定値 `1`）で指定します。
 
+#### プロンプトごとのパイプライン設定
+
+`user_prompt_library` の JSON ファイルで各項目に `pipeline_options` を追加するか、プロンプトエディターで **Pipeline options** を開きます。組み込みの検証やチェックポイントからの推論では、SimpleTuner がこのオブジェクトをキーワード引数として展開し、パイプラインに渡します。次の例では 2 番目のプロンプトに `guidance_scale=4` と `num_inference_steps=30` を使い、最初のプロンプトには学習時の既定値を使います。
+
+```json
+{
+  "fox": "A fox in a pine forest",
+  "fox_cfg4": {
+    "prompt": "A fox in a pine forest",
+    "pipeline_options": {"guidance_scale": 4, "num_inference_steps": 30}
+  }
+}
+```
+
+パイプラインが対応する引数名を使ってください。ネストしたオブジェクトはそのまま渡されます。明示的な引数だけを受け取るパイプラインでは未知のキーは無視されます。`generator`、`callback`、`callback_on_step_end` は SimpleTuner が予約しています。
+
 ### `--validation_resolution`
 
 - **内容**: 出力画像解像度（ピクセル）、または `1024x1024` のように `widthxheight` 形式で指定します。複数の解像度をカンマ区切りで指定できます。

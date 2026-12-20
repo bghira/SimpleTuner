@@ -7922,6 +7922,52 @@ class ValidationPromptLibraryLayoutTestCase(_TrainerPageMixin, WebUITestCase):
 
     MAX_BROWSERS = 1
 
+    def test_prompt_pipeline_options_edit_save_and_clear(self):
+        self.with_sample_environment()
+        library = self.config_dir / "validation_prompt_libraries" / "user_prompt_library-grids.json"
+        library.parent.mkdir(exist_ok=True)
+        entry = {"prompt": "A fox", "adapter_strength": 0.5, "pipeline_options": {"pixel_size": 2}}
+        library.write_text(json.dumps({"fox": entry, "plain": "A tree"}), encoding="utf-8")
+
+        def scenario(driver, _browser):
+            page = self._trainer_page(driver)
+            page.navigate_to_trainer()
+            self.dismiss_onboarding(driver)
+            page.wait_for_tab("validation")
+            page.wait_for_htmx()
+            wait = WebDriverWait(driver, 10)
+            modal = (By.ID, "promptLibraryModal")
+
+            def edit_options():
+                driver.execute_script("window.promptLibraryManager.openModal({filename: arguments[0]})", library.name)
+                wait.until(EC.visibility_of_element_located(modal))
+                row = driver.find_element(By.CSS_SELECTOR, "#prompt-library-rows .prompt-library-row")
+                row.find_element(By.TAG_NAME, "summary").click()
+                return row.find_element(By.CLASS_NAME, "prompt-library-options")
+
+            def save():
+                driver.find_element(By.ID, "prompt-library-save").click()
+                wait.until(EC.invisibility_of_element_located(modal))
+                return json.loads(library.read_text(encoding="utf-8"))
+
+            field = edit_options()
+            self.assertEqual(json.loads(field.get_property("value")), {"pixel_size": 2})
+            field.clear()
+            field.send_keys("[]")
+            driver.find_element(By.ID, "prompt-library-save").click()
+            self.assertIn("JSON object", driver.find_element(By.ID, "prompt-library-modal-error").text)
+            self.assertEqual(driver.switch_to.active_element, field)
+            field.clear()
+            options = {"pixel_size": 8, "guidance_scale": 0, "custom": {"enabled": False}}
+            field.send_keys(json.dumps(options))
+            self.assertEqual(save(), {"fox": dict(entry, pipeline_options=options), "plain": "A tree"})
+            field = edit_options()
+            self.assertEqual(json.loads(field.get_property("value")), options)
+            field.clear()
+            self.assertEqual(save()["fox"], {"prompt": "A fox", "adapter_strength": 0.5})
+
+        self.for_each_browser("test_prompt_pipeline_options_edit_save_and_clear", scenario)
+
     def test_full_mode_prompt_library_modal_contains_prompt_row(self) -> None:
         self.with_sample_environment()
 

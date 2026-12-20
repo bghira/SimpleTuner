@@ -190,7 +190,11 @@ class CheckpointInferenceService:
             "shortname": shortname,
             "prompt": prompt,
             "source": source,
-            **{key: payload[key] for key in ("adapter_strength", "bbox_entities", "bbox_keyframes") if key in payload},
+            **{
+                key: payload[key]
+                for key in ("adapter_strength", "bbox_entities", "bbox_keyframes", "pipeline_options")
+                if key in payload
+            },
         }
 
     def resolve_prompts(

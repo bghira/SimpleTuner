@@ -868,6 +868,22 @@ Webshart के नेटिव सैम्पलर के साथ `round-ro
 
 `validation_step_interval` (अलियास `validation_steps`) हर N ट्रेनिंग स्टेप पर वैलिडेशन चलाता है (डिफ़ॉल्ट `100`)। पूरे हुए epoch के आधार पर भी चलाने के लिए `validation_epoch_interval` सेट करें। सैंपल जनरेशन छोड़ने के लिए `validation_disable: true` सेट करें। तय प्रॉम्प्ट के लिए `validation_prompt` और हर प्रॉम्प्ट के सैंपल की संख्या के लिए `num_validation_images` (डिफ़ॉल्ट `1`) सेट करें।
 
+#### हर प्रॉम्प्ट के लिए पाइपलाइन विकल्प
+
+`user_prompt_library` की JSON फ़ाइल में किसी प्रविष्टि में `pipeline_options` जोड़ें या प्रॉम्प्ट एडिटर में **Pipeline options** खोलें। अंतर्निहित वैलिडेशन और चेकपॉइंट से इन्फ़रेंस के दौरान SimpleTuner इस ऑब्जेक्ट के हर कुंजी-मान युग्म को कीवर्ड आर्ग्युमेंट के रूप में पाइपलाइन को भेजता है। नीचे दूसरे प्रॉम्प्ट में `guidance_scale=4` और `num_inference_steps=30` का इस्तेमाल होता है। पहले प्रॉम्प्ट में रन के डिफ़ॉल्ट मान लागू होते हैं।
+
+```json
+{
+  "fox": "A fox in a pine forest",
+  "fox_cfg4": {
+    "prompt": "A fox in a pine forest",
+    "pipeline_options": {"guidance_scale": 4, "num_inference_steps": 30}
+  }
+}
+```
+
+पाइपलाइन में समर्थित आर्ग्युमेंट के नाम इस्तेमाल करें। नेस्टेड ऑब्जेक्ट जस के तस रहते हैं। केवल स्पष्ट रूप से घोषित आर्ग्युमेंट लेने वाली पाइपलाइन अनजान कुंजियों को अनदेखा करती हैं। SimpleTuner ने `generator`, `callback` और `callback_on_step_end` अपने लिए आरक्षित रखे हैं।
+
 ### `--validation_resolution`
 
 - **What**: output image resolution, pixels में; या `widthxheight` फ़ॉर्मैट में, जैसे `1024x1024`। Multiple resolutions को comma से अलग कर सकते हैं।

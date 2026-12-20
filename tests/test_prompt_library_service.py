@@ -29,6 +29,19 @@ class PromptLibraryServiceTestCase(unittest.TestCase):
         with self.assertRaises(PromptLibraryError):
             self.service.parse_entries({"edit": {"prompt": "edit", "image_path": []}})
 
+    def test_pipeline_options_round_trip(self):
+        entries = {
+            "plain": "A tree",
+            "empty": {"prompt": "A bird", "pipeline_options": {}},
+            "fox": {"prompt": "A fox", "pipeline_options": {"pixel_size": 8, "custom": {"scales": [0, False, None]}}},
+        }
+        self.assertEqual(self.service.serialise_entries(self.service.parse_entries(entries)), entries)
+
+    def test_invalid_pipeline_options(self):
+        for options in ("text", [], 0, {" ": 1}, {"generator": 5}, {"callback": 1}, {"callback_on_step_end": None}):
+            with self.subTest(options=options), self.assertRaisesRegex(PromptLibraryError, "pipeline_options"):
+                self.service.parse_entries({"fox": {"prompt": "A fox", "pipeline_options": options}})
+
     def test_save_and_list_libraries(self) -> None:
         entries = {"hello": "Hello prompt", "bye": "Goodbye prompt"}
         result = self.service.save_library("user_prompt_library-test.json", entries)

@@ -528,6 +528,11 @@ body:not([data-theme="light"]) .env-checkbox {
     color: #fff;
 }
 
+#promptLibraryModal .modal-dialog > .modal-body {
+    display: block !important;
+    overflow-y: auto !important;
+}
+
 #promptLibraryModal #prompt-library-col-headers,
 #promptLibraryModal .prompt-library-row {
     margin-left: 0;
@@ -545,7 +550,8 @@ body:not([data-theme="light"]) .env-checkbox {
     min-width: 0;
 }
 
-#promptLibraryModal .prompt-library-prompt {
+#promptLibraryModal .prompt-library-prompt,
+#promptLibraryModal .prompt-library-options {
     max-width: 100%;
     resize: vertical;
 }
@@ -572,12 +578,33 @@ body[data-theme="tron"] #promptLibraryModal .prompt-library-column-heading {
     color: #cffafe !important;
 }
 
+body[data-theme="light"] #promptLibraryModal .modal-dialog,
+body[data-theme="light"] #promptLibraryModal .modal-footer {
+    background: var(--colors-modal-surface) !important;
+}
+
+body[data-theme="light"] #promptLibraryModal .modal-header {
+    background: var(--colors-modal-header-bg) !important;
+}
+
+body[data-theme="light"] #promptLibraryModal .modal-title {
+    color: white !important;
+}
+
 body[data-theme="light"] #promptLibraryModal .prompt-library-bbox-hint,
 body[data-theme="light"] #promptLibraryModal .prompt-library-column-heading {
-    color: #f8fafc !important;
+    color: var(--colors-text-primary) !important;
 }
 
 @media (max-width: 768px) {
+    #promptLibraryModal .modal-body {
+        padding-bottom: 1rem !important;
+    }
+
+    #promptLibraryModal .modal-footer {
+        position: static !important;
+    }
+
     body:has(.environment-modal-backdrop:not([style*="display: none"])) .event-dock-shell,
     body:has(.environment-modal-backdrop:not([style*="display: none"])) .topbar {
         display: none !important;
