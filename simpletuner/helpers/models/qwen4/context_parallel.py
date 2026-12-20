@@ -22,6 +22,18 @@ class Qwen4Context:
     def gather(self, tensor, dim):
         return collectives.all_gather_single(tensor.contiguous(), dim, self.collective_group)
 
+    @property
+    def mirror_rank(self):
+        return self.size - self.rank - 1
+
+    def exchange_second_half(self, tensor):
+        # Pair early and late causal queries. Repeating the exchange restores sequence order.
+        keep, send = tensor.chunk(2, dim=1)
+        splits = [0] * self.size
+        splits[self.mirror_rank] = send.shape[1]
+        received = collectives.all_to_all_single(send.transpose(0, 1).contiguous(), splits, splits, self.collective_group)
+        return torch.cat((keep, received.transpose(0, 1)), dim=1)
+
     def to_heads(self, *projections):
         # Pack all projections into a single exchange, preserving grouped key/value heads.
         packed = torch.cat([x.unflatten(-1, (self.size, -1)) for x in projections], dim=-1)

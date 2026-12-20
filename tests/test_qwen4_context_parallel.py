@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import torch
 import torch.distributed as dist
@@ -12,6 +12,7 @@ import torch.multiprocessing as mp
 from transformers import Qwen4MoeConfig
 
 from simpletuner.helpers.data_backend.caption_sampler import RecordSampler
+from simpletuner.helpers.models.qwen4 import indexed_attention
 from simpletuner.helpers.models.qwen4.context_parallel import Qwen4Context
 from simpletuner.helpers.models.qwen4.training import Qwen4TrainingModel
 from simpletuner.helpers.training.context_parallel import (
@@ -85,7 +86,7 @@ def _compare(rank, size, rendezvous):
         model.model.language_model.layers[-1].mlp.register_forward_pre_hook(
             lambda layer, args: shard_lengths.append(args[0].shape[1])
         )
-        for length in [37, 7, 42, 1031]:
+        for length in [37, 7, 42, 1031, 2047, 4096]:
             shard_lengths.clear()
             ids = torch.randint(3, 120, (2, length))
             mask = torch.ones_like(ids)
@@ -112,7 +113,14 @@ def _compare(rank, size, rendezvous):
             model.zero_grad()
             expected = reference(**inputs)
             expected.backward()
-            actual = wrapped(**inputs)
+            if length == 2047:
+                # Padding produces four whole tiles. Each rank should do the same total causal work.
+                with patch.object(indexed_attention, "_attention_tile", wraps=indexed_attention._attention_tile) as tile:
+                    actual = wrapped(**inputs)
+                ends = [call.args[2].shape[-2] for call in tile.call_args_list]
+                case.assertEqual(ends, [512, 2048] if rank == 0 else [1536, 1024])
+            else:
+                actual = wrapped(**inputs)
             scale_standalone_context_parallel_loss(actual, topology).backward()
             case.assertEqual(set(shard_lengths), {(length + size - 1) // size})
             torch.testing.assert_close(actual, expected)
