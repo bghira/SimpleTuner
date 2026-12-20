@@ -52,6 +52,19 @@ class HeartMuLaNextLatXmTests(unittest.TestCase):
         )
         return HeartMuLaModel(config)
 
+    def test_validation_weights_loss_by_supervised_audio_frames(self):
+        heartmula = HeartMuLa.__new__(HeartMuLa)
+        heartmula.xm_config = ExplorativeModelingConfig.from_config({})
+        tokens = torch.zeros(1, 4, 3, dtype=torch.long)
+        mask = torch.ones_like(tokens, dtype=torch.bool)
+        batch = {"tokens": tokens, "audio_frame_mask": torch.tensor([[True, False, True, True]])}
+        output = self._tiny_model().eval()(tokens=tokens, tokens_mask=mask)
+        heartmula.model_predict = lambda prepared: output
+        loss, count, correct = heartmula.evaluate_tokens(batch, None)
+        self.assertEqual(count, 2)
+        self.assertAlmostEqual(loss / count, heartmula.loss(batch, output).item())
+        self.assertIsNone(correct)
+
     def test_forward_captures_backbone_layer_hidden_states(self):
         model = self._tiny_model()
         tokens = torch.zeros(1, 4, 3, dtype=torch.long)

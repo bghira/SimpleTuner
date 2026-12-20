@@ -25,6 +25,7 @@ from .dataset_plan import DatasetPlanStore
 from .dataset_service import normalize_dataset_config_value
 from .field_registry import FieldType, ValidationRuleType
 from .field_registry.sections.data import model_tokenizer_length
+from .field_registry.sections.validation import model_validation_field
 
 logger = logging.getLogger(__name__)
 
@@ -815,8 +816,9 @@ class FieldService:
             pass
 
         options: Dict[str, Dict[str, str]] = {}
-
-        for path in candidate_paths:
+        language = self._get_config_value(config_data, "model_family") == "qwen4"
+        # Text selections remove a dataset from training. Only offer IDs in the active plan.
+        for path in candidate_paths[:1] if language else candidate_paths:
             try:
                 with path.open("r", encoding="utf-8") as handle:
                     data = json.load(handle)
@@ -831,7 +833,7 @@ class FieldService:
                     continue
 
                 dataset_type = str(entry.get("dataset_type", "")).strip().lower()
-                if dataset_type != "eval":
+                if dataset_type != ("text" if language else "eval"):
                     continue
 
                 if entry.get("disabled") or entry.get("disable"):
@@ -1052,6 +1054,10 @@ class FieldService:
             if model_specific and selected_family not in model_specific:
                 continue
             name = field.name
+            if field.tab == "validation":
+                field = model_validation_field(field, selected_family)
+                if field is None:
+                    continue
             if name == "tokenizer_max_length":
                 if selected_family != "qwen4" and not self._is_danger_mode_enabled(combined_config):
                     continue
@@ -1265,7 +1271,10 @@ class FieldService:
         additional_hint = config_values.get(f"{field.name}__hint")
 
         if field.name == "eval_dataset_id":
-            if isinstance(field_value, (list, tuple)):
+            if field.field_type == FieldType.MULTI_SELECT:
+                if not isinstance(field_value, (list, tuple)):
+                    field_value = [field_value] if field_value else []
+            elif isinstance(field_value, (list, tuple)):
                 field_value = next((item for item in field_value if isinstance(item, str) and item.strip()), None)
 
         eval_dataset_options = config_values.get("__eval_dataset_options__") or []
@@ -1289,8 +1298,9 @@ class FieldService:
             "order": getattr(field, "order", 0),
             "documentation": getattr(field, "documentation", None),
         }
-        if field.name == "tokenizer_max_length":
+        if field.name in {"tokenizer_max_length", "num_eval_images"}:
             field_dict["validation_context"] = {"model_family": self._get_config_value(config_values, "model_family")}
+        if field.name == "tokenizer_max_length":
             bounds = {rule.rule_type: rule.value for rule in field.validation_rules}
             field_dict["min"] = bounds[ValidationRuleType.MIN]
             field_dict["max"] = bounds[ValidationRuleType.MAX]
@@ -1551,14 +1561,10 @@ class FieldService:
                         normalized_options.append({"value": value, "label": label.strip()})
                         seen_values.add(value)
 
-                    current_value = ""
-                    if isinstance(field_value, str):
-                        current_value = field_value.strip()
-                    elif field_value is not None:
-                        current_value = str(field_value).strip()
-
-                    if current_value and current_value not in seen_values:
-                        normalized_options.append({"value": current_value, "label": current_value})
+                    values = field_value if isinstance(field_value, (list, tuple)) else [field_value]
+                    for current in values:
+                        if current and current not in seen_values:
+                            normalized_options.append({"value": current, "label": current})
 
                     field_dict["options"] = normalized_options
                 elif field.name == "webhook_config":
@@ -1632,9 +1638,16 @@ class FieldService:
         if field.name in self._EVALUATION_FIELDS:
             disable_reason: Optional[str] = None
 
-            if not has_eval_datasets:
+            if self._get_config_value(config_values, "model_family") == "qwen4":
+                if len(eval_dataset_options) < 2:
+                    disable_reason = "Add a second enabled text dataset on the Datasets tab to hold it out."
+            elif not has_eval_datasets:
                 disable_reason = self._EVAL_DATASET_REQUIRED_HINT
-            elif field.name in self._EVALUATION_DEPENDENT_FIELDS and not evaluation_type_active:
+            elif (
+                field.name in self._EVALUATION_DEPENDENT_FIELDS
+                and not evaluation_type_active
+                and self._get_config_value(config_values, "model_family") != "heartmula"
+            ):
                 disable_reason = self._EVAL_TYPE_REQUIRED_HINT
 
             if disable_reason:
@@ -2247,12 +2260,8 @@ class FieldService:
                     if hint:
                         config_values[f"{field.name}__hint"] = hint
 
-                if field.name == "eval_dataset_id":
-                    if isinstance(value, (list, tuple)):
-                        value = next((item for item in value if isinstance(item, str) and item.strip()), None)
-                    if isinstance(value, str):
-                        trimmed = value.strip()
-                        value = trimmed or None
+                if field.name == "eval_dataset_id" and isinstance(value, str):
+                    value = value.strip() or None
 
                 if field.name == "i_know_what_i_am_doing":
                     value = self._coerce_bool(value)
@@ -2292,7 +2301,10 @@ class FieldService:
             config_values["job_id"] = config_data.get("job_id", "")
 
         if tab_name == "validation":
-            eval_dataset_options = self._collect_eval_dataset_options(config_data, webui_defaults)
+            config_values["model_family"] = selected_model_family
+            eval_dataset_options = self._collect_eval_dataset_options(
+                {**config_data, "model_family": selected_model_family}, webui_defaults
+            )
             config_values["__eval_dataset_options__"] = eval_dataset_options
             config_values["__has_eval_datasets__"] = bool(eval_dataset_options)
 

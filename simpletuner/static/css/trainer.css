@@ -470,6 +470,17 @@ body[data-theme="dark"] .tab-fragment .btn-primary:is(:hover, :focus-visible) {
     color: var(--text-primary);
 }
 
+.form-select[multiple] option {
+    padding: 0.25rem 0.5rem;
+}
+
+.form-select[multiple] option:checked {
+    color: var(--text-primary);
+    background: color-mix(in srgb, var(--accent-blue) 28%, var(--colors-surface-panel));
+    border-inline-start: 3px solid var(--accent-blue);
+    font-weight: 600;
+}
+
 .form-label {
     color: var(--text-secondary);
     font-weight: 500;

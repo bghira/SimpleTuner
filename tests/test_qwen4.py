@@ -140,6 +140,7 @@ class TextDataTests(unittest.TestCase):
         validate = field_registry.validate_field_value
         for family in ("flux", "qwen4", "flux"):
             self.assertEqual(bool(validate("tokenizer_max_length", 65536, {"model_family": family})), family != "qwen4")
+            self.assertEqual(bool(validate("num_eval_images", 64, {"model_family": family})), family != "qwen4")
         for value in (1, 1048577):
             self.assertTrue(validate("tokenizer_max_length", value, {"--model_family": "qwen4"}))
 
@@ -270,7 +271,7 @@ class QwenTrainingTests(unittest.TestCase):
         self.assertFalse(self.model.uses_noise_schedule())
         self.model.check_user_config()
         self.assertEqual(self.model.config.revision, qwen.REVISION)
-        self.assertTrue(self.model.config.validation_disable)
+        self.assertFalse(getattr(self.model.config, "validation_disable", False))
         for attr, value in (
             ("trust_remote_code", False),
             ("trust_remote_code", "false"),

@@ -1,4 +1,5 @@
 import logging
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 from ..types import ConfigField, FieldDependency, FieldType, ImportanceLevel, ParserType, ValidationRule, ValidationRuleType
@@ -8,6 +9,82 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+
+def model_validation_field(field: ConfigField, family: str) -> ConfigField | None:
+    if family == "heartmula" and field.name in {
+        "eval_timesteps",
+        "evaluation_type",
+        "pretrained_evaluation_model_name_or_path",
+    }:
+        return None
+    language = family == "qwen4"
+    if field.name == "evaluation_type":
+        if not language:
+            return replace(field, choices=[option for option in field.choices if option["value"] != "text"])
+        return replace(
+            field,
+            choices=[
+                {"value": "none", "label": "Loss only"},
+                {"value": "text", "label": "Loss, perplexity and token accuracy"},
+            ],
+            help_text="Score supervised next tokens on the held-out dataset.",
+            tooltip="Perplexity is the exponential of mean token loss. Accuracy counts exact top predictions.",
+        )
+    if not language:
+        return field
+
+    labels = {
+        "validation_step_interval": ("Generate every N steps", "Leave blank to skip step-based generation."),
+        "validation_epoch_interval": ("Generate every N epochs", "Leave blank to skip epoch-based generation."),
+        "validation_on_startup": ("Generate on startup", "Generate from the prompt before the first update."),
+        "validation_num_inference_steps": (
+            "Maximum new tokens",
+            "Stop at this many generated tokens or the end of the reply.",
+        ),
+        "validation_preview": ("Stream generated text", "Show live tokens in the WebUI and send them to raw webhooks."),
+        "validation_preview_steps": (
+            "Tokens per update",
+            "Use 1 to stream every token. Larger intervals reduce callback traffic.",
+        ),
+        "validation_prompt": (
+            "Validation prompt",
+            "Enter a user message to generate a reply. Leave blank for scoring only.",
+        ),
+        "validation_disable": ("Disable validation", "Skip both prompt generation and held-out evaluation."),
+        "eval_dataset_id": (
+            "Held-out text datasets",
+            "Selected datasets are excluded from training. Keep at least one for training.",
+        ),
+        "num_eval_images": ("Records per dataset", "Score this many records in file order, or all if fewer are available."),
+        "eval_loss_disable": ("Skip held-out evaluation", "Keep generating replies without scoring the held-out records."),
+    }
+    if field.name in labels:
+        label, description = labels[field.name]
+        changes = dict(ui_label=label, help_text=description, tooltip=description, warning=None)
+        if field.field_type == FieldType.CHECKBOX:
+            changes["checkbox_label"] = description
+        if field.name == "eval_dataset_id":
+            changes["field_type"] = FieldType.MULTI_SELECT
+        if field.name == "validation_prompt":
+            changes["placeholder"] = "Explain how a rainbow forms."
+        if field.name in {"validation_num_inference_steps", "validation_preview", "validation_preview_steps"}:
+            changes["subsection"] = None
+        if field.name == "num_eval_images":
+            changes["validation_rules"] = [
+                ValidationRule(ValidationRuleType.MIN, value=1, message="Enter at least one record")
+            ]
+        return replace(field, **changes)
+    if field.name in {
+        "validate_after_step",
+        "validate_after_epoch",
+        "user_prompt_library",
+        "eval_steps_interval",
+        "eval_epoch_interval",
+        "eval_dataset_pooling",
+    }:
+        return field
+    return None
 
 
 def register_validation_fields(registry: "FieldRegistry") -> None:
@@ -381,6 +458,7 @@ def register_validation_fields(registry: "FieldRegistry") -> None:
             choices=[
                 {"value": "none", "label": "None"},
                 {"value": "clip", "label": "CLIP Score"},
+                {"value": "text", "label": "Perplexity and token accuracy"},
             ],
             help_text="Type of evaluation metrics to compute",
             tooltip="Choose evaluation metric for validation runs. CLIP measures text-image alignment.",

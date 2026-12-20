@@ -69,7 +69,16 @@ Datasets जोड़ने, संपादित करने या हटा
 Dataset में **Add text dataset** चुनें, स्थानीय फ़ोल्डर चुनें और **Preview first record** दबाएँ। फ़ोल्डर और उपफ़ोल्डर की .jsonl फ़ाइलों की हर पंक्ति एक उदाहरण है। क्रम बनाए रखने के लिए `shuffle` को `false` करें। प्रशिक्षण फिर शुरू करते समय फ़ाइलें और सैंपलिंग सेटिंग वही रखें।
 
 ```json
-[{"id":"chat","type":"local","dataset_type":"text","instance_data_dir":"data/chat","train_batch_size":1,"shuffle":true}]
+[
+  {"id":"chat","type":"local","dataset_type":"text","instance_data_dir":"data/chat","train_batch_size":1,"shuffle":true},
+  {"id":"dev","type":"local","dataset_type":"text","instance_data_dir":"data/dev","train_batch_size":1,"shuffle":false}
+]
+```
+
+प्रशिक्षण और मूल्यांकन के लिए अलग फ़ोल्डर या अलग `record_file` चुनें। **Validation → Held-out text datasets** में मूल्यांकन के ID चुनकर स्टेप या एपॉक का अंतराल तय करें। नीचे दिया गया प्रशिक्षण कॉन्फ़िगरेशन हर 100 स्टेप पर `dev` के अधिकतम 64 रिकॉर्ड जाँचता है।
+
+```json
+{"eval_dataset_id":"dev","evaluation_type":"text","eval_steps_interval":100,"num_eval_images":64}
 ```
 
 एक फ़ाइल पढ़ने के लिए `record_file` (Record file) में `train.parquet` जैसा सापेक्ष पथ दें। JSONL, JSON ऐरे, हेडर और टेक्स्ट कॉलम वाला CSV और Parquet समर्थित हैं। तालिकाओं के लिए रैंडम एक्सेस में अस्थायी डिस्क स्थान लगता है। Alpaca (`instruction`, वैकल्पिक `input`, `output`), ShareGPT (`conversations` में `from` और `value`) और `messages` की पहचान अपने आप होती है। जब `prompt` और `completion` संदेश सूचियाँ हैं, तो केवल `completion` में सहायक के उत्तरों पर प्रशिक्षण होता है।

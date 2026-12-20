@@ -69,7 +69,16 @@
 データセット画面で **Add text dataset** を選び、ローカルフォルダーを指定して **Preview first record** で確認します。サブフォルダーを含む .jsonl ファイルの各行がサンプルです。順序を保つには `shuffle` を `false` にします。再開時はファイルとサンプリング設定を維持します。
 
 ```json
-[{"id":"chat","type":"local","dataset_type":"text","instance_data_dir":"data/chat","train_batch_size":1,"shuffle":true}]
+[
+  {"id":"chat","type":"local","dataset_type":"text","instance_data_dir":"data/chat","train_batch_size":1,"shuffle":true},
+  {"id":"dev","type":"local","dataset_type":"text","instance_data_dir":"data/dev","train_batch_size":1,"shuffle":false}
+]
+```
+
+学習と評価には別々のフォルダーまたは異なる `record_file` を使います。**Validation → Held-out text datasets** で評価用 ID を選び、ステップ数またはエポック数で間隔を指定します。以下の学習設定では 100 ステップごとに `dev` の先頭から最大 64 件を評価します。
+
+```json
+{"eval_dataset_id":"dev","evaluation_type":"text","eval_steps_interval":100,"num_eval_images":64}
 ```
 
 `record_file`（Record file）に `train.parquet` などの相対パスを指定すると、そのファイルだけを読み込みます。JSONL、JSON 配列、ヘッダーと文字列列を持つ CSV、Parquet に対応します。表形式ではランダムアクセス用に一時ディスク領域を使います。Alpaca（`instruction`、任意の `input`、`output`）、ShareGPT（`conversations` 内の `from` と `value`）、`messages` を自動判別します。`prompt` と `completion` がメッセージ配列の場合、`completion` 内のアシスタントの応答だけが学習対象です。

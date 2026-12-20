@@ -8,7 +8,7 @@ from pathlib import Path
 
 import ijson
 
-from simpletuner.helpers.data_backend.dataset_types import DatasetType, parse_positive_train_batch_size
+from simpletuner.helpers.data_backend.dataset_types import DatasetType, parse_positive_train_batch_size, selected_dataset_ids
 from simpletuner.helpers.training import audio_file_extensions, image_file_extensions, video_file_extensions
 
 MEDIA_EXTENSIONS = {
@@ -21,7 +21,7 @@ RECORD_FAMILIES = {"qwen4": DatasetType.TEXT}
 RECORD_TYPES = frozenset(RECORD_FAMILIES.values())
 
 
-def validate_record_datasets(datasets, family):
+def validate_record_datasets(datasets, family, eval_dataset_id=None):
     active = [d for d in datasets if not (d.get("disabled") or d.get("disable"))]
     records = [d for d in active if d.get("dataset_type") in RECORD_TYPES]
     expected = RECORD_FAMILIES.get(family)
@@ -37,6 +37,12 @@ def validate_record_datasets(datasets, family):
         raise ValueError(
             "Select the matching text dataset for the model family. Include media in the records and disable separate media and caption datasets."
         )
+    ids = {dataset.get("id") for dataset in records}
+    selected = selected_dataset_ids(eval_dataset_id)
+    if missing := selected - ids:
+        raise ValueError(f"Unknown or disabled text eval_dataset_id: {', '.join(sorted(missing))}")
+    if not ids - selected:
+        raise ValueError("Leave at least one enabled text dataset for training.")
     for dataset in records:
         validate_record_source(dataset)
     return True

@@ -745,11 +745,11 @@ class WebhookHandler:
                             "progress": stage.get("progress"),
                         }
                     }
-            elif payload.get("type") == "validation.image":
+            elif payload.get("type") in {"validation.image", "validation.text"}:
                 data = payload["data"]
                 worker_report = {
                     "validation": {
-                        "status": "running",
+                        "status": "completed" if data.get("done") else "running",
                         "progress": {"current": data["step"], "total": data.get("total_steps")},
                     }
                 }

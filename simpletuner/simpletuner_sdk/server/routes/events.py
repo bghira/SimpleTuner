@@ -223,10 +223,11 @@ async def broadcast(
 
 def _can_view_event(event: CallbackEvent, job: UnifiedJob | None, user: User) -> bool:
     remote = job and job.provider in {"worker", "kubeflow"}
-    if event.type == EventType.VALIDATION and event.data.get("worker_id") and not remote:
+    validation = event.type == EventType.VALIDATION or event.type.is_validation_preview
+    if validation and event.data.get("worker_id") and not remote:
         # A worker's job may have been deleted since the result was recorded.
         return False
-    if remote or (job and event.type == EventType.VALIDATION and job.user_id is not None):
+    if remote or (job and validation and job.user_id is not None):
         return job.user_id == user.id or user.has_permission("job.view.all")
     return True
 
@@ -356,7 +357,11 @@ async def events_stream(
                             event.job_id
                             for event in events
                             if event.job_id
-                            and (worker_feed is not None or event.type in {EventType.VALIDATION, EventType.VALIDATION_IMAGE})
+                            and (
+                                worker_feed is not None
+                                or event.type == EventType.VALIDATION
+                                or event.type.is_validation_preview
+                            )
                         }
                         jobs = await get_job_repository().list(job_ids=list(job_ids), limit=len(job_ids)) if job_ids else []
                         jobs_by_id = {job.job_id: job for job in jobs}
@@ -401,7 +406,7 @@ async def events_stream(
                                 continue
 
                             # Sampling previews are only useful during validation.
-                            if is_replay_event and event.type == EventType.VALIDATION_IMAGE:
+                            if is_replay_event and event.type.is_validation_preview:
                                 if event.index is not None:
                                     last_index = event.index
                                 continue
@@ -484,9 +489,8 @@ async def get_recent_events(request: Request, _user: User = Depends(get_current_
 
     events = callback_service.get_recent(limit=10)
 
-    # Filter out intermediary validation images - these are only for the streaming lightbox
-    # Final validation images (from validation events) should still appear in the event list
-    events = [event for event in events if event.type != EventType.VALIDATION_IMAGE]
+    # Live previews are only for the streaming lightbox.
+    events = [event for event in events if not event.type.is_validation_preview]
 
     if not events:
         return HTMLResponse(

@@ -13,10 +13,12 @@ class Qwen4TrainingModel(Qwen4Checkpointing, Qwen4MoeForConditionalGeneration):
         super().__init__(config)
         install_tiled_attention(self.model.language_model.layers)
 
-    def forward(self, input_ids, attention_mask, labels, **media):
+    def forward(self, input_ids, attention_mask=None, labels=None, evaluator=None, **media):
         if self._musubi_block_swap is not None:
             self._musubi_block_swap.activate(self.model.language_model.layers, input_ids.device, torch.is_grad_enabled())
+        if labels is None:
+            return super().forward(input_ids=input_ids, attention_mask=attention_mask, **media)
         hidden = self.model(
             input_ids=input_ids, attention_mask=attention_mask, use_cache=False, return_dict=True, **media
         ).last_hidden_state
-        return next_token_loss(hidden, self.lm_head.weight, labels)
+        return next_token_loss(hidden, self.lm_head.weight, labels, evaluator)

@@ -96,7 +96,7 @@ def _validate_dataloader_specific(config: dict) -> List[ValidationResult]:
     datasets = config.get("datasets", [])
     if isinstance(datasets, list):
         try:
-            if validate_record_datasets(datasets, config.get("model_family")):
+            if validate_record_datasets(datasets, config.get("model_family"), config.get("eval_dataset_id")):
                 return results
         except ValueError as exc:
             return [ValidationResult(passed=False, field="datasets", message=str(exc), level="error")]

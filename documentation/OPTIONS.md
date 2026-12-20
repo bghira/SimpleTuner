@@ -1125,10 +1125,13 @@ A lot of settings are instead set through the [dataloader config](DATALOADER.md)
 
 ### `--evaluation_type`
 
-- **What**: Enable CLIP evaluation of generated images during validations.
-- **Why**: CLIP scores calculate the distance of the generated image features to the provided validation prompt. This can give an idea of whether prompt adherence is improving, though it requires a large number of validation prompts to have any meaningful value.
-- **Options**: "none" or "clip"
+- For images, `clip` measures how well generated images match their prompts. Use multiple prompts for a meaningful comparison.
+- With Qwen4, use `text` to report next-token accuracy, supervised token count and perplexity (the exponential of mean cross-entropy). Use `none` for loss alone. Each supervised token has equal weight, excluding masked prompts and padding. Metrics include each dataset and a pooled result. Set `--eval_dataset_pooling` for the pooled result alone.
 - **Scheduling**: Use `--eval_steps_interval` for step-based scheduling or `--eval_epoch_interval` for epoch-based scheduling (fractions like `0.5` run multiple times per epoch). If both are set, the trainer logs a warning and runs both schedules.
+
+For a separate generated reply, set `--validation_prompt` and `--validation_step_interval`. Qwen4 treats the prompt as a user message and generates up to `--validation_num_inference_steps` new tokens. Replies are saved under `validation_text/` in the output directory. Without a prompt or prompt library, only scheduled loss evaluation runs.
+
+Enable `--validation_preview` to stream replies to raw webhooks and the WebUI. Set `--validation_preview_steps=1` for token updates. On the `callback:validation` SSE channel, group `validation.text` events by `data.stream_id` and append `data.delta`. Each event includes `data.token_ids`. The final event has `data.done=true`, the complete `data.text` and `data.finish_reason` (`stop` or `length`).
 
 ### `--eval_loss_disable`
 
@@ -1160,6 +1163,8 @@ A lot of settings are instead set through the [dataloader config](DATALOADER.md)
   - When set, these entries are used as validation image inputs instead of discovering validation samples from datasets.
 
 ### `--eval_dataset_id`
+
+Qwen4 reserves these text dataset IDs even when scoring is off. Repeat the flag or pass an array in JSON. Leave at least one enabled text dataset for training. Evaluation reads the first `--num_eval_images` records per dataset (default 4) in order, ignoring shuffling and repeats.
 
 - **What**: Specific dataset ID to use for evaluation/validation image sourcing.
 - **Why**: When using `--validation_using_datasets` or conditioning-based validation, this controls which dataset provides the input images:

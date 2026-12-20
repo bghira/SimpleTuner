@@ -24,6 +24,11 @@ class EventType(str, Enum):
     DEBUG = "debug"
     DEBUG_IMAGE = "debug.image"
     VALIDATION_IMAGE = "validation.image"
+    VALIDATION_TEXT = "validation.text"
+
+    @property
+    def is_validation_preview(self):
+        return self in {EventType.VALIDATION_IMAGE, EventType.VALIDATION_TEXT}
 
 
 class EventSeverity(str, Enum):

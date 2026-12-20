@@ -5360,6 +5360,102 @@ class EventLightboxFlowTestCase(_ImagesEnabledBrowserMixin, _TrainerPageMixin, W
         self.for_each_browser("test_event_images_open_navigate_and_close", scenario)
 
 
+class TextValidationTestCase(_TrainerPageMixin, WebUITestCase):
+    SERVER_MODE = ServerMode.UNIFIED
+
+    def test_qwen4_held_out_text_and_streaming(self) -> None:
+        self.with_sample_environment()
+        path = self.config_dir / "test-config" / "config.json"
+        plan = path.with_name("multidatabackend.json")
+        plan.write_text(
+            json.dumps(
+                [
+                    {"id": "train", "type": "local", "dataset_type": "text", "instance_data_dir": "data/train"},
+                    {"id": "dev", "type": "local", "dataset_type": "text", "instance_data_dir": "data/dev"},
+                    {"id": "hold", "type": "local", "dataset_type": "text", "instance_data_dir": "data/hold"},
+                    {"id": "old", "type": "local", "dataset_type": "text", "disabled": True},
+                ]
+            )
+        )
+        path.write_text(
+            json.dumps(
+                {
+                    **json.loads(path.read_text()),
+                    "--model_family": "qwen4",
+                    "--model_flavour": "35b-a3b",
+                    "--pretrained_model_name_or_path": "Qwen/Qwen4-35B-A3B",
+                    "--data_backend_config": str(plan),
+                }
+            )
+        )
+
+        def scenario(driver, _browser):
+            wait = WebDriverWait(driver, 12)
+
+            def open_fields(mode):
+                self._trainer_page(driver).wait_for_tab("validation")
+                self.dismiss_onboarding(driver)
+                button = driver.find_element(By.CSS_SELECTOR, f'#validation-tab-content [data-mode="{mode}"]')
+                if button.get_attribute("aria-pressed") != "true":
+                    button.send_keys(Keys.ENTER)
+                return wait.until(EC.visibility_of_element_located((By.ID, "eval_dataset_id")))
+
+            driver.get(f"{self.base_url}/web/trainer#validation")
+            dataset = Select(open_fields("easy"))
+            self.assertEqual({item.get_attribute("value") for item in dataset.options}, {"train", "dev", "hold"})
+            dataset.select_by_value("dev")
+            dataset.select_by_value("hold")
+            Select(driver.find_element(By.ID, "evaluation_type")).select_by_value("text")
+            driver.find_element(By.ID, "eval_steps_interval").send_keys("10", Keys.TAB)
+            limit = driver.find_element(By.ID, "num_eval_images")
+            limit.clear()
+            limit.send_keys("64", Keys.TAB)
+            preview = driver.find_element(By.ID, "validation_preview")
+            if not preview.is_selected():
+                driver.execute_script("arguments[0].scrollIntoView({block:'center', behavior:'instant'})", preview)
+                preview.click()
+            save = (By.CSS_SELECTOR, "button[aria-label='Save configuration']")
+            wait.until(EC.element_to_be_clickable(save)).click()
+            wait.until(EC.element_to_be_clickable((By.ID, "confirmSaveConfigButton"))).click()
+            wait.until(lambda d: not d.find_element(*save).is_enabled())
+            driver.refresh()
+            selected = Select(open_fields("full")).all_selected_options
+            self.assertEqual([item.get_attribute("value") for item in selected], ["dev", "hold"])
+            self.assertEqual(driver.find_element(By.ID, "evaluation_type").get_property("value"), "text")
+            self.assertEqual(driver.find_element(By.ID, "eval_steps_interval").get_property("value"), "10")
+            self.assertTrue(driver.find_element(By.ID, "validation_preview").is_selected())
+            self.assertEqual(driver.find_element(By.ID, "num_eval_images").get_property("value"), "64")
+            self.assertFalse(driver.find_element(By.ID, "field-feedback-num_eval_images").is_displayed())
+            wait.until(lambda d: d.execute_script("return window.sseManager?.getState().connectionState === 'connected'"))
+
+            def send(step, delta, **extra):
+                data = dict(stream_id="test", prompt="Explain gravity", step=step, total_steps=10, delta=delta, **extra)
+                requests.post(
+                    f"{self.base_url}/callback", json={"type": "validation.text", "data": data}, timeout=5
+                ).raise_for_status()
+
+            send(1, "Gravity ")
+            output = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".streaming-validation-text")))
+            wait.until(lambda _: output.get_property("textContent") == "Gravity ")
+            send(2, "pulls <b>objects</b> together.")
+            reply = "Gravity pulls <b>objects</b> together."
+            wait.until(lambda _: output.get_property("textContent") == reply)
+            self.assertFalse(output.find_elements(By.TAG_NAME, "b"))
+            send(3, "", done=True, text=reply, finish_reason="stop")
+            wait.until(lambda d: "Complete" in d.find_element(By.CSS_SELECTOR, ".streaming-validation-progress-label").text)
+            self.assertEqual(output.get_property("textContent"), reply)
+            driver.find_element(By.CSS_SELECTOR, ".streaming-validation-close").click()
+            Select(driver.find_element(By.ID, "eval_dataset_id")).deselect_all()
+            driver.find_element(By.ID, "eval_steps_interval").clear()
+            wait.until(EC.element_to_be_clickable(save)).click()
+            wait.until(EC.element_to_be_clickable((By.ID, "confirmSaveConfigButton"))).click()
+            wait.until(lambda d: not d.find_element(*save).is_enabled())
+            driver.refresh()
+            self.assertEqual(Select(open_fields("easy")).all_selected_options, [])
+
+        self.for_each_browser("qwen_text_validation", scenario)
+
+
 class BasicConfigurationFlowTestCase(_TrainerPageMixin, WebUITestCase):
     """Test basic configuration and save flow."""
 

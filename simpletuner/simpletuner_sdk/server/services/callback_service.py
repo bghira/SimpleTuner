@@ -537,7 +537,7 @@ class CallbackService:
             status = status or str(event.message or event.title or "running").lower()
         elif event.type == EventType.TRAINING_PROGRESS or (event.type == EventType.NOTIFICATION and event.progress):
             status = "running"
-        elif event.type in {EventType.CHECKPOINT, EventType.VALIDATION, EventType.VALIDATION_IMAGE}:
+        elif event.type in {EventType.CHECKPOINT, EventType.VALIDATION} or event.type.is_validation_preview:
             status = "running"
         else:
             return None
@@ -551,8 +551,8 @@ class CallbackService:
         if event.stage and event.stage.key == "validation":
             active = event.stage.status in {StageStatus.PENDING, StageStatus.RUNNING}
             progress = event.stage.progress or ProgressData()
-        elif event.type == EventType.VALIDATION_IMAGE:
-            active = True
+        elif event.type.is_validation_preview:
+            active = not event.data.get("done", False)
             # Older workers send the sampling total only in the displayed step label.
             total = event.data.get("total_steps")
             if total is None:
@@ -651,7 +651,7 @@ class CallbackService:
         run["status"] = self._job_status[job_id] = status
         self._runs_revision += 1
 
-        if local and not replay and event.type != EventType.VALIDATION_IMAGE:
+        if local and not replay and not event.type.is_validation_preview:
             APIState.set_state("training_status", status)
             if progress is not None or terminal:
                 APIState.set_state("training_progress", None if failed else progress)

@@ -1596,8 +1596,9 @@ class ConfigsService:
                     converted_value = ConfigsService.convert_value_by_type(value, field_type, default_value, allow_empty)
                     config_dict[config_key] = converted_value
                     continue
-                # webhook_config should preserve list structure (can contain multiple webhook configs)
+                # These options preserve repeated values, including held-out dataset IDs.
                 if config_key in {
+                    "--eval_dataset_id",
                     "--webhook_config",
                     "webhook_config",
                     "--publishing_config",

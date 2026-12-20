@@ -40,7 +40,8 @@ class CallbackPresenter:
         EventType.METRIC: "callback:metric",
         EventType.DEBUG: "callback:debug",
         EventType.DEBUG_IMAGE: "callback:debug",  # Route debug images same as debug
-        EventType.VALIDATION_IMAGE: "callback:validation",  # Route validation images same as validation
+        EventType.VALIDATION_IMAGE: "callback:validation",
+        EventType.VALIDATION_TEXT: "callback:validation",
     }
 
     @classmethod
@@ -56,9 +57,8 @@ class CallbackPresenter:
         payload = cls.to_dict(event)
 
         # Preserve the event type value in the payload for client-side filtering
-        # This is especially important for distinguishing validation.image from validation
-        if event.type == EventType.VALIDATION_IMAGE:
-            payload.setdefault("type", EventType.VALIDATION_IMAGE.value)
+        if event.type.is_validation_preview:
+            payload.setdefault("type", event.type.value)
         elif event.type == EventType.VALIDATION:
             # Regular validation events may have a type in their payload already
             # Only set it if not present

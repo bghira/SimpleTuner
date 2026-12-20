@@ -29,11 +29,13 @@ REVISION = "c93e56b88723044caa5fb44d752795e41f7a0cc8"
 DEFAULT_CONTEXT_LENGTH = 16384
 
 
-def next_token_loss(hidden, weight, labels):
+def next_token_loss(hidden, weight, labels, evaluator=None):
     targets = labels[:, 1:]
     rows, tokens = torch.where(targets.ne(-100))
     states = hidden[rows, tokens].to(weight.dtype)
     labels = targets[rows, tokens]
+    if evaluator is not None:
+        return evaluator.evaluate(states, weight, labels)
     if (
         states.is_cuda
         and torch.version.cuda is not None
@@ -164,7 +166,6 @@ class Qwen4Base(ModelFoundation):
             raise ValueError(f"{self.NAME} requires tokenizer_max_length between 2 and 1048576.")
         if self.config.pretrained_model_name_or_path == self.RELEASE and not self.config.revision:
             self.config.revision = self.REVISION
-        self.config.validation_disable = True
 
     def resolve_source(self):
         self.check_user_config()
@@ -315,11 +316,40 @@ class Qwen4(Qwen4Base):
     def _encode_record(self, record, max_length):
         return encode_record(record, self.encoder, self.processor, max_length)
 
-    def model_predict(self, prepared_batch, custom_timesteps=None):
-        inputs = {
+    @staticmethod
+    def _model_inputs(prepared_batch):
+        return {
             key: value for key, value in prepared_batch.items() if key not in ("data_backend_id", "is_regularisation_data")
         }
-        return {"loss": self.model(**inputs)}
+
+    def model_predict(self, prepared_batch, custom_timesteps=None):
+        return {"loss": self.model(**self._model_inputs(prepared_batch))}
+
+    def evaluate_tokens(self, batch, evaluator):
+        count = batch["labels"][:, 1:].ne(-100).sum().item()
+        if evaluator is None:
+            return self.model_predict(batch)["loss"].item() * count, count, None
+        loss_sum, correct = self.model(**self._model_inputs(batch), evaluator=evaluator)
+        return loss_sum.item(), count, correct.item()
+
+    def supports_validation_preview(self):
+        return True
+
+    def generate_validation_text(self, prompt, streamer, max_new_tokens):
+        ids = self.encoder.render_tokens(
+            [{"role": "user", "content": prompt}], add_generation_prompt=True, reasoning_effort="off"
+        )
+        input_ids = torch.tensor([ids], device=self.accelerator.device)
+        self.get_trained_component().generate(
+            input_ids=input_ids,
+            attention_mask=torch.ones_like(input_ids),
+            max_new_tokens=max_new_tokens,
+            do_sample=False,
+            use_cache=True,
+            pad_token_id=self.tokenizer.pad_token_id,
+            eos_token_id=self.tokenizer.eos_token_id,
+            streamer=streamer,
+        )
 
     def loss_with_logs(self, prepared_batch, model_output, apply_conditioning_mask=True):
         loss = model_output["loss"]

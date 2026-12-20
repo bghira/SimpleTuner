@@ -1099,10 +1099,13 @@ Muitas configuracoes sao definidas no [dataloader config](DATALOADER.md), mas es
 
 ### `--evaluation_type`
 
-- **O que**: Habilita avaliacao CLIP das imagens geradas durante validacoes.
-- **Por que**: Scores CLIP calculam a distancia entre features da imagem gerada e o prompt de validacao. Isso pode indicar se a aderencia ao prompt esta melhorando, mas exige muitos prompts para ter valor.
-- **Opcoes**: "none" ou "clip"
+- Para imagens, `clip` mede a correspondência entre imagens geradas e prompts. Use vários prompts para uma comparação representativa.
+- No Qwen4, `text` informa a acurácia do próximo token, o número de tokens supervisionados e a perplexidade (a exponencial da entropia cruzada média). Use `none` para calcular apenas a perda. Cada token supervisionado recebe o mesmo peso. O preenchimento e os prompts mascarados são excluídos. Os resultados são individuais e agregados. Ative `--eval_dataset_pooling` para ver apenas o agregado.
 - **Agendamento**: Use `--eval_steps_interval` para agendamento por passos ou `--eval_epoch_interval` para agendamento por epocas (fracoes como `0.5` rodam varias vezes por epoca). Se ambos estiverem definidos, o trainer avisa e executa ambos.
+
+Para gerar uma resposta separada, configure `--validation_prompt` e `--validation_step_interval`. O Qwen4 trata o prompt como mensagem de usuário e gera até `--validation_num_inference_steps` novos tokens. As respostas ficam em `validation_text/` no diretório de saída. Sem prompt nem biblioteca, só ocorre a avaliação agendada da perda.
+
+Ative `--validation_preview` para transmitir respostas aos webhooks do tipo raw e à WebUI. Use `--validation_preview_steps=1` para atualizar a cada token. No canal SSE `callback:validation`, agrupe eventos `validation.text` por `data.stream_id` e concatene `data.delta`. Cada evento inclui `data.token_ids`. O último traz `data.done=true`, o texto completo em `data.text` e `data.finish_reason` (`stop` ou `length`).
 
 ### `--eval_loss_disable`
 
@@ -1134,6 +1137,8 @@ Muitas configuracoes sao definidas no [dataloader config](DATALOADER.md), mas es
   - Quando definido, estas entradas sao usadas como imagens de entrada de validacao em vez de descobrir amostras nos datasets.
 
 ### `--eval_dataset_id`
+
+O Qwen4 reserva esses IDs de texto mesmo com a avaliação desativada. Repita a opção ou passe uma lista em JSON. Mantenha pelo menos um conjunto de texto ativo para treino. A avaliação lê em ordem os primeiros `--num_eval_images` registros por conjunto (4 por padrão), sem embaralhar nem repetir.
 
 - **O que**: ID especifico do dataset para usar no sourcing de imagens de avaliacao/validacao.
 - **Por que**: Ao usar `--validation_using_datasets` ou validacao baseada em conditioning, controla qual dataset fornece as imagens de entrada:

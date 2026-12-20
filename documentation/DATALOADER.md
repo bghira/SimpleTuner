@@ -69,7 +69,16 @@ Use **Dataset Plan** in `simpletuner config [CONFIG_FILE]` to add, edit, or remo
 In Dataset, select **Add text dataset**, choose a local folder and use **Preview first record**. Each line in its .jsonl files is one training example. Subfolders are included. Set `shuffle` to `false` to preserve order. Use the same files and sampling settings to resume.
 
 ```json
-[{"id":"chat","type":"local","dataset_type":"text","instance_data_dir":"data/chat","train_batch_size":1,"shuffle":true}]
+[
+  {"id":"chat","type":"local","dataset_type":"text","instance_data_dir":"data/chat","train_batch_size":1,"shuffle":true},
+  {"id":"dev","type":"local","dataset_type":"text","instance_data_dir":"data/dev","train_batch_size":1,"shuffle":false}
+]
+```
+
+Use separate folders or separate `record_file` values for training and evaluation. In **Validation → Held-out text datasets**, select the evaluation IDs and set a step or epoch interval. The training config below scores up to 64 records from `dev` every 100 steps.
+
+```json
+{"eval_dataset_id":"dev","evaluation_type":"text","eval_steps_interval":100,"num_eval_images":64}
 ```
 
 Set `record_file` (Record file) to read one relative path, such as `train.parquet`, instead of scanning the folder. Supported files include JSONL, JSON arrays, CSV with headers and Parquet. CSV works with string columns. Table rows use temporary disk space for random access. The loader detects Alpaca (`instruction`, optional `input`, `output`), ShareGPT (`conversations` with `from` and `value`), and `messages` records. For message lists in `prompt` and `completion`, only assistant turns in the completion are training targets.

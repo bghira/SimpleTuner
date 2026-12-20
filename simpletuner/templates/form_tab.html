@@ -288,7 +288,7 @@ window.sharedFormMode = function(tab) {
             syncFromForm() {
                 this.validation_disable = document.getElementById('validation_disable').checked;
                 this.validation_using_datasets = document.getElementById('validation_using_datasets')?.checked;
-                this.validation_randomize = document.getElementById('validation_randomize').checked;
+                this.validation_randomize = document.getElementById('validation_randomize')?.checked;
             },
 
             get datasetCaptionsRequired() {
@@ -466,6 +466,7 @@ window.sharedFormMode = function(tab) {
                 </div>
                 {% endif %}
             {% elif tab_name == 'validation' %}
+                {% set text_validation = config_values.get('model_family') == 'qwen4' %}
                 <div class="ez-step">
                     <div class="ez-step-header">
                         <span class="ez-step-number">1</span>
@@ -486,6 +487,7 @@ window.sharedFormMode = function(tab) {
                         <div class="row" :class="{ 'audio-validation': $store.trainer.modelDetails?.capabilities?.is_audio_model }">
                             {{ easy_mode_field('validation_num_inference_steps') }}
                             {{ easy_mode_field('validation_resolution') }}
+                            {% if text_validation %}{{ easy_mode_field('validation_preview') }}{% endif %}
                         </div>
                     </div>
                 </div>
@@ -518,9 +520,17 @@ window.sharedFormMode = function(tab) {
                 <div class="ez-step">
                     <div class="ez-step-header">
                         <span class="ez-step-number">3</span>
-                        <span class="ez-step-title">Generation settings</span>
+                        <span class="ez-step-title">{{ 'Held-out evaluation' if text_validation else 'Generation settings' }}</span>
                     </div>
                     <div class="ez-step-content">
+                        {% if text_validation %}
+                        <div class="row">
+                            {{ easy_mode_field('eval_dataset_id') }}
+                            {{ easy_mode_field('evaluation_type') }}
+                            {{ easy_mode_field('eval_steps_interval') }}
+                            {{ easy_mode_field('num_eval_images') }}
+                        </div>
+                        {% else %}
                         <div class="row">
                             {{ easy_mode_field('validation_guidance') }}
                             {{ easy_mode_field('validation_randomize') }}
@@ -528,6 +538,7 @@ window.sharedFormMode = function(tab) {
                         <div class="row" x-show="!validation_randomize">
                             {{ easy_mode_field('validation_seed') }}
                         </div>
+                        {% endif %}
                     </div>
                 </div>
             {% elif tab_name == 'model' %}
