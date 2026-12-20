@@ -591,10 +591,16 @@ def is_sageattention_available() -> bool:
 
 _KOHAKU_FA_CUTE_CAPABILITIES = {(8, 0), (8, 6), (8, 9), (9, 0), (12, 0), (12, 1)}
 _KOHAKU_FA_GLUON_CAPABILITIES = {(10, 0), (10, 3)}
-_KOHAKU_FA_AUTO_CAPABILITIES = {(8, 0), (8, 6), (8, 9), (9, 0), (12, 0), (12, 1)}
 
 
-def get_kohaku_fa_unavailable_reason() -> Optional[str]:
+def _use_kohaku_cute(capability, model_family):
+    # Qwen4's packed group masks are implemented by CuTe, including on B200/B300.
+    return capability in _KOHAKU_FA_CUTE_CAPABILITIES or (
+        model_family == "qwen4" and capability in _KOHAKU_FA_GLUON_CAPABILITIES
+    )
+
+
+def get_kohaku_fa_unavailable_reason(model_family=None) -> Optional[str]:
     if not torch.cuda.is_available():
         return "kohaku-fa requires a supported NVIDIA CUDA GPU."
     capability = torch.cuda.get_device_capability()
@@ -602,14 +608,15 @@ def get_kohaku_fa_unavailable_reason() -> Optional[str]:
         return "kohaku-fa supports sm_80, sm_86, sm_89, sm_90, sm_100, sm_103, sm_120 and sm_121; this GPU is unsupported."
     from packaging.version import Version
 
-    minimum_torch = "2.11" if capability in _KOHAKU_FA_CUTE_CAPABILITIES else "2.9"
+    use_cute = _use_kohaku_cute(capability, model_family)
+    minimum_torch = "2.11" if use_cute else "2.9"
     if Version(torch.__version__.split("+")[0]) < Version(minimum_torch):
         return f"KohakuFA requires PyTorch >= {minimum_torch} on this GPU."
     from importlib.metadata import PackageNotFoundError, version
 
     requirements = (
         (("nvidia-cutlass-dsl", "4.8"), ("apache-tvm-ffi", "0.1.14"), ("ninja", "1.11"))
-        if capability in _KOHAKU_FA_CUTE_CAPABILITIES
+        if use_cute
         else (("triton", "3.7"),)
     )
     for package, minimum in requirements:
@@ -1315,9 +1322,11 @@ class AttentionBackendController:
             raise ValueError("kohaku-fa does not support context parallel attention.")
         if sparse:
             raise ValueError("kohaku-fa requires --minimax_h3_sparse_attention=disabled.")
-        reason = get_kohaku_fa_unavailable_reason()
-        if automatic and reason is None and torch.cuda.get_device_capability() not in _KOHAKU_FA_AUTO_CAPABILITIES:
-            reason = "Automatic Kohaku attention requires the centered CuTe kernels on sm_80, sm_86, sm_89, sm_90, sm_120 or sm_121."
+        model_family = getattr(config, "model_family", None)
+        reason = get_kohaku_fa_unavailable_reason(model_family)
+        use_cute = reason is None and _use_kohaku_cute(torch.cuda.get_device_capability(), model_family)
+        if automatic and reason is None and not use_cute:
+            reason = "Automatic Kohaku attention requires CuTe support for this model and GPU."
         if reason:
             if automatic:
                 cls.restore_default()
@@ -1326,7 +1335,6 @@ class AttentionBackendController:
                 logger.info("Automatic attention uses native SDPA: %s", reason)
                 return
             raise RuntimeError(reason)
-        use_cute = torch.cuda.get_device_capability() in _KOHAKU_FA_CUTE_CAPABILITIES
         if use_cute:
             if automatic:
                 from simpletuner.helpers.training.kohaku_fa_cute import automatic_scaled_dot_product_attention as sdpa
@@ -1342,7 +1350,7 @@ class AttentionBackendController:
         cls._active_phase = phase
         cls._store_sdpa_reference()
         cls._enable_diffusers_backend(backend, AttentionBackendName.NATIVE)
-        if use_cute and getattr(config, "model_family", None) == "qwen4":
+        if use_cute and model_family == "qwen4":
             from accelerate.utils import patch_environment
 
             # CuTe accepts Qwen4's boolean index mask with grouped heads. Otherwise

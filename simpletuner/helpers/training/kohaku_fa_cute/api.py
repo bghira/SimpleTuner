@@ -83,6 +83,36 @@ def attention(q, k, v, *, mask=None, causal=False, scale=None, center_keys=False
     return extension().attention(q, k, v, mask, scale, causal)
 
 
+def indexed_attention(q, k, v, groups, counts, positions, *, group_size=4, scale=None):
+    """Qwen4 grouped visibility for a BHSD query tile and its K/V prefix.
+
+    groups[B,Q,T] indexes complete groups of valid tokens with -1 for unused
+    slots. counts[B,Q] gives the causal token count, zero for padded queries.
+    positions[B,K or longer] maps valid-token ranks to physical key positions.
+    The unfinished group up to each query is visible outside the selection.
+    """
+    _validate(q, k, v, None, 0, False, True)
+    if type(group_size) is not int or group_size not in (1, 2, 4, 8):
+        raise ValueError("group_size must be 1, 2, 4 or 8.")
+    if any(t.dtype not in (torch.int32, torch.int64) or t.device != q.device for t in (groups, counts, positions)):
+        raise ValueError("groups, counts and positions must be int32 or int64 on the Q/K/V device.")
+    batch, heads, queries, dim = q.shape
+    keys = k.shape[2]
+    if groups.ndim != 3 or groups.shape[:2] != (batch, queries) or counts.shape != (batch, queries):
+        raise ValueError("Expected groups[B,Q,T] and counts[B,Q] for this query tile.")
+    if positions.ndim != 2 or positions.shape[0] != batch or positions.shape[1] < keys:
+        raise ValueError("positions must map at least K token ranks per batch.")
+    if scale is None:
+        scale = dim**-0.5
+    else:
+        scale = float(scale)
+        limit = torch.finfo(torch.float32).max
+        if not -limit <= scale <= limit:
+            raise ValueError("Expected a finite FP32 attention scale.")
+    words = _ops.pack_groups(groups, counts, positions, group_size, keys)
+    return _ops.forward(q, k, v, words.expand(batch, heads, queries, -1), scale, False)[0]
+
+
 def neighborhood_attention(q, k, v, *, spatial_shape, window_size, scale=None):
     """Experimental noncausal 2D attention, stride/dilation one, head dim 64.
 
