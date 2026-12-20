@@ -262,6 +262,17 @@ class Qwen4(Qwen4Base):
         if self.xm_config.enabled or nextlat_enabled_from_config(self.config):
             raise ValueError("Qwen4 next-token training does not support XM or NextLat.")
 
+    def before_accelerator_prepare(self):
+        # Each rank loads the same frozen table. DDP would allocate another 38 GiB to broadcast it.
+        model = self.get_trained_component(unwrap_model=False)
+        tables = {
+            name
+            for name, param in model.named_parameters()
+            if name.endswith(".ple.ple_embedding.ngram_embedding.weight") and not param.requires_grad
+        }
+        if tables:
+            model._ddp_params_and_buffers_to_ignore = set(getattr(model, "_ddp_params_and_buffers_to_ignore", ())) | tables
+
     def load_model(self, move_to_device=True):
         path = self.resolve_source()
         from .training import Qwen4TrainingModel

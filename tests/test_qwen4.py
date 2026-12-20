@@ -590,6 +590,21 @@ class Qwen4VLProcessor:
                     self.assertFalse(hasattr(experts, name))
                     torch.testing.assert_close(x.grad.squeeze(1), restored.sum(1), atol=1e-4, rtol=1e-4)
 
+    def test_ddp_excludes_only_frozen_ngram_tables_from_initial_sync(self):
+        base = self._multimodal_model()
+        self.model.model = base
+        for layer in base.model.language_model.layers:
+            layer.ple = torch.nn.Module()
+            layer.ple.ple_embedding = torch.nn.Module()
+            layer.ple.ple_embedding.ngram_embedding = torch.nn.Embedding(16, 8)
+        base.model.language_model.layers[0].ple.requires_grad_(False)
+        base._ddp_params_and_buffers_to_ignore = {"model.visual.weight"}
+        self.model.before_accelerator_prepare()
+        self.assertEqual(
+            base._ddp_params_and_buffers_to_ignore,
+            {"model.visual.weight", "model.language_model.layers.0.ple.ple_embedding.ngram_embedding.weight"},
+        )
+
     def test_ngram_table_stays_on_host_during_block_moves(self):
         table = torch.nn.Embedding(16, 8)
         lookup = torch.nn.Module()
