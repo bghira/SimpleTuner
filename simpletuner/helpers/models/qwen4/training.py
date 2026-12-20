@@ -2,7 +2,7 @@ import torch
 from transformers import Qwen4MoeForConditionalGeneration
 
 from .checkpointing import Qwen4Checkpointing
-from .context_parallel import install_context_parallel
+from .context_parallel import install_context_parallel, install_linear_attention
 from .indexed_attention import install_tiled_attention
 from .model import next_token_loss
 
@@ -14,6 +14,7 @@ class Qwen4TrainingModel(Qwen4Checkpointing, Qwen4MoeForConditionalGeneration):
         super().__init__(config)
         self._context_parallel = None
         install_tiled_attention(self.model.language_model.layers)
+        install_linear_attention(self.model.language_model.layers)
 
     def enable_context_parallel(self, group):
         self._context_parallel = install_context_parallel(self.model.language_model, group)
