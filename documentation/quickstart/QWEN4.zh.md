@@ -8,7 +8,7 @@
 
 [模型](https://huggingface.co/blog/qwen4)主体约有 350 亿参数，n-gram 表另有 205 亿。下载指定版本约需 106 GiB 磁盘空间，另需预留缓存和检查点空间。本例用一张 80 GB H100，权重为 BF16，冻结的表放在主机内存中，换入换出一个解码器块。加载时需要充足的主机内存。其他方案见第 7 节。
 
-请使用带有[语料准备脚本](https://github.com/bghira/SimpleTuner/pull/3989)的版本。若仍在审核，请在以下 `cd SimpleTuner` 命令后立即执行 `git fetch origin pull/3989/head` 和 `git switch --detach FETCH_HEAD`。以下命令适用于 Linux 和兼容 CUDA 13.2 的驱动。其他平台见[安装指南](../INSTALL.zh.md)。后续命令都在仓库根目录执行。
+以下命令适用于 Linux 和兼容 CUDA 13.2 的驱动。其他平台见[安装指南](../INSTALL.zh.md)。后续命令都在仓库根目录执行。
 
 ```bash
 git clone https://github.com/bghira/SimpleTuner.git
@@ -405,7 +405,199 @@ simpletuner server --port 8001 --env qwen4-long
 
 Qwen4 训练时（包括单卡训练）在 CUDA 上对 BF16 矩阵乘法使用全精度累加，并禁用 split-K。这样可以减少因各设备序列长度不同而引起的专家选择变化。改变并行布局仍可能影响处理每个词元的专家以及适配器的更新。
 
-## 8. 比较 Qwen4 训练方案
+<a id="performance-tuning"></a>
+
+## 8. 性能调优
+
+**先用最长的训练样本测试，批大小设为 1。** 如果单卡放得下，用数据并行（DDP）同时处理更多样本。如果单条序列需要更多显存，用上下文并行（CP）拆分序列。等张量形状稳定后，再尝试区域编译。
+
+表中给出**所有 GPU 合计的输入 token/s** 和**显存占用最高的 GPU 的峰值（GiB）**。这些短测使用秩为 8 的 LoRA 和重复的合成文本。可据此选择初始配置，然后用自己的数据测量速度和留出集损失。第 9 节另用秩为 16 的基准测试。
+
+<details markdown="1">
+<summary>在 H200 上训练 32K 至 128K 的序列</summary>
+
+要在 4 张 H200 上训练 32K 序列，请将以下字段合并到第 4 节的配置中。使用新的输出目录和包含相应长度样本的数据集。调高 `tokenizer_max_length` 只会提高上限。64K 和 128K 分别设为 `65536` 和 `131072`。验证在单卡上运行，需单独检查显存。
+
+```json
+{
+  "lora_rank": 8,
+  "lora_alpha": 8,
+  "attention_mechanism": "diffusers",
+  "gradient_checkpointing": true,
+  "tokenizer_max_length": 32768,
+  "num_processes": 4,
+  "context_parallel_size": 4,
+  "context_parallel_comm_strategy": "allgather",
+  "musubi_blocks_to_swap": 1
+}
+```
+
+两列均采用即时执行（eager）、融合的 Gated DeltaNet 递推运算，并换出 1 个块。n-gram 表保留在主机内存中。最后一列为负载均衡后的显存峰值。
+
+| 上下文 | GPU 数 | 原始顺序 | 均衡后 | 提升 | GiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 32K | 1 | 1,915 | — | — | 127.48 |
+| 32K | 2 | 3,014 | 3,638 | +20.7% | 98.73 |
+| 32K | 4 | 5,283 | 6,608 | +25.1% | 84.05 |
+| 64K | 4 | 3,415 | 4,881 | +42.9% | 100.01 |
+| 128K | 4 | 1,990 | 3,072 | +54.4% | 131.89 |
+
+在 32K 下，4 张 GPU 处理一条序列的速度是单卡的 **3.45 倍**。当注意力 dropout 为零，且每个 CP 分片的两半都能按 512 个 token 完整分块时，SimpleTuner 会自动配对前段和后段的查询。另一次权重全部驻留显存的 32K 跟踪显示，4 个进程的注意力耗时从 0.55–3.20 秒变为每个约 1.87 秒。进程 0 在 NCCL 上的耗时从 2.97 秒降至 0.10 秒。
+
+</details>
+
+<details markdown="1">
+<summary>在更多样本与更长上下文之间选择</summary>
+
+在 4 张 GPU 上，每个副本处理 1 个样本且不累积梯度时，将 `context_parallel_size` 设为 `1`、`2` 或 `4`，每步分别处理 4、2 或 1 个独立样本。比较更新时要考虑全局批大小。
+
+| 4 × H200，32K | 每步样本数 | 换出块数 | Token/s | GiB |
+| --- | ---: | ---: | ---: | ---: |
+| DDP | 4 | 1 | 7,640 | 128.34 |
+| CP4 | 1 | 1 | 6,608 | 84.05 |
+| 2 × CP2 | 2 | 0 | 6,072 | 138.96 |
+| 串行分层（原型） | 2 | 0 | 3,862 | 114.69 |
+
+DDP 同时处理 4 倍的样本，吞吐量达到单卡的 3.99 倍。最后两行使用相同的全局批大小，所有权重驻留显存，查询按原始顺序处理。研究原型在每对 GPU 上各放 20 层，阶段之间传送 1 GiB 激活，再反向传回梯度。每次只有一个阶段运行。训练器暂不提供这种布局。
+
+</details>
+
+<details markdown="1">
+<summary>单张 80 GB H100 的卸载策略</summary>
+
+在 8K BF16 下，先尝试只将冻结的 n-gram 表（38.15 GiB）放到 CPU 上。将下列设置合并到第 4 节的配置。`unsloth` 检查点后端会把保存的激活移到 CPU，训练仍由 SimpleTuner 执行。
+
+```json
+{
+  "lora_rank": 8,
+  "lora_alpha": 8,
+  "attention_mechanism": "diffusers",
+  "gradient_checkpointing": true,
+  "tokenizer_max_length": 8192,
+  "gradient_checkpointing_backend": "unsloth",
+  "musubi_blocks_to_swap": 0,
+  "ramtorch": true,
+  "ramtorch_target_modules": "model.language_model.layers.*",
+  "ramtorch_transformer_percent": 0
+}
+```
+
+将 `ramtorch_transformer_percent` 设为 `100` 可按需传输全部 602 个支持的投影层（3.32 GiB）。打包的 BF16 专家权重仍占用约 60 GiB 显存。如需换出整个块，请关闭 `ramtorch` 并将 `musubi_blocks_to_swap` 设为 `4`。
+
+| 上下文 | 权重 | 卸载方式 | 激活检查点 | Token/s | GiB |
+| --- | --- | --- | --- | ---: | ---: |
+| 4K | BF16 | 仅表 | torch | 1,231 | 74.76 |
+| 4K | BF16 | Musubi × 4 | torch | 1,062 | 70.02 |
+| 8K | BF16 | RamTorch 100% | torch | 显存不足 | — |
+| 8K | BF16 | Musubi × 4 | torch | 899 | 77.89 |
+| 8K | BF16 | 仅表 | unsloth | 941 | 74.54 |
+| 8K | BF16 | RamTorch 100% | unsloth | 894 | 74.49 |
+| 8K | BF16 | Musubi × 4 | unsloth | 876 | 68.85 |
+| 12K | BF16 | RamTorch 100% | unsloth | 738 | 78.17 |
+| 8K | INT8 | RamTorch 100% | torch | 815 | 53.90 |
+| 8K | INT8 | Musubi × 4 | torch | 604 | 52.23 |
+
+INT8 测试设置了 `base_model_precision` = `int8-torchao` 和 `quantize_via` = `pipeline`。两次训练都保存了适配器。反量化时的舍入差异可能影响参数更新，开始长时间训练前请检查留出集损失。
+
+在 4K 的 8 步性能分析中，学习解码器执行顺序后，未使用的预取量从 1.91 降至 0.18 GiB，前向按需传输量从 7.52 降至 3.69 GiB。多卡训练时请检查 `/dev/shm` 的可用空间。若不足，请扩容，或设置 `SIMPLETUNER_RAMTORCH_SHARED_PARAMETERS=0`，让每个进程在 CPU 上各存一份副本。 在 2 张 H200 的 8K RamTorch 测试中，关闭权重共享后，CP2 在仅有 64 MiB 共享内存的容器中达到 1,398 token/s，显存峰值为 76.92 GiB。
+
+</details>
+
+<details markdown="1">
+<summary>何时值得启用区域编译</summary>
+
+单独记录第一步耗时。如果经常使用相同的序列长度，请将下列设置合并到已能正常训练的 eager 配置中。将 `dynamo_wrapper` 改为 `python` 即可比较两种包装器。
+
+```json
+{
+  "dynamo_backend": "inductor",
+  "dynamo_use_regional_compilation": true,
+  "dynamo_fullgraph": true,
+  "dynamo_wrapper": "cpp"
+}
+```
+
+| 32K 配置 | 模式 | 首步（秒） | 后续每步（秒） | Token/s | GiB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 2 × H100 | Eager | 42.84 | 18.98 | 1,727 | 40.2 |
+| 2 × H100 | Python | 48.20 | 16.06 | 2,041 | 45.3 |
+| 2 × H100 | C++ | 48.22 | 15.92 | 2,058 | 40.2 |
+| 4 × H200 | Eager | 6.85 | 4.71 | 6,957 | 123.8 |
+| 4 × H200 | C++ | 108.88 | 3.36 | 9,761 | 124.2 |
+
+请在同一硬件内比较。H100 使用热缓存、CP2、39 个换出块和原始查询顺序。H200 使用冷缓存、CP4 和均衡查询，所有权重都在 GPU 上。在 H200 上，C++ 后续每步约节省 1.35 秒。按此速度，首步多花的 102 秒约需再跑 76 步才能收回。
+
+要复现编译表中的 H200 数据，请将 `musubi_blocks_to_swap` 设为 `0`，并关闭 `ramtorch`。上面的 32K 示例换出 1 个块，在 eager 模式下每张 GPU 可节省约 40 GiB 显存。
+
+两种包装器均未记录到计算图中断。在 H200 上更新 4 次后，eager 与 C++ 的 LoRA B 矩阵余弦相似度为 0.788。仅凭权重数值有限无法判断收敛效果相同。请在训练 token 数一致时比较留出集损失和生成结果。
+
+</details>
+
+<details markdown="1">
+<summary>在相同卸载设置下比较 H100 和 H200</summary>
+
+基线测试使用最初的 CP 实现、eager 执行和 39 个换出块。每行的所有 GPU 共同处理一条序列，数据包含权重传输开销。 单张 H100 在 64K 下显存不足，两张在 128K 下也会耗尽显存。
+
+| 上下文 | GPU 数 | H100 token/s | H200 token/s | H200 提升 |
+| --- | ---: | ---: | ---: | ---: |
+| 32K | 1 | 370 | 466 | +26.2% |
+| 32K | 2 | 568 | 710 | +24.8% |
+| 32K | 4 | 835 | 1,000 | +19.8% |
+| 64K | 4 | 589 | 751 | +27.5% |
+| 128K | 4 | 375 | 482 | +28.4% |
+
+2 张 H100 在 64K 下达到 376 token/s（每张 GPU 71.88 GiB）。4 张 H100 在 128K 下每张 GPU 的峰值为 73.67 GiB。
+
+在 4 张 H100 上训练 32K 序列时，将换出块数减至 12，吞吐量从 835 升至 918 token/s，峰值从 25.85 升至 68.57 GiB。换出 39 个块时，检查点间隔 7、分段步幅 8 的结果为 42.47 GiB、829 token/s。间隔 2、步幅 4 则显存不足。建议优先用空闲显存保留更多权重。
+
+4 张 H200 训练 32K 序列、换出 39 个块时，仅融合递推就使吞吐量从 1,000 升至 2,887 token/s。在启用查询均衡前，将全部权重放在 GPU 上进一步提高到 5,546 token/s。单张 H200 即使在 32K 下也需要卸载权重。
+
+</details>
+
+<details markdown="1">
+<summary>为什么 Gated DeltaNet 保留 FP32 递推状态</summary>
+
+单张 H100 在 32K 下换出 39 个块时，融合递推使训练吞吐量从 370 升至 1,334 token/s。下表仅测量一个含 8 个值头的 Gated DeltaNet 算子的前向和反向耗时。eager 输出及 5 个输入梯度均与 Transformers 逐位一致。
+
+| 上下文 | Transformers（毫秒） | 融合后（毫秒） | 加速比 |
+| --- | ---: | ---: | ---: |
+| 8K | 96.33 | 5.25 | 18.4× |
+| 32K | 658.16 | 19.04 | 34.6× |
+| 64K | 2,193.11 | 37.28 | 58.8× |
+| 128K | 7,946.59 | 73.56 | 108.0× |
+
+输入长度为 32K 时，融合递推将循环计算图从 8,269 个节点缩减到 79 个。使用 Inductor 和 C++ 包装器时，128K 下该算子单独耗时 49.66 毫秒。
+
+内核使用 BF16 矩阵乘法和 FP32 状态。我们使用 32K 下真实的第一层激活和固定的上游梯度，模拟每 64 个 token 对状态舍入一次。下表为相对 FP32 的 L2 误差，最后一列取 5 个输入梯度误差中的最大值。
+
+| 状态 | 输出误差 | 最大梯度误差 |
+| --- | ---: | ---: |
+| FP32 | 0% | 0% |
+| BF16，就近舍入 | 3.99% | 5.39% |
+| BF16，随机舍入 | 0.81% | 4.99% |
+| BF16，Kahan 补偿 | 0.21% | 1.28% |
+| INT8，按列缩放 | 8.55% | 30.40% |
+
+训练始终使用 FP32 状态。仅将权重量化为 INT8 不会改变状态精度。
+
+</details>
+
+<details markdown="1">
+<summary>如何复现和解读这些数据</summary>
+
+计时测试使用 `Qwen/Qwen4-35B-A3B`、BF16 计算、秩和 alpha 均为 8 的 LoRA、AdamW 和 PyTorch 原生 SDPA。每个副本处理 1 个样本，梯度累积步数为 1。除非另有说明，均采用完整激活检查点。样本重复一小段文字以达到准确的输入长度。32K 表示含提示词在内的 32,768 个 token。
+
+**长上下文测试的软硬件环境** · H100 80 GB · H200 141 GB · PyTorch 2.15.0+cu132 · Transformers 5.27.1 · PEFT 0.22.0
+
+本节示例将 `attention_mechanism` 设为 `diffusers`，统一使用原生 SDPA 测速。在 CP 模式下，`kohaku-fa-auto` 也会选择原生 SDPA。第 9 节的 8K 训练器对比单独使用 CuTe 自动调度。
+
+跳过第一步，用后续计时步的输入 token 总数除以这些步的总耗时。跨 CP 进程的同一条序列只计一次。我们记录了后续 2 或 3 步，每隔 1 或 2 秒采样一次显存，短时峰值可能更高。耗时不含加载、保存和评估。文本会影响专家路由，请用真实样本复测。
+
+</details>
+
+<a id="8-qwen4"></a>
+
+## 9. 比较 Qwen4 训练方案
 
 单张 H100 80 GB，全部 40 层解码器，BF16 LoRA 秩 16，批大小 1，8,192 个输入词元，融合 AdamW，冻结的 n-gram 表放在 CPU。两次使用相同的预分词序列。表中为预热两步后七步的中位吞吐量，以及含预热的 PyTorch 峰值分配。 (PyTorch 2.15.0+cu132, Transformers 5.27.1, PEFT 0.22.0, Unsloth Zoo 2026.12.9).
 
@@ -418,7 +610,9 @@ Qwen4 训练时（包括单卡训练）在 CUDA 上对 BF16 矩阵乘法使用�
 
 SimpleTuner 使用区域编译和自动 CuTe 调度，Unsloth 2026.12.11 使用重计算。在此次短测中 Unsloth 快约 0.7%，少用 4.75 GiB。吞吐量不含加载、数据准备、编译预热、保存和评估。横线表示没有可比测量。这些时间无法预测收敛效果或端到端耗时。
 
-## 9. 故障排查
+<a id="9"></a>
+
+## 10. 故障排查
 
 | 现象 | 检查项 |
 | --- | --- |

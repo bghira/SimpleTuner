@@ -9,7 +9,7 @@ Step-by-step guides for training each supported model architecture.
 
 ## Language models
 
-- **[Qwen4-35B-A3B](QWEN4.md)** — Fine-tune a LoRA, evaluate held-out text and run inference with the exported PEFT adapter
+- **[Qwen4-35B-A3B](QWEN4.md)** — Fine-tune a LoRA, evaluate held-out text and run inference with the exported PEFT adapter · [Tune performance](QWEN4.md#performance-tuning)
 
 ## Image Models
 

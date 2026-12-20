@@ -8,7 +8,7 @@ O **ajuste supervisionado** treina as respostas e a **continuação do pré-trei
 
 O [modelo](https://huggingface.co/blog/qwen4) tem cerca de 35 bilhões de parâmetros principais e 20,5 bilhões em uma tabela de n-gramas. Reserve cerca de 106 GiB de disco para a revisão escolhida, além dos caches e checkpoints. Usamos uma H100 de 80 GB com pesos BF16, a tabela congelada na RAM do sistema e troca de um bloco do decodificador. Deixe RAM livre para a carga. Veja outras opções na seção 7.
 
-Use a versão com o [script de preparação](https://github.com/bghira/SimpleTuner/pull/3989). Se ainda estiver em revisão, execute `git fetch origin pull/3989/head` e `git switch --detach FETCH_HEAD` logo após `cd SimpleTuner`. Os comandos são para Linux com driver compatível com CUDA 13.2. Para outras plataformas, veja a [instalação](../INSTALL.pt-BR.md). Trabalhe na raiz do repositório.
+Os comandos são para Linux com driver compatível com CUDA 13.2. Para outras plataformas, veja a [instalação](../INSTALL.pt-BR.md). Trabalhe na raiz do repositório.
 
 ```bash
 git clone https://github.com/bghira/SimpleTuner.git
@@ -405,7 +405,199 @@ Mantenha `attention_mechanism` em `kohaku-fa-auto`, que usa SDPA nativo nesse mo
 
 Durante o treinamento, inclusive com uma GPU, o Qwen4 usa acumulação em precisão total sem split-K nas multiplicações de matrizes BF16 no CUDA. Isso reduz as mudanças na seleção de especialistas quando o comprimento das sequências varia entre dispositivos. Mudar a topologia ainda pode alterar quais especialistas processam cada token e como o adaptador é atualizado.
 
-## 8. Compare opções de treinamento do Qwen4
+<a id="performance-tuning"></a>
+
+## 8. Otimização de desempenho
+
+**Comece pelo exemplo de treino mais longo, com lote de tamanho um.** Se ele couber em uma GPU, use paralelismo de dados (DDP) para processar mais exemplos. Se uma única sequência precisar de mais memória, divida-a com paralelismo de contexto (CP). Experimente a compilação regional quando as dimensões estiverem estáveis.
+
+As tabelas mostram **tokens de entrada/s somados em todas as GPUs** e **pico de memória em GiB na GPU de maior consumo**. Os testes curtos de LoRA de rank 8 usaram texto sintético repetido. Use-os como ponto de partida e meça a velocidade e a perda em dados reservados do seu conjunto. A seção 9 usa outro teste, com rank 16.
+
+<details markdown="1">
+<summary>Treine com sequências de 32K a 128K tokens em H200</summary>
+
+Para 32K em quatro H200, incorpore estes campos à configuração da seção 4. Use um novo diretório de saída e exemplos desse tamanho. Aumentar `tokenizer_max_length` só altera o limite. Para 64K ou 128K, use `65536` ou `131072`. Verifique a validação separadamente, pois ela roda em uma única GPU.
+
+```json
+{
+  "lora_rank": 8,
+  "lora_alpha": 8,
+  "attention_mechanism": "diffusers",
+  "gradient_checkpointing": true,
+  "tokenizer_max_length": 32768,
+  "num_processes": 4,
+  "context_parallel_size": 4,
+  "context_parallel_comm_strategy": "allgather",
+  "musubi_blocks_to_swap": 1
+}
+```
+
+As duas colunas usam execução imediata (eager), a operação recorrente fundida do Gated DeltaNet e a troca de um bloco. A tabela de n-gramas fica na RAM do sistema. A última coluna mostra o pico com a carga equilibrada.
+
+| Contexto | GPUs | Ordem inicial | Equilibrado | Ganho | GiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 32K | 1 | 1.915 | — | — | 127,48 |
+| 32K | 2 | 3.014 | 3.638 | +20,7% | 98,73 |
+| 32K | 4 | 5.283 | 6.608 | +25,1% | 84,05 |
+| 64K | 4 | 3.415 | 4.881 | +42,9% | 100,01 |
+| 128K | 4 | 1.990 | 3.072 | +54,4% | 131,89 |
+
+Com 32K, quatro GPUs processam uma sequência **3,45 vezes** mais rápido que uma. O SimpleTuner combina automaticamente consultas do início e do fim quando o dropout da atenção é zero e cada metade da partição de CP contém blocos inteiros de 512 tokens. Em outra medição de 32K com todos os pesos na GPU, o tempo de atenção dos quatro processos passou de 0,55–3,20 s para 1,87 s por processo. O processo 0 passou de 2,97 para 0,10 s em NCCL.
+
+</details>
+
+<details markdown="1">
+<summary>Escolha entre mais exemplos e um contexto maior</summary>
+
+Com quatro GPUs, um exemplo por réplica e sem acumulação, use `context_parallel_size` igual a `1` para quatro exemplos independentes, `2` para dois exemplos ou `4` para um exemplo. Considere o lote global ao comparar atualizações.
+
+| 4 × H200, 32K | Exemplos/passo | Blocos trocados | Tokens/s | GiB |
+| --- | ---: | ---: | ---: | ---: |
+| DDP | 4 | 1 | 7.640 | 128,34 |
+| CP4 | 1 | 1 | 6.608 | 84,05 |
+| 2 × CP2 | 2 | 0 | 6.072 | 138,96 |
+| Divisão sequencial (protótipo) | 2 | 0 | 3.862 | 114,69 |
+
+O DDP alcançou 3,99 vezes a vazão de uma GPU ao processar quatro vezes mais exemplos. As duas últimas linhas usam o mesmo lote global, todos os pesos na GPU e a ordem inicial das consultas. O protótipo colocou 20 camadas em cada GPU do par. Transferiu 1 GiB de ativações entre estágios e devolveu os gradientes. Só um estágio rodou por vez. Essa distribuição não está disponível no treinador.
+
+</details>
+
+<details markdown="1">
+<summary>Escolha o que transferir para a CPU em uma H100 de 80 GB</summary>
+
+Para 8K em BF16, experimente manter na CPU apenas a tabela congelada de n-gramas (38,15 GiB). Incorpore estas opções à seção 4. O backend de checkpointing `unsloth` transfere as ativações salvas para a CPU. O treino continua no SimpleTuner.
+
+```json
+{
+  "lora_rank": 8,
+  "lora_alpha": 8,
+  "attention_mechanism": "diffusers",
+  "gradient_checkpointing": true,
+  "tokenizer_max_length": 8192,
+  "gradient_checkpointing_backend": "unsloth",
+  "musubi_blocks_to_swap": 0,
+  "ramtorch": true,
+  "ramtorch_target_modules": "model.language_model.layers.*",
+  "ramtorch_transformer_percent": 0
+}
+```
+
+Defina `ramtorch_transformer_percent` como `100` para transferir as 602 projeções compatíveis (3,32 GiB). Os especialistas BF16 agrupados ainda ocupam cerca de 60 GiB na GPU. Para mover blocos inteiros, desative `ramtorch` e defina `musubi_blocks_to_swap` como `4`.
+
+| Contexto | Pesos | Na CPU | Checkpointing | Tokens/s | GiB |
+| --- | --- | --- | --- | ---: | ---: |
+| 4K | BF16 | Só a tabela | torch | 1.231 | 74,76 |
+| 4K | BF16 | Musubi × 4 | torch | 1.062 | 70,02 |
+| 8K | BF16 | RamTorch 100% | torch | Sem memória | — |
+| 8K | BF16 | Musubi × 4 | torch | 899 | 77,89 |
+| 8K | BF16 | Só a tabela | unsloth | 941 | 74,54 |
+| 8K | BF16 | RamTorch 100% | unsloth | 894 | 74,49 |
+| 8K | BF16 | Musubi × 4 | unsloth | 876 | 68,85 |
+| 12K | BF16 | RamTorch 100% | unsloth | 738 | 78,17 |
+| 8K | INT8 | RamTorch 100% | torch | 815 | 53,90 |
+| 8K | INT8 | Musubi × 4 | torch | 604 | 52,23 |
+
+Os testes INT8 usaram `base_model_precision` = `int8-torchao` e `quantize_via` = `pipeline`. Ambos salvaram adaptadores. O arredondamento na desquantização pode alterar as atualizações. Verifique a perda em dados reservados antes de um treino longo.
+
+Em oito passos com 4K, aprender a ordem de execução do decodificador reduziu os dados pré-carregados sem uso de 1,91 para 0,18 GiB e as transferências sob demanda na passagem direta de 7,52 para 3,69 GiB. Com várias GPUs, confira o espaço livre em `/dev/shm`. Se faltar espaço, aumente-o ou use `SIMPLETUNER_RAMTORCH_SHARED_PARAMETERS=0` para manter uma cópia na CPU por processo. Em um teste de RamTorch com 8K em duas H200, desativar o compartilhamento dos pesos permitiu usar CP2 a 1.398 tokens/s (pico de 76,92 GiB) em um contêiner com apenas 64 MiB de memória compartilhada.
+
+</details>
+
+<details markdown="1">
+<summary>Decida quando a compilação regional vale a pena</summary>
+
+Meça o primeiro passo separadamente. Para comprimentos de sequência recorrentes, incorpore estas opções a uma configuração que já funcione em modo eager. Altere `dynamo_wrapper` para `python` para comparar os wrappers.
+
+```json
+{
+  "dynamo_backend": "inductor",
+  "dynamo_use_regional_compilation": true,
+  "dynamo_fullgraph": true,
+  "dynamo_wrapper": "cpp"
+}
+```
+
+| Hardware em 32K | Modo | Passo 1 (s) | Demais passos (s) | Tokens/s | GiB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 2 × H100 | Eager | 42,84 | 18,98 | 1.727 | 40,2 |
+| 2 × H100 | Python | 48,20 | 16,06 | 2.041 | 45,3 |
+| 2 × H100 | C++ | 48,22 | 15,92 | 2.058 | 40,2 |
+| 4 × H200 | Eager | 6,85 | 4,71 | 6.957 | 123,8 |
+| 4 × H200 | C++ | 108,88 | 3,36 | 9.761 | 124,2 |
+
+Compare as linhas do mesmo hardware. As H100 usaram cache aquecido, CP2, troca de 39 blocos e a ordem inicial das consultas. As H200 usaram cache vazio, CP4, consultas equilibradas e todos os pesos na GPU. O C++ economizou cerca de 1,35 s por passo posterior nas H200. Nesse ritmo, são necessários mais 76 passos para compensar os 102 s extras do primeiro.
+
+Para reproduzir as linhas de compilação nas H200, defina `musubi_blocks_to_swap` como `0` e deixe `ramtorch` desativado. O exemplo anterior de 32K troca um bloco e economiza cerca de 40 GiB por GPU em modo eager.
+
+Os dois wrappers registraram zero quebras de grafo. Após quatro atualizações nas H200, a similaridade de cosseno entre as matrizes B de LoRA em eager e C++ foi de 0,788. Pesos finitos por si só não comprovam convergência equivalente. Compare a perda em dados reservados e os textos gerados após treinar com o mesmo número de tokens.
+
+</details>
+
+<details markdown="1">
+<summary>Compare H100 e H200 com a mesma transferência para CPU</summary>
+
+Essas medições de referência usaram a implementação inicial de CP, execução eager e troca de 39 blocos. Em cada linha todas as GPUs processam uma única sequência. Os valores incluem o custo de transferir pesos. Uma H100 ficou sem memória em 64K e duas em 128K.
+
+| Contexto | GPUs | H100 tokens/s | H200 tokens/s | Ganho na H200 |
+| --- | ---: | ---: | ---: | ---: |
+| 32K | 1 | 370 | 466 | +26,2% |
+| 32K | 2 | 568 | 710 | +24,8% |
+| 32K | 4 | 835 | 1.000 | +19,8% |
+| 64K | 4 | 589 | 751 | +27,5% |
+| 128K | 4 | 375 | 482 | +28,4% |
+
+Duas H100 atingiram 376 tokens/s com 64K (71,88 GiB por GPU). Com 128K, quatro H100 chegaram ao pico de 73,67 GiB por GPU.
+
+Com 32K em quatro H100, reduzir a troca para 12 blocos elevou a vazão de 835 para 918 tokens/s e o pico de 25,85 para 68,57 GiB. Com 39 blocos, intervalo de checkpointing 7 e passo de segmento 8, o uso chegou a 42,47 GiB a 829 tokens/s. Com intervalo 2 e passo 4, faltou memória. Use primeiro a VRAM livre para manter mais pesos na GPU.
+
+Em quatro H200 com 32K e troca de 39 blocos, só a operação recorrente fundida elevou a vazão de 1.000 para 2.887 tokens/s. Manter todos os pesos na GPU elevou o valor para 5.546 antes de equilibrar as consultas. Uma única H200 precisou transferir pesos para a CPU mesmo em 32K.
+
+</details>
+
+<details markdown="1">
+<summary>Por que o Gated DeltaNet mantém o estado recorrente em FP32</summary>
+
+Em uma H100 com 32K e troca de 39 blocos, a operação recorrente fundida elevou o treino de 370 para 1.334 tokens/s. A tabela isola uma operação do Gated DeltaNet com oito cabeças de valor, incluindo as passagens direta e reversa. A saída em eager e os cinco gradientes de entrada coincidiram bit a bit com o Transformers.
+
+| Contexto | Transformers (ms) | Fundida (ms) | Aceleração |
+| --- | ---: | ---: | ---: |
+| 8K | 96,33 | 5,25 | 18,4× |
+| 32K | 658,16 | 19,04 | 34,6× |
+| 64K | 2.193,11 | 37,28 | 58,8× |
+| 128K | 7.946,59 | 73,56 | 108,0× |
+
+Com uma entrada de 32K, a operação fundida reduziu o grafo de cálculo recorrente de 8.269 nós para 79. Com Inductor e C++, a operação isolada em 128K levou 49,66 ms.
+
+O kernel usa produtos de matrizes em BF16 e estado em FP32. Simulamos o arredondamento do estado a cada 64 tokens com ativações reais da primeira camada em 32K e um gradiente de saída fixo. Os erros são relativos à norma L2 da referência FP32. A última coluna mostra o maior dos cinco erros de gradiente de entrada.
+
+| Estado | Erro de saída | Erro máximo de gradiente |
+| --- | ---: | ---: |
+| FP32 | 0% | 0% |
+| BF16, mais próximo | 3,99% | 5,39% |
+| BF16, estocástico | 0,81% | 4,99% |
+| BF16, compensação de Kahan | 0,21% | 1,28% |
+| INT8, por coluna | 8,55% | 30,40% |
+
+O treino sempre usa estado em FP32. A quantização apenas dos pesos para INT8 preserva esse estado.
+
+</details>
+
+<details markdown="1">
+<summary>Como reproduzir e interpretar as medições</summary>
+
+Os testes usaram `Qwen/Qwen4-35B-A3B`, cálculo BF16, LoRA com rank e alfa 8, AdamW, SDPA nativo do PyTorch, um exemplo por réplica e um passo de acumulação. Usamos checkpointing completo das ativações salvo indicação em contrário. Os exemplos repetem um trecho curto até atingir o comprimento exato. 32K equivale a 32.768 tokens, incluindo o prompt.
+
+**Hardware e software dos testes de contexto longo** · H100 80 GB · H200 141 GB · PyTorch 2.15.0+cu132 · Transformers 5.27.1 · PEFT 0.22.0
+
+Os exemplos desta seção definem `attention_mechanism` como `diffusers` para medir sempre o SDPA nativo. Com CP, `kohaku-fa-auto` também seleciona o SDPA nativo. A comparação entre treinadores em 8K da seção 9 usa seleção automática de CuTe.
+
+Descarte o primeiro passo e divida o total de tokens de entrada pelo tempo total dos passos medidos. Conte cada sequência apenas uma vez entre os processos de CP. Medimos mais dois ou três passos e coletamos o uso de memória a cada um ou dois segundos. Picos breves podem ser maiores. Excluímos carregamento, salvamento e avaliação. Repita com exemplos reais, pois o texto influencia a seleção dos especialistas.
+
+</details>
+
+<a id="8-compare-opcoes-de-treinamento-do-qwen4"></a>
+
+## 9. Compare opções de treinamento do Qwen4
 
 Uma H100 de 80 GB, todas as 40 camadas, LoRA BF16 de rank 16, lote de um, 8.192 tokens de entrada, AdamW fundido e tabela de n-gramas congelada na CPU. Ambos usaram as mesmas sequências pré-tokenizadas. A tabela mostra a mediana da taxa em sete passos após dois de aquecimento e o pico de alocação do PyTorch incluindo o aquecimento (PyTorch 2.15.0+cu132, Transformers 5.27.1, PEFT 0.22.0, Unsloth Zoo 2026.12.9).
 
@@ -418,7 +610,9 @@ Uma H100 de 80 GB, todas as 40 camadas, LoRA BF16 de rank 16, lote de um, 8.192 
 
 O SimpleTuner usou compilação regional e seleção automática de CuTe. O Unsloth 2026.12.11 usou recálculo. Neste teste curto, o Unsloth foi cerca de 0,7% mais rápido e usou 4,75 GiB a menos. A taxa exclui carregamento, preparo, compilação inicial, gravação e avaliação. Um traço indica que falta uma medição equivalente. Os tempos não preveem convergência nem duração total.
 
-## 9. Solução de problemas
+<a id="9-solucao-de-problemas"></a>
+
+## 10. Solução de problemas
 
 | Sintoma | O que verificar |
 | --- | --- |

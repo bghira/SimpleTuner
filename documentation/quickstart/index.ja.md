@@ -9,7 +9,7 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 
 ## 言語モデル
 
-- **[Qwen4-35B-A3B](QWEN4.ja.md)** — LoRA を学習し、評価用テキストで検証してから、出力した PEFT アダプターで推論する
+- **[Qwen4-35B-A3B](QWEN4.ja.md)** — LoRA を学習し、評価用テキストで検証してから、出力した PEFT アダプターで推論する · [性能を調整する](QWEN4.ja.md#performance-tuning)
 
 ## 画像モデル
 
