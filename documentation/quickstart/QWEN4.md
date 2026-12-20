@@ -142,6 +142,7 @@ Save this as `config/qwen4/config.json`. Both paths resolve from the directory w
   "output_dir": "output/qwen4",
   "mixed_precision": "bf16",
   "gradient_checkpointing": true,
+  "attention_mechanism": "kohaku-fa-auto",
   "tokenizer_max_length": 1024,
   "train_batch_size": 1,
   "gradient_accumulation_steps": 1,
@@ -173,6 +174,8 @@ Save this as `config/qwen4/config.json`. Both paths resolve from the directory w
 Rank 16 and alpha 16 target the language decoder’s attention projections. The vision tower stays frozen. For LoKr, follow the [LyCORIS settings](../OPTIONS.md) and use its separate weight format.
 
 This run makes one pass over the 128 scenes on one GPU. For epoch scheduling set `max_train_steps` to 0 and `num_train_epochs` to a positive number. Start each experiment in a fresh output directory.
+
+The default `kohaku-fa-auto` uses KohakuFA-CuTe for supported training calls on the H100 and native PyTorch SDPA for validation previews. To require Kohaku for attention during both phases, set `attention_mechanism` to `kohaku-fa`. The standalone script in section 6 uses native SDPA for both models.
 
 ## 5. Run and check progress
 
@@ -319,6 +322,8 @@ Eliot was held out of this fine-tune. The original books may have been in Qwen4�
 I prefer the LoRA’s exchange about buying and selling. “Elgin, gold-filled” tells us what a pawnbroker would see. The base reaches for a familiar simile, “ticking against my palm like a second heart”, but its final line brings back the promise to Aunt May more directly. At `1e-4` both checkpoints scored better on Eliot and fell into repetition on all three greedy prompts. At `2e-5` the watch scene held together. Listen for those tradeoffs when you choose a checkpoint.
 
 For reproducibility, each row names the update count and learning rate. We reloaded the adapters on one H100 with BF16, Transformers 5.27.1, Flash Linear Attention 0.6.2 and causal-conv1d 1.7.0 built for Hopper. The trainer’s mixed-precision previews differed from standalone generation. Compare both versions in the same inference process. On the other two openings the lower rate avoided loops, but the telegram reply copied the opening and lost track of who held the sock.
+
+We repeated the `2e-5` run on the H100 with `kohaku-fa`. All 200 exported LoRA tensors matched the automatic run bit for bit, yet the trainer generated different pawnshop previews. Keep the inference backend fixed when judging the writing.
 
 ## 7. Fit larger runs
 

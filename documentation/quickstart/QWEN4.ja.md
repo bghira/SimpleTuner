@@ -142,6 +142,7 @@ WebUI の Model ページで **Qwen4** を選びます。**Dataset → Add text 
   "output_dir": "output/qwen4",
   "mixed_precision": "bf16",
   "gradient_checkpointing": true,
+  "attention_mechanism": "kohaku-fa-auto",
   "tokenizer_max_length": 1024,
   "train_batch_size": 1,
   "gradient_accumulation_steps": 1,
@@ -173,6 +174,8 @@ WebUI の Model ページで **Qwen4** を選びます。**Dataset → Add text 
 ランクとアルファはともに 16 で、言語デコーダーのアテンション射影を学習します。視覚エンコーダーは凍結します。LoKr は [LyCORIS 設定](../OPTIONS.ja.md)と専用の重み形式を使います。
 
 GPU 1 枚で 128 場面を一巡します。エポック数で指定するなら `max_train_steps` を 0、`num_train_epochs` を正の数にします。実験ごとに新しい出力先を使います。
+
+既定の `kohaku-fa-auto` では、H100 での学習時に対応する演算に KohakuFA-CuTe を使い、検証プレビューには PyTorch 標準の SDPA を使います。学習と検証の両方で Kohaku を必須にする場合は `attention_mechanism` を `kohaku-fa` に設定します。セクション 6 の単独実行スクリプトでは両モデルとも標準の SDPA を使います。
 
 ## 5. 起動して進捗を確認する
 
@@ -319,6 +322,8 @@ python infer_qwen4.py
 私は LoRA の売り買いをめぐる会話が好きです。“Elgin, gold-filled” は質屋の目に留まりそうな細部です。ベースは “ticking against my palm like a second heart” というありふれた比喩を使いますが、最後の一文ではメイおばさんとの約束により直接的に立ち返ります。`1e-4` の両チェックポイントはエリオットでの成績が良い一方、三つの書き出しすべてで貪欲法による繰り返しが起きました。`2e-5` では時計の場面に一貫性がありました。チェックポイントを選ぶときはこうした違いにも耳を傾けてください。
 
 表の各行に更新回数と学習率を示します。H100 1 枚で BF16、Transformers 5.27.1、Flash Linear Attention 0.6.2、Hopper 向けにビルドした causal-conv1d 1.7.0 を使い、アダプターを再読み込みしました。学習時の混合精度プレビューと単独生成では文面が異なりました。同じ推論プロセス内で比較してください。低い学習率ではほかの 2 例もループしませんでしたが、電報の例は書き出しを繰り返し、誰が靴下を持っているか取り違えました。
+
+H100 で `kohaku-fa` を指定して学習率 `2e-5` の実験を繰り返しました。書き出した 200 個の LoRA テンソルは自動モードの結果とビット単位で一致しましたが、学習中の質屋の場面のプレビューは異なりました。文章を比較するときは推論バックエンドを固定してください。
 
 ## 7. 規模を拡大する
 

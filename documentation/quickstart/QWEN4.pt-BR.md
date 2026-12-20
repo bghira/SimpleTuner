@@ -142,6 +142,7 @@ Salve em `config/qwen4/config.json`. Os caminhos partem da pasta em que você in
   "output_dir": "output/qwen4",
   "mixed_precision": "bf16",
   "gradient_checkpointing": true,
+  "attention_mechanism": "kohaku-fa-auto",
   "tokenizer_max_length": 1024,
   "train_batch_size": 1,
   "gradient_accumulation_steps": 1,
@@ -173,6 +174,8 @@ Salve em `config/qwen4/config.json`. Os caminhos partem da pasta em que você in
 Rank e alfa de 16 são aplicados às projeções de atenção do decodificador de linguagem. O codificador visual fica congelado. Para LoKr, use as [opções de LyCORIS](../OPTIONS.pt-BR.md) e seu formato de pesos.
 
 Esta execução percorre as 128 cenas uma vez em uma GPU. Para usar épocas, defina `max_train_steps` como 0 e `num_train_epochs` com valor positivo. Use um diretório de saída novo em cada experimento.
+
+O padrão `kohaku-fa-auto` usa KohakuFA-CuTe nas operações de treino compatíveis na H100 e SDPA nativa do PyTorch nas prévias de validação. Para exigir Kohaku nas duas fases, defina `attention_mechanism` como `kohaku-fa`. O script independente da seção 6 usa SDPA nativa para os dois modelos.
 
 ## 5. Inicie e acompanhe o treino
 
@@ -319,6 +322,8 @@ Eliot ficou fora do ajuste, mas o Qwen4 pode ter visto os livros no pré-treino.
 Prefiro o diálogo da LoRA sobre comprar e vender. “Elgin, gold-filled” descreve o que um avaliador de penhores veria. A base usa uma comparação conhecida, “ticking against my palm like a second heart”, mas a última frase retoma melhor a promessa à tia May. Com `1e-4` os dois checkpoints pontuaram melhor em Eliot e repetiram trechos nas três aberturas com decodificação gulosa. Com `2e-5` a cena do relógio manteve a coerência. Considere esses efeitos ao escolher o checkpoint.
 
 Cada linha indica passos e taxa de aprendizado. Recarregamos os adaptadores em uma H100 com BF16, Transformers 5.27.1, Flash Linear Attention 0.6.2 e causal-conv1d 1.7.0 compilado para Hopper. As prévias do treino com precisão mista diferiram da geração independente. Compare as duas versões no mesmo processo. Com a taxa menor os outros dois casos evitaram os ciclos, mas o do telegrama copiou a abertura e confundiu quem segurava a meia.
+
+Repetimos o treino de `2e-5` na H100 com `kohaku-fa`. Os 200 tensores LoRA exportados foram idênticos bit a bit aos do modo automático, embora o treinador tenha gerado prévias diferentes da cena da casa de penhores. Use o mesmo backend de inferência para avaliar a escrita.
 
 ## 7. Amplie o treinamento
 

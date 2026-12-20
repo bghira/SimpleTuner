@@ -142,6 +142,7 @@ Guarda el archivo en `config/qwen4/config.json`. Ambas rutas se interpretan desd
   "output_dir": "output/qwen4",
   "mixed_precision": "bf16",
   "gradient_checkpointing": true,
+  "attention_mechanism": "kohaku-fa-auto",
   "tokenizer_max_length": 1024,
   "train_batch_size": 1,
   "gradient_accumulation_steps": 1,
@@ -173,6 +174,8 @@ Guarda el archivo en `config/qwen4/config.json`. Ambas rutas se interpretan desd
 El rango y alfa de 16 se aplican a las proyecciones de atención del decodificador de lenguaje. El codificador visual queda congelado. Para LoKr consulta los [ajustes de LyCORIS](../OPTIONS.es.md) y usa su formato de pesos.
 
 Esta ejecución recorre las 128 escenas una vez en una GPU. Para entrenar por épocas pon `max_train_steps` a 0 y `num_train_epochs` en un valor positivo. Usa un directorio de salida nuevo por experimento.
+
+El valor predeterminado `kohaku-fa-auto` usa KohakuFA-CuTe para las operaciones de entrenamiento compatibles en la H100 y SDPA nativa de PyTorch para las vistas previas de validación. Para exigir Kohaku en ambas fases, cambia `attention_mechanism` a `kohaku-fa`. El script independiente de la sección 6 usa SDPA nativa para ambos modelos.
 
 ## 5. Inicia y sigue el progreso
 
@@ -319,6 +322,8 @@ Excluimos a Eliot del ajuste, aunque Qwen4 pudo ver los libros en el preentrenam
 Prefiero el diálogo de la LoRA sobre comprar y vender. «Elgin, gold-filled» describe lo que vería un prestamista. La base usa un símil conocido, «ticking against my palm like a second heart», aunque su última frase retoma mejor la promesa a la tía May. Con `1e-4` ambos checkpoints puntuaron mejor en Eliot y cayeron en repeticiones en los tres inicios con decodificación voraz. Con `2e-5` la escena del reloj mantuvo la coherencia. Tenlo en cuenta al elegir el checkpoint.
 
 Cada fila indica pasos y tasa de aprendizaje. Recargamos los adaptadores en una H100 con BF16, Transformers 5.27.1, Flash Linear Attention 0.6.2 y causal-conv1d 1.7.0 compilado para Hopper. Las muestras del entrenador con precisión mixta difirieron de la generación independiente. Compara ambas versiones en el mismo proceso. Con la tasa menor los otros dos casos evitaron los bucles, pero el del telegrama copió el inicio y confundió quién tenía el calcetín.
+
+Repetimos el entrenamiento de `2e-5` en la H100 con `kohaku-fa`. Los 200 tensores LoRA exportados coincidieron bit a bit con los del modo automático, aunque el entrenador generó vistas previas distintas de la escena de la casa de empeños. Mantén fijo el motor de inferencia para comparar la escritura.
 
 ## 7. Amplía el entrenamiento
 

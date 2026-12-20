@@ -142,6 +142,7 @@ simpletuner text inspect data/alpaca --trust-remote-code --context-length 2048
   "output_dir": "output/qwen4",
   "mixed_precision": "bf16",
   "gradient_checkpointing": true,
+  "attention_mechanism": "kohaku-fa-auto",
   "tokenizer_max_length": 1024,
   "train_batch_size": 1,
   "gradient_accumulation_steps": 1,
@@ -173,6 +174,8 @@ simpletuner text inspect data/alpaca --trust-remote-code --context-length 2048
 秩和 alpha 均设为 16，训练语言解码器的注意力投影层。视觉编码器保持冻结。LoKr 采用独立权重格式，详见 [LyCORIS 配置](../OPTIONS.zh.md)。
 
 单卡训练会遍历 128 个场景一次。按轮数训练时将 `max_train_steps` 设为 0，`num_train_epochs` 设为正数。每次实验使用新的输出目录。
+
+默认值 `kohaku-fa-auto` 会在 H100 上对支持的训练操作使用 KohakuFA-CuTe，验证预览时使用 PyTorch 原生 SDPA。如果要求训练和验证都使用 Kohaku，请将 `attention_mechanism` 设为 `kohaku-fa`。第 6 节的独立脚本对两个模型都使用原生 SDPA。
 
 ## 5. 启动并跟踪进度
 
@@ -319,6 +322,8 @@ python infer_qwen4.py
 我更喜欢 LoRA 中关于买卖的对话。“Elgin, gold-filled”写出了当铺掌柜会注意的细节。基础模型用了常见比喻“ticking against my palm like a second heart”，但结尾更直接地呼应了对梅姨的承诺。学习率为 `1e-4` 时，两个检查点在艾略特的作品上得分都更好，却在三个开头的贪心解码中都陷入重复。降到 `2e-5` 后，手表的场景保持了连贯性。选择检查点时请同时听听文字效果。
 
 表中各行标明更新次数和学习率。我们在一张 H100 上重新加载适配器，使用 BF16、Transformers 5.27.1、Flash Linear Attention 0.6.2 和为 Hopper 编译的 causal-conv1d 1.7.0。训练器的混合精度预览与独立生成的文字有差异。请在同一推理进程中对比两个版本。较低学习率下，另两个开头也没有出现循环，但电报一例复述了开头，还混淆了谁拿着袜子。
+
+我们在 H100 上用 `kohaku-fa` 重跑了学习率为 `2e-5` 的训练。导出的 200 个 LoRA 张量与自动模式逐位相同，但训练器生成的当铺故事预览却有差异。比较文笔时请固定推理后端。
 
 ## 7. 扩大训练规模
 
