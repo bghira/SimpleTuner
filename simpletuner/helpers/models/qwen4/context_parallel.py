@@ -5,12 +5,9 @@ from functools import partial
 import torch
 from torch.distributed import _functional_collectives as collectives
 from torch.nn import functional as F
-from transformers.models.qwen4_moe.modeling_qwen4_moe import (
-    apply_mask_to_padding_states,
-    causal_conv1d_fn,
-    torch_chunk_gated_delta_rule,
-)
+from transformers.models.qwen4_moe.modeling_qwen4_moe import apply_mask_to_padding_states, causal_conv1d_fn
 
+from .gated_delta import chunk_gated_delta_rule
 from .model import next_token_loss
 
 
@@ -80,37 +77,49 @@ def _ple(module, hidden, input_ids, cache, conv_mask=None, qwen4_cp=None, **kwar
     return result[:, -length:]
 
 
-def _linear_attention(module, hidden, cache=None, attention_mask=None, qwen4_cp=None, **kwargs):
-    if qwen4_cp is None:
-        return type(module).forward(module, hidden, cache=cache, attention_mask=attention_mask, **kwargs)
+def _linear_attention(module, hidden_states, cache=None, attention_mask=None, qwen4_cp=None, **kwargs):
+    if cache is not None or not module.training:
+        return type(module).forward(module, hidden_states, cache=cache, attention_mask=attention_mask, **kwargs)
 
-    # Transpose sequence shards to head shards for the convolution and recurrent scan.
-    # Each head sees its complete history, including tokens on earlier ranks.
     cp = qwen4_cp
-    batch, length, _ = hidden.shape
-    if attention_mask is not None:
-        hidden = apply_mask_to_padding_states(hidden, attention_mask.chunk(cp.size, dim=1)[cp.rank])
+    batch, length, _ = hidden_states.shape
+    if cp is not None and attention_mask is not None:
+        attention_mask = attention_mask.chunk(cp.size, dim=1)[cp.rank]
+    hidden = apply_mask_to_padding_states(hidden_states, attention_mask)
+    mixed = module.in_proj_qkv(hidden)
+    gate = module.in_proj_z(hidden).reshape(-1, module.head_v_dim)
+    b, a = module.in_proj_b(hidden), module.in_proj_a(hidden)
+    weight, decay, bias = module.conv1d.weight, module.A_log, module.dt_bias
     dims = (module.key_dim, module.key_dim, module.value_dim)
-    qkv = module.in_proj_qkv(hidden).split(dims, dim=-1)
-    packed = cp.to_heads(*qkv, module.in_proj_b(hidden), module.in_proj_a(hidden))
-    heads = module.num_v_heads // cp.size
-    mixed, b, a = packed.split((module.conv_dim // cp.size, heads, heads), dim=-1)
-    weight = torch.cat([w.chunk(cp.size)[cp.rank] for w in module.conv1d.weight.split(dims)])
-    mixed = causal_conv1d_fn(mixed.transpose(1, 2), weight.squeeze(1), activation=module.activation).transpose(1, 2)
-    query, key, value = mixed.split([d // cp.size for d in dims], dim=-1)
-    decay = module.A_log.chunk(cp.size)[cp.rank].float().exp()
-    bias = module.dt_bias.chunk(cp.size)[cp.rank]
-    states, _ = torch_chunk_gated_delta_rule(
+    if cp is not None:
+        # Each rank runs the full sequence for its subset of heads.
+        packed = cp.to_heads(*mixed.split(dims, dim=-1), b, a)
+        heads = module.num_v_heads // cp.size
+        mixed, b, a = packed.split((module.conv_dim // cp.size, heads, heads), dim=-1)
+        weight = torch.cat([w.chunk(cp.size)[cp.rank] for w in weight.split(dims)])
+        decay, bias = decay.chunk(cp.size)[cp.rank], bias.chunk(cp.size)[cp.rank]
+        dims = tuple(d // cp.size for d in dims)
+    mixed = causal_conv1d_fn(mixed.transpose(1, 2), weight.squeeze(1), activation=module.activation, **kwargs).transpose(
+        1, 2
+    )
+    query, key, value = mixed.split(dims, dim=-1)
+    states = chunk_gated_delta_rule(
         query.unflatten(-1, (-1, module.head_k_dim)),
         key.unflatten(-1, (-1, module.head_k_dim)),
         value.unflatten(-1, (-1, module.head_v_dim)),
-        g=-decay * F.softplus(a.float() + bias),
+        g=-decay.float().exp() * F.softplus(a.float() + bias),
         beta=b.sigmoid(),
-        use_qk_l2norm_in_kernel=True,
     )
-    states = cp.to_sequence(states).reshape(-1, module.head_v_dim)
-    gate = module.in_proj_z(hidden).reshape(-1, module.head_v_dim)
+    if cp is not None:
+        states = cp.to_sequence(states)
+    states = states.reshape(-1, module.head_v_dim)
     return module.out_proj(module.norm(states, gate).reshape(batch, length, -1))
+
+
+def install_linear_attention(layers):
+    for layer in layers:
+        if layer.layer_type == "linear_attention":
+            layer.linear_attn.forward = partial(_linear_attention, layer.linear_attn)
 
 
 def install_context_parallel(decoder, group):
@@ -124,6 +133,4 @@ def install_context_parallel(decoder, group):
     for layer in decoder.layers:
         if layer.ple is not None:
             layer.ple.forward = partial(_ple, layer.ple)
-        if layer.layer_type == "linear_attention":
-            layer.linear_attn.forward = partial(_linear_attention, layer.linear_attn)
     return cp
