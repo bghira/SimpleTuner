@@ -9,7 +9,7 @@
 
 ## 训练文本模型
 
-[Qwen4 快速入门](quickstart/QWEN4.zh.md) 用四步训练一个工单分类器，再加载适配器进行推理。要生成文本请选择 `qwen4`。Qwen Image 和 Qwen Edit 用于生成图像。
+[Qwen4 快速入门](quickstart/QWEN4.zh.md)用作家创作的小说章节训练续写 LoRA，给基础模型和微调模型同一段开头并比较结果，还介绍如何用整章训练。
 
 **选择训练目标。** 使用 `text` 记录进行持续预训练，逐个预测下一词元。监督微调可使用 `prompt` 和 `completion` 对或 `messages` 对话，只训练助手回答。两种方式都冻结基础模型，使用 LoRA 或 LoKr。
 

@@ -1,14 +1,14 @@
-# 用文本和对话训练 Qwen4 LoRA
+# 教 Qwen4 续写场景
 
-本教程用 [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) 把工单分到 `billing` 或 `access`。你将检查数据，训练四步，用两条未见过的工单评估模型，再加载 LoRA 推理。这个小数据集用于验证流程。衡量准确率需要更多样本。
+赌徒继承了一家当铺，橱窗里正摆着自己当掉的表。他会怎么办？你将用英文小说训练 LoRA，比较 [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) 微调前后对同一开头的续写。你还将测试模型预测一位未参与本次微调的作家的原文时表现如何。
 
 **监督微调**学习回答，**持续预训练**学习原始文本，两者都预测下一词元。SimpleTuner 冻结基础模型，更新 PEFT LoRA 或 LyCORIS LoKr 适配器。此处不支持全参数训练或从零预训练。
 
 ## 1. 规划内存并安装
 
-[Qwen4](https://huggingface.co/blog/qwen4) 主模型约有 350 亿参数，另有约 205 亿参数用于分层 n-gram 嵌入表。仅 BF16 权重就占约 104 GiB。请为下载、检查点和缓存预留磁盘空间，为激活值预留显存。本例使用一张 H200 或 B200 等大显存 BF16 GPU。显存较小时先看第 7 节。
+[模型](https://huggingface.co/blog/qwen4)主体约有 350 亿参数，n-gram 表另有 205 亿。下载指定版本约需 106 GiB 磁盘空间，另需预留缓存和检查点空间。本例用一张 80 GB H100，权重为 BF16，冻结的表放在主机内存中，换入换出一个解码器块。加载时需要充足的主机内存。其他方案见第 7 节。
 
-使用包含文本验证功能 [#3987](https://github.com/bghira/SimpleTuner/pull/3987) 的版本。如果该 PR 尚未合并，请在克隆后进入新目录，依次执行 `git fetch origin pull/3987/head` 和 `git switch --detach FETCH_HEAD`。以下命令适用于 Linux 和兼容 CUDA 13.2 的驱动。其他平台见[安装指南](../INSTALL.zh.md)。后续命令都在仓库根目录执行。
+请使用带有[语料准备脚本](https://github.com/bghira/SimpleTuner/pull/3989)的版本。若仍在审核，请在以下 `cd SimpleTuner` 命令后立即执行 `git fetch origin pull/3989/head` 和 `git switch --detach FETCH_HEAD`。以下命令适用于 Linux 和兼容 CUDA 13.2 的驱动。其他平台见[安装指南](../INSTALL.zh.md)。后续命令都在仓库根目录执行。
 
 ```bash
 git clone https://github.com/bghira/SimpleTuner.git
@@ -21,43 +21,40 @@ simpletuner text inspect --help
 
 启用 `trust_remote_code` 前请审查检查点代码。即使检查数据也会运行分词器和处理器。默认 Hub ID 使用 SimpleTuner 固定的版本，推理时请保持一致。
 
-## 2. 分开准备训练和评估数据
+## 2. 将章节转为续写样本
 
-请在新目录中操作。下列命令会创建或覆盖两个 UTF-8 JSONL 文件，每行一条完整记录。扫描会递归搜索子目录，因此请把评估目录放在训练目录之外。
-
-```bash
-mkdir -p config/qwen4 data/qwen4/train data/qwen4/dev
-cat > data/qwen4/train/samples.jsonl <<'JSONL'
-{"prompt":"Route: I was charged twice.","completion":"billing"}
-{"prompt":"Route: Reset my password.","completion":"access"}
-{"prompt":"Route: Change my card.","completion":"billing"}
-{"prompt":"Route: My account is locked.","completion":"access"}
-JSONL
-cat > data/qwen4/dev/samples.jsonl <<'JSONL'
-{"prompt":"Route: I cannot sign in.","completion":"access"}
-{"prompt":"Route: I need a refund.","completion":"billing"}
-JSONL
-```
-
-在加载权重前，用训练时的分词器和对话模板检查两个集合。
+[Fundgrube](https://huggingface.co/datasets/schneewolflabs/fundgrube) 收录了古登堡计划中标为美国公版的 25 部作品，共 884 章。请核实当地适用的使用条款，并审阅陈旧用语和刻板印象。脚本锁定数据集版本，以 42 为种子打乱章节，将乔治·艾略特的作品留作评估。在新目录中运行一次。
 
 ```bash
-simpletuner text inspect data/qwen4/train --trust-remote-code --context-length 2048
-simpletuner text inspect data/qwen4/dev --trust-remote-code --context-length 2048
+mkdir -p config/qwen4
+python scripts/datasets/qwen4_prose.py
 ```
 
-训练集应有 4 条记录、8 个监督词元，评估集应有 2 条记录、4 个监督词元，两者都没有超限记录。总词元数和监督词元数的差值表示仅提供上下文的部分。
+短样本以结尾的完整段落（100–180 词）为答案，前面最多两段为上下文。打开 `scenes.jsonl` 的一行，读一遍衔接处，看看续文能否延续原文语气并推动情节。
+
+```bash
+simpletuner text inspect data/qwen4/train --trust-remote-code --context-length 1024
+simpletuner text inspect data/qwen4/dev --trust-remote-code --context-length 1024
+```
+
+统计包括聊天模板和结束标记。只有续文及其结束标记计入损失。长样本用于第 7 节的独立训练。
+
+| 集合 | 场景数 | 总词元数 | 监督词元数 | 最长序列 |
+| --- | ---: | ---: | ---: | ---: |
+| `train` | 128 | 47,381 | 21,448 | 605 |
+| `dev` | 12 | 4,431 | 2,035 | 511 |
+| `long` | 8 | 75,452 | 1,283 | 10,608 |
 
 ### 选择监督目标
 
 以下是可替换示例数据的格式。支持 JSONL、JSON 数组、带表头和字符串字段的 CSV 以及 Parquet。可用数据集的 `record_file` 指定单个相对文件路径。嵌套对话应保留结构。
 
 ```jsonl
-{"text":"Each dispatch begins with a station code and ends with a timestamp."}
-{"prompt":"Route: Send another receipt.","completion":"billing"}
-{"messages":[{"role":"system","content":"Reply with a category."},{"role":"user","content":"I lost my password."},{"role":"assistant","content":"access"}]}
-{"instruction":"Route this request","input":"The charge is incorrect.","output":"billing"}
-{"conversations":[{"from":"human","value":"My login expired."},{"from":"gpt","value":"access"}]}
+{"text":"By four o'clock there were three men in the queue, and none of them would admit to being first."}
+{"prompt":"Give the dog a reason to distrust the postman.","completion":"The postman had been wearing Father's boots since Tuesday."}
+{"messages":[{"role":"system","content":"Write in first person."},{"role":"user","content":"Open a story in a lost property office."},{"role":"assistant","content":"On my third day at the counter a woman came in to claim me."}]}
+{"instruction":"Replace the abstract emotion with an action.","input":"He was nervous about the interview.","output":"He wiped his palm on his trousers before he shook her hand."}
+{"conversations":[{"from":"human","value":"Cut the filler from 'It was at that moment that the bell rang.'"},{"from":"gpt","value":"The bell rang."}]}
 ```
 
 - **纯文本**逐个预测下一词元，包括追加的结束标记。在语义边界切分长文档，每条记录都有独立上下文。
@@ -74,6 +71,18 @@ simpletuner text inspect data/qwen4/dev --trust-remote-code --context-length 204
 ```
 
 视频使用 `num_frames` 或 `fps`，二选一。媒体展开和对话模板均计入 `tokenizer_max_length`。默认值为 16,384，范围为 2–1,048,576。超限记录无法通过检查。达到模型上限前，显存或算力就可能不足。
+
+### 把一次修订做成编辑样本
+
+先让基础模型起草，指出具体问题，写出修改要求，然后保存审定的版本。这里初稿直接说出情绪，改稿让店主用行动表达。将截至修改要求的完整对话放入 `prompt`，最后一条助手回复单独放入 `completion`。
+
+```jsonl
+{"prompt": [{"role": "user", "content": "Show that the grocer knows Ada is short of money."}, {"role": "assistant", "content": "A wave of empathy washed over him as he sensed her unspoken struggle."}, {"role": "user", "content": "Keep the two people and the shop. Let him help without embarrassing her."}], "completion": [{"role": "assistant", "content": "Ada counted the coppers a third time. “You’ve forgotten the deposit on the jar,” said Mr Bell.\n\n“I didn’t bring a jar.”\n\nHe tipped his pencils onto the counter. “What do you call that, then?”"}]}
+```
+
+检查器统计出 128 个词元，其中 50 个参与监督。如果把所有对话放进一个 `messages` 列表，模型也会学习初稿。编辑样本与章节实验分开保存，同一场景的各次修订放在同一集合，评估用的提示词不得参与训练。
+
+要自己制作编辑样本，可在 `model.disable_adapter()` 内用新的开头调用第 6 节的 `reply`。保留初稿原文，由编辑写出修改意见和定稿。每轮对话存为一行 JSONL，训练前检查新目录。
 
 ### 从 Hub 导入数据集
 
@@ -133,34 +142,37 @@ simpletuner text inspect data/alpaca --trust-remote-code --context-length 2048
   "output_dir": "output/qwen4",
   "mixed_precision": "bf16",
   "gradient_checkpointing": true,
-  "tokenizer_max_length": 2048,
+  "tokenizer_max_length": 1024,
   "train_batch_size": 1,
   "gradient_accumulation_steps": 1,
   "optimizer": "torch-adamw",
-  "learning_rate": 0.0001,
+  "learning_rate": 0.00002,
   "lr_scheduler": "constant",
   "lr_warmup_steps": 0,
   "num_train_epochs": 0,
-  "max_train_steps": 4,
-  "checkpoint_step_interval": 2,
-  "eval_dataset_id": ["dev"],
+  "max_train_steps": 128,
+  "checkpoint_step_interval": 64,
+  "eval_dataset_id": [
+    "dev"
+  ],
   "evaluation_type": "text",
-  "eval_steps_interval": 2,
-  "num_eval_images": 2,
-  "validation_prompt": "Route: I forgot my login details.",
-  "validation_step_interval": 2,
-  "validation_num_inference_steps": 16,
+  "eval_steps_interval": 64,
+  "num_eval_images": 12,
+  "validation_prompt": "Continue this scene in the same voice for about 120 words. Return only the continuation.\n\nWhen Aunt May died she left me the pawnshop, on condition that I should give up gambling. I went down on the Monday to see what the place was worth, and the first thing I saw in the window was my watch.",
+  "validation_step_interval": 128,
+  "validation_num_inference_steps": 256,
   "validation_preview": true,
   "validation_preview_steps": 1,
   "seed": 42,
-  "tracker_project_name": "qwen4-routing",
-  "report_to": "none"
+  "tracker_project_name": "qwen4-prose",
+  "report_to": "none",
+  "musubi_blocks_to_swap": 1
 }
 ```
 
 秩和 alpha 均设为 16，训练语言解码器的注意力投影层。视觉编码器保持冻结。LoKr 采用独立权重格式，详见 [LyCORIS 配置](../OPTIONS.zh.md)。
 
-正式训练时请增大 `max_train_steps`，并拉长评估和保存间隔。若按轮次训练，将 `max_train_steps` 设为 0，`num_train_epochs` 设为正数。每次实验使用新输出目录。
+单卡训练会遍历 128 个场景一次。按轮数训练时将 `max_train_steps` 设为 0，`num_train_epochs` 设为正数。每次实验使用新的输出目录。
 
 ## 5. 启动并跟踪进度
 
@@ -177,7 +189,7 @@ curl -fsS http://127.0.0.1:8001/api/training/status
 curl -fsS http://127.0.0.1:8001/api/training/events
 ```
 
-第 2 和第 4 步应保存检查点并评估。损失衡量给定标准前文时模型为正确的下一词元分配的概率。生成回复则展示模型接着自身输出继续生成时的表现。
+第 64 和 128 步保存检查点并评估。损失反映模型逐词元预测参考续文的能力。自由生成则让模型根据自己刚写出的文字继续写。
 
 | 指标 | 含义 |
 | --- | --- |
@@ -195,60 +207,167 @@ curl -fsS http://127.0.0.1:8001/api/training/events
 
 ## 6. 加载适配器并比较回复
 
-将 `adapter_config.json` 和 `adapter_model.safetensors` 一起保留在 `output/qwen4/`。训练释放 GPU 后，将下列代码保存为 `infer_qwen4.py`。它使用与验证相同的基础模型版本、处理器和对话格式，并将整个 BF16 模型加载到一张 GPU。
+将两个 PEFT 文件一起保存在 `output/qwen4/` (`adapter_config.json`, `adapter_model.safetensors`) 中。训练释放显存后，把以下代码保存为 `infer_qwen4.py`。冻结的表仍在 CPU 上，其他权重都在一张 GPU 上。
 
 ```python
+import json
+import math
 from pathlib import Path
 
 import torch
 from huggingface_hub import snapshot_download
 from peft import PeftModel
-from transformers import Qwen4MoeForConditionalGeneration
 
-from simpletuner.helpers.models.qwen4.model import REPO, REVISION, load_processor
+from simpletuner.helpers.data_backend.records import parse_record
+from simpletuner.helpers.models.qwen4.memory import offload_ngram_tables
+from simpletuner.helpers.models.qwen4.model import REPO, REVISION, encode_record, load_processor
+from simpletuner.helpers.models.qwen4.training import Qwen4TrainingModel
+from simpletuner.helpers.training.evaluation import TextModelEvaluator
 
 source = Path(snapshot_download(REPO, revision=REVISION))
 processor, encoder = load_processor(source)
 tokenizer = processor.tokenizer
-base = Qwen4MoeForConditionalGeneration.from_pretrained(
+base = Qwen4TrainingModel.from_pretrained(
     source, dtype=torch.bfloat16, attn_implementation="sdpa", use_kernels=False
-).to("cuda")
-model = PeftModel.from_pretrained(base, "output/qwen4").eval()
-
-prompt = "Route: I forgot my login details."
-ids = encoder.render_tokens(
-    [{"role": "user", "content": prompt}],
-    add_generation_prompt=True,
-    reasoning_effort="off",
 )
-x = torch.tensor([ids], device=model.device)
+offload_ngram_tables(base.model.language_model.layers)
+model = PeftModel.from_pretrained(base.to("cuda"), "output/qwen4").eval()
+
+prompt = json.loads(Path("config/qwen4/config.json").read_text())["validation_prompt"]
+instruction = prompt.split("\n\n", 1)[0]
+prompts = [
+    prompt,
+    instruction + "\n\nThe ferry was a penny each way, a fact which Mr Bell explained to his passengers "
+    "twice a day for thirty years. On Thursday a woman paid him a shilling and asked him to keep the "
+    "change until she came back.",
+    instruction + "\n\nBy the time the last train went through, Nell had darned the same sock twice. "
+    "Across the table her brother was still reading the telegram upside down.",
+]
+dev = Path("data/qwen4/dev/scenes.jsonl")
 
 
 @torch.inference_mode()
-def reply():
+def evaluate():
+    evaluator = TextModelEvaluator()
+    loss_sum = count = correct = 0
+    for line in dev.read_text(encoding="utf-8").splitlines():
+        record = parse_record(line, kind="text", root=dev.parent)
+        row = encode_record(record, encoder, processor, 1024)
+        loss, hits = model(**{k: v.to("cuda") for k, v in row.items()}, evaluator=evaluator)
+        loss_sum += loss.item()
+        count += row["labels"][:, 1:].ne(-100).sum().item()
+        correct += hits.item()
+    print(count, loss_sum / count, math.exp(loss_sum / count), correct / count)
+
+
+@torch.inference_mode()
+def reply(text):
+    ids = encoder.render_tokens(
+        [{"role": "user", "content": text}], add_generation_prompt=True, reasoning_effort="off"
+    )
+    x = torch.tensor([ids], device="cuda")
     sequence = model.generate(
         input_ids=x,
         attention_mask=torch.ones_like(x),
         do_sample=False,
-        max_new_tokens=16,
-        eos_token_id=tokenizer.eos_token_id,
-        pad_token_id=tokenizer.pad_token_id,
+        max_new_tokens=256,
+        eos_token_id=tokenizer.eos_token_id, pad_token_id=tokenizer.pad_token_id,
     )
     return tokenizer.decode(sequence[0, x.shape[1]:].tolist(), skip_special_tokens=True)
 
 
 with model.disable_adapter():
-    print("Base", reply())
-print("LoRA", reply())
+    print("Base")
+    evaluate()
+    for opening in prompts:
+        print(reply(opening))
+print("LoRA")
+evaluate()
+for opening in prompts:
+    print(reply(opening))
 ```
 
 ```bash
 python infer_qwen4.py
 ```
 
-第一次调用暂时禁用适配器。两次均用贪心解码，仅显示新增词元。四步后文字可能仍然相同。选择检查点时请比较多个新提示的输出和评估损失。
+第一次调用禁用适配器。两次均使用贪心解码，最多生成 256 个词元。每行依次显示监督词元数、损失、困惑度和准确率。与 `output/qwen4/validation_text/` 下的结果对照。
+
+先隐藏模型名，朗读两个版本。叙述者的语气和开头一致吗？手表和继承条件是否影响后续情节？标出那些可以原封不动搬到无关故事里的句子。艾略特作品上的损失下降反映了对这些段落的拟合程度，无法判断哪个结尾更好。
+
+### 在一张 H100 上的实测结果
+
+训练前选定了三个开头。下面完整展示第一组，使用配置中的提示词。指标来自导出的适配器以及禁用该适配器的同一个冻结模型。
+
+| 模型 | 损失 | 困惑度 | 词元准确率 |
+| --- | ---: | ---: | ---: |
+| 基础模型 | 3.3727 | 29.16 | 40.20% |
+| 64 × `1e-4` | 2.7464 | 15.59 | 43.10% |
+| 128 × `1e-4` | 2.7089 | 15.01 | 43.69% |
+| 128 × `2e-5` | 2.8416 | 17.14 | 42.16% |
+
+本次微调排除了艾略特的作品，但 Qwen4 预训练时可能读过原著。这里只测试了一个种子和一类英文小说风格。
+
+**基础模型**
+
+> It was the one I'd wagered to Joe Bonnington in January and lost, and I stood there a moment, feeling the old heat crawl up the back of my neck. The ticket in the glass said it had been pawned that same morning. Which meant either Bonnington had moved fast, or— I turned the idea over carefully, the way you do when you don't want to look a gift horse in the mouth. Maybe somebody had found it fair and square. Maybe Aunt May had known. I bought it back for eleven shillings, which was robbery, and walked out with it ticking against my palm like a second heart. Outside, the street smelled of wet stone and coal smoke. I had a shop now, and a watch, and no intention of giving up gambling.
+
+**更新 128 次后 · `2e-5`**
+
+> I hadn't seen it in three years. I'd pawned it in Atlantic City, the night I'd lost the car and the ring and the coat off my back. It was a good watch, too—Elgin, gold-filled, worth more than anything else in the window by a long shot. I stood there on the sidewalk and stared at it through the glass, and a man on a bench beside me lighting a cigarette said, "You want it, son?" I said I did. He said, "Then go in and buy it." I said I had no money. He said, "Then you'd better go in and sell something." I had nothing to sell. He looked at me a long time, and then he reached into his pocket and put a dollar on the ledge between us, and walked away before I could say a word.
+
+我更喜欢 LoRA 中关于买卖的对话。“Elgin, gold-filled”写出了当铺掌柜会注意的细节。基础模型用了常见比喻“ticking against my palm like a second heart”，但结尾更直接地呼应了对梅姨的承诺。学习率为 `1e-4` 时，两个检查点在艾略特的作品上得分都更好，却在三个开头的贪心解码中都陷入重复。降到 `2e-5` 后，手表的场景保持了连贯性。选择检查点时请同时听听文字效果。
+
+表中各行标明更新次数和学习率。我们在一张 H100 上重新加载适配器，使用 BF16、Transformers 5.27.1、Flash Linear Attention 0.6.2 和为 Hopper 编译的 causal-conv1d 1.7.0。训练器的混合精度预览与独立生成的文字有差异。请在同一推理进程中对比两个版本。较低学习率下，另两个开头也没有出现循环，但电报一例复述了开头，还混淆了谁拿着袜子。
 
 ## 7. 扩大训练规模
+
+### 尝试整章训练
+
+只提高词元上限不会改变样本。这里的输入包含除预留结尾外的整章。上限为 8,192 时有 7 条超长，设为 16,384 时 8 条都能容纳。最长为 10,608 个词元。75,452 个词元中仅 1,283 个是目标，估算算力时也要计入阅读上下文的开销。
+
+```bash
+simpletuner text inspect data/qwen4/long --trust-remote-code --context-length 16384
+```
+
+训练完成后停止第一个服务器。在仓库根目录运行以下命令一次，生成独立的数据配置和输出目录。从基础模型重新开始，勿恢复短样本训练的检查点。保持批量为 1，开启梯度检查点。
+
+```bash
+python - <<'PY'
+import json
+from pathlib import Path
+
+src = Path("config/qwen4")
+dst = Path("config/qwen4-long")
+dst.mkdir()
+plan = json.loads((src / "multidatabackend.json").read_text())
+plan[0]["instance_data_dir"] = "data/qwen4/long"
+(dst / "multidatabackend.json").write_text(json.dumps(plan, indent=2))
+
+cfg = json.loads((src / "config.json").read_text())
+cfg.update(
+    data_backend_config="config/qwen4-long/multidatabackend.json",
+    output_dir="output/qwen4-long",
+    tokenizer_max_length=16384,
+    musubi_blocks_to_swap=12,
+    learning_rate=0.0001,
+    max_train_steps=8,
+    checkpoint_step_interval=8,
+    eval_steps_interval=8,
+    validation_step_interval=8,
+)
+del cfg["validation_prompt"]
+cfg["validation_preview"] = False
+(dst / "config.json").write_text(json.dumps(cfg, indent=2))
+PY
+simpletuner server --port 8001 --env qwen4-long
+```
+
+使用一张 80 GB H100，换入换出 12 个块，将 `learning_rate` 设为 `0.0001`，实际跑完了 8 条样本。训练保存了 `checkpoint-8`，在 2,035 个评估词元上的困惑度为 23.52。
+
+评估集仍是短上下文。要测试远距离记忆，可另留几章，在开头放一个细节，让结尾依赖这个细节。分别用完整前文和最后两段给同一结尾打分。要扩展到 32K，先按顺序拼接同一本书中连续的章节，再分出结尾。用 `--context-length 32768` 检查，并将 `tokenizer_max_length` 设为同一值。扩展前先用最长样本检查显存。
+
+### 其他显存与吞吐量选项
 
 - **仅权重 INT8** 的 `base_model_precision` 支持 `int8-quanto`、`int8-torchao` 和 `int8-sdnq`。把 `quantize_via` 设为 `cpu` 可避免先把完整权重放入 GPU。也可选 `pipeline` 或 `accelerator`。
 - **卸载**可用 `musubi_blocks_to_swap`（1–39）或 CUDA/ROCm 上的 `ramtorch`。两者都将 n-gram 表保留在 CPU。Musubi 移动整个解码块，RamTorch 传输投影层，打包的专家权重留在加速器上。为表和传输预留主机内存。

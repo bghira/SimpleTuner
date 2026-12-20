@@ -1,14 +1,14 @@
-# Entrena una LoRA de Qwen4 con texto y conversaciones
+# Enseña a Qwen4 a continuar una escena
 
-En esta guía [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) aprende a dirigir solicitudes a `billing` o `access`. En cuatro actualizaciones comprobarás los datos, evaluarás dos solicitudes nuevas, guardarás una LoRA y la cargarás para inferencia. Este conjunto pequeño sirve para probar el proceso. Usa más ejemplos para medir la calidad.
+¿Qué haría un jugador si heredara la casa de empeños que guarda su reloj? Darás el mismo inicio a [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) antes y después de ajustar una LoRA con narrativa en inglés. También medirás cómo predice pasajes de una autora excluida del ajuste.
 
 El **ajuste supervisado** entrena las respuestas y el **preentrenamiento continuado** usa texto sin formato. Ambos predicen el siguiente token. SimpleTuner actualiza adaptadores PEFT LoRA o LyCORIS LoKr y mantiene fija la base. Esta integración excluye el entrenamiento de todos los pesos y el preentrenamiento desde cero.
 
 ## 1. Calcula la memoria e instala
 
-[Qwen4](https://huggingface.co/blog/qwen4) tiene unos 35 mil millones de parámetros principales y otros 20,5 mil millones en una tabla de n-gramas por capa. Solo los pesos BF16 ocupan unos 104 GiB. Reserva disco adicional para la descarga, los puntos de control y la caché, y VRAM para las activaciones. El ejemplo presupone una GPU BF16 grande como H200 o B200. Con menos memoria, lee la sección 7 antes de empezar.
+El [modelo](https://huggingface.co/blog/qwen4) tiene unos 35 mil millones de parámetros principales y otros 20,5 mil millones en una tabla de n-gramas. Reserva unos 106 GiB de disco para la revisión elegida, más espacio para cachés y puntos de control. Usamos una H100 de 80 GB con pesos BF16, la tabla congelada en la RAM del sistema e intercambio de un bloque del decodificador. Deja RAM suficiente para la carga. La sección 7 ofrece otras opciones.
 
-Usa una versión con la validación de texto de [#3987](https://github.com/bghira/SimpleTuner/pull/3987). Si sigue abierta, después de clonar entra en el repositorio y ejecuta `git fetch origin pull/3987/head` y `git switch --detach FETCH_HEAD`. Estos comandos son para Linux con un controlador compatible con CUDA 13.2. Consulta la [instalación](../INSTALL.es.md) para otras plataformas. Trabaja desde la raíz del repositorio.
+Usa la versión con el [script de preparación](https://github.com/bghira/SimpleTuner/pull/3989). Si sigue en revisión, ejecuta `git fetch origin pull/3989/head` y `git switch --detach FETCH_HEAD` justo después de `cd SimpleTuner`. Estos comandos son para Linux con un controlador compatible con CUDA 13.2. Consulta la [instalación](../INSTALL.es.md) para otras plataformas. Trabaja desde la raíz del repositorio.
 
 ```bash
 git clone https://github.com/bghira/SimpleTuner.git
@@ -21,43 +21,40 @@ simpletuner text inspect --help
 
 Revisa el código del modelo antes de activar `trust_remote_code`. La inspección también ejecuta el tokenizador y el procesador. El ID predeterminado de Hub usa la revisión fijada por SimpleTuner. Consérvala para inferencia.
 
-## 2. Separa entrenamiento y evaluación
+## 2. Convierte capítulos en ejemplos de escritura
 
-Usa carpetas nuevas. Los comandos crean o reemplazan dos archivos JSONL en UTF-8 con un registro completo por línea. La búsqueda es recursiva, así que deja la carpeta de evaluación fuera de la de entrenamiento.
-
-```bash
-mkdir -p config/qwen4 data/qwen4/train data/qwen4/dev
-cat > data/qwen4/train/samples.jsonl <<'JSONL'
-{"prompt":"Route: I was charged twice.","completion":"billing"}
-{"prompt":"Route: Reset my password.","completion":"access"}
-{"prompt":"Route: Change my card.","completion":"billing"}
-{"prompt":"Route: My account is locked.","completion":"access"}
-JSONL
-cat > data/qwen4/dev/samples.jsonl <<'JSONL'
-{"prompt":"Route: I cannot sign in.","completion":"access"}
-{"prompt":"Route: I need a refund.","completion":"billing"}
-JSONL
-```
-
-Antes de cargar los pesos, inspecciona ambas carpetas con el tokenizador y la plantilla de chat del entrenamiento.
+[Fundgrube](https://huggingface.co/datasets/schneewolflabs/fundgrube) reúne 884 capítulos de 25 obras de Project Gutenberg catalogadas como dominio público en EE. UU. Revisa las condiciones locales y comprueba si hay lenguaje anticuado o estereotipos. El script fija la revisión, baraja los capítulos con la semilla 42 y reserva a George Eliot para evaluar. Ejecútalo una vez en un directorio limpio.
 
 ```bash
-simpletuner text inspect data/qwen4/train --trust-remote-code --context-length 2048
-simpletuner text inspect data/qwen4/dev --trust-remote-code --context-length 2048
+mkdir -p config/qwen4
+python scripts/datasets/qwen4_prose.py
 ```
 
-Espera cuatro ejemplos con ocho tokens supervisados para entrenar y dos con cuatro para evaluar. Ningún registro debería superar el límite. La diferencia entre tokens totales y supervisados indica cuánto contexto lee el modelo para responder.
+En cada ejemplo corto la respuesta abarca las últimas 100–180 palabras en párrafos completos. Hasta dos párrafos anteriores sirven de contexto. Lee una línea de `scenes.jsonl` y comprueba si la continuación conserva la voz y hace avanzar la escena.
+
+```bash
+simpletuner text inspect data/qwen4/train --trust-remote-code --context-length 1024
+simpletuner text inspect data/qwen4/dev --trust-remote-code --context-length 1024
+```
+
+El recuento incluye la plantilla de chat y el marcador final. Solo la continuación y su terminador contribuyen a la pérdida. El conjunto largo se usa por separado en la sección 7.
+
+| Conjunto | Escenas | Tokens totales | Supervisados | Máximo |
+| --- | ---: | ---: | ---: | ---: |
+| `train` | 128 | 47,381 | 21,448 | 605 |
+| `dev` | 12 | 4,431 | 2,035 | 511 |
+| `long` | 8 | 75,452 | 1,283 | 10,608 |
 
 ### Elige los tokens que se entrenan
 
 Como alternativas puedes usar JSONL, matrices JSON, CSV con cabecera y campos de texto, o Parquet. Para seleccionar un solo archivo, indica su ruta relativa en `record_file`. Conserva la estructura de las conversaciones anidadas.
 
 ```jsonl
-{"text":"Each dispatch begins with a station code and ends with a timestamp."}
-{"prompt":"Route: Send another receipt.","completion":"billing"}
-{"messages":[{"role":"system","content":"Reply with a category."},{"role":"user","content":"I lost my password."},{"role":"assistant","content":"access"}]}
-{"instruction":"Route this request","input":"The charge is incorrect.","output":"billing"}
-{"conversations":[{"from":"human","value":"My login expired."},{"from":"gpt","value":"access"}]}
+{"text":"By four o'clock there were three men in the queue, and none of them would admit to being first."}
+{"prompt":"Give the dog a reason to distrust the postman.","completion":"The postman had been wearing Father's boots since Tuesday."}
+{"messages":[{"role":"system","content":"Write in first person."},{"role":"user","content":"Open a story in a lost property office."},{"role":"assistant","content":"On my third day at the counter a woman came in to claim me."}]}
+{"instruction":"Replace the abstract emotion with an action.","input":"He was nervous about the interview.","output":"He wiped his palm on his trousers before he shook her hand."}
+{"conversations":[{"from":"human","value":"Cut the filler from 'It was at that moment that the bell rang.'"},{"from":"gpt","value":"The bell rang."}]}
 ```
 
 - El **texto sin formato** entrena cada token siguiente, incluido el marcador final añadido. Divide documentos largos por límites naturales. Cada registro inicia un contexto nuevo.
@@ -74,6 +71,18 @@ Mantén `dataset_type` en `text` y usa rutas relativas a la raíz del conjunto. 
 ```
 
 Elige `num_frames` o `fps` para vídeo. La expansión multimedia y la plantilla cuentan para `tokenizer_max_length`. El valor predeterminado es 16.384 y el rango va de 2 a 1.048.576. La inspección rechaza registros demasiado largos. La memoria y el cómputo pueden agotarse mucho antes.
+
+### Crea un ejemplo de edición a partir de una revisión
+
+Pide un borrador al modelo base, señala un fallo concreto, escribe una indicación editorial y guarda una revisión aprobada. El borrador nombra la emoción. La revisión muestra cómo actúa el tendero. Pon el diálogo hasta la petición de edición en `prompt` y solo la última respuesta en `completion`.
+
+```jsonl
+{"prompt": [{"role": "user", "content": "Show that the grocer knows Ada is short of money."}, {"role": "assistant", "content": "A wave of empathy washed over him as he sensed her unspoken struggle."}, {"role": "user", "content": "Keep the two people and the shop. Let him help without embarrassing her."}], "completion": [{"role": "assistant", "content": "Ada counted the coppers a third time. “You’ve forgotten the deposit on the jar,” said Mr Bell.\n\n“I didn’t bring a jar.”\n\nHe tipped his pencils onto the counter. “What do you call that, then?”"}]}
+```
+
+El inspector cuenta 128 tokens y supervisa 50. Con una sola lista `messages` también se aprendería el mal borrador. Separa estos registros del experimento con capítulos. Mantén juntas todas las revisiones de cada escena y excluye del entrenamiento las preguntas de evaluación.
+
+Para crear más ejemplos, llama a `reply` de la sección 6 con otra apertura dentro de `model.disable_adapter()`. Conserva el borrador intacto. Pide a una persona que edite el texto y escriba la indicación y la versión definitiva. Guarda una línea JSONL por conversación e inspecciona la carpeta antes de entrenar.
 
 ### Importa datos de Hub
 
@@ -133,34 +142,37 @@ Guarda el archivo en `config/qwen4/config.json`. Ambas rutas se interpretan desd
   "output_dir": "output/qwen4",
   "mixed_precision": "bf16",
   "gradient_checkpointing": true,
-  "tokenizer_max_length": 2048,
+  "tokenizer_max_length": 1024,
   "train_batch_size": 1,
   "gradient_accumulation_steps": 1,
   "optimizer": "torch-adamw",
-  "learning_rate": 0.0001,
+  "learning_rate": 0.00002,
   "lr_scheduler": "constant",
   "lr_warmup_steps": 0,
   "num_train_epochs": 0,
-  "max_train_steps": 4,
-  "checkpoint_step_interval": 2,
-  "eval_dataset_id": ["dev"],
+  "max_train_steps": 128,
+  "checkpoint_step_interval": 64,
+  "eval_dataset_id": [
+    "dev"
+  ],
   "evaluation_type": "text",
-  "eval_steps_interval": 2,
-  "num_eval_images": 2,
-  "validation_prompt": "Route: I forgot my login details.",
-  "validation_step_interval": 2,
-  "validation_num_inference_steps": 16,
+  "eval_steps_interval": 64,
+  "num_eval_images": 12,
+  "validation_prompt": "Continue this scene in the same voice for about 120 words. Return only the continuation.\n\nWhen Aunt May died she left me the pawnshop, on condition that I should give up gambling. I went down on the Monday to see what the place was worth, and the first thing I saw in the window was my watch.",
+  "validation_step_interval": 128,
+  "validation_num_inference_steps": 256,
   "validation_preview": true,
   "validation_preview_steps": 1,
   "seed": 42,
-  "tracker_project_name": "qwen4-routing",
-  "report_to": "none"
+  "tracker_project_name": "qwen4-prose",
+  "report_to": "none",
+  "musubi_blocks_to_swap": 1
 }
 ```
 
 El rango y alfa de 16 se aplican a las proyecciones de atención del decodificador de lenguaje. El codificador visual queda congelado. Para LoKr consulta los [ajustes de LyCORIS](../OPTIONS.es.md) y usa su formato de pesos.
 
-Para un entrenamiento real aumenta `max_train_steps` y espacia las evaluaciones y guardados. Para usar épocas, pon `max_train_steps` a 0 y `num_train_epochs` a un número positivo. Usa una carpeta de salida nueva en cada experimento.
+Esta ejecución recorre las 128 escenas una vez en una GPU. Para entrenar por épocas pon `max_train_steps` a 0 y `num_train_epochs` en un valor positivo. Usa un directorio de salida nuevo por experimento.
 
 ## 5. Inicia y sigue el progreso
 
@@ -177,7 +189,7 @@ curl -fsS http://127.0.0.1:8001/api/training/status
 curl -fsS http://127.0.0.1:8001/api/training/events
 ```
 
-En los pasos 2 y 4 se guardan puntos de control y se evalúan los datos reservados. La pérdida mide la probabilidad del siguiente token correcto dado el prefijo de referencia. La respuesta generada muestra qué sucede cuando el modelo usa su propia salida.
+Se guardan puntos de control y métricas en los pasos 64 y 128. La pérdida mide la predicción de la continuación de referencia token a token. La generación libre usa las propias palabras del modelo como contexto.
 
 | Métrica | Interpretación |
 | --- | --- |
@@ -195,60 +207,167 @@ Para reanudar usa `resume_from_checkpoint` con `"latest"` y la misma carpeta de 
 
 ## 6. Carga el adaptador y compara las respuestas
 
-Mantén `adapter_config.json` y `adapter_model.safetensors` juntos en `output/qwen4/`. Cuando se libere la GPU, guarda este código en `infer_qwen4.py`. Usa la misma revisión, procesador y formato de chat que la validación. Carga el modelo BF16 completo en una GPU.
+Mantén juntos los dos archivos PEFT en `output/qwen4/` (`adapter_config.json`, `adapter_model.safetensors`). Cuando se libere la GPU, guarda este código como `infer_qwen4.py`. La tabla permanece en CPU y los demás pesos en una GPU.
 
 ```python
+import json
+import math
 from pathlib import Path
 
 import torch
 from huggingface_hub import snapshot_download
 from peft import PeftModel
-from transformers import Qwen4MoeForConditionalGeneration
 
-from simpletuner.helpers.models.qwen4.model import REPO, REVISION, load_processor
+from simpletuner.helpers.data_backend.records import parse_record
+from simpletuner.helpers.models.qwen4.memory import offload_ngram_tables
+from simpletuner.helpers.models.qwen4.model import REPO, REVISION, encode_record, load_processor
+from simpletuner.helpers.models.qwen4.training import Qwen4TrainingModel
+from simpletuner.helpers.training.evaluation import TextModelEvaluator
 
 source = Path(snapshot_download(REPO, revision=REVISION))
 processor, encoder = load_processor(source)
 tokenizer = processor.tokenizer
-base = Qwen4MoeForConditionalGeneration.from_pretrained(
+base = Qwen4TrainingModel.from_pretrained(
     source, dtype=torch.bfloat16, attn_implementation="sdpa", use_kernels=False
-).to("cuda")
-model = PeftModel.from_pretrained(base, "output/qwen4").eval()
-
-prompt = "Route: I forgot my login details."
-ids = encoder.render_tokens(
-    [{"role": "user", "content": prompt}],
-    add_generation_prompt=True,
-    reasoning_effort="off",
 )
-x = torch.tensor([ids], device=model.device)
+offload_ngram_tables(base.model.language_model.layers)
+model = PeftModel.from_pretrained(base.to("cuda"), "output/qwen4").eval()
+
+prompt = json.loads(Path("config/qwen4/config.json").read_text())["validation_prompt"]
+instruction = prompt.split("\n\n", 1)[0]
+prompts = [
+    prompt,
+    instruction + "\n\nThe ferry was a penny each way, a fact which Mr Bell explained to his passengers "
+    "twice a day for thirty years. On Thursday a woman paid him a shilling and asked him to keep the "
+    "change until she came back.",
+    instruction + "\n\nBy the time the last train went through, Nell had darned the same sock twice. "
+    "Across the table her brother was still reading the telegram upside down.",
+]
+dev = Path("data/qwen4/dev/scenes.jsonl")
 
 
 @torch.inference_mode()
-def reply():
+def evaluate():
+    evaluator = TextModelEvaluator()
+    loss_sum = count = correct = 0
+    for line in dev.read_text(encoding="utf-8").splitlines():
+        record = parse_record(line, kind="text", root=dev.parent)
+        row = encode_record(record, encoder, processor, 1024)
+        loss, hits = model(**{k: v.to("cuda") for k, v in row.items()}, evaluator=evaluator)
+        loss_sum += loss.item()
+        count += row["labels"][:, 1:].ne(-100).sum().item()
+        correct += hits.item()
+    print(count, loss_sum / count, math.exp(loss_sum / count), correct / count)
+
+
+@torch.inference_mode()
+def reply(text):
+    ids = encoder.render_tokens(
+        [{"role": "user", "content": text}], add_generation_prompt=True, reasoning_effort="off"
+    )
+    x = torch.tensor([ids], device="cuda")
     sequence = model.generate(
         input_ids=x,
         attention_mask=torch.ones_like(x),
         do_sample=False,
-        max_new_tokens=16,
-        eos_token_id=tokenizer.eos_token_id,
-        pad_token_id=tokenizer.pad_token_id,
+        max_new_tokens=256,
+        eos_token_id=tokenizer.eos_token_id, pad_token_id=tokenizer.pad_token_id,
     )
     return tokenizer.decode(sequence[0, x.shape[1]:].tolist(), skip_special_tokens=True)
 
 
 with model.disable_adapter():
-    print("Base", reply())
-print("LoRA", reply())
+    print("Base")
+    evaluate()
+    for opening in prompts:
+        print(reply(opening))
+print("LoRA")
+evaluate()
+for opening in prompts:
+    print(reply(opening))
 ```
 
 ```bash
 python infer_qwen4.py
 ```
 
-La primera llamada desactiva el adaptador temporalmente. Ambas eligen el token más probable y muestran solo tokens nuevos. Tras cuatro pasos el texto puede ser idéntico. Compara varias solicitudes nuevas y la pérdida de evaluación antes de elegir un punto de control.
+La primera llamada desactiva el adaptador. Ambas usan decodificación voraz con un límite de 256 tokens. Cada línea indica tokens supervisados, pérdida, perplejidad y precisión. Contrasta el texto con `output/qwen4/validation_text/`.
+
+Oculta las etiquetas y lee las respuestas en voz alta. ¿Sigue siendo la voz del narrador inicial? ¿Influyen el reloj y la condición de la herencia en lo que ocurre? Marca frases que encajarían sin cambios en cualquier otra historia. Una pérdida menor en Eliot mide el ajuste a esos pasajes. No decide qué final funciona.
+
+### Qué cambió en una H100
+
+Fijamos tres inicios antes de entrenar. Este es el primer par completo, con el texto de la configuración. Las cifras corresponden al adaptador exportado y al mismo modelo congelado con el adaptador desactivado.
+
+| Modelo | Pérdida | Perplejidad | Acierto por token |
+| --- | ---: | ---: | ---: |
+| Base | 3.3727 | 29.16 | 40.20% |
+| 64 × `1e-4` | 2.7464 | 15.59 | 43.10% |
+| 128 × `1e-4` | 2.7089 | 15.01 | 43.69% |
+| 128 × `2e-5` | 2.8416 | 17.14 | 42.16% |
+
+Excluimos a Eliot del ajuste, aunque Qwen4 pudo ver los libros en el preentrenamiento. El resultado corresponde a una semilla y a un estilo concreto de prosa inglesa.
+
+**Base**
+
+> It was the one I'd wagered to Joe Bonnington in January and lost, and I stood there a moment, feeling the old heat crawl up the back of my neck. The ticket in the glass said it had been pawned that same morning. Which meant either Bonnington had moved fast, or— I turned the idea over carefully, the way you do when you don't want to look a gift horse in the mouth. Maybe somebody had found it fair and square. Maybe Aunt May had known. I bought it back for eleven shillings, which was robbery, and walked out with it ticking against my palm like a second heart. Outside, the street smelled of wet stone and coal smoke. I had a shop now, and a watch, and no intention of giving up gambling.
+
+**Tras 128 pasos · `2e-5`**
+
+> I hadn't seen it in three years. I'd pawned it in Atlantic City, the night I'd lost the car and the ring and the coat off my back. It was a good watch, too—Elgin, gold-filled, worth more than anything else in the window by a long shot. I stood there on the sidewalk and stared at it through the glass, and a man on a bench beside me lighting a cigarette said, "You want it, son?" I said I did. He said, "Then go in and buy it." I said I had no money. He said, "Then you'd better go in and sell something." I had nothing to sell. He looked at me a long time, and then he reached into his pocket and put a dollar on the ledge between us, and walked away before I could say a word.
+
+Prefiero el diálogo de la LoRA sobre comprar y vender. «Elgin, gold-filled» describe lo que vería un prestamista. La base usa un símil conocido, «ticking against my palm like a second heart», aunque su última frase retoma mejor la promesa a la tía May. Con `1e-4` ambos checkpoints puntuaron mejor en Eliot y cayeron en repeticiones en los tres inicios con decodificación voraz. Con `2e-5` la escena del reloj mantuvo la coherencia. Tenlo en cuenta al elegir el checkpoint.
+
+Cada fila indica pasos y tasa de aprendizaje. Recargamos los adaptadores en una H100 con BF16, Transformers 5.27.1, Flash Linear Attention 0.6.2 y causal-conv1d 1.7.0 compilado para Hopper. Las muestras del entrenador con precisión mixta difirieron de la generación independiente. Compara ambas versiones en el mismo proceso. Con la tasa menor los otros dos casos evitaron los bucles, pero el del telegrama copió el inicio y confundió quién tenía el calcetín.
 
 ## 7. Amplía el entrenamiento
+
+### Prueba con un capítulo entero
+
+Subir el límite por sí solo deja los ejemplos intactos. Aquí cada entrada contiene el capítulo completo salvo el final reservado. Siete registros superan los 8192 tokens y los ocho caben en 16 384. El máximo es 10 608. Solo 1283 de los 75 452 tokens son objetivos, así que cuenta también el coste de leer el contexto.
+
+```bash
+simpletuner text inspect data/qwen4/long --trust-remote-code --context-length 16384
+```
+
+Detén el primer servidor al terminar el entrenamiento. Ejecuta esto una vez desde la raíz del repositorio para crear un plan y una salida separados. Empieza con el modelo base sin reanudar la ejecución corta. Mantén el lote en uno y la recomputación de activaciones habilitada.
+
+```bash
+python - <<'PY'
+import json
+from pathlib import Path
+
+src = Path("config/qwen4")
+dst = Path("config/qwen4-long")
+dst.mkdir()
+plan = json.loads((src / "multidatabackend.json").read_text())
+plan[0]["instance_data_dir"] = "data/qwen4/long"
+(dst / "multidatabackend.json").write_text(json.dumps(plan, indent=2))
+
+cfg = json.loads((src / "config.json").read_text())
+cfg.update(
+    data_backend_config="config/qwen4-long/multidatabackend.json",
+    output_dir="output/qwen4-long",
+    tokenizer_max_length=16384,
+    musubi_blocks_to_swap=12,
+    learning_rate=0.0001,
+    max_train_steps=8,
+    checkpoint_step_interval=8,
+    eval_steps_interval=8,
+    validation_step_interval=8,
+)
+del cfg["validation_prompt"]
+cfg["validation_preview"] = False
+(dst / "config.json").write_text(json.dumps(cfg, indent=2))
+PY
+simpletuner server --port 8001 --env qwen4-long
+```
+
+Probamos los ocho ejemplos en una H100 de 80 GB con intercambio de 12 bloques y `learning_rate` en `0.0001`. Se guardó `checkpoint-8` y se evaluaron 2035 tokens con una perplejidad de 23,52.
+
+La evaluación sigue usando contextos cortos. Para medir la memoria a distancia, reserva otros capítulos, introduce un dato al principio y escribe un final que dependa de él. Puntúa el mismo final con todo el contexto y solo con los dos últimos párrafos. Para 32K une capítulos consecutivos del mismo libro en orden antes de separar el final, usa `--context-length 32768` y ajusta `tokenizer_max_length` al mismo valor. Comprueba la memoria con la entrada más larga.
+
+### Otras opciones de memoria y rendimiento
 
 - **INT8 solo para pesos** admite `int8-quanto`, `int8-torchao` e `int8-sdnq` en `base_model_precision`. Usa `quantize_via` con `cpu` para evitar cargar primero la base densa en la GPU. También admite `pipeline` y `accelerator`.
 - **Descarga a CPU** con `musubi_blocks_to_swap` (1–39) o `ramtorch` en CUDA/ROCm. Ambos mantienen la tabla de n-gramas en CPU. Musubi mueve bloques enteros. RamTorch transfiere proyecciones y deja los expertos empaquetados en el acelerador. Reserva RAM para la tabla y las transferencias.

@@ -9,7 +9,7 @@ En el creador de entornos y el asistente de configuración de la WebUI, seleccio
 
 ## Entrenamiento de modelos de texto
 
-La [guía de Qwen4](quickstart/QWEN4.es.md) entrena un clasificador de solicitudes en cuatro pasos y vuelve a cargar el adaptador para inferencia. Elige `qwen4` para generar texto. Qwen Image y Qwen Edit generan imágenes.
+La [guía de Qwen4](quickstart/QWEN4.es.md) entrena una LoRA para continuar escenas de novelas, compara el resultado con el modelo base a partir del mismo inicio y muestra cómo entrenar con capítulos enteros.
 
 **Elige el objetivo.** Usa registros `text` para continuar el preentrenamiento prediciendo cada token siguiente. Para el ajuste supervisado, los pares `prompt` y `completion` o las listas `messages` entrenan las respuestas del asistente. Ambos métodos usan LoRA o LoKr con la base congelada.
 

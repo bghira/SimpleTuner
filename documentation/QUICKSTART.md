@@ -9,7 +9,7 @@ In the WebUI environment creator and setup wizard, select the model family first
 
 ## Training text models
 
-The [Qwen4 quickstart](quickstart/QWEN4.md) trains a support-ticket classifier in four steps and reloads the adapter for inference. Choose `qwen4` for text output. Qwen Image and Qwen Edit generate images.
+The [Qwen4 quickstart](quickstart/QWEN4.md) trains a prose continuation LoRA on human-written chapters, compares it with the base on the same opening and shows how to train on a full chapter.
 
 **Choose the objective.** Use `text` records for continued pretraining on all next tokens. For supervised fine-tuning, `prompt` and `completion` pairs or `messages` train on the assistant answers. Both paths use LoRA or LoKr with a frozen base.
 
