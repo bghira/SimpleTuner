@@ -1,6 +1,6 @@
 # SimpleTuner
 
-**SimpleTuner** एक मल्टी‑मोडल diffusion मॉडल fine‑tuning टूलकिट है जो सरलता और समझने में आसानी पर केंद्रित है।
+**SimpleTuner** से [Qwen4](quickstart/QWEN4.hi.md) जैसे बड़े भाषा मॉडल (LLM) के साथ-साथ इमेज, वीडियो और ऑडियो मॉडल भी प्रशिक्षित करें।
 
 <div class="grid cards" markdown>
 
@@ -100,6 +100,7 @@
 
 ## विशेषताएँ
 
+- **LLM प्रशिक्षण** — कच्चे टेक्स्ट के नमूने लेकर प्रीट्रेनिंग जारी रखें या जवाबों, बातचीत और टूल कॉल से Qwen4 को फ़ाइन-ट्यून करें। उपयोगकर्ता के संदेशों में इमेज और वीडियो भी रख सकते हैं।
 - **मल्टी‑मोडल प्रशिक्षण** - छवि, वीडियो, और ऑडियो जनरेशन मॉडल्स
 - **वेब UI और API** - ब्राउज़र से ट्रेन करें या REST से ऑटोमेट करें
 - **CaptionFlow captioning** - Web UI job queue से local GPUs पर captions generate करें
@@ -112,6 +113,7 @@
 
 | प्रकार | मॉडल |
 |------|--------|
+| **भाषा मॉडल** | [Qwen4-35B-A3B](quickstart/QWEN4.hi.md) |
 | **छवि** | [HDiT+](quickstart/HDIT_PLUS.hi.md), [MiniMax H3 Image](quickstart/MINIMAX_H3.md), Flux.1/2, [FLUX.3 Image Klein](quickstart/FLUX3_IMAGE.hi.md), [MOSS-Image](quickstart/MOSS_IMAGE.hi.md), SD3, SDXL, Chroma, Auraflow, PixArt, Sana, Lumina2, HiDream, और अधिक |
 | **वीडियो** | Wan, LTX Video, Hunyuan Video, Kandinsky 5, [Kandinsky 6](quickstart/KANDINSKY6_VIDEO.hi.md), LongCat |
 | **ऑडियो** | ACE-Step |

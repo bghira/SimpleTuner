@@ -2,6 +2,8 @@
 
 > ℹ️ オプトイン設定の `report_to`、`push_to_hub`、または手動で設定されたwebhook以外、いかなる第三者にもデータは送信されません。
 
+**SimpleTuner** では画像、動画、音声モデルに加え、[Qwen4](/documentation/quickstart/QWEN4.ja.md) などの大規模言語モデル（LLM）を学習できます。
+
 **SimpleTuner**は、シンプルさに重点を置いており、コードを理解しやすくすることに焦点を当てています。このコードベースは共有の学術的な取り組みとして機能し、貢献を歓迎します。
 
 コミュニティに参加したい場合は、Terminus Research Groupを通じて[Discord](https://discord.gg/JGkSwEbjRb)で見つけることができます。
@@ -45,13 +47,14 @@
 
 ## 機能
 
-SimpleTunerは、一貫した機能可用性を持つ複数の拡散モデルアーキテクチャにわたる包括的なトレーニングサポートを提供します:
+SimpleTuner は同じ WebUI、CLI、API で拡散モデルと自己回帰モデルの学習に対応します。
 
 ### コアトレーニング機能
 
 - **ユーザーフレンドリーなWeb UI** - 洗練されたダッシュボードを通じてトレーニングライフサイクル全体を管理
 - **マルチモーダルトレーニング** - **画像、動画、音声**生成モデルのための統合パイプライン
-- **マルチGPUトレーニング** - 自動最適化による複数GPU間の分散トレーニング
+- **LLM の学習** — 生テキストからサンプリングして継続事前学習を行うか、回答、会話、ツール呼び出しで Qwen4 を微調整します。ユーザーメッセージには画像や動画も含められます。
+- **複数 GPU・複数ノード** — SimpleTuner の分散学習機能は無料です。ご自身の機材を使うか、計算資源の提供元に利用料を支払います。
 - **高度なキャッシング** - より高速なトレーニングのために、画像、動画、音声、キャプション埋め込みをディスクにキャッシュ
 - **CaptionFlow連携** - [bghira/CaptionFlow](https://github.com/bghira/CaptionFlow)を使い、Web UIのジョブキューからローカルGPUでdataset captionsを生成できます。詳しくは[CaptionFlow連携ガイド](/documentation/CAPTIONFLOW.ja.md)を参照してください
 - **アスペクト比バケッティング** - さまざまな画像/動画サイズとアスペクト比のサポート
@@ -114,6 +117,7 @@ SimpleTunerは以下のモデルファミリーをサポートしています。
 | **MiniMax H3** | 33B | MiniMax H3 Community License | 条件付き（地域除外あり；米国/EU/英国/韓国は認可が必要） |
 | **OmniGen** | 3.8B | MIT | 可 |
 | **PixArt Sigma** | 0.6B-0.9B | OpenRAIL++ | 可（制限あり） |
+| **[Qwen4-35B-A3B](/documentation/quickstart/QWEN4.ja.md)** | 35B + 20.5B PLE | Apache-2.0 | 可 |
 | **Qwen Image** | 20B | Apache-2.0 | 可 |
 | **Sana** | 0.6B-4.8B | Apache-2.0 | 可 |
 | **Sana Video** | 2B | Apache-2.0 | 可 |
@@ -184,6 +188,7 @@ SimpleTunerは以下のモデルファミリーをサポートしています。
 - **[HiDreamガイド](/documentation/quickstart/HIDREAM.md)** - 高度な機能を備えたMoEモデル
 - **[Cosmos2ガイド](/documentation/quickstart/COSMOS2IMAGE.md)** - マルチモーダル画像生成
 - **[OmniGenガイド](/documentation/quickstart/OMNIGEN.md)** - 統合画像生成モデル
+- **[Qwen4 LoRA](/documentation/quickstart/QWEN4.ja.md)** — LoRA を学習し、評価用テキストで検証してから、出力した PEFT アダプターで推論する
 - **[Qwen Imageガイド](/documentation/quickstart/QWEN_IMAGE.md)** - 20Bパラメータ大規模トレーニング
 - **[Stable Cascade Stage Cガイド](/documentation/quickstart/STABLE_CASCADE_C.ja.md)** - 結合されたprior+decoder検証を備えたPrior LoRA
 - **[Kandinsky 5.0 Imageガイド](/documentation/quickstart/KANDINSKY5_IMAGE.md)** - Qwen2.5-VL + Flux VAEを使用した画像生成
@@ -200,6 +205,8 @@ SimpleTunerは以下のモデルファミリーをサポートしています。
 - **Apple**: LoRAトレーニング用にM3 Max+、24GB+のユニファイドメモリ
 
 ### モデルサイズ別のメモリガイドライン
+
+**Qwen4** は BF16 の重みだけで約 104 GiB を使用します。INT8 と CPU オフロードについては [Qwen4 ガイド](/documentation/quickstart/QWEN4.ja.md)をご覧ください。
 
 - **大規模モデル（12B+）**: Full-rankにはA100-80G、LoRA/LycorisにはFFFF24G+
 - **中規模モデル（2B-8B）**: LoRAには16G+、Full-rankトレーニングには40G+

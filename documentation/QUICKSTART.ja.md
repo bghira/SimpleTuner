@@ -7,6 +7,16 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 
 **注意**: より高度な設定については、[チュートリアル](TUTORIAL.md)および[オプションリファレンス](OPTIONS.md)を参照してください。
 
+## テキストモデルの学習
+
+[Qwen4 クイックスタート](quickstart/QWEN4.ja.md)では、小説を使って続きを書く LoRA を学習し、同じ書き出しでベースモデルと比較します。章全体を使った学習方法も紹介します。
+
+**目的を選ぶ。** 継続事前学習には `text` レコードを使い、各位置で次のトークンを予測します。教師あり微調整では `prompt` と `completion` の組、または `messages` でアシスタントの応答を学習します。どちらもベースを凍結して LoRA か LoKr を使います。
+
+**データを確認する。** `dataset_type: "text"` のローカルフォルダーを追加し、`simpletuner text inspect` でトークン数を確認します。メディアもコンテキストを消費します。**Validation → Held-out text datasets** で別のフォルダーの ID を選んで評価用にします。
+
+**進捗を測る。** `evaluation_type` を `text` にし、ステップまたはエポック単位で損失、パープレキシティ、トークン正解率を測定します。検証プロンプトとプレビューを有効にすると、応答をリアルタイムで確認できます。
+
 ## モデル別クイックスタートガイド
 
 | モデル | パラメータ | ガイド |
@@ -44,6 +54,7 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 | MOSS-Image | 5B | [MOSS_IMAGE.md](quickstart/MOSS_IMAGE.ja.md) |
 | OmniGen | 3.8B | [OMNIGEN.ja.md](quickstart/OMNIGEN.ja.md) |
 | PixArt Sigma | 0.6B-0.9B | [SIGMA.ja.md](quickstart/SIGMA.ja.md) |
+| Qwen4-35B-A3B | 35B + 20.5B PLE | [QWEN4.ja.md](quickstart/QWEN4.ja.md) |
 | Qwen Image 2.1 / Qwen Image | 7B / 20B | [QWEN_IMAGE_2-1.ja.md](quickstart/QWEN_IMAGE_2-1.ja.md)<br>[QWEN_IMAGE.ja.md](quickstart/QWEN_IMAGE.ja.md)<br>[QWEN_EDIT.ja.md](quickstart/QWEN_EDIT.ja.md) |
 | Sana | 0.6B-4.8B | [SANA.ja.md](quickstart/SANA.ja.md) |
 | Sana Video | 2B | [SANAVIDEO.ja.md](quickstart/SANAVIDEO.ja.md) |
@@ -97,6 +108,7 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 | MOSS-Image | ✓ | ✓ | ✓ | ✗ | ✗ |
 | OmniGen | ✓ | ✓ | ✓ | ✗ | ✗ |
 | PixArt Sigma | ✗ | ✓ | ✓ | ✓ | ✗ |
+| Qwen4 | ✓ | ✓ LoKr | ✗ | ✗ | 画像・動画は任意 |
 | Qwen Image | ✓ | ✓ | ✓* | ✗ | ✓ req (Edit) |
 | Sana | ✗ | ✓ | ✓ | ✗ | ✗ |
 | Sana Video | ✓ | ✓ | ✓ | ✗ | ✗ |
@@ -148,6 +160,7 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 | MOSS-Image | int8 / fp8 | bf16 |
 | OmniGen | int8/fp8 optional | bf16 |
 | PixArt Sigma | int8 optional | bf16 |
+| Qwen4 | INT8 (Quanto, TorchAO, SDNQ) | bf16 |
 | Qwen Image 2.1 / Qwen Image | 2.1: 任意; v1.0/v2.0: int8/nf4 | bf16 |
 | Sana | int8 optional | bf16 |
 | Sana Video | not recommended for full | bf16 |
@@ -199,6 +212,7 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 | MOSS-Image | ✓ | ✓ | ✓ | ✓ |
 | OmniGen | ✓ | ✗ | ✗ | ✗ |
 | PixArt Sigma | ✓ | ✓ | ✓ | ✗ |
+| Qwen4 | ✓ | ✓ | ✓ | ✗ |
 | Qwen Image | ✓ | ✓ | ✓ | ✗ |
 | Sana | ✓ | ✓ | ✓ | ✗ |
 | Sana Video | ✓ | ✓ | ✓ | ✗ |
@@ -252,6 +266,7 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 | MOSS-Image | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | OmniGen | flow matching | ✓ | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | PixArt Sigma | epsilon | ✗ | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Qwen4 | 次トークン予測 | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
 | Qwen Image | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Sana | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Sana Video | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✓ |
@@ -303,6 +318,7 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 | MOSS-Image | Qwen3.5-9B | 9B | FLUX.2 VAE |
 | OmniGen | Integrated OmniGen encoder | not specified | AutoencoderKL |
 | PixArt Sigma | T5 XXL v1.1 | 11B | AutoencoderKL |
+| Qwen4 | 独立したエンコーダーなし | — | — |
 | Qwen Image 2.1 / Qwen Image | Qwen3-VL / Qwen2.5-VL | 8B / 7B | Qwen Image 2.1 VAE / Qwen Image VAE |
 | Sana | Gemma2 2B-IT | 2B | Sana AutoencoderDC |
 | Sana Video | Gemma 2 | 2B | Wan VAE |

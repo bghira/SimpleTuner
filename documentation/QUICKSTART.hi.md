@@ -7,6 +7,16 @@ WebUI के एनवायरनमेंट क्रिएटर और स�
 
 **नोट**: अधिक उन्नत कॉन्फ़िगरेशनों के लिए, [ट्यूटोरियल](TUTORIAL.md) और [options reference](OPTIONS.md) देखें।
 
+## टेक्स्ट मॉडल का प्रशिक्षण
+
+[Qwen4 गाइड](quickstart/QWEN4.hi.md) में उपन्यासों के अंशों से आगे की कहानी लिखने वाली LoRA को प्रशिक्षित करें, एक ही शुरुआत पर बेस मॉडल से तुलना करें और पूरे अध्याय पर प्रशिक्षण आज़माएँ।
+
+**उद्देश्य चुनें।** प्रीट्रेनिंग जारी रखने के लिए `text` रिकॉर्ड से हर अगले टोकन की भविष्यवाणी करें। सुपरवाइज़्ड फ़ाइन-ट्यूनिंग में `prompt` और `completion` की जोड़ी या `messages` से असिस्टेंट के जवाबों पर प्रशिक्षण होता है। दोनों में बेस मॉडल को स्थिर रखकर LoRA या LoKr का उपयोग होता है।
+
+**डेटा जाँचें।** `dataset_type: "text"` वाला स्थानीय फ़ोल्डर जोड़ें और `simpletuner text inspect` से टोकन गिनें। मीडिया भी कॉन्टेक्स्ट लेता है। **Validation → Held-out text datasets** में दूसरे फ़ोल्डर की ID मूल्यांकन के लिए चुनें।
+
+**प्रगति मापें।** `evaluation_type` में `text` चुनें और लॉस, परप्लेक्सिटी व टोकन सटीकता के लिए स्टेप या एपॉक का अंतराल तय करें। वैलिडेशन प्रॉम्प्ट के साथ प्रीव्यू चालू करने पर जवाब लाइव दिखते हैं।
+
 ## मॉडल क्विकस्टार्ट गाइड
 
 | मॉडल | पैरामीटर | गाइड |
@@ -44,6 +54,7 @@ WebUI के एनवायरनमेंट क्रिएटर और स�
 | MOSS-Image | 5B | [MOSS_IMAGE.md](quickstart/MOSS_IMAGE.hi.md) |
 | OmniGen | 3.8B | [OMNIGEN.hi.md](quickstart/OMNIGEN.hi.md) |
 | PixArt Sigma | 0.6B-0.9B | [SIGMA.hi.md](quickstart/SIGMA.hi.md) |
+| Qwen4-35B-A3B | 35B + 20.5B PLE | [QWEN4.hi.md](quickstart/QWEN4.hi.md) |
 | Qwen Image 2.1 / Qwen Image | 7B / 20B | [QWEN_IMAGE_2-1.hi.md](quickstart/QWEN_IMAGE_2-1.hi.md)<br>[QWEN_IMAGE.hi.md](quickstart/QWEN_IMAGE.hi.md)<br>[QWEN_EDIT.hi.md](quickstart/QWEN_EDIT.hi.md) |
 | Sana | 0.6B-4.8B | [SANA.hi.md](quickstart/SANA.hi.md) |
 | Sana Video | 2B | [SANAVIDEO.hi.md](quickstart/SANAVIDEO.hi.md) |
@@ -97,6 +108,7 @@ WebUI के एनवायरनमेंट क्रिएटर और स�
 | MOSS-Image | ✓ | ✓ | ✓ | ✗ | ✗ |
 | OmniGen | ✓ | ✓ | ✓ | ✗ | ✗ |
 | PixArt Sigma | ✗ | ✓ | ✓ | ✓ | ✗ |
+| Qwen4 | ✓ | ✓ LoKr | ✗ | ✗ | वैकल्पिक इमेज और वीडियो |
 | Qwen Image | ✓ | ✓ | ✓* | ✗ | ✓ req (Edit) |
 | Sana | ✗ | ✓ | ✓ | ✗ | ✗ |
 | Sana Video | ✓ | ✓ | ✓ | ✗ | ✗ |
@@ -148,6 +160,7 @@ WebUI के एनवायरनमेंट क्रिएटर और स�
 | MOSS-Image | int8 / fp8 | bf16 |
 | OmniGen | int8/fp8 optional | bf16 |
 | PixArt Sigma | int8 optional | bf16 |
+| Qwen4 | INT8 (Quanto, TorchAO, SDNQ) | bf16 |
 | Qwen Image 2.1 / Qwen Image | 2.1: वैकल्पिक; v1.0/v2.0: int8/nf4 | bf16 |
 | Sana | int8 optional | bf16 |
 | Sana Video | not recommended for full | bf16 |
@@ -199,6 +212,7 @@ WebUI के एनवायरनमेंट क्रिएटर और स�
 | MOSS-Image | ✓ | ✓ | ✓ | ✓ |
 | OmniGen | ✓ | ✗ | ✗ | ✗ |
 | PixArt Sigma | ✓ | ✓ | ✓ | ✗ |
+| Qwen4 | ✓ | ✓ | ✓ | ✗ |
 | Qwen Image | ✓ | ✓ | ✓ | ✗ |
 | Sana | ✓ | ✓ | ✓ | ✗ |
 | Sana Video | ✓ | ✓ | ✓ | ✗ |
@@ -252,6 +266,7 @@ WebUI के एनवायरनमेंट क्रिएटर और स�
 | MOSS-Image | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | OmniGen | flow matching | ✓ | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | PixArt Sigma | epsilon | ✗ | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Qwen4 | अगले टोकन की भविष्यवाणी | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
 | Qwen Image | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Sana | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Sana Video | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✓ |
@@ -303,6 +318,7 @@ WebUI के एनवायरनमेंट क्रिएटर और स�
 | MOSS-Image | Qwen3.5-9B | 9B | FLUX.2 VAE |
 | OmniGen | Integrated OmniGen encoder | not specified | AutoencoderKL |
 | PixArt Sigma | T5 XXL v1.1 | 11B | AutoencoderKL |
+| Qwen4 | अलग एनकोडर नहीं | — | — |
 | Qwen Image 2.1 / Qwen Image | Qwen3-VL / Qwen2.5-VL | 8B / 7B | Qwen Image 2.1 VAE / Qwen Image VAE |
 | Sana | Gemma2 2B-IT | 2B | Sana AutoencoderDC |
 | Sana Video | Gemma 2 | 2B | Wan VAE |

@@ -1,6 +1,6 @@
 # SimpleTuner
 
-**SimpleTuner** 是一个专注于简洁易用的多模态扩散模型微调工具包。
+使用 **SimpleTuner** 训练 [Qwen4](quickstart/QWEN4.zh.md) 等大语言模型（LLM），也可训练图像、视频和音频模型。
 
 <div class="grid cards" markdown>
 
@@ -100,6 +100,7 @@
 
 ## 功能特性
 
+- **大语言模型训练** — 从纯文本采样进行持续预训练，或使用问答、对话和工具调用微调 Qwen4。用户消息中可包含图像和视频。
 - **多模态训练** - 图像、视频和音频生成模型
 - **Web 界面和 API** - 通过浏览器或 REST 自动化训练
 - **CaptionFlow 描述生成** - 通过 Web UI 作业队列使用本地 GPU 生成 captions
@@ -112,6 +113,7 @@
 
 | 类型 | 模型 |
 |------|------|
+| **语言模型** | [Qwen4-35B-A3B](quickstart/QWEN4.zh.md) |
 | **图像** | [HDiT+](quickstart/HDIT_PLUS.zh.md), [MiniMax H3 Image](quickstart/MINIMAX_H3.md), Flux.1/2, [FLUX.3 Image Klein](quickstart/FLUX3_IMAGE.zh.md), [MOSS-Image](quickstart/MOSS_IMAGE.zh.md)、SD3、SDXL、Chroma、Auraflow、PixArt、Sana、Lumina2、HiDream 等 |
 | **视频** | Wan、LTX Video、Hunyuan Video、Kandinsky 5、[Kandinsky 6](quickstart/KANDINSKY6_VIDEO.zh.md)、LongCat |
 | **音频** | ACE-Step |

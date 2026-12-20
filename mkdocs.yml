@@ -1,5 +1,5 @@
 site_name: SimpleTuner
-site_description: Multi-modal diffusion model fine-tuning toolkit
+site_description: Train language, image, video and audio models with SimpleTuner
 site_url: https://bghira.github.io/SimpleTuner/
 repo_url: https://github.com/bghira/SimpleTuner
 repo_name: bghira/SimpleTuner
@@ -73,6 +73,7 @@ plugins:
             Local Training Metrics: 本地训练指标
             Tutorials: 教程
             Model Guides: 模型指南
+            Language Models: 语言模型
             Image Models: 图像模型
             Video Models: 视频模型
             Audio Models: 音频模型
@@ -93,6 +94,7 @@ plugins:
             Local Training Metrics: ローカル学習メトリクス
             Tutorials: チュートリアル
             Model Guides: モデルガイド
+            Language Models: 言語モデル
             Image Models: 画像モデル
             Video Models: 動画モデル
             Audio Models: 音声モデル
@@ -113,6 +115,7 @@ plugins:
             Local Training Metrics: स्थानीय प्रशिक्षण मेट्रिक्स
             Tutorials: ट्यूटोरियल
             Model Guides: मॉडल गाइड
+            Language Models: भाषा मॉडल
             Image Models: इमेज मॉडल
             Video Models: वीडियो मॉडल
             Audio Models: ऑडियो मॉडल
@@ -135,6 +138,7 @@ plugins:
             Quick Start: 빠른 시작
             Tutorials: 튜토리얼
             Model Guides: 모델 가이드
+            Language Models: 언어 모델
             Image Models: 이미지 모델
             Video Models: 비디오 모델
             Audio Models: 오디오 모델
@@ -152,6 +156,7 @@ plugins:
             Local Training Metrics: Metricas locais de treinamento
             Tutorials: Tutoriais
             Model Guides: Guias de modelos
+            Language Models: Modelos de linguagem
             Image Models: Modelos de imagem
             Video Models: Modelos de video
             Audio Models: Modelos de audio
@@ -176,6 +181,7 @@ plugins:
             Local Training Metrics: Métricas locales de entrenamiento
             Tutorials: Tutoriales
             Model Guides: Guías de modelos
+            Language Models: Modelos de lenguaje
             Image Models: Modelos de imagen
             Video Models: Modelos de video
             Audio Models: Modelos de audio
@@ -257,6 +263,8 @@ nav:
 
   - Model Guides:
     - quickstart/index.md
+    - Language Models:
+      - Qwen4-35B-A3B: quickstart/QWEN4.md
     - Image Models:
       - Flux.1: quickstart/FLUX.md
       - Flux.2: quickstart/FLUX2.md
