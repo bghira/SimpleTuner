@@ -479,9 +479,10 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
         client.account_id = AsyncMock(return_value=1)
         client._request = AsyncMock(
             side_effect=[
-                b'{"instances":[{"id":2,"label":"worker"}]}',
+                b'{"success":true,"instances":[{"id":1,"label":"other"}],"next_token":"next"}',
+                b'{"success":true,"instances":[{"id":2,"label":"worker"}],"next_token":null}',
                 b'{"success":true}',
-                b'{"instances":[]}',
+                b'{"success":true,"instances":[],"next_token":null}',
             ]
         )
         with self.assertRaises(ValueError):

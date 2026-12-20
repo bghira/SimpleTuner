@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+from collections.abc import AsyncIterator
 from typing import Literal
 
 import httpx
@@ -16,8 +17,9 @@ from ..worker_credentials import hash_token
 from .vast_volume import VAST_MOUNT, volume_worker_args
 from .worker_costs import Rate, RentalConflict, WorkerCost
 
-VAST_API_URL = "https://console.vast.ai/api/v0"
-VAST_OFFERS_URL = f"{VAST_API_URL}/bundles/"
+VAST_API_URL = "https://console.vast.ai/api"
+VAST_OFFERS_URL = f"{VAST_API_URL}/v0/bundles/"
+VAST_INSTANCE_LIST_URL = f"{VAST_API_URL}/v1/instances/"
 # ISO 3166-1 alpha-2 codes. Vast reports a country code at the end of geolocation.
 VAST_COUNTRY_CODES = (
     "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ "
@@ -416,7 +418,7 @@ class VastClient:
 
     async def _request(self, method: str, path: str, **kwargs) -> bytes:
         async with httpx.AsyncClient(
-            base_url=VAST_API_URL, headers={"Authorization": f"Bearer {self._token}"}, timeout=12
+            base_url=f"{VAST_API_URL}/v0", headers={"Authorization": f"Bearer {self._token}"}, timeout=12
         ) as client:
             response = await client.request(method, path, **kwargs)
             response.raise_for_status()
@@ -428,39 +430,41 @@ class VastClient:
     async def account_id(self) -> int:
         return int(json.loads(await self._request("GET", "users/current/"))["id"])
 
+    async def _pages(self, path: str, **params) -> AsyncIterator[dict]:
+        seen = set()
+        while True:
+            page = json.loads(await self._request("GET", path, params=params))
+            if not isinstance(page, dict) or page.get("success") is not True or "next_token" not in page:
+                raise ValueError("Unable to verify Vast page")
+            yield page
+            token = page["next_token"]
+            if token is None:
+                return
+            if not isinstance(token, str) or not token or token in seen:
+                raise ValueError("Invalid Vast pagination cursor")
+            seen.add(token)
+            params["after_token"] = token
+
     async def charges(self, now: int):
         """Fetch whole contract totals including transfers, without counting child items twice."""
         filters = {"day": {"gte": now - 31 * 86400, "lte": now}, "type": {"in": ["instance", "volume"]}}
-        params = {"select_filters": json.dumps(filters), "format": "table", "limit": 500}
         result = {}
-        seen = set()
-        while True:
-            page = json.loads(await self._request("GET", "charges", params=params))
-            if page["success"] is not True:
-                raise ValueError("Unable to verify charges")
+        async for page in self._pages("charges", select_filters=json.dumps(filters), format="table", limit=500):
             for item in page["results"]:
                 start, end, amount = int(item["start"]), int(item["end"]), float(item["amount"])
                 if start >= end or not math.isfinite(amount) or amount < 0:
                     raise ValueError("Invalid charge interval")
                 result.setdefault(item["source"], []).append((start, end, amount))
-            token = page["next_token"]
-            if not token:
-                return result
-            if token in seen:
-                raise ValueError("Duplicate charges cursor")
-            seen.add(token)
-            params["after_token"] = token
+        return result
 
     async def _instances(self) -> list[dict]:
-        result = json.loads(await self._request("GET", "instances/"))
-        if (
-            not isinstance(result, dict)
-            or result.get("success") is False
-            or not isinstance(result.get("instances"), list)
-            or any(not isinstance(item, dict) or not item.get("id") for item in result["instances"])
-        ):
-            raise ValueError("Unable to verify Vast inventory")
-        return result["instances"]
+        instances = []
+        async for page in self._pages(VAST_INSTANCE_LIST_URL):
+            items = page.get("instances")
+            if not isinstance(items, list) or any(not isinstance(item, dict) or not item.get("id") for item in items):
+                raise ValueError("Unable to verify Vast inventory")
+            instances.extend(items)
+        return instances
 
     async def list_instances(self) -> list[VastInstance]:
         return [VastInstance.model_validate(item) for item in await self._instances()]
