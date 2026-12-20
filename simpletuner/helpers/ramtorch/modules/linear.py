@@ -142,11 +142,14 @@ def _dense_weight_for_linear(weight, *, device=None, dtype=None):
 def _record_stream_if_supported(tensor: torch.Tensor | None, stream) -> None:
     if tensor is None:
         return
-    try:
+    # Quantized wrappers can lack record_stream. Their payloads own the CUDA allocations.
+    flatten = getattr(tensor, "__tensor_flatten__", None)
+    if flatten is not None:
+        names, _ = flatten()
+        for name in names:
+            _record_stream_if_supported(getattr(tensor, name), stream)
+    else:
         tensor.record_stream(stream)
-    except (AssertionError, NotImplementedError) as exc:
-        if "record_stream" not in str(exc):
-            raise
 
 
 def _evict_backward_resident_entry(state, key, device):
