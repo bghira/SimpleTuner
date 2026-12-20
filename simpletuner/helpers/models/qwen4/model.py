@@ -11,6 +11,7 @@ from peft import PeftModel
 from safetensors.torch import load_file, save_file
 from torch.nn.utils.rnn import pad_sequence
 from transformers.dynamic_module_utils import get_class_from_dynamic_module
+from transformers.utils import is_triton_available
 
 from simpletuner.helpers.acceleration import AccelerationBackend, AccelerationPreset
 from simpletuner.helpers.models.common import ModelFoundation, ModelTypes, PipelineTypes, PredictionTypes
@@ -30,11 +31,26 @@ DEFAULT_CONTEXT_LENGTH = 16384
 
 def next_token_loss(hidden, weight, labels):
     targets = labels[:, 1:]
-    supervised = targets.ne(-100)
+    rows, tokens = torch.where(targets.ne(-100))
+    states = hidden[rows, tokens].to(weight.dtype)
+    labels = targets[rows, tokens]
+    if (
+        states.is_cuda
+        and torch.version.cuda is not None
+        and states.dtype == torch.bfloat16
+        and states.requires_grad
+        and not weight.requires_grad
+        and states.shape[0] > 0
+        and is_triton_available()
+    ):
+        from .frozen_head import FrozenHeadLoss
+
+        return FrozenHeadLoss.apply(states, weight, labels)
+
     return torch.nn.functional.linear_cross_entropy(
-        hidden[:, :-1][supervised],
+        states,
         weight,
-        targets[supervised],
+        labels,
         options=torch.nn.LinearCrossEntropyOptions(batch_chunk_size=128),
     )
 

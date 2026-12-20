@@ -74,6 +74,8 @@ Usa `--musubi_blocks_to_swap` (1–39) para descargar bloques del decodificador 
 
 En Qwen4, `--attention_mechanism=kohaku-fa-auto` usa KohakuFA-CuTe para las operaciones de entrenamiento compatibles en las GPU NVIDIA admitidas. Para exigir KohakuFA, usa `--attention_mechanism=kohaku-fa` con BF16 o FP16. CuTe comparte las dos cabezas de clave y valor entre las 16 cabezas de consulta y conserva la máscara booleana del indexador. La atención visual también usa el backend elegido. La atención lineal recurrente no cambia. Ambos modos de Kohaku admiten Qwen4 en B200/B300 con las mismas dependencias de CuTe. Para secuencias de 513 a 8192 tokens, CuTe procesa todas las consultas indexadas en una llamada por capa. Para secuencias más largas, divide la atención en bloques para limitar la memoria de la máscara.
 
+En CUDA con Triton, el entrenamiento de Qwen4 con la capa de salida BF16 congelada calcula la entropía cruzada por bloques y acumula la pérdida en FP32.
+
 Usa `--dynamo_backend=inductor --dynamo_use_regional_compilation --dynamo_wrapper=cpp` para compilar las capas repetidas del decodificador de Qwen4. El codificador visual y la capa de salida del modelo de lenguaje se ejecutan sin compilar. Si la longitud de las secuencias varía entre lotes, activa `--dynamo_dynamic` para reducir las recompilaciones. Con RamTorch, deja desactivado `--dynamo_fullgraph` para que las funciones de precarga se ejecuten fuera de los grafos compilados.
 
 ### `--model_flavour`

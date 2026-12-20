@@ -74,6 +74,8 @@ Qwen4 の LoRA と LoKr では、`--base_model_precision` (`int8-quanto`, `int8-
 
 Qwen4 では、`--attention_mechanism=kohaku-fa-auto` を指定すると、対応する NVIDIA GPU で学習時の対応演算に KohakuFA-CuTe を使います。KohakuFA を必須にするには `--attention_mechanism=kohaku-fa` と BF16 または FP16 を指定します。CuTe は 2 個のキー・バリューヘッドを 16 個のクエリヘッドで共有し、インデクサーのブールマスクを保持します。視覚エンコーダーのアテンションにも選択したバックエンドを使います。再帰型の線形アテンションは変わりません。どちらの Kohaku モードでも、同じ CuTe 依存関係で B200/B300 上の Qwen4 を使用できます。513～8192 トークンの系列では、CuTe はインデックス付きの全クエリを層ごとに 1 回の呼び出しで処理します。より長い系列ではマスクのメモリ使用量を抑えるため、アテンションをタイルに分割します。
 
+CUDA と Triton を使用し、Qwen4 の BF16 出力層を固定して学習する場合、交差エントロピーをブロック単位で計算し、損失を FP32 で集計します。
+
 `--dynamo_backend=inductor --dynamo_use_regional_compilation --dynamo_wrapper=cpp` で Qwen4 のデコーダー内の繰り返し層をコンパイルします。画像エンコーダーと言語モデルの出力層はコンパイルせずに実行します。バッチごとに系列長が異なる場合は、`--dynamo_dynamic` を有効にすると再コンパイルを減らせます。RamTorch のプリフェッチフックをコンパイル済みグラフの外で実行できるように、`--dynamo_fullgraph` は無効にしてください。
 
 ### `--model_flavour`

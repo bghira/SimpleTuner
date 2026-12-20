@@ -25,11 +25,15 @@ def _checkpointed_forward(module, forward, *args, **kwargs):
 
 
 def compile_decoder_layers(layers, **kwargs):
-    # Transformers wraps forward in GradientCheckpointingLayer. Keep RNG replay outside
-    # the C++ graph while leaving module hooks (including block swaps) in place.
-    compiled = torch.compile(type(layers[0]).forward.__wrapped__, **kwargs)
+    # Keep RNG replay and block swap hooks outside the compiled decoder.
+    # Each attention/PLE variant needs its own budget as sequence lengths change.
+    kwargs.setdefault("isolate_recompiles", True)
+    regions = {}
     for layer in layers:
-        layer.forward = partial(_checkpointed_forward, layer, partial(compiled, layer))
+        kind = layer.layer_type, layer.ple is not None
+        if kind not in regions:
+            regions[kind] = torch.compile(type(layer).forward.__wrapped__, **kwargs)
+        layer.forward = partial(_checkpointed_forward, layer, partial(regions[kind], layer))
 
 
 class _DecoderSegments(nn.Module):
