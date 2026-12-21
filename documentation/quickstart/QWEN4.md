@@ -6,7 +6,7 @@ Choose **supervised fine-tuning** for answers or **continued pretraining** for r
 
 ## 1. Plan memory and install
 
-The [model](https://huggingface.co/blog/qwen4) has about 35B main parameters and a 20.5B n-gram table. Budget about 106 GiB of disk for the pinned download, plus caches and checkpoints. This example uses one H100 80 GB with BF16 weights, the frozen table in host RAM and one decoder block swapped. Allow ample host RAM for loading. See section 7 for other setups.
+The [model](https://huggingface.co/blog/qwen4) has about 35B main parameters and a 20.5B n-gram table. Budget about 106 GiB of disk for the pinned download, plus caches and checkpoints. This example uses one H100 80 GB with BF16 weights, the frozen table in host RAM and one decoder block swapped. Allow ample host RAM for loading. See section 7 for other setups. [Choose a single-GPU setup by VRAM](#vram-presets).
 
 These commands target Linux with a CUDA 13.2 compatible driver. See [installation](../INSTALL.md) for other platforms. Run the remaining commands from the repository root.
 
@@ -411,7 +411,127 @@ Qwen4 uses full-precision accumulation without split-K for CUDA BF16 matrix redu
 
 **Start with your longest training example at batch size one.** If it fits on one GPU, use data parallelism (DDP) to process more examples. If a single sequence needs more memory, split it with context parallelism (CP). Try regional compilation once the shapes are stable.
 
-The tables report **input tokens/s across all GPUs** and **peak GiB on the busiest GPU**. These short rank-8 LoRA runs used repeated synthetic text. Use them to choose a starting point, then measure speed and held-out loss on your data. Section 9 uses a separate rank-16 benchmark.
+<a id="vram-presets"></a>
+
+<details markdown="1">
+<summary>Choose a single GPU for the 128 scenes (24–141 GB)</summary>
+
+Use the original section 4 config with batch size 1, rank 16, BF16 compute and a 1,024-token limit. The longest scene is 605 tokens. See section 7 for full chapters.
+
+- **24 and 32 GB** · Start with `24g` or `32g`. On the RTX 3090, 4090 and 5090, BF16 with block swapping was about four times as fast as INT8 with fewer swaps at similar VRAM use.
+- **48 GB** · Use `48g` to preserve BF16 weights. With `48g-int8`, the decoder stayed on the GPU. Updates took half as long on the L40S and a third as long on the RTX A6000. Check held-out loss before choosing a precision.
+- **80 and 141 GB** · `80g` keeps the n-gram table on the CPU and activation checkpointing on. On H200, `141g` keeps the whole model on the GPU and disables activation checkpointing.
+
+Allow extra **host RAM** for weights and transfer buffers. On the 4090, the container used 93 GiB with `24g` and 74 GiB with `24g-int8` in anonymous and shared memory alone. Allow more for file cache and the OS. Both download the full 106 GiB checkpoint.
+
+Choose a preset in `profile`. Run the command once from the repository root to create a separate configuration. It reuses the data file from section 3. For cards up to 48 GB, it keeps the held-out evaluation and omits the 256-token preview. Swapping weights for every generated token can dominate runtime. The standalone inference script in section 6 still needs space for the BF16 decoder.
+
+```bash
+profile=48g-int8
+python - "$profile" <<'PY' &&
+from pathlib import Path
+import json
+import sys
+
+profile = sys.argv[1]
+table = dict(musubi_blocks_to_swap=0, ramtorch=True, ramtorch_transformer_percent=0)
+int8 = dict(base_model_precision="int8-torchao", quantize_via="pipeline")
+profiles = {
+    "24g": dict(musubi_blocks_to_swap=32),
+    "24g-int8": dict(musubi_blocks_to_swap=28, **int8),
+    "32g": dict(musubi_blocks_to_swap=27),
+    "32g-int8": dict(musubi_blocks_to_swap=18, **int8),
+    "48g": dict(musubi_blocks_to_swap=18),
+    "48g-int8": {**table, **int8},
+    "80g": table,
+    "141g": dict(musubi_blocks_to_swap=0, gradient_checkpointing=False),
+}
+cfg = json.loads(Path("config/qwen4/config.json").read_text())
+cfg.update(profiles[profile])
+if profile.startswith(("24g", "32g", "48g")):
+    cfg.pop("validation_prompt")
+    cfg["validation_preview"] = False
+cfg["output_dir"] = "output/qwen4-" + profile
+dest = Path("config/qwen4-" + profile)
+dest.mkdir()
+(dest / "config.json").write_text(json.dumps(cfg, indent=2) + "\n")
+PY
+simpletuner server --port 8001 --env "qwen4-$profile"
+```
+
+For section 6, change only the adapter path in `PeftModel.from_pretrained` to `output/qwen4-<profile>`. Keep the original prompt file.
+
+</details>
+
+<details markdown="1">
+<summary>Compare single-GPU timings and memory use</summary>
+
+We timed optimizer updates 3–12 on the same shuffled scenes with `kohaku-fa-auto`. Lower means faster. Peak VRAM covers each run, sampled every 0.5 s. Short spikes may be higher. Compare rows within a GPU because host memory and PCIe speeds vary. The 12-step tests measure fit and speed. Only the H100 and H200 completed the full 128-scene tutorial here.
+
+The number after the precision is `musubi_blocks_to_swap`. Swapping even one block also moves the 38.15 GiB n-gram table to host RAM. **†** marks runs with `gradient_checkpointing: false`. All other runs kept it enabled.
+
+In the rows marked **CPU**, only the n-gram table is offloaded (`ramtorch: true`, `ramtorch_transformer_percent: 0`, zero block swaps). INT8 uses `int8-torchao` and `quantize_via: "pipeline"`. Qwen4 supports BF16 and weight-only INT8 here. FP8 and NVFP4 are unavailable even on GPUs with hardware support.
+
+| GPU | Base · swaps | s/update | Peak GiB |
+| --- | --- | ---: | ---: |
+| 3090 · 24 GB | BF16 · 32 | 16.696 | 18.61 |
+| 3090 · 24 GB | INT8 · 28 | 63.266 | 18.67 |
+| 4090 · 24 GB | BF16 · 32 | 10.365 | 18.76 |
+| 4090 · 24 GB | BF16 · 30 | 9.839 | 21.92 |
+| 4090 · 24 GB | INT8 · 28 | 39.739 | 18.82 |
+| 5090 · 32 GB | BF16 · 32 | 5.437 | 19.02 |
+| 5090 · 32 GB | BF16 · 27 | 4.752 | 26.93 |
+| 5090 · 32 GB | BF16 · 25 | 4.499 | 30.10 |
+| 5090 · 32 GB | INT8 · 18 | 18.958 | 27.04 |
+| RTX A6000 · 48 GB | BF16 · 18 | 14.875 | 40.75 |
+| RTX A6000 · 48 GB | BF16 · 23 | 18.594 | 32.84 |
+| RTX A6000 · 48 GB | INT8 · 0 (CPU) | 4.927 | 40.17 |
+| L40S · 48 GB | BF16 · 18 | 5.823 | 40.93 |
+| L40S · 48 GB | INT8 · 9 | 11.482 | 33.98 |
+| L40S · 48 GB | INT8 · 4 | 6.731 | 37.96 |
+| L40S · 48 GB | INT8 · 0 (CPU) | 2.904 | 40.35 |
+| A100 PCIe · 80 GB | BF16 · 1 | 1.798 | 67.64 |
+| A100 PCIe · 80 GB | BF16 · 0 (CPU) | 1.263 | 67.78 |
+| A100 PCIe · 80 GB | BF16 · 0 (CPU) † | 0.804 | 79.17 |
+| H100 · 80 GB | BF16 · 1 | 0.732 | 67.95 |
+| H100 · 80 GB | BF16 · 0 (CPU) | 0.580 | 68.01 |
+| H100 · 80 GB | BF16 · 0 (CPU) † | 0.356 | 79.17 |
+| H200 · 141 GB | BF16 · 0 | 0.517 | 106.15 |
+| H200 · 141 GB | BF16 · 0 † | 0.334 | 117.56 |
+
+The BF16 presets leave about 5 GiB free on 24 and 32 GB cards. If the longest scene and evaluation both fit, try lowering `musubi_blocks_to_swap` to 30 on a 4090 or 25 on a 5090. That saved about 5% per update but left only about 2 GiB free.
+
+INT8 also has an up-front cost. On the RTX A6000 the 12 updates with loading, quantization, saving and evaluation took **393 s** with `48g-int8` and **381 s** with `48g`. The faster INT8 updates matter more on longer runs.
+
+**Keep checkpointing on at 80 GB.** With it off, the short A100 and H100 tests peaked at 79.17 GiB. A full H100 attempt stopped after two updates with a cuBLASLt error. With checkpointing on and only the n-gram table offloaded, `80g` finished in 162 s, averaged 0.550 s/update and peaked at 68.13 GiB.
+
+On the H200, keeping all weights on the GPU and turning off activation checkpointing cut the 12-step test from 0.517 to 0.334 s/update. The full 128 updates, evaluation and previews completed in 135 s including server startup with weights already downloaded. Peak usage reached 118.90 GiB. Try the same settings on a larger card, then recheck memory for longer sequences. B200 and B300 were not measured here.
+
+</details>
+
+<details markdown="1">
+<summary>Compare full tutorial runs on the same H100</summary>
+
+We reran sections 4 and 7 on one H100 80 GB before and after the performance changes. Both runs used seed 42, rank 16, `kohaku-fa-auto` and the pinned weights. We measured step times from the trainer, omitting the first two updates and update 65 after the mid-run save and evaluation. Each perplexity comes from the trainer on the same 2,035 held-out tokens.
+
+[`bf967fa3f`](https://github.com/bghira/SimpleTuner/commit/bf967fa3fcca3593d9ae91c9564bf8d4e7fcd0c9) → [`b2cb9c84e`](https://github.com/bghira/SimpleTuner/commit/b2cb9c84ebdf294124787e34f06d46e191f50008) · PyTorch 2.15.0+cu132 · Transformers 5.27.1 · TorchAO 0.18.0 · Triton 3.9.0
+
+| Run | Updates | s/update | Peak GiB | Dev perplexity |
+| --- | --- | ---: | ---: | ---: |
+| Scenes · Before | 128 | 0.889 | 67.98 | 17.14 |
+| Scenes · After | 128 | 0.702 | 67.95 | 17.07 |
+| Chapters · Before | 8 | 12.998 | 69.88 | 22.95 |
+| Chapters · After | 8 | 5.800 | 69.63 | 23.15 |
+
+From server launch to completion, including checkpoints, evaluation and previews, the scenes took 265 s before and 230 s after. Repeating the original code with warm caches took 247 s. The chapters took 197 s before and 140 s after. These totals exclude the model download.
+
+For the 128 scenes, updates took **21% less time**. For eight full chapters the same GPU was **2.24× as fast**. The changes in perplexity point in opposite directions. One seed on a short held-out set cannot establish a writing-quality gain.
+
+We also reloaded the two scene adapters with section 6’s SDPA script. Base replies matched across all three prompts. In the telegram scene, the earlier adapter copied the opening. The new one started with dialogue. Held-out perplexity on reload was 17.21 and 17.05 respectively. Keep the inference settings fixed when comparing checkpoints.
+
+</details>
+
+**Long-context benchmarks.** The tables report **input tokens/s across all GPUs** and **peak GiB on the busiest GPU**. These short rank-8 LoRA runs used repeated synthetic text. Use them to choose a starting point, then measure speed and held-out loss on your data. Section 9 uses a separate rank-16 benchmark.
 
 <details markdown="1">
 <summary>Fit 32K to 128K tokens on H200s</summary>

@@ -6,7 +6,7 @@ O **ajuste supervisionado** treina as respostas e a **continuação do pré-trei
 
 ## 1. Planeje a memória e instale
 
-O [modelo](https://huggingface.co/blog/qwen4) tem cerca de 35 bilhões de parâmetros principais e 20,5 bilhões em uma tabela de n-gramas. Reserve cerca de 106 GiB de disco para a revisão escolhida, além dos caches e checkpoints. Usamos uma H100 de 80 GB com pesos BF16, a tabela congelada na RAM do sistema e troca de um bloco do decodificador. Deixe RAM livre para a carga. Veja outras opções na seção 7.
+O [modelo](https://huggingface.co/blog/qwen4) tem cerca de 35 bilhões de parâmetros principais e 20,5 bilhões em uma tabela de n-gramas. Reserve cerca de 106 GiB de disco para a revisão escolhida, além dos caches e checkpoints. Usamos uma H100 de 80 GB com pesos BF16, a tabela congelada na RAM do sistema e troca de um bloco do decodificador. Deixe RAM livre para a carga. Veja outras opções na seção 7. [Escolha uma configuração de GPU única pela VRAM](#vram-presets).
 
 Os comandos são para Linux com driver compatível com CUDA 13.2. Para outras plataformas, veja a [instalação](../INSTALL.pt-BR.md). Trabalhe na raiz do repositório.
 
@@ -411,7 +411,127 @@ Durante o treinamento, inclusive com uma GPU, o Qwen4 usa acumulação em precis
 
 **Comece pelo exemplo de treino mais longo, com lote de tamanho um.** Se ele couber em uma GPU, use paralelismo de dados (DDP) para processar mais exemplos. Se uma única sequência precisar de mais memória, divida-a com paralelismo de contexto (CP). Experimente a compilação regional quando as dimensões estiverem estáveis.
 
-As tabelas mostram **tokens de entrada/s somados em todas as GPUs** e **pico de memória em GiB na GPU de maior consumo**. Os testes curtos de LoRA de rank 8 usaram texto sintético repetido. Use-os como ponto de partida e meça a velocidade e a perda em dados reservados do seu conjunto. A seção 9 usa outro teste, com rank 16.
+<a id="vram-presets"></a>
+
+<details markdown="1">
+<summary>Escolha uma GPU para as 128 cenas (24–141 GB)</summary>
+
+Use a configuração original da seção 4 com lote de 1, rank 16, cálculo em BF16 e limite de 1.024 tokens. A maior cena tem 605 tokens. Para capítulos inteiros, consulte a seção 7.
+
+- **24 e 32 GB** · Comece com `24g` ou `32g`. Nas RTX 3090, 4090 e 5090, com uso de VRAM semelhante, BF16 com troca de blocos foi cerca de quatro vezes mais rápido que INT8 com menos trocas.
+- **48 GB** · Use `48g` para manter os pesos BF16. Com `48g-int8`, o decodificador ficou na GPU. Cada atualização levou metade do tempo na L40S e um terço na RTX A6000. Verifique a perda no conjunto de avaliação antes de escolher a precisão.
+- **80 e 141 GB** · `80g` mantém a tabela de n-gramas na CPU e o recálculo de ativações ligado. Na H200, `141g` mantém o modelo inteiro na GPU e desliga o recálculo.
+
+Reserve **RAM do sistema** para os pesos e os buffers de transferência. Na 4090, só a memória anônima e compartilhada do contêiner chegou a 93 GiB com `24g` e 74 GiB com `24g-int8`. Reserve mais para o cache de arquivos e o sistema operacional. Ambos baixam o checkpoint completo de 106 GiB.
+
+Escolha uma opção em `profile`. Execute o comando uma vez na raiz do repositório para criar uma configuração separada. Ele reutiliza o arquivo de dados da seção 3. Em placas de até 48 GB, mantém a avaliação com dados reservados e omite a prévia de 256 tokens. Transferir pesos a cada token gerado pode consumir a maior parte do tempo. O script de inferência da seção 6 ainda precisa de espaço para o decodificador BF16.
+
+```bash
+profile=48g-int8
+python - "$profile" <<'PY' &&
+from pathlib import Path
+import json
+import sys
+
+profile = sys.argv[1]
+table = dict(musubi_blocks_to_swap=0, ramtorch=True, ramtorch_transformer_percent=0)
+int8 = dict(base_model_precision="int8-torchao", quantize_via="pipeline")
+profiles = {
+    "24g": dict(musubi_blocks_to_swap=32),
+    "24g-int8": dict(musubi_blocks_to_swap=28, **int8),
+    "32g": dict(musubi_blocks_to_swap=27),
+    "32g-int8": dict(musubi_blocks_to_swap=18, **int8),
+    "48g": dict(musubi_blocks_to_swap=18),
+    "48g-int8": {**table, **int8},
+    "80g": table,
+    "141g": dict(musubi_blocks_to_swap=0, gradient_checkpointing=False),
+}
+cfg = json.loads(Path("config/qwen4/config.json").read_text())
+cfg.update(profiles[profile])
+if profile.startswith(("24g", "32g", "48g")):
+    cfg.pop("validation_prompt")
+    cfg["validation_preview"] = False
+cfg["output_dir"] = "output/qwen4-" + profile
+dest = Path("config/qwen4-" + profile)
+dest.mkdir()
+(dest / "config.json").write_text(json.dumps(cfg, indent=2) + "\n")
+PY
+simpletuner server --port 8001 --env "qwen4-$profile"
+```
+
+Na seção 6, altere apenas o caminho do adaptador em `PeftModel.from_pretrained` para `output/qwen4-<profile>`. Mantenha o arquivo de prompt original.
+
+</details>
+
+<details markdown="1">
+<summary>Compare tempos e memória em uma GPU</summary>
+
+Medimos as atualizações 3–12 do otimizador nas mesmas cenas embaralhadas com `kohaku-fa-auto`. Quanto menor, mais rápido. Medimos a VRAM a cada 0,5 s ao longo de cada execução. Picos curtos podem ser maiores. Compare as linhas da mesma GPU, pois a RAM e a velocidade de PCIe variam. Os testes de 12 passos medem capacidade e velocidade. Só a H100 e a H200 concluíram aqui o tutorial de 128 cenas.
+
+O número após a precisão é `musubi_blocks_to_swap`. Transferir um único bloco já move a tabela de n-gramas de 38,15 GiB para a RAM do sistema. **†** indica os testes com `gradient_checkpointing: false`. Os demais mantiveram o recálculo ligado.
+
+Nas linhas **CPU**, somente a tabela de n-gramas fica na CPU (`ramtorch: true`, `ramtorch_transformer_percent: 0`, sem troca de blocos). INT8 usa `int8-torchao` e `quantize_via: "pipeline"`. O Qwen4 aceita BF16 e INT8 apenas para pesos. FP8 e NVFP4 estão indisponíveis mesmo em GPUs compatíveis.
+
+| GPU | Base · blocos | s/atualização | Pico em GiB |
+| --- | --- | ---: | ---: |
+| 3090 · 24 GB | BF16 · 32 | 16,696 | 18,61 |
+| 3090 · 24 GB | INT8 · 28 | 63,266 | 18,67 |
+| 4090 · 24 GB | BF16 · 32 | 10,365 | 18,76 |
+| 4090 · 24 GB | BF16 · 30 | 9,839 | 21,92 |
+| 4090 · 24 GB | INT8 · 28 | 39,739 | 18,82 |
+| 5090 · 32 GB | BF16 · 32 | 5,437 | 19,02 |
+| 5090 · 32 GB | BF16 · 27 | 4,752 | 26,93 |
+| 5090 · 32 GB | BF16 · 25 | 4,499 | 30,10 |
+| 5090 · 32 GB | INT8 · 18 | 18,958 | 27,04 |
+| RTX A6000 · 48 GB | BF16 · 18 | 14,875 | 40,75 |
+| RTX A6000 · 48 GB | BF16 · 23 | 18,594 | 32,84 |
+| RTX A6000 · 48 GB | INT8 · 0 (CPU) | 4,927 | 40,17 |
+| L40S · 48 GB | BF16 · 18 | 5,823 | 40,93 |
+| L40S · 48 GB | INT8 · 9 | 11,482 | 33,98 |
+| L40S · 48 GB | INT8 · 4 | 6,731 | 37,96 |
+| L40S · 48 GB | INT8 · 0 (CPU) | 2,904 | 40,35 |
+| A100 PCIe · 80 GB | BF16 · 1 | 1,798 | 67,64 |
+| A100 PCIe · 80 GB | BF16 · 0 (CPU) | 1,263 | 67,78 |
+| A100 PCIe · 80 GB | BF16 · 0 (CPU) † | 0,804 | 79,17 |
+| H100 · 80 GB | BF16 · 1 | 0,732 | 67,95 |
+| H100 · 80 GB | BF16 · 0 (CPU) | 0,580 | 68,01 |
+| H100 · 80 GB | BF16 · 0 (CPU) † | 0,356 | 79,17 |
+| H200 · 141 GB | BF16 · 0 | 0,517 | 106,15 |
+| H200 · 141 GB | BF16 · 0 † | 0,334 | 117,56 |
+
+As configurações BF16 deixam cerca de 5 GiB livres em placas de 24 e 32 GB. Se houver espaço tanto para a maior cena quanto para a avaliação, tente reduzir `musubi_blocks_to_swap` para 30 na 4090 ou 25 na 5090. Economizamos cerca de 5% por atualização, mas sobraram apenas cerca de 2 GiB.
+
+INT8 tem um custo inicial. Na RTX A6000, as 12 atualizações, incluindo carregamento, quantização, salvamento e avaliação, levaram **393 s** com `48g-int8` e **381 s** com `48g`. As atualizações mais rápidas de INT8 fazem mais diferença em treinos longos.
+
+**Mantenha o recálculo de ativações com 80 GB.** Sem ele, os testes curtos na A100 e na H100 atingiram 79,17 GiB. A tentativa completa na H100 parou após duas atualizações com erro do cuBLASLt. Com recálculo e apenas a tabela de n-gramas na CPU, `80g` terminou em 162 s, com média de 0,550 s por atualização e pico de 68,13 GiB.
+
+Na H200 com todos os pesos na GPU, desativar o recálculo reduziu o tempo do teste de 12 passos de 0,517 para 0,334 s por atualização. As 128 atualizações, a avaliação e as prévias levaram 135 s incluindo a inicialização do servidor, com os pesos já baixados. O pico foi de 118,90 GiB. Em placas maiores, experimente essas opções e meça de novo para sequências mais longas. Não testamos B200 nem B300 aqui.
+
+</details>
+
+<details markdown="1">
+<summary>Compare execuções completas na mesma H100</summary>
+
+Repetimos as seções 4 e 7 em uma H100 de 80 GB antes e depois das melhorias. Usamos a semente 42, rank 16, `kohaku-fa-auto` e os pesos fixados. Excluímos as duas primeiras atualizações e a de número 65, após o salvamento e a avaliação intermediários. O treinador calculou a perplexidade nos mesmos 2.035 tokens reservados.
+
+[`bf967fa3f`](https://github.com/bghira/SimpleTuner/commit/bf967fa3fcca3593d9ae91c9564bf8d4e7fcd0c9) → [`b2cb9c84e`](https://github.com/bghira/SimpleTuner/commit/b2cb9c84ebdf294124787e34f06d46e191f50008) · PyTorch 2.15.0+cu132 · Transformers 5.27.1 · TorchAO 0.18.0 · Triton 3.9.0
+
+| Execução | Atualizações | s/atualização | Pico em GiB | Perplexidade em dev |
+| --- | --- | ---: | ---: | ---: |
+| Cenas · Antes | 128 | 0,889 | 67,98 | 17,14 |
+| Cenas · Depois | 128 | 0,702 | 67,95 | 17,07 |
+| Capítulos · Antes | 8 | 12,998 | 69,88 | 22,95 |
+| Capítulos · Depois | 8 | 5,800 | 69,63 | 23,15 |
+
+Da inicialização do servidor até o fim, incluindo salvamentos, avaliação e prévias, as cenas levaram 265 s antes e 230 s depois. A repetição do código original com cache aquecido levou 247 s. Os capítulos levaram 197 s antes e 140 s depois. Esses totais excluem o download do modelo.
+
+Nas 128 cenas, cada atualização levou **21% menos tempo**. Nos oito capítulos inteiros, a mesma GPU foi **2,24 vezes mais rápida**. A perplexidade variou em direções opostas. Uma única semente e um conjunto de avaliação pequeno não comprovam uma melhora na escrita.
+
+Também recarregamos os dois adaptadores de cenas com o script SDPA da seção 6. As respostas do modelo base coincidiram nos três prompts. Na cena do telegrama, o adaptador anterior copiou a abertura. O novo começou com diálogo. Na recarga, a perplexidade de avaliação foi de 17,21 e 17,05, respectivamente. Mantenha os parâmetros de inferência ao comparar checkpoints.
+
+</details>
+
+**Testes com contexto longo.** As tabelas mostram **tokens de entrada/s somados em todas as GPUs** e **pico de memória em GiB na GPU de maior consumo**. Os testes curtos de LoRA de rank 8 usaram texto sintético repetido. Use-os como ponto de partida e meça a velocidade e a perda em dados reservados do seu conjunto. A seção 9 usa outro teste, com rank 16.
 
 <details markdown="1">
 <summary>Treine com sequências de 32K a 128K tokens em H200</summary>
