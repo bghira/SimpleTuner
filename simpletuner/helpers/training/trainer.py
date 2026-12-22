@@ -3534,6 +3534,7 @@ class Trainer:
                         logger.info(f"GLIGEN: post-hoc injection complete, {gligen_count} fuser layers")
 
             from simpletuner.helpers.training.lycoris import lycoris_preset_scope
+            from simpletuner.helpers.training.lycoris_lokr import patch_lokr_bypass
 
             with lycoris_preset_scope(apply_preset):
                 if self.config.init_lora is not None:
@@ -3569,6 +3570,7 @@ class Trainer:
                 # Loading existing LoKr weights ignores the network constructor options.
                 for adapter in self.lycoris_wrapped_network.loras:
                     adapter.bypass_mode = True
+            patch_lokr_bypass(self.lycoris_wrapped_network.loras)
             self.lycoris_wrapped_network.apply_to()
             if self.lycoris_config.get("algo") == "tlora":
                 self._tlora_active = True
