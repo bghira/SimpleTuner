@@ -5,6 +5,8 @@ from functools import partial
 
 import torch
 
+from .kernels import kohaku_enabled
+
 _compiled_int8 = ContextVar("qwen4_compiled_int8", default=False)
 
 
@@ -16,10 +18,7 @@ def _eligible(module, hidden_states):
         or module.config.hidden_act != "silu"
     ):
         return False
-    from simpletuner.helpers.training import kohaku_fa_cute as cute
-
-    sdpa = torch.nn.functional.scaled_dot_product_attention
-    return sdpa is cute.scaled_dot_product_attention or sdpa is cute.automatic_scaled_dot_product_attention
+    return kohaku_enabled()
 
 
 def _forward(module, hidden_states, top_k_index, top_k_weights):

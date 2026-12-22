@@ -85,7 +85,7 @@ def _backward(ctx, grad_states, grad_residuals):
 _scan.register_autograd(_backward, setup_context=_save_scan)
 
 
-def chunk_gated_delta_rule(query, key, value, g, beta):
+def chunk_gated_delta_rule(query, key, value, g, beta, *, kernels=None):
     """Qwen4's normalized, uncached training rule. Keep solves and recurrent state in FP32."""
     chunk = 64
     batch, length, heads, width = value.shape
@@ -96,8 +96,10 @@ def chunk_gated_delta_rule(query, key, value, g, beta):
     q, k, v, decay, rate = [
         x.transpose(1, 2).to(torch.float32, memory_format=torch.contiguous_format) for x in (query, key, value, g, beta)
     ]
-    q = l2norm(q) * (q.shape[-1] ** -0.5)
-    k = l2norm(k)
+    use_cute = kernels is not None and q.shape[-1] == k.shape[-1] == width == 128
+    normalize = kernels.gdn_l2_norm if use_cute else l2norm
+    q = normalize(q) * (q.shape[-1] ** -0.5)
+    k = normalize(k)
     if padding:
         q, k, v = [F.pad(x, (0, 0, 0, padding)) for x in (q, k, v)]
         rate, decay = (F.pad(x, (0, padding)) for x in (rate, decay))
@@ -111,8 +113,12 @@ def chunk_gated_delta_rule(query, key, value, g, beta):
     scores = q @ k.transpose(-1, -2)
     intra = scores * factors
     damped = weighted * prefix.exp().unsqueeze(-1)
-    values = torch.linalg.solve_triangular(system, values, upper=False, unitriangular=True)
-    read = torch.linalg.solve_triangular(system, damped, upper=False, unitriangular=True)
+    if use_cute:
+        values = kernels.gdn_solve(system, values)
+        read = kernels.gdn_solve(system, damped)
+    else:
+        values = torch.linalg.solve_triangular(system, values, upper=False, unitriangular=True)
+        read = torch.linalg.solve_triangular(system, damped, upper=False, unitriangular=True)
     query_read = q * prefix.exp().unsqueeze(-1)
     writes = k * (prefix[..., -1:] - prefix).exp().unsqueeze(-1)
     states, residuals = _scan(writes.to(scores.dtype), read.to(scores.dtype), values, prefix[..., -1].exp()[..., None, None])

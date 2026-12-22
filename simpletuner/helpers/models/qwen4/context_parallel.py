@@ -8,6 +8,7 @@ from torch.nn import functional as F
 from transformers.models.qwen4_moe.modeling_qwen4_moe import apply_mask_to_padding_states, causal_conv1d_fn
 
 from .gated_delta import chunk_gated_delta_rule
+from .kernels import layer_kernels
 from .model import next_token_loss
 
 
@@ -113,9 +114,12 @@ def _linear_attention(module, hidden_states, cache=None, attention_mask=None, qw
         weight = torch.cat([w.chunk(cp.size)[cp.rank] for w in weight.split(dims)])
         decay, bias = decay.chunk(cp.size)[cp.rank], bias.chunk(cp.size)[cp.rank]
         dims = tuple(d // cp.size for d in dims)
-    mixed = causal_conv1d_fn(mixed.transpose(1, 2), weight.squeeze(1), activation=module.activation, **kwargs).transpose(
-        1, 2
-    )
+    weight = weight.squeeze(1)
+    kernels = layer_kernels(mixed, weight)
+    if kernels is not None and module.activation == "silu" and weight.shape[-1] == 4:
+        mixed = kernels.causal_conv1d_silu(mixed, weight)
+    else:
+        mixed = causal_conv1d_fn(mixed.transpose(1, 2), weight, activation=module.activation, **kwargs).transpose(1, 2)
     query, key, value = mixed.split(dims, dim=-1)
     states = chunk_gated_delta_rule(
         query.unflatten(-1, (-1, module.head_k_dim)),
@@ -123,6 +127,7 @@ def _linear_attention(module, hidden_states, cache=None, attention_mask=None, qw
         value.unflatten(-1, (-1, module.head_v_dim)),
         g=-decay.float().exp() * F.softplus(a.float() + bias),
         beta=b.sigmoid(),
+        kernels=kernels,
     )
     if cp is not None:
         states = cp.to_sequence(states)

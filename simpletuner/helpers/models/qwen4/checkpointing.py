@@ -24,6 +24,22 @@ def _checkpointed_forward(module, forward, *args, **kwargs):
     return forward(*args, **kwargs)
 
 
+def _layer_compile_settings(layer, kwargs):
+    from .kernels import supports_layer_kernels
+
+    # Keep GDN rounding and the BF16 reduction before the PLE gate's signed square root.
+    if kwargs.get("backend", "inductor") != "inductor":
+        return kwargs
+    modules = (layer.ple, getattr(layer, "linear_attn", None))
+    if not any(module is not None and supports_layer_kernels(module.conv1d.weight) for module in modules):
+        return kwargs
+    from torch._inductor import list_mode_options
+
+    mode = list_mode_options(kwargs.get("mode") or "default", dynamic=kwargs.get("dynamic"))
+    options = {**mode, "emulate_precision_casts": True, **(kwargs.get("options") or {})}
+    return {**kwargs, "mode": None, "options": options}
+
+
 def compile_decoder_layers(layers, **kwargs):
     # Keep RNG replay and block swap hooks outside the compiled decoder.
     # Each attention/PLE variant needs its own budget as sequence lengths change.
@@ -35,10 +51,11 @@ def compile_decoder_layers(layers, **kwargs):
     for layer in layers:
         experts = getattr(getattr(layer, "mlp", None), "experts", None)
         options = packed_compile_options(experts, kwargs) if isinstance(experts, _PackedExperts) else None
-        kind = layer.layer_type, layer.ple is not None, options is not None
+        settings = _layer_compile_settings(layer, kwargs)
+        kind = layer.layer_type, layer.ple is not None, options is not None, settings is not kwargs
         if kind not in regions:
             forward = type(layer).forward.__wrapped__
-            region = torch.compile(forward, **kwargs)
+            region = torch.compile(forward, **settings)
             if options is not None:
                 settings = {**kwargs, "mode": None, "options": options, "dynamic": False}
                 region = partial(select_region, region, torch.compile(forward, **settings))
