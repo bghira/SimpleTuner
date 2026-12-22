@@ -28,11 +28,21 @@ def compile_decoder_layers(layers, **kwargs):
     # Keep RNG replay and block swap hooks outside the compiled decoder.
     # Each attention/PLE variant needs its own budget as sequence lengths change.
     kwargs.setdefault("isolate_recompiles", True)
+    from .experts import packed_compile_options, select_region
+    from .memory import _PackedExperts
+
     regions = {}
     for layer in layers:
-        kind = layer.layer_type, layer.ple is not None
+        experts = getattr(getattr(layer, "mlp", None), "experts", None)
+        options = packed_compile_options(experts, kwargs) if isinstance(experts, _PackedExperts) else None
+        kind = layer.layer_type, layer.ple is not None, options is not None
         if kind not in regions:
-            regions[kind] = torch.compile(type(layer).forward.__wrapped__, **kwargs)
+            forward = type(layer).forward.__wrapped__
+            region = torch.compile(forward, **kwargs)
+            if options is not None:
+                settings = {**kwargs, "mode": None, "options": options, "dynamic": False}
+                region = partial(select_region, region, torch.compile(forward, **settings))
+            regions[kind] = region
         layer.forward = partial(_checkpointed_forward, layer, partial(regions[kind], layer))
 
 

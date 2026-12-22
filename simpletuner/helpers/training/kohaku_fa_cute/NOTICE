@@ -16,6 +16,10 @@ Qwen4 routed experts on Hopper use the kernels from KohakuFA-CuTe
 revision 1f94854929964972b73110cbbdc6f4ac66dd4b99. SimpleTuner uses a separate
 PyTorch operator namespace and selects the kernel in the Qwen4 training model.
 
+Qwen4 frozen INT8 expert projections and the updated MoE operators come
+from KohakuFA-CuTe revision fd6a1b040c15df2d29d24114cb04e6338ac2178e.
+SimpleTuner selects compatible TorchAO, Quanto and SDNQ layouts.
+
 Explicit 2D neighborhood attention supports shifted boundary windows without
 a NATTEN dependency. It uses normalized dQ and reconstructed dK corrections
 by default, with bounded H100 scheduling and owned-gradient spatial traversal.

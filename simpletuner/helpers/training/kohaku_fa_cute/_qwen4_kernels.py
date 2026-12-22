@@ -68,18 +68,23 @@ def project(hidden, gate_up, perm, ends, save):
 
 
 @triton.jit
-def _combine(rows, weights, inverse, out, COMPILED: tl.constexpr):
+def _combine(rows, weights, inverse, out, COMPILED: tl.constexpr, DETERMINISTIC: tl.constexpr):
     token = tl.program_id(0) // 2
     cols = (tl.program_id(0) % 2) * 1024 + tl.arange(0, 1024)
-    # Match the two PyTorch reduction trees. Inductor pairs adjacent slots,
-    # while the eager CUDA sum uses four accumulators for this stride.
     if COMPILED:
         slots = token * 8 + tl.arange(0, 8)
         indices = tl.load(inverse + slots)
         w = tl.load(weights + slots).to(tl.float32)
         values = tl.load(rows + cols[:, None] + indices[None, :] * 2048).to(tl.float32)
         product = (values * w[None, :]).to(tl.bfloat16).to(tl.float32)
-        result = tl.sum(product, 1)
+        if DETERMINISTIC:
+            # Deterministic Inductor pairs slots at distances 4, 2, 1.
+            low, high = tl.split(tl.trans(tl.reshape(product, (1024, 2, 4)), 0, 2, 1))
+            left, right = tl.split(tl.trans(tl.reshape(low + high, (1024, 2, 2)), 0, 2, 1))
+            even, odd = tl.split(left + right)
+            result = even + odd
+        else:
+            result = tl.sum(product, 1)
     else:
         result = tl.full((1024,), 0.0, tl.float32)
         for i in tl.static_range(4):
@@ -94,9 +99,9 @@ def _combine(rows, weights, inverse, out, COMPILED: tl.constexpr):
     tl.store(out + token * 2048 + cols, result)
 
 
-def combine(rows, weights, perm, compiled):
+def combine(rows, weights, perm, compiled, *, deterministic=False):
     inverse = perm.new_empty(65536, dtype=torch.int32)
     inverse.scatter_(0, perm, torch.arange(65536, device=perm.device, dtype=torch.int32))
     out = rows.new_empty((8192, 2048))
-    _combine[(8192 * 2,)](rows, weights, inverse, out, compiled, num_warps=4)
+    _combine[(8192 * 2,)](rows, weights, inverse, out, compiled, deterministic, num_warps=4)
     return out

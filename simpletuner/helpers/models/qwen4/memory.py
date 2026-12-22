@@ -3,6 +3,8 @@
 import torch
 from torch import nn
 
+from .experts import packed_forward, packed_layout
+
 
 class FrozenNGramLookup(nn.Module):
     """Qwen4 places indices on the table device and copies just the selected rows back."""
@@ -26,7 +28,7 @@ def offload_ngram_tables(layers):
 class _PackedExperts(nn.Module):
     """Keep one module type across decoder layers so Dynamo can reuse each compiled region."""
 
-    def __init__(self, experts, projections):
+    def __init__(self, experts, projections, config):
         super().__init__()
         self.experts = experts
         self.weights = nn.ParameterDict()
@@ -36,8 +38,13 @@ class _PackedExperts(nn.Module):
                 self.shapes[name] = getattr(experts, name).shape
                 self.weights[name] = projection.weight.requires_grad_(False)
                 delattr(experts, name)
+        self.layout = packed_layout(self.weights, config)
 
     def forward(self, *args, **kwargs):
+        if self.layout is not None and len(args) == 3 and not kwargs:
+            result = packed_forward(self, *args)
+            if result is not None:
+                return result
         weights = {name: weight.dequantize().view(self.shapes[name]) for name, weight in self.weights.items()}
         return torch.func.functional_call(self.experts, weights, args, kwargs)
 
@@ -83,4 +90,4 @@ def quantize_experts(layers, config):
             projection.weight = nn.Parameter(weight, requires_grad=False)
             projections[name] = projection
         convert(projections)
-        layer.mlp.experts = _PackedExperts(experts, projections)
+        layer.mlp.experts = _PackedExperts(experts, projections, config)
