@@ -45,17 +45,17 @@ docker build --platform linux/amd64 --build-arg IMAGE_VARIANT=devel -t simpletun
 GPU 対応でコンテナを実行するには、次を実行します:
 
 ```bash
-docker run --gpus all -it -p 22:22 -p 127.0.0.1:8001:8001 simpletuner
+docker run --gpus all -it -p 127.0.0.1:8001:8001 simpletuner
 ```
 
-コンテナーの起動時にポート 8001 で WebUI が立ち上がります。Docker ホストで `http://localhost:8001` を開いてください。公開鍵を設定すると、ポート 22 で SSH に接続できます。
+Docker ホストで `http://localhost:8001` を開くと WebUI を利用できます。SSH で接続する場合は、コンテナのポート 22 をローカルポートに割り当て、公開鍵を指定します。
 
 ### 3. 環境変数
 
 外部ツールとの連携のため、Huggingface と WandB のトークン用環境変数をサポートしています。実行時に次のように渡します:
 
 ```bash
-docker run --gpus all -e HF_TOKEN='your_token' -e WANDB_API_KEY='your_token' -it -p 22:22 -p 127.0.0.1:8001:8001 simpletuner
+docker run --gpus all -e HF_TOKEN='your_token' -e WANDB_API_KEY='your_token' -it -p 127.0.0.1:8001:8001 simpletuner
 ```
 
 ### 4. データボリューム
@@ -63,12 +63,20 @@ docker run --gpus all -e HF_TOKEN='your_token' -e WANDB_API_KEY='your_token' -it
 永続ストレージやホストとコンテナ間のデータ共有のために、データボリュームをマウントします:
 
 ```bash
-docker run --gpus all -v /path/on/host:/workspace -it -p 22:22 -p 127.0.0.1:8001:8001 simpletuner
+docker run --gpus all -v /path/on/host:/workspace -it -p 127.0.0.1:8001:8001 simpletuner
 ```
 
 ### 5. SSH アクセス
 
-SSH はサーバーモードで公開鍵を指定した場合にのみ起動します。Vast.ai では `SSH_PUBLIC_KEY`、Runpod では `PUBLIC_KEY` を使用します。シェルから手動でコマンドを実行する場合は、必要に応じてそのシェルで認証情報を設定してください。
+上の手順でビルドしたイメージは、どのコマンドでも `sshd` を起動します。`ssh-keygen -A` で不足しているホスト鍵を生成するため、コンテナごとに固有の鍵が割り当てられます。SSH の設定と起動を省くには `SIMPLETUNER_DISABLE_SSH=1` を設定します。SimpleTuner が Vast.ai にワーカーをデプロイする場合は自動で設定されます。
+
+ログインには公開鍵が必要です。`SSH_PUBLIC_KEY`（Vast.ai）または `PUBLIC_KEY`（Runpod）で指定するか、コンテナ内の `~/.ssh/authorized_keys` にファイルをマウントします。どちらの変数も設定しない場合は起動後に鍵を追加できます。パスワード認証は無効です。公開済みの `5.2.0-cu132-vast.1` では、公開鍵の変数を設定して `simpletuner server` を実行したときだけ SSH が起動します。
+
+Vast.ai でこれらの設定を使うには、[Entrypoint モード](https://docs.vast.ai/guides/instances/docker-environment#launch-modes)（`args`）を選びます。SSH モードと Jupyter モードはエントリーポイントを置き換えます。Vast で `no hostkeys available` と表示された場合は、**On-start Script** に次のコマンドを追加してホスト鍵を生成し、SSH の起動を再試行してください。
+
+```bash
+mkdir -p /etc/ssh /run/sshd && ssh-keygen -A && service ssh start
+```
 
 ### 6. SimpleTuner の利用
 
@@ -83,10 +91,11 @@ simpletuner train
 
 ### イメージを GPU ワーカーとして実行
 
-実行時の環境変数にオーケストレーターの URL とワーカーの認証情報を指定します。ワーカーは WebUI と SSH を起動せず、フォアグラウンドで動作します。オーケストレーターへの送信接続は必要ですが、受信ポートは不要です。
+この例では SSH を無効にし、WebUI を起動せずにワーカーをフォアグラウンドで実行します。オーケストレーターの URL とワーカーの認証情報を指定します。ワーカーにはオーケストレーターへの送信接続だけが必要です。
 
 ```bash
 docker run --rm --gpus all --shm-size=16g \
+  -e SIMPLETUNER_DISABLE_SSH=1 \
   -e SIMPLETUNER_ORCHESTRATOR_URL \
   -e SIMPLETUNER_WORKER_TOKEN \
   simpletuner simpletuner worker
@@ -148,9 +157,9 @@ docker compose exec simpletuner /bin/bash
    ```bash
    service ssh status
    ```
-2. **ポートの公開**: SSH ポート（22）が正しく公開・マッピングされていることを確認します。実行コマンドは次のとおりです:
+2. ローカルから接続するには、コンテナのポート 22 を Docker ホストのループバックインターフェースに公開します。次に別のターミナルで `ssh -p 2222 root@127.0.0.1` を実行します。
    ```bash
-   docker run --gpus all -it -p 22:22 -p 127.0.0.1:8001:8001 simpletuner
+   docker run --gpus all -it -p 127.0.0.1:2222:22 -e SSH_PUBLIC_KEY="$(cat ~/.ssh/id_ed25519.pub)" simpletuner
    ```
 
 ### 一般的なアドバイス

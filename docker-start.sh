@@ -9,12 +9,15 @@ if [[ -z ${WANDB_API_KEY:-} && -n ${WANDB_TOKEN:-} ]]; then
     export WANDB_API_KEY="$WANDB_TOKEN"
 fi
 
-if [[ ${1:-} == simpletuner && ${2:-} == server && -n ${SSH_PUBLIC_KEY:-${PUBLIC_KEY:-}} ]]; then
-    install -d -m 700 "$HOME/.ssh"
-    install -d -m 755 /run/sshd
-    (umask 077; printf '%s\n' "${SSH_PUBLIC_KEY:-${PUBLIC_KEY:-}}" > "$HOME/.ssh/authorized_keys")
-    chmod 600 "$HOME/.ssh/authorized_keys"
-    ssh-keygen -A
+if [[ ${SIMPLETUNER_DISABLE_SSH:-0} != 1 ]]; then
+    public_key=${SSH_PUBLIC_KEY:-${PUBLIC_KEY:-}}
+    if [[ -n $public_key ]]; then
+        install -d -m 700 "$HOME/.ssh"
+        (umask 077; printf '%s\n' "$public_key" > "$HOME/.ssh/authorized_keys")
+        chmod 600 "$HOME/.ssh/authorized_keys"
+    fi
+    mkdir -p /etc/ssh /run/sshd
+    ssh-keygen -A >/dev/null
     /usr/sbin/sshd -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no -o PermitRootLogin=prohibit-password
 fi
 

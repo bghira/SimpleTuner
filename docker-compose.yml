@@ -28,6 +28,7 @@ services:
       - SIMPLETUNER_ALLOW_REMOTE_SINGLE_USER=1
       - HF_TOKEN
       - WANDB_API_KEY
+      - SIMPLETUNER_DISABLE_SSH
       - SSH_PUBLIC_KEY
       - PUBLIC_KEY
     shm_size: 16gb
