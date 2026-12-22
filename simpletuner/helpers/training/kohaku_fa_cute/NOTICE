@@ -12,6 +12,10 @@ Qwen4 indexed attention extends this snapshot with compressed group mask
 packing, packed visibility checks and the full-width query gradient from
 KohakuFA-CuTe revision 2f501d63d7f6b6c4979a9825d8dbcca2b0dc49e0.
 
+Qwen4 routed experts on Hopper use the kernels from KohakuFA-CuTe
+revision 1f94854929964972b73110cbbdc6f4ac66dd4b99. SimpleTuner uses a separate
+PyTorch operator namespace and selects the kernel in the Qwen4 training model.
+
 Explicit 2D neighborhood attention supports shifted boundary windows without
 a NATTEN dependency. It uses normalized dQ and reconstructed dK corrections
 by default, with bounded H100 scheduling and owned-gradient spatial traversal.

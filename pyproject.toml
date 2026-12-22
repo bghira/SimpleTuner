@@ -82,6 +82,7 @@ simpletuner = [
     "helpers/training/kohaku_fa_cute/LICENSE.Apache-2.0",
     "helpers/training/kohaku_fa_cute/NOTICE",
     "helpers/training/kohaku_fa_cute/native.cpp",
+    "helpers/training/kohaku_fa_cute/qwen4_down.cu",
     "py.typed",
 ]
 
