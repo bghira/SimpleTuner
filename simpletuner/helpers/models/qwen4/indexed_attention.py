@@ -14,6 +14,8 @@ from transformers.models.qwen4_moe.modeling_qwen4_moe import (
 )
 from transformers.utils import is_triton_available
 
+from .kernels import kohaku_enabled
+
 if is_triton_available():
     from .selection_mask import selection_mask
 
@@ -94,12 +96,11 @@ def _packed_backend(q, k, v, dropout, size):
         and size in (1, 2, 4, 8)
         and q.dtype == k.dtype == v.dtype
         and q.dtype in (torch.bfloat16, torch.float16)
+        and kohaku_enabled()
     ):
-        from simpletuner.helpers.training import kohaku_fa_cute as cute
+        from simpletuner.helpers.training.kohaku_fa_cute import indexed_attention
 
-        sdpa = torch.nn.functional.scaled_dot_product_attention
-        if sdpa is cute.scaled_dot_product_attention or sdpa is cute.automatic_scaled_dot_product_attention:
-            return cute.indexed_attention
+        return indexed_attention
     return None
 
 
