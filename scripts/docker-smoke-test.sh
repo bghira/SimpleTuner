@@ -12,7 +12,12 @@ if [[ ${2:-} == --gpu ]]; then
     options+=(--gpus all -e VERIFY_GPU=1)
 fi
 
-docker run --rm "${options[@]}" "$image" simpletuner worker --help >/dev/null
+docker run --rm "${options[@]}" -e SIMPLETUNER_DISABLE_SSH=1 -e SSH_PUBLIC_KEY=test "$image" bash -ec '
+    test ! -e "$HOME/.ssh/authorized_keys"
+    test ! -e /etc/ssh/ssh_host_ed25519_key
+    test ! -e /run/sshd.pid
+    exec simpletuner worker --help
+' >/dev/null
 docker run --rm -i "${options[@]}" -e IMAGE_VARIANT="${IMAGE_VARIANT:-standard}" "$image" bash -eu <<'SH'
 cd /tmp
 echo '__global__ void probe() {} int main() { probe<<<1,1>>>(); return 0; }' > probe.cu
@@ -60,6 +65,7 @@ trap 'docker rm -f "$container" >/dev/null' EXIT
 for (( attempt = 0; attempt < 90; attempt++ )); do
     if docker exec "$container" curl --fail --silent --max-time 2 http://127.0.0.1:8001/api/auth/setup/status; then
         printf '\n'
+        docker exec "$container" ssh-keyscan -T 5 -t ed25519 127.0.0.1 >/dev/null
         exit 0
     fi
     if [[ $(docker inspect --format '{{.State.Running}}' "$container") != true ]]; then

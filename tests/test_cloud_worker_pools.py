@@ -234,6 +234,7 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
             payload = client._request.await_args.kwargs["json"]
             self.assertEqual(payload["image"], image)
             self.assertEqual(payload["args"], ["simpletuner", "worker"])
+            self.assertEqual(payload["env"]["SIMPLETUNER_DISABLE_SSH"], "1")
             self.assertNotIn("SIMPLETUNER_ORCHESTRATOR_URL", payload["env"])
             os.environ.update(payload["env"])
             config = WorkerConfig.from_env()

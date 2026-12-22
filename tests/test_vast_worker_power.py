@@ -169,6 +169,20 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(worker.drain_requested)
         self.assertEqual(worker.token_hash, self.worker.token_hash)
 
+    async def test_rebuild_requires_ssh_opt_out_before_recycling(self):
+        self.instance["extra_env"].remove(("SIMPLETUNER_DISABLE_SSH", "1"))
+
+        async def update(data):
+            self.assertEqual(data["env"]["SIMPLETUNER_DISABLE_SSH"], "1")
+            self.instance["extra_env"].remove(("SIMPLETUNER_DISABLE_SSH", "1"))
+            return httpx.Response(200, json={"success": True})
+
+        client, path = self.image_api(update)
+        tag = (await client.get(path)).json()["current"]
+        response = await client.put(path, json={"current": tag, "tag": tag, "recycle_instance_id": 42})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.actions, [])
+
     async def test_declined_rebuild_keeps_repaired_token_and_releases_scheduling(self):
         self.instance["extra_env"] = []
         update = AsyncMock(return_value=httpx.Response(200, json={"success": True}))
@@ -283,6 +297,7 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         async def update(data):
             self.assertEqual(data["env"]["SIMPLETUNER_WORKER_NAME"], self.worker.worker_id)
             self.assertEqual(data["env"]["SIMPLETUNER_ORCHESTRATOR_URL"], "https://example.test")
+            self.assertEqual(data["env"]["SIMPLETUNER_DISABLE_SSH"], "1")
             return httpx.Response(200, json={"success": True})
 
         client, path = self.image_api(update)

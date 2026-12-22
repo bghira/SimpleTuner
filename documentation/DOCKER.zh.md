@@ -45,17 +45,17 @@ docker build --platform linux/amd64 --build-arg IMAGE_VARIANT=devel -t simpletun
 以 GPU 支持运行容器：
 
 ```bash
-docker run --gpus all -it -p 22:22 -p 127.0.0.1:8001:8001 simpletuner
+docker run --gpus all -it -p 127.0.0.1:8001:8001 simpletuner
 ```
 
-容器启动时会在端口 8001 运行 WebUI。在 Docker 主机上打开 `http://localhost:8001`。配置公钥后，可通过端口 22 访问 SSH。
+在 Docker 主机上打开 `http://localhost:8001` 即可使用 WebUI。要使用 SSH，请将容器的 22 端口映射到本地端口并提供公钥。
 
 ### 3. 环境变量
 
 为便于与外部工具集成，容器支持 Huggingface 与 WandB 的 token 环境变量，运行时传入：
 
 ```bash
-docker run --gpus all -e HF_TOKEN='your_token' -e WANDB_API_KEY='your_token' -it -p 22:22 -p 127.0.0.1:8001:8001 simpletuner
+docker run --gpus all -e HF_TOKEN='your_token' -e WANDB_API_KEY='your_token' -it -p 127.0.0.1:8001:8001 simpletuner
 ```
 
 ### 4. 数据卷
@@ -63,12 +63,20 @@ docker run --gpus all -e HF_TOKEN='your_token' -e WANDB_API_KEY='your_token' -it
 为实现持久化存储与宿主机/容器数据共享，可挂载数据卷：
 
 ```bash
-docker run --gpus all -v /path/on/host:/workspace -it -p 22:22 -p 127.0.0.1:8001:8001 simpletuner
+docker run --gpus all -v /path/on/host:/workspace -it -p 127.0.0.1:8001:8001 simpletuner
 ```
 
 ### 5. SSH 访问
 
-只有在服务器模式下提供公钥才会启动 SSH。Vast.ai 使用 `SSH_PUBLIC_KEY`，Runpod 使用 `PUBLIC_KEY`。如需在终端手动运行命令，请按需在该终端设置凭据。
+按上述步骤构建的镜像在运行任何命令时都会启动 `sshd`。入口脚本运行 `ssh-keygen -A` 生成缺失的主机密钥，确保每个容器都有独立的身份。设置 `SIMPLETUNER_DISABLE_SSH=1` 可跳过 SSH 配置和启动。SimpleTuner 在 Vast.ai 上部署工作节点时会自动设置此变量。
+
+登录需要公钥。可通过 `SSH_PUBLIC_KEY`（Vast.ai）或 `PUBLIC_KEY`（Runpod）提供公钥，也可将公钥文件挂载到容器内的 `~/.ssh/authorized_keys`。如果两个变量都未设置，可以在启动后添加公钥。密码登录已禁用。已发布的 `5.2.0-cu132-vast.1` 版本仅在设置了公钥变量并运行 `simpletuner server` 时启动 SSH。
+
+在 Vast.ai 上，请选择 [Entrypoint 模式](https://docs.vast.ai/guides/instances/docker-environment#launch-modes)（`args`）以使用这些设置。SSH 和 Jupyter 模式会替换镜像的入口脚本。如果 Vast 报告 `no hostkeys available`，请在 **On-start Script** 中加入以下命令，生成主机密钥并重新尝试启动 SSH。
+
+```bash
+mkdir -p /etc/ssh /run/sshd && ssh-keygen -A && service ssh start
+```
 
 ### 6. 使用 SimpleTuner
 
@@ -83,10 +91,11 @@ simpletuner train
 
 ### 将镜像作为 GPU 工作节点运行
 
-在容器运行环境中提供编排器 URL 和工作节点凭据。工作节点在前台运行，不启动 WebUI 或 SSH。它需要对编排器的出站访问，但不需要开放入站端口。
+此示例禁用 SSH，并在前台运行工作节点，不启动 WebUI。请提供编排器 URL 和工作节点凭据。工作节点只需向编排器发起出站连接。
 
 ```bash
 docker run --rm --gpus all --shm-size=16g \
+  -e SIMPLETUNER_DISABLE_SSH=1 \
   -e SIMPLETUNER_ORCHESTRATOR_URL \
   -e SIMPLETUNER_WORKER_TOKEN \
   simpletuner simpletuner worker
@@ -148,9 +157,9 @@ docker compose exec simpletuner /bin/bash
    ```bash
    service ssh status
    ```
-2. **端口映射**：确认 SSH 端口（22）已正确暴露并映射，启动命令如：
+2. 如需从本机连接，请将容器的 22 端口发布到 Docker 主机的回环接口，然后在另一个终端运行 `ssh -p 2222 root@127.0.0.1`。
    ```bash
-   docker run --gpus all -it -p 22:22 -p 127.0.0.1:8001:8001 simpletuner
+   docker run --gpus all -it -p 127.0.0.1:2222:22 -e SSH_PUBLIC_KEY="$(cat ~/.ssh/id_ed25519.pub)" simpletuner
    ```
 
 ### 通用建议

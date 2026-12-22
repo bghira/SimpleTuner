@@ -590,20 +590,18 @@ async def _save_worker_template(
     client: VastClient, worker: Worker, instance_id: int, body: VastImageUpdate, env: dict, url: str
 ):
     worker_id = worker.worker_id
-    token_hash = worker.token_hash
-    if body.repair:
-        token = generate_worker_token()
-        token_hash = hash_token(token)
-        env.update(worker_environment(worker_id, token, url))
-    await client.update_worker_image(instance_id, body.image, env)
+    token = generate_worker_token() if body.repair else env["SIMPLETUNER_WORKER_TOKEN"]
+    settings = worker_environment(worker_id, token, url)
+    if body.image == body.current_image and settings.items() <= env.items():
+        return
+    await client.update_worker_image(instance_id, body.image, {**env, **settings})
     updated = await client.worker_instance(instance_id, worker_id)
-    if updated.get("image_uuid") != body.image or worker_connection_error(
-        dict(updated.get("extra_env") or []), worker_id, token_hash, url
-    ):
+    updated_env = dict(updated.get("extra_env") or [])
+    if updated.get("image_uuid") != body.image or not settings.items() <= updated_env.items():
         raise HTTPException(409, "Could not verify the image and worker connection settings. Reload versions.")
     changes = {"vast_rental": {**(worker.vast_rental or {}), "image": body.image}}
     if body.repair:
-        changes["token_hash"] = token_hash
+        changes["token_hash"] = hash_token(token)
     if not await get_worker_repository().update_worker(
         worker_id, changes, expected_token_hash=worker.token_hash, expected_job_id=None
     ):
@@ -643,8 +641,7 @@ async def update_worker_image(worker_id: str, body: VastImageUpdate, request: Re
             if bool(issue) != body.repair:
                 raise HTTPException(409, "Worker connection settings changed. Reopen Configure Worker.")
             async with _pause_for_image_change(worker):
-                if image_changed or body.repair:
-                    await _save_worker_template(client, worker, instance_id, body, env, url)
+                await _save_worker_template(client, worker, instance_id, body, env, url)
                 if rebuild:
                     try:
                         await client.recycle_instance(instance_id)

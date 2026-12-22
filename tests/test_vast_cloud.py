@@ -404,7 +404,7 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             "id": 42,
             "label": worker.worker_id,
             "image_uuid": "ghcr.io/bghira/simpletuner:" + current,
-            "extra_env": list(env.items()),
+            "extra_env": [(key, value) for key, value in env.items() if key != "SIMPLETUNER_DISABLE_SSH"],
         }
         updates = []
         recycled = []
@@ -478,6 +478,7 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(recycled, [])
             self.assertEqual((await self.client.put(path, json=body)).status_code, 200)
             self.assertEqual(recycled, ["ghcr.io/bghira/simpletuner:" + target])
+            self.assertEqual(updates[0]["env"]["SIMPLETUNER_DISABLE_SSH"], "1")
             self.assertEqual(updates, [{"id": 42, "image": "ghcr.io/bghira/simpletuner:" + target, "env": env}])
             self.assertEqual(
                 repo.update_worker.await_args.args[1]["vast_rental"]["image"], "ghcr.io/bghira/simpletuner:" + target
@@ -636,6 +637,8 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(payload["target_state"], "stopped")
             self.assertEqual(payload["disk"], 240)
             self.assertEqual(payload["env"]["SIMPLETUNER_ORCHESTRATOR_URL"], "https://example.test")
+            self.assertEqual(payload["env"]["SIMPLETUNER_DISABLE_SSH"], "1")
+            self.assertEqual(payload["runtype"], "args")
             self.assertTrue(payload["env"]["SIMPLETUNER_WORKER_TOKEN"])
             self.assertEqual(payload["args"], ["simpletuner", "worker"])
             return httpx.Response(200, json={"success": False, "new_contract": 42, "instance_api_key": "private"})
@@ -768,6 +771,7 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
                 saved = (await self.repo.get_worker(response.json()["worker_id"])).vast_rental
                 self.assertEqual(saved["volume_data"], enabled)
                 self.assertEqual(saved["image"], rentals[-1]["image"])
+                self.assertEqual(rentals[-1]["env"]["SIMPLETUNER_DISABLE_SSH"], "1")
                 self.assertEqual(
                     rentals[-1]["volume_info"], {"volume_id": 12, "mount_path": str(VAST_MOUNT), "create_new": False}
                 )

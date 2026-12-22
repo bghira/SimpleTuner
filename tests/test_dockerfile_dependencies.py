@@ -44,10 +44,29 @@ class DockerfileDependenciesTests(unittest.TestCase):
 
 
 class ContainerEntrypointTests(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(TemporaryDirectory()))
+        self.authorized_keys = self.home / ".ssh" / "authorized_keys"
+        # Exercise the entrypoint without modifying the host's SSH configuration.
+        stubs = self.home / "stubs.bash"
+        stubs.write_text(
+            """\
+mkdir() { echo "mkdir $*" >> "$HOME/startup"; }
+ssh-keygen() { echo "ssh-keygen $*" >> "$HOME/startup"; }
+function /usr/sbin/sshd() { echo "sshd $*" >> "$HOME/startup"; }
+""",
+            encoding="utf-8",
+        )
+        self.startup = self.home / "startup"
+        self.env = {"HOME": str(self.home), "BASH_ENV": str(stubs), "PATH": f"{self.home}{os.pathsep}{os.defpath}"}
+        command = self.home / "simpletuner"
+        command.write_text('#!/bin/sh\nprintf "%s\\n" "$*"\n', encoding="utf-8")
+        command.chmod(0o755)
+
     def run_entrypoint(self, *args, env=None):
         return subprocess.run(
             ["bash", str(PROJECT_ROOT / "docker-start.sh"), *args],
-            env={"PATH": os.defpath, **(env or {})},
+            env={**self.env, **(env or {})},
             capture_output=True,
             text=True,
             timeout=10,
@@ -71,21 +90,43 @@ class ContainerEntrypointTests(unittest.TestCase):
         self.assertEqual(result.stdout.splitlines(), [input_with_quotes, "test-wandb"])
         self.assertEqual(result.stderr, "")
 
-    def test_worker_command_does_not_launch_ssh_even_when_a_key_is_set(self):
-        with TemporaryDirectory() as tmp:
-            command = Path(tmp) / "simpletuner"
-            command.write_text('#!/bin/sh\nprintf "%s\\n" "$*"\n', encoding="utf-8")
-            command.chmod(0o755)
-            result = self.run_entrypoint(
-                "simpletuner",
-                "worker",
-                "--name",
-                "Vast worker",
-                env={"PATH": f"{tmp}{os.pathsep}{os.defpath}", "SSH_PUBLIC_KEY": "test-key"},
-            )
-        self.assertEqual(result.returncode, 0)
+    def test_standalone_worker_starts_key_only_ssh_and_preserves_mounted_keys(self):
+        self.authorized_keys.parent.mkdir()
+        self.authorized_keys.write_text("mounted-key\n")
+        result = self.run_entrypoint("simpletuner", "worker", "--name", "Vast worker")
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "worker --name Vast worker\n")
-        self.assertEqual(result.stderr, "")
+        self.assertEqual(self.authorized_keys.read_text(), "mounted-key\n")
+        self.assertEqual(
+            self.startup.read_text().splitlines(),
+            [
+                "mkdir -p /etc/ssh /run/sshd",
+                "ssh-keygen -A",
+                "sshd -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no -o PermitRootLogin=prohibit-password",
+            ],
+        )
+
+    def test_public_key_aliases_and_precedence(self):
+        for env, expected in (
+            ({"PUBLIC_KEY": "runpod"}, "runpod"),
+            ({"PUBLIC_KEY": "runpod", "SSH_PUBLIC_KEY": "vast"}, "vast"),
+        ):
+            with self.subTest(env=env):
+                result = self.run_entrypoint("simpletuner", "server", env=env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.authorized_keys.read_text(), expected + "\n")
+                self.assertEqual(self.authorized_keys.stat().st_mode & 0o777, 0o600)
+
+    def test_disabled_ssh_skips_all_setup_even_with_a_key(self):
+        for command in ("server", "worker"):
+            with self.subTest(command=command):
+                result = self.run_entrypoint(
+                    "simpletuner", command, env={"SIMPLETUNER_DISABLE_SSH": "1", "SSH_PUBLIC_KEY": "test-key"}
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, command + "\n")
+                self.assertFalse(self.startup.exists())
+                self.assertFalse(self.authorized_keys.parent.exists())
 
 
 if __name__ == "__main__":

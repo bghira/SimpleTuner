@@ -103,6 +103,7 @@ def relay_worker_image() -> str | None:
 
 def worker_environment(worker_id: str, token: str, url: str, *, relay_token: str | None = None) -> dict[str, str]:
     env = {
+        "SIMPLETUNER_DISABLE_SSH": "1",
         "SIMPLETUNER_WORKER_TOKEN": token,
         "SIMPLETUNER_WORKER_NAME": worker_id,
         "SIMPLETUNER_WORKER_PERSISTENT": "true",
