@@ -126,4 +126,4 @@ def _suppress_swigvarlink(message, *args, **kwargs):
 warnings.warn = _suppress_swigvarlink
 
 
-__version__ = "5.2.0"
+__version__ = "5.3.0"
