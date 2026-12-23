@@ -475,7 +475,7 @@ async def _enrollment_command(request: Request, token: str, worker: Worker) -> s
             cmd.append("--persistent")
     else:
         cmd.extend(["--orchestrator-url", _panel_url(request)])
-    return shlex.join([*cmd, "--worker-token", token])
+    return shlex.join([*cmd, f"--worker-token={token}"])
 
 
 async def _switch_transport(worker: Worker, stream: WorkerStream, *, panel_url: str | None = None) -> bool:

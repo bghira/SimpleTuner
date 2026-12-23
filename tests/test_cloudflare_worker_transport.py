@@ -459,6 +459,7 @@ class CloudflareWorkerTransportIntegrationTests(unittest.IsolatedAsyncioTestCase
         app.dependency_overrides[workers_route.get_optional_user] = lambda: _fake_admin(self.user.id)
 
         with (
+            patch.object(workers_route, "generate_worker_token", return_value="-worker-enrollment-value"),
             patch(
                 "simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository",
                 return_value=self.worker_repo,

@@ -2218,7 +2218,7 @@ class AdminRotateTokenTestCase(APITestCase, unittest.TestCase):
             self.assertIsInstance(data["token"], str)
             self.assertIn("simpletuner worker", data["connection_command"])
             self.assertIn("--orchestrator-url", data["connection_command"])
-            self.assertIn("--worker-token", data["connection_command"])
+            self.assertIn(f"--worker-token={data['token']}", data["connection_command"])
 
             # Verify token_hash was updated
             call_args = mock_repo_instance.update_worker.call_args
