@@ -1366,6 +1366,8 @@ Estas sao configuracoes avancadas opcionais para treino LTX-2. Defina-as em JSON
 
 Para modelos BF16 com dimensões de base µP, use `--optimizer=adamw_bf16 --optimizer_config=mup=true` para ajustar as atualizações à largura com arredondamento estocástico e soma compensada. Para usar o AdamW do PyTorch com escala µP, selecione `--optimizer=mup-adamw`.
 
+Em NVIDIA CUDA com Triton, `--optimizer=adamw_bf16 --optimizer_config=mup=true,fused=true` funde a atualização de cada tensor. Parâmetros, gradientes e estado do otimizador devem ser tensores BF16 contíguos na mesma GPU. Omita `mup=true` em modelos sem µP. A fusão fica desativada por padrão e permite retomar um checkpoint existente. Quando nenhum processo usa um especialista, `--set_grads_to_none` também pula as atualizações dos momentos, do decaimento e do contador de passos desse especialista. Essa mudança no treinamento independe da fusão.
+
 ### `--optimizer_config`
 
 - **O que**: Ajusta configuracoes do otimizador.
