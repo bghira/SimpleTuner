@@ -23,7 +23,7 @@ from torch import nn
 from simpletuner.helpers.models.hdit_plus.model import TEXT_FIELDS, HDiTPlus
 from simpletuner.helpers.models.hdit_plus.pipeline import HDiTPlusPipeline
 from simpletuner.helpers.models.hdit_plus.router import sample_expert_sigmas
-from simpletuner.helpers.models.hdit_plus.text import encode_stream
+from simpletuner.helpers.models.hdit_plus.text import encode_stream, fit_umt5_caption, siglip_prompt
 from simpletuner.helpers.models.hdit_plus.transformer import DepthResidualMixer, HDiTPlusTransformer2DModel
 from simpletuner.helpers.publishing.metadata import _model_imports
 from simpletuner.helpers.scheduled_sampling.plan import ScheduledSamplingPlan
@@ -703,6 +703,63 @@ class HDiTPlusTests(unittest.TestCase):
             self.assertEqual(mask.tolist(), [[True, True, False, False], [False] * 4])
             self.assertIs(encoder.call_args.kwargs["output_hidden_states"], penultimate)
 
+    def test_umt5_json_reduction_keeps_short_captions_and_removes_low_priority_keys_first(self):
+        def tokenizer(text, **kwargs):
+            return {"input_ids": [*text, "</s>"]}
+
+        caption = {
+            "high_level_description": "A café",
+            "style_description": {"medium": "painting", "color_palette": ["gold"]},
+            "compositional_deconstruction": {"elements": [{"desc": "a sign", "bbox": [1, 2, 3, 4]}]},
+            "inventory": {"items": 1},
+            "watermark_certainty": 0.1,
+        }
+        prompt = json.dumps(caption, indent=2)
+        self.assertEqual(fit_umt5_caption(tokenizer, prompt, len(prompt) + 1), prompt)
+        for original in ("plain", "", "{malformed", '{"other":"literal"}'):
+            self.assertEqual(fit_umt5_caption(tokenizer, original, 4), original)
+        for key in (None, "watermark_certainty", "inventory", "color_palette"):
+            if key == "color_palette":
+                del caption["style_description"][key]
+            elif key:
+                del caption[key]
+            compact = json.dumps(caption, ensure_ascii=False, separators=(",", ":"))
+            self.assertEqual(fit_umt5_caption(tokenizer, prompt, len(compact) + 1), compact)
+
+    def test_umt5_long_captions_retain_whole_elements_and_valid_strings(self):
+        def tokenizer(text, **kwargs):
+            return {"input_ids": [*text, "</s>"]}
+
+        elements = [{"desc": "a sign", "bbox": [1, 2, 3, 4]}, {"desc": "a bench", "bbox": [5, 6, 7, 8]}]
+        caption = {"high_level_description": "A street", "compositional_deconstruction": {"elements": elements}}
+        reduced = json.loads(fit_umt5_caption(tokenizer, json.dumps(caption), 135))
+        self.assertEqual(reduced["compositional_deconstruction"]["elements"], elements[:1])
+        description = 'A "blue" 鳥\n' * 100
+        prompt = json.dumps({"high_level_description": description})
+        result = fit_umt5_caption(tokenizer, prompt, 65)
+        self.assertLessEqual(len(result) + 1, 65)
+        shortened = json.loads(result)["high_level_description"]
+        self.assertTrue(shortened and description.startswith(shortened))
+        self.assertEqual(siglip_prompt(prompt), description)
+        with self.assertRaisesRegex(ValueError, "budget"):
+            fit_umt5_caption(tokenizer, prompt, 3)
+
+    def test_umt5_mixed_batch_encodes_complete_json_with_special_tokens(self):
+        from tokenizers import Tokenizer, models, pre_tokenizers, processors
+        from transformers import PreTrainedTokenizerFast
+
+        backend = Tokenizer(models.WordLevel({"[UNK]": 0, "[PAD]": 1, "</s>": 2}, unk_token="[UNK]"))
+        backend.pre_tokenizer = pre_tokenizers.Whitespace()
+        backend.post_processor = processors.TemplateProcessing(single="$A </s>", special_tokens=[("</s>", 2)])
+        tokenizer = PreTrainedTokenizerFast(tokenizer_object=backend, pad_token="[PAD]", unk_token="[UNK]")
+        encoder = Mock(device=torch.device("cpu"))
+        encoder.side_effect = lambda **kw: SimpleNamespace(last_hidden_state=kw["input_ids"].unsqueeze(-1).float())
+        short = '{"high_level_description":"a ship"}'
+        long = json.dumps({"high_level_description": "a ship", "inventory": {"items": "many " * 40}})
+        _, mask = encode_stream(tokenizer, encoder, [short, long, "sea " * 60, ""], 24, penultimate=False, fit_json=True)
+        self.assertEqual(mask.sum(1).tolist(), [len(tokenizer(short).input_ids)] * 2 + [24, 0])
+        self.assertTrue(torch.equal(*encoder.call_args.kwargs["input_ids"][:2]))
+
     def test_structured_caption_routes_to_each_encoder_in_training_and_sampling(self):
         caption = json.dumps({"high_level_description": "A blue heron", "style_description": {"medium": "photo"}})
         prompts = [caption, "plain text", "", "{literal", '{"other": "text"}']
@@ -728,6 +785,8 @@ class HDiTPlusTests(unittest.TestCase):
                 siglip, umt5 = stream.call_args_list
                 self.assertEqual(siglip.args[2], ["A blue heron", *prompts[1:]])
                 self.assertEqual(umt5.args[2], prompts)
+                self.assertTrue(umt5.kwargs["fit_json"])
+                self.assertFalse(siglip.kwargs.get("fit_json", False))
         self.assertIsNotNone(foundation.text_embed_cache_context_key({}, prompt=caption))
         self.assertIsNone(foundation.text_embed_cache_context_key({}, prompt="plain text"))
 

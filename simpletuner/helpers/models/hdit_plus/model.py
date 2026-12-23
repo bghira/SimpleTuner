@@ -310,7 +310,7 @@ class HDiTPlus(ImageModelFoundation):
 
     def text_embed_cache_context_key(self, metadata, *, prompt=None):
         if prompt and siglip_prompt(prompt) != prompt:
-            return "siglip-high-level-description"
+            return "siglip-high-level-description-umt5-json-v2"
         return super().text_embed_cache_context_key(metadata, prompt=prompt)
 
     def _encode_prompts(self, prompts, is_negative_prompt=False):
@@ -324,7 +324,12 @@ class HDiTPlus(ImageModelFoundation):
             penultimate=self._penultimate_text,
         )
         umt5, umt5_mask = encode_stream(
-            self.tokenizers[1], self.text_encoders[1], prompts, UMT5_LENGTH, penultimate=self._penultimate_text
+            self.tokenizers[1],
+            self.text_encoders[1],
+            prompts,
+            UMT5_LENGTH,
+            penultimate=self._penultimate_text,
+            fit_json=True,
         )
         return dict(zip(TEXT_FIELDS, (siglip, siglip_mask, umt5, umt5_mask), strict=True))
 

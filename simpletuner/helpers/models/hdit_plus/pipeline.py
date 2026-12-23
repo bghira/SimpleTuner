@@ -50,7 +50,9 @@ class HDiTPlusPipeline(DiffusionPipeline):
                 else (None, None)
             ),
             *(
-                encode_stream(self.tokenizer_2, self.text_encoder_2, prompts, UMT5_LENGTH, penultimate=penultimate)
+                encode_stream(
+                    self.tokenizer_2, self.text_encoder_2, prompts, UMT5_LENGTH, penultimate=penultimate, fit_json=True
+                )
                 if self.text_encoder_2 is not None
                 else (None, None)
             ),
