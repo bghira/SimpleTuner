@@ -1723,6 +1723,22 @@ Decodifica los fotogramas con un Tiny AutoEncoder en familias compatibles, como 
 - **Por qué**: Los modelos DINOv2 funcionan mejor a su resolución de entrenamiento. El modelo gigante usa 518x518.
 - **Predeterminado**: `518`
 
+### `--crepa_sigma_scaling`
+
+Activa la ponderación de CREPA o iREPA por nivel de ruido en transformers que proporcionan sigmas de entrenamiento (0 indica una muestra limpia y 1, ruido). Está desactivada por defecto. El factor se aplica a cada muestra antes de calcular la media. Se mantienen el calentamiento, el decaimiento y el corte. Con los valores predeterminados y un peso programado de `0.05`, los sigmas `0.6`, `0.7` y `0.8` dan pesos de `0.005`, `0.0275` y `0.05`.
+
+### `--crepa_sigma_min`
+
+Hasta este sigma inclusive se usa la fracción mínima. El valor predeterminado es `0.6`. Los límites deben estar en [0, 1] y el inferior debe ser menor que el superior.
+
+### `--crepa_sigma_max`
+
+El peso aumenta linealmente entre los límites. A partir de este sigma se aplica el peso programado completo. El valor predeterminado es `0.8`.
+
+### `--crepa_sigma_floor`
+
+Fracción del peso programado que se conserva en muestras limpias, entre 0 y 1. El valor predeterminado es `0.1`. Con `0` estas muestras no aportan gradiente de alineación.
+
 ### `--crepa_scheduler`
 
 - **Qué**: Programa para el decaimiento del coeficiente CREPA durante el entrenamiento.

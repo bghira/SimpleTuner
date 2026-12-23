@@ -1745,6 +1745,22 @@ Decode frames with a Tiny AutoEncoder on supported model families such as Wan. T
 - **Why**: DINOv2 models work best at their training resolution. The giant model uses 518x518.
 - **Default**: `518`
 
+### `--crepa_sigma_scaling`
+
+Enable noise-dependent CREPA or iREPA weighting for transformers that supply training sigmas (0 is clean, 1 is noise). Disabled by default. The multiplier applies to each sample before averaging. Warmup, decay and cutoff still apply. With the defaults and a scheduled weight of `0.05`, sigmas `0.6`, `0.7` and `0.8` give weights of `0.005`, `0.0275` and `0.05`.
+
+### `--crepa_sigma_min`
+
+At or below this sigma, use the minimum fraction. The default is `0.6`. Set both sigma limits in [0, 1], with the lower limit strictly below the upper one.
+
+### `--crepa_sigma_max`
+
+The weight increases linearly between the limits. At or above this sigma, use the full scheduled weight. The default is `0.8`.
+
+### `--crepa_sigma_floor`
+
+Fraction of the scheduled weight retained for clean samples, from 0 to 1. The default is `0.1`. Use `0` to give these samples no alignment gradient.
+
 ### `--crepa_scheduler`
 
 - **What**: Schedule for CREPA coefficient decay over training.
