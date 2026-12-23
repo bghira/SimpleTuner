@@ -42,6 +42,12 @@ El ejemplo usa muestreo secuencial por shard y codifica texto en línea. Con un 
 
 Con `dataloader_prefetch` activado, HDiT+ prepara los píxeles RGB sin recorte en un hilo de CPU mientras el acelerador codifica los textos. Esto se aplica a conjuntos de imágenes que codifican los textos en cada lote y no usan imágenes de condicionamiento.
 
+## Checkpoints para pixel art
+
+Usa un checkpoint de texto a imagen entrenado con un entero positivo `pixel_size` en la configuración del transformer. Un valor de 4 representa celdas de 4×4 píxeles RGB. Incluye `pixel_size` en los metadatos de cada imagen. Si falta, el cargador puede inferirlo de una cuadrícula clara. Usa recortes a escala original o imágenes del tamaño de destino. Ambas dimensiones deben ser divisibles por 8 y por el tamaño de celda. Este modo excluye las referencias RGB.
+
+El entrenamiento penaliza las variaciones de color dentro de cada celda y conserva la predicción original. Usa `"pipeline_options": {"pixel_size": 4}` en un prompt de validación para cambiar el valor predeterminado. El pipeline promedia cada celda al final del muestreo. Añade `"enforce_pixel_grid": false` en `pipeline_options` para ver el resultado sin promediar.
+
 ## Datasets
 
 Las imágenes y los índices Webshart del ejemplo son públicos en Hugging Face. Consulta las condiciones de cada fuente.

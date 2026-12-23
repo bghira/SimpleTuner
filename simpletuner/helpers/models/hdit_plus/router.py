@@ -99,6 +99,7 @@ def route_batch(
     expert_ids,
     *,
     fixed=False,
+    pixel_size=None,
 ):
     if fixed:
         routing_target = None
@@ -111,6 +112,7 @@ def route_batch(
                 *conditioning,
                 hidden_states_buffer=hidden_states_buffer,
                 reference=reference,
+                pixel_size=pixel_size,
                 coarse_loops=loops,
                 return_loop_predictions=intermediate,
             )
@@ -129,6 +131,7 @@ def route_batch(
             *(x[rows] if x is not None else None for x in conditioning),
             hidden_states_buffer=states,
             reference=reference[rows] if reference is not None else None,
+            pixel_size=pixel_size[rows] if torch.is_tensor(pixel_size) else pixel_size,
             coarse_loops=loops,
             return_loop_predictions=exits,
         )
