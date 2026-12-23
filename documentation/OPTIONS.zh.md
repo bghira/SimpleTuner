@@ -1371,6 +1371,8 @@ LTX-2 spatial latent upsampler 的 Hugging Face repo、本地目录或本地 `.s
 
 对于 已设置 µP 基础形状的 BF16 模型，使用 `--optimizer=adamw_bf16 --optimizer_config=mup=true` 可按宽度缩放更新，并使用随机舍入和补偿求和。 要使用带 µP 缩放的 PyTorch AdamW，请选择 `--optimizer=mup-adamw`。
 
+在使用 Triton 的 NVIDIA CUDA 环境中，`--optimizer=adamw_bf16 --optimizer_config=mup=true,fused=true` 可融合每个张量的更新操作。参数、梯度和优化器状态必须是同一 GPU 上连续的 BF16 张量。不使用 µP 的模型应省略 `mup=true`。融合默认关闭，可从已有的优化器检查点恢复。如果所有进程都未使用某个专家，`--set_grads_to_none` 还会跳过该专家的矩估计、权重衰减和步数更新。这会改变训练行为，与是否启用融合无关。
+
 ### `--optimizer_config`
 
 - **内容**：调整优化器设置。

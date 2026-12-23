@@ -86,3 +86,42 @@ class AdamWBF16MuPTests(unittest.TestCase):
             with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
                 optimizer.add_param_group({"params": [param]})
             self.assertEqual(len(optimizer.param_groups), 1)
+
+    def test_fused_cpu_rejected_before_mutating_state(self):
+        param = self.parameter(2, 2)
+        opt = AdamWBF16([param], mup=True, fused=True)
+        param.grad = torch.ones_like(param)
+        with self.assertRaisesRegex(ValueError, "NVIDIA CUDA"):
+            opt.step()
+        self.assertFalse(opt.state)
+        self.assertTrue(copy.deepcopy(opt).fused)
+
+    @unittest.skipUnless(torch.cuda.is_available() and torch.version.cuda, "Requires NVIDIA CUDA")
+    def test_fused_cuda_matches_eager_with_skips_decay_and_resume(self):
+        with torch.random.fork_rng():
+            torch.manual_seed(51)
+            params = [torch.nn.Parameter(torch.randn(n, dtype=torch.bfloat16, device="cuda")) for n in (7, 8193, 1500001)]
+            fused_params = [torch.nn.Parameter(p.detach().clone()) for p in params]
+            for values in (params, fused_params):
+                for i, p in enumerate(values):
+                    p.infshape = self.parameter(2 if i else 1, 2).infshape
+            eager = AdamWBF16(params, lr=0.002, weight_decay=1.5, mup=True)
+            fused = AdamWBF16(fused_params, lr=0.002, weight_decay=1.5, mup=True, fused=True)
+            for step in range(6):
+                if step == 3:
+                    fused.load_state_dict(copy.deepcopy(eager.state_dict()))
+                    self.assertTrue(fused.fused)
+                for i, (p, q) in enumerate(zip(params, fused_params)):
+                    if step == i:
+                        p.grad = q.grad = None
+                    else:
+                        p.grad = torch.randn_like(p) * (1e-4 if step % 2 else 0.25)
+                        q.grad = p.grad.clone()
+                rng = torch.cuda.get_rng_state()
+                eager.step(zero_grad=step % 2 == 1)
+                fused.step(zero_grad=step % 2 == 1)
+                self.assertTrue(torch.equal(torch.cuda.get_rng_state(), rng))
+                for p, q in zip(params, fused_params):
+                    torch.testing.assert_close(p, q, atol=0, rtol=0)
+                    torch.testing.assert_close(p.grad, q.grad, atol=0, rtol=0)
+                torch.testing.assert_close(eager.state_dict(), fused.state_dict(), atol=0, rtol=0)
