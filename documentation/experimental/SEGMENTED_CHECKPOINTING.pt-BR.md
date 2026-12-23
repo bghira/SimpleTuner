@@ -31,7 +31,9 @@ Para controle mais fino de VRAM, adicione stride:
 
 Isso faz checkpoint dos blocks `0-1`, executa `2-3` normalmente, faz checkpoint de `4-5`, executa `6-7` normalmente e repete. O stride deve ser pelo menos o interval; schedules sobrepostos nao sao validos.
 
-Caminhos segmented whole-block suportados: Flux.1, Flux.2, Flux.3 Image Klein, HunyuanVideo, Krea 2, LongCat Image, LongCat Video, LTXVideo 0.9, LTXVideo2, Lumina2, MageFlow, MiniMax H3, PixArt, Qwen4, Qwen Image 2.1, SD3, SanaVideo, Z-Image, ZLab I1 e Wan.
+Caminhos segmented whole-block suportados: Flux.1, Flux.2, Flux.3 Image Klein, HDiT+, HunyuanVideo, Krea 2, LongCat Image, LongCat Video, LTXVideo 0.9, LTXVideo2, Lumina2, MageFlow, MiniMax H3, PixArt, Qwen4, Qwen Image 2.1, SD3, SanaVideo, Z-Image, ZLab I1 e Wan.
+
+O HDiT+ reinicia o padrão de segmentos no codificador, em cada passagem de baixa resolução e em cada saída do decodificador de cada especialista. Ao agrupar dois blocos, ambos são recalculados juntos durante a retropropagação. Os limites de compilação são independentes.
 
 O Qwen4 agrupa camadas consecutivas do decodificador de linguagem com `torch` ou `unsloth`. Com a troca de blocos do Musubi ou um backend somente FFN, aplica o checkpoint a cada camada selecionada individualmente. Nesse caso, o intervalo 2 seleciona as camadas 0, 2, 4 e assim por diante. Adicionar stride 4 seleciona as camadas 0, 1, 4, 5 e assim por diante. O modo somente FFN recalcula a mistura de especialistas e deixa a atenção fora do checkpoint.
 

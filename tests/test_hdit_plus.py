@@ -348,6 +348,47 @@ class HDiTPlusTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "positive integer"):
                         loaded(image, sigma, coarse_loops=invalid)
 
+    def test_segmented_experts_preserve_loop_gradients_history_and_consumed_taps(self):
+        model = HDiTPlusTransformer2DModel(
+            width_multiplier=1,
+            local_depth=3,
+            coarse_depth=5,
+            coarse_loops=2,
+            deep_cross_attention=True,
+            expert_sigma_boundaries=(0.5,),
+            expert_routing="fixed",
+        )
+        nn.init.normal_(model.experts[0].rgb_out.weight, std=0.01)
+        image, sigma = torch.randn(1, 3, 24, 24), torch.tensor([0.3])
+
+        def run():
+            model.zero_grad(set_to_none=True)
+            taps = {}
+            outputs = model(image, sigma, return_loop_predictions=True, hidden_states_buffer=taps)
+            aux = taps.pop("layer_0").square().mean()
+            (sum(x.square().mean() for x in outputs) + aux).backward()
+            self.assertNotIn("layer_0", taps)
+            return outputs, {k: p.grad for k, p in model.named_parameters() if p.grad is not None}
+
+        with patch("simpletuner.helpers.models.hdit_plus.transformer.neighborhood_attention", reference_neighborhood):
+            reference = run()
+            model.set_gradient_checkpointing_interval(2)
+            model.set_gradient_checkpointing_segment_stride(4)
+            checkpoint = Mock(
+                side_effect=lambda fn, *args: torch.utils.checkpoint.checkpoint(fn, *args, use_reentrant=False)
+            )
+            model.enable_gradient_checkpointing(gradient_checkpointing_func=checkpoint)
+            for expert in model.experts:
+                self.assertEqual(expert.gradient_checkpointing_interval, 2)
+                self.assertEqual(expert.gradient_checkpointing_segment_stride, 4)
+            actual = run()
+            # One encoder, two coarse segments per pass (including the tail), two decoder exits.
+            self.assertEqual(checkpoint.call_count, 7)
+            torch.testing.assert_close(actual, reference)
+            with torch.no_grad():
+                model(image, sigma)
+            self.assertEqual(checkpoint.call_count, 7)
+
     def test_exclusive_self_attention_removes_each_heads_own_value(self):
         attention = self.make_model().coarse[0].attention
         x = torch.randn(2, 5, attention.to_q.in_features)

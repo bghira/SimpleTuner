@@ -340,7 +340,7 @@ class SegmentedCheckpointingSettingsTests(unittest.TestCase):
             train_text_encoder=False,
             user_prompt_library=None,
         )
-        for family in ("flux3_image", "qwen4"):
+        for family in ("flux3_image", "hdit_plus", "qwen4"):
             with self.subTest(family=family):
                 config = SimpleNamespace(**vars(args), model_family=family)
                 safety_check(config, accelerator=None)
