@@ -1371,7 +1371,11 @@ Estos son ajustes avanzados opcionales para entrenamiento LTX-2. Úsalos en arch
 
 Para modelos BF16 con formas base µP, usa `--optimizer=adamw_bf16 --optimizer_config=mup=true` para aplicar actualizaciones escaladas por anchura con redondeo estocástico y suma compensada. Para usar AdamW de PyTorch con escalado µP, selecciona `--optimizer=mup-adamw`.
 
-En NVIDIA CUDA con Triton, `--optimizer=adamw_bf16 --optimizer_config=mup=true,fused=true` fusiona la actualización de cada tensor. Los parámetros, los gradientes y el estado del optimizador deben ser tensores BF16 contiguos en la misma GPU. Omite `mup=true` en modelos sin µP. La fusión está desactivada por defecto y permite reanudar desde un punto de control existente. Si ningún proceso usó un experto, `--set_grads_to_none` también omite las actualizaciones de sus momentos, decaimiento y contador de pasos. Este cambio de entrenamiento es independiente de la fusión.
+Con `mup=true`, `adamw_bf16` fusiona automáticamente las actualizaciones compatibles en GPU NVIDIA con BF16 nativo y Triton. El parámetro, el gradiente y el estado del optimizador deben ser tensores BF16 contiguos en la misma GPU. Las demás actualizaciones usan la ejecución normal. Sin µP, la fusión está desactivada por defecto.
+
+Usa `--optimizer_config=mup=true,fused=false` para desactivar la fusión. Usa `fused=true` para exigir la fusión de todos los parámetros con gradiente, con o sin µP. Puedes cambiar esta opción al reanudar desde un punto de control del optimizador.
+
+Si ningún proceso usó un experto, `--set_grads_to_none` también omite las actualizaciones de sus momentos, decaimiento y contador de pasos. Este cambio de entrenamiento es independiente de la fusión.
 
 ### `--optimizer_config`
 
