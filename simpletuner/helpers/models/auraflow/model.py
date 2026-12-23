@@ -31,6 +31,7 @@ else:
 
 
 class Auraflow(ImageModelFoundation):
+    FITS_JSON_CAPTIONS = True
     NAME = "Auraflow"
     MODEL_DESCRIPTION = "Open-source flow-based image generation"
     ENABLED_IN_WIZARD = True

@@ -12,6 +12,7 @@ from simpletuner.helpers.models.common import ImageModelFoundation, ModelTypes, 
 from simpletuner.helpers.models.ernie.pipeline import ErnieImagePipeline
 from simpletuner.helpers.models.ernie.transformer import ErnieImageTransformer2DModel
 from simpletuner.helpers.models.flux2.autoencoder import AutoencoderKLFlux2
+from simpletuner.helpers.models.json_caption import prepare_text_inputs
 from simpletuner.helpers.models.registry import ModelRegistry
 from simpletuner.helpers.models.tae.types import Flux2TAESpec
 from simpletuner.helpers.musubi_block_swap import apply_musubi_pretrained_defaults
@@ -22,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 class Ernie(ImageModelFoundation):
     SUPPORTS_MUON_CLIP = True
+    FITS_JSON_CAPTIONS = True
     NAME = "ERNIE-Image"
     MODEL_DESCRIPTION = "Baidu ERNIE single-stream diffusion transformer"
     ENABLED_IN_WIZARD = True
@@ -272,6 +274,7 @@ class Ernie(ImageModelFoundation):
         if max_length is not None:
             tokenization_kwargs["max_length"] = max_length
 
+        prompts = prepare_text_inputs(tokenizer, prompts, max_length)
         tokenized = tokenizer(prompts, **tokenization_kwargs)
 
         input_ids = tokenized.input_ids.to(self.accelerator.device)

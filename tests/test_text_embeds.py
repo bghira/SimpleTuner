@@ -108,6 +108,29 @@ def _make_cache(key_type, **cache_kwargs):
 
 
 class TextEmbeddingCacheKeyTests(unittest.TestCase):
+    def test_json_caption_cache_is_scoped_to_affected_encoders_and_length(self):
+        from simpletuner.helpers.models.flux.model import Flux
+        from simpletuner.helpers.models.sd1x.model import StableDiffusion1
+
+        cache = _make_cache(TextEmbedCacheKey.CAPTION)
+        caption = '{"high_level_description":"bird"}'
+        prompts = [caption, "plain", "", "{broken", '{"other":1}']
+
+        def hashes():
+            return [cache.create_hash(value, prompt=value) for value in prompts]
+
+        original = hashes()
+        cache.model.FITS_JSON_CAPTIONS = StableDiffusion1.FITS_JSON_CAPTIONS
+        self.assertEqual(hashes(), original)
+        cache.model.FITS_JSON_CAPTIONS = Flux.FITS_JSON_CAPTIONS
+        cache.model.config = SimpleNamespace(tokenizer_max_length=128)
+        fitted = hashes()
+        self.assertNotEqual(fitted[0], original[0])
+        self.assertEqual(fitted[1:], original[1:])
+        cache.model.config.tokenizer_max_length = 256
+        self.assertNotEqual(fitted[0], hashes()[0])
+        self.assertEqual(hashes()[1:], original[1:])
+
     def test_precompute_consumes_bounded_batches_and_deduplicates_through_storage(self):
         cache = _make_cache(TextEmbedCacheKey.CAPTION)
         cache.model.TEXT_ENCODER_CONFIGURATION = {"text_encoder": {}}

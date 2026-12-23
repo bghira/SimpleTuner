@@ -34,6 +34,7 @@ from diffusers.video_processor import VideoProcessor
 from PIL import Image
 from transformers import AutoTokenizer, UMT5EncoderModel, Wav2Vec2Model, Wav2Vec2Processor
 
+from simpletuner.helpers.models.json_caption import prepare_text_inputs
 from simpletuner.helpers.models.wan_s2v import WAV2VEC2_NUM_LAYERS
 from simpletuner.helpers.models.wan_s2v.transformer import WanS2VTransformer3DModel
 from simpletuner.helpers.training.lycoris import apply_tlora_inference_mask, clear_tlora_mask
@@ -122,6 +123,7 @@ class WanS2VPipeline(DiffusionPipeline, WanLoraLoaderMixin):
 
         prompt = [prompt] if isinstance(prompt, str) else prompt
 
+        prompt = prepare_text_inputs(self.tokenizer, prompt, max_sequence_length)
         text_inputs = self.tokenizer(
             prompt,
             padding="max_length",

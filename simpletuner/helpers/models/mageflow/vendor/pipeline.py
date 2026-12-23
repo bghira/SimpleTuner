@@ -24,6 +24,8 @@ from diffusers import FlowMatchEulerDiscreteScheduler
 from einops import rearrange
 from PIL import Image
 
+from simpletuner.helpers.models.json_caption import prepare_text_inputs
+
 from .models.mage_flow import MageFlowModel, ModelConfig
 from .models.modules.mage_latent import encode_noise, resolve_gs_key
 from .models.modules.mage_text import make_refusal_image
@@ -298,8 +300,8 @@ def _encode_texts_packed(model, prompts, template, drop_idx, device):
     tokenizer = model.txt_enc.tokenizer
     max_len = model.txt_enc.tokenizer_max_length + drop_idx
     ids_list = [
-        tokenizer(template.format(p), max_length=max_len, truncation=True, return_tensors="pt").input_ids.squeeze(0)
-        for p in prompts
+        tokenizer(text, max_length=max_len, truncation=True, return_tensors="pt").input_ids.squeeze(0)
+        for text in prepare_text_inputs(tokenizer, prompts, max_len, render=template.format)
     ]
     input_ids = torch.cat(ids_list).to(device)
     cu_seqlens = _lens_to_cu([int(t.numel()) for t in ids_list], device)

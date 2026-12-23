@@ -30,8 +30,8 @@ from loguru import logger
 from tqdm import tqdm
 from transformers import AutoTokenizer, UMT5EncoderModel
 
-# from diffusers.pipelines.pipeline_utils import DiffusionPipeline
 from simpletuner.helpers.distillation.anyflow2.scheduler import NativeAnyFlow2EulerScheduler, raw_schedule
+from simpletuner.helpers.models.json_caption import prepare_text_inputs
 
 from .apg_guidance import MomentumBuffer, apg_forward, cfg_double_condition_forward, cfg_forward, cfg_zero_star
 from .constants import (
@@ -332,7 +332,7 @@ class ACEStepPipeline(LoraLoaderMixin):
     @cpu_offload("text_encoder_model")
     def get_text_embeddings(self, texts, text_max_length=256):
         inputs = self.text_tokenizer(
-            texts,
+            prepare_text_inputs(self.text_tokenizer, texts, text_max_length),
             return_tensors="pt",
             padding=True,
             truncation=True,
@@ -394,7 +394,12 @@ class ACEStepPipeline(LoraLoaderMixin):
         text_attention_mask: Optional[torch.Tensor],
     ) -> tuple[torch.Tensor, torch.Tensor]:
         if encoder_text_hidden_states is None:
-            text_prompt = self._build_v15_text_prompt(prompt, audio_duration=audio_duration)
+            text_prompt = prepare_text_inputs(
+                self.text_tokenizer,
+                prompt or "",
+                V15_TEXT_MAX_LENGTH,
+                render=lambda text: self._build_v15_text_prompt(text, audio_duration=audio_duration),
+            )
             text_inputs = self.text_tokenizer(
                 [text_prompt],
                 padding="max_length",
@@ -581,7 +586,7 @@ class ACEStepPipeline(LoraLoaderMixin):
     @cpu_offload("text_encoder_model")
     def get_text_embeddings_null(self, texts, text_max_length=256, tau=0.01, l_min=8, l_max=10):
         inputs = self.text_tokenizer(
-            texts,
+            prepare_text_inputs(self.text_tokenizer, texts, text_max_length),
             return_tensors="pt",
             padding=True,
             truncation=True,

@@ -3,6 +3,7 @@
 import torch
 from transformers import AutoImageProcessor
 
+from simpletuner.helpers.models.json_caption import prepare_qwen_inputs
 from simpletuner.helpers.models.prompt_upsampling import resize_reference_images
 from simpletuner.helpers.models.text import collate_embeddings
 
@@ -27,6 +28,7 @@ def encode_prompts(
         raise ValueError("Reference image sets must match the prompt batch size.")
     for index, prompt in enumerate(prompts):
         images = reference_images[index] if reference_images is not None else ()
+        prefix = ""
         vision_inputs = {}
         if images:
             if image_processor is None:
@@ -38,17 +40,11 @@ def encode_prompts(
                 f"Picture {number}: <|vision_start|>" + "<|image_pad|>" * count + "<|vision_end|>"
                 for number, count in enumerate(counts, start=1)
             )
-            prompt = prefix + prompt
             vision_inputs = {
                 "pixel_values": processed.pixel_values.to(device=device, dtype=text_encoder.dtype),
                 "image_grid_thw": processed.image_grid_thw.to(device),
             }
-        formatted = tokenizer.apply_chat_template(
-            [{"role": "user", "content": prompt}],
-            tokenize=False,
-            add_generation_prompt=True,
-            enable_thinking=True,
-        )
+        formatted = prepare_qwen_inputs(tokenizer, prompt, max_length, enable_thinking=True, prefix=prefix)
         inputs = tokenizer(formatted, return_tensors="pt", truncation=not bool(images), max_length=max_length).to(device)
         if images:
             if inputs.input_ids.shape[1] > max_length:

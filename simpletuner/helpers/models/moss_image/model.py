@@ -32,6 +32,7 @@ from simpletuner.helpers.musubi_block_swap import apply_musubi_pretrained_defaul
 
 
 class MOSSImage(ImageModelFoundation):
+    FITS_JSON_CAPTIONS = True
     NAME = "MOSS-Image"
     PROMPT_UPSAMPLING_CONFIG_KEY = "moss_image_prompt_upsample"
     PROMPT_UPSAMPLING_MODEL_ID = "Qwen/Qwen3.5-27B"

@@ -29,6 +29,7 @@ from diffusers.video_processor import VideoProcessor
 from transformers import Gemma3ForConditionalGeneration, GemmaTokenizer, GemmaTokenizerFast
 
 from simpletuner.helpers.image_manipulation.load import load_video
+from simpletuner.helpers.models.json_caption import prepare_text_inputs
 from simpletuner.helpers.multiaspect.video import resize_video_frames
 from simpletuner.helpers.training.lora_format import (
     PEFTLoRAFormat,
@@ -458,6 +459,7 @@ class LTX2ImageToVideoPipeline(DiffusionPipeline, FromSingleFileMixin, LTXVideoL
                 self.tokenizer.pad_token = self.tokenizer.eos_token
 
         prompt = [p.strip() for p in prompt]
+        prompt = prepare_text_inputs(self.tokenizer, prompt, max_sequence_length)
         text_inputs = self.tokenizer(
             prompt,
             padding="max_length",

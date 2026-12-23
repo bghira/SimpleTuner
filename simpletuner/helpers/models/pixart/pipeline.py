@@ -48,6 +48,7 @@ from huggingface_hub.utils import validate_hf_hub_args
 from transformers import T5EncoderModel, T5Tokenizer
 
 from simpletuner.helpers.distillation.anyflow2.scheduler import NativeAnyFlow2EulerScheduler
+from simpletuner.helpers.models.json_caption import prepare_text_inputs, structured_caption
 from simpletuner.helpers.models.pixart.controlnet import (
     PixArtSigmaControlNetAdapterModel,
     PixArtSigmaControlNetTransformerModel,
@@ -525,6 +526,7 @@ class PixArtSigmaPipeline(DiffusionPipeline, PixArtSigmaControlNetLoraLoaderMixi
 
         if prompt_embeds is None:
             prompt = self._text_preprocessing(prompt, clean_caption=clean_caption)
+            prompt = prepare_text_inputs(self.tokenizer, prompt, max_length)
             text_inputs = self.tokenizer(
                 prompt,
                 padding="max_length",
@@ -570,6 +572,7 @@ class PixArtSigmaPipeline(DiffusionPipeline, PixArtSigmaControlNetLoraLoaderMixi
             uncond_tokens = [negative_prompt] * batch_size if isinstance(negative_prompt, str) else negative_prompt
             uncond_tokens = self._text_preprocessing(uncond_tokens, clean_caption=clean_caption)
             max_length = prompt_embeds.shape[1]
+            uncond_tokens = prepare_text_inputs(self.tokenizer, uncond_tokens, max_length)
             uncond_input = self.tokenizer(
                 uncond_tokens,
                 padding="max_length",
@@ -718,6 +721,8 @@ class PixArtSigmaPipeline(DiffusionPipeline, PixArtSigmaControlNetLoraLoaderMixi
             text = [text]
 
         def process(text: str):
+            if structured_caption(text) is not None:
+                return text
             if clean_caption:
                 text = self._clean_caption(text)
                 text = self._clean_caption(text)
@@ -1426,6 +1431,7 @@ class PixArtSigmaControlPipeline(DiffusionPipeline):
 
         if prompt_embeds is None:
             prompt = self._text_preprocessing(prompt, clean_caption=clean_caption)
+            prompt = prepare_text_inputs(self.tokenizer, prompt, max_length)
             text_inputs = self.tokenizer(
                 prompt,
                 padding="max_length",
@@ -1471,6 +1477,7 @@ class PixArtSigmaControlPipeline(DiffusionPipeline):
             uncond_tokens = [negative_prompt] * bs_embed if isinstance(negative_prompt, str) else negative_prompt
             uncond_tokens = self._text_preprocessing(uncond_tokens, clean_caption=clean_caption)
             max_length = prompt_embeds.shape[1]
+            uncond_tokens = prepare_text_inputs(self.tokenizer, uncond_tokens, max_length)
             uncond_input = self.tokenizer(
                 uncond_tokens,
                 padding="max_length",
@@ -1612,6 +1619,8 @@ class PixArtSigmaControlPipeline(DiffusionPipeline):
             text = [text]
 
         def process(text: str):
+            if structured_caption(text) is not None:
+                return text
             if clean_caption:
                 text = self._clean_caption(text)
                 text = self._clean_caption(text)
@@ -2206,6 +2215,7 @@ class PixArtSigmaControlNetPipeline(DiffusionPipeline, PixArtSigmaControlNetLora
 
         if prompt_embeds is None:
             prompt = self._text_preprocessing(prompt, clean_caption=clean_caption)
+            prompt = prepare_text_inputs(self.tokenizer, prompt, max_length)
             text_inputs = self.tokenizer(
                 prompt,
                 padding="max_length",
@@ -2249,6 +2259,7 @@ class PixArtSigmaControlNetPipeline(DiffusionPipeline, PixArtSigmaControlNetLora
             uncond_tokens = [negative_prompt] * batch_size if isinstance(negative_prompt, str) else negative_prompt
             uncond_tokens = self._text_preprocessing(uncond_tokens, clean_caption=clean_caption)
             max_length = prompt_embeds.shape[1]
+            uncond_tokens = prepare_text_inputs(self.tokenizer, uncond_tokens, max_length)
             uncond_input = self.tokenizer(
                 uncond_tokens,
                 padding="max_length",
@@ -2419,6 +2430,8 @@ class PixArtSigmaControlNetPipeline(DiffusionPipeline, PixArtSigmaControlNetLora
             text = [text]
 
         def process(text: str):
+            if structured_caption(text) is not None:
+                return text
             if clean_caption:
                 text = self._clean_caption(text)
                 text = self._clean_caption(text)

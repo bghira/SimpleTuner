@@ -17,6 +17,7 @@ from tqdm import tqdm
 
 from simpletuner.helpers.data_backend.base import BaseDataBackend
 from simpletuner.helpers.models.common import ModelFoundation, PipelineTypes, TextEmbedCacheKey
+from simpletuner.helpers.models.json_caption import structured_caption
 from simpletuner.helpers.prompts import PromptHandler
 from simpletuner.helpers.training.multi_process import rank_info
 from simpletuner.helpers.training.state_tracker import StateTracker
@@ -170,6 +171,9 @@ class TextEmbeddingCache(WebhookMixin):
                 md5_hash.update(namespace.encode())
                 md5_hash.update(b"\0")
         md5_hash.update(str(normalized_key).encode())
+        if getattr(model, "FITS_JSON_CAPTIONS", False) and structured_caption(prompt) is not None:
+            limit = getattr(model.config, "tokenizer_max_length", None)
+            md5_hash.update(f"\0json-caption-v1:{limit}".encode())
         context_key_fn = getattr(model, "text_embed_cache_context_key", None)
         if context_key_fn is not None:
             context_key = context_key_fn(metadata or {}, prompt=prompt)

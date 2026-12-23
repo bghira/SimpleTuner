@@ -38,7 +38,7 @@
 
     使用本地 GPU worker 生成数据集 captions
 
-    [:octicons-arrow-right-24: CaptionFlow 描述生成](CAPTIONFLOW.zh.md)
+    [:octicons-arrow-right-24: CaptionFlow 描述生成](CAPTIONFLOW.zh.md) · [:octicons-arrow-right-24: 结构化 JSON 描述](DATALOADER.zh.md#caption_strategy)
 
 -   :material-shield-check:{ .lg .middle } __NSFW 检查__
 

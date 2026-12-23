@@ -6,6 +6,8 @@ from typing import List, Optional, Union
 import torch
 from torch.distributions.beta import Beta
 
+from simpletuner.helpers.models.json_caption import fit_json_caption
+
 
 def pack_latents(latents, batch_size, num_channels_latents, height, width):
     """
@@ -64,6 +66,28 @@ def split_quotation(prompt: str, quote_pairs=None):
             if len(part):
                 result.append((part, False))
     return result
+
+
+def tokenize_prompt(tokenizer, prompt, max_length):
+    """LongCat tokenizes quoted text character by character before adding the template."""
+    if prompt.startswith('"') and prompt.endswith('"'):
+        prompt = prompt.strip('"')
+
+    def tokenize(text):
+        ids = []
+        for part, quoted in split_quotation(text):
+            for piece in part if quoted else [part]:
+                ids.extend(tokenizer(piece, add_special_tokens=False)["input_ids"])
+        return ids
+
+    fitted = fit_json_caption(prompt, max_length, lambda text: len(tokenize(text)))
+    return tokenizer.pad(
+        {"input_ids": [tokenize(fitted)[:max_length]]},
+        max_length=max_length,
+        padding="max_length",
+        return_attention_mask=True,
+        return_tensors="pt",
+    )
 
 
 def prepare_pos_ids(modality_id=0, type="text", start=(0, 0), num_token=None, height=None, width=None):

@@ -42,6 +42,7 @@ from diffusers.utils.torch_utils import get_device, is_torch_version, randn_tens
 from diffusers.video_processor import VideoProcessor
 from transformers import Gemma2PreTrainedModel, GemmaTokenizer, GemmaTokenizerFast
 
+from simpletuner.helpers.models.json_caption import prepare_text_inputs, structured_caption
 from simpletuner.helpers.training.lycoris import apply_tlora_inference_mask, clear_tlora_mask
 
 from .transformer import SanaVideoTransformer3DModel
@@ -248,6 +249,7 @@ class SanaVideoPipeline(DiffusionPipeline, SanaLoraLoaderMixin):
         clean_caption: bool = False,
         max_sequence_length: int = 300,
         complex_human_instruction: Optional[List[str]] = None,
+        motion_score: Optional[float] = None,
     ):
         r"""
         Encodes the prompt into text encoder hidden states.
@@ -269,16 +271,19 @@ class SanaVideoPipeline(DiffusionPipeline, SanaLoraLoaderMixin):
         if getattr(self, "tokenizer", None) is not None:
             self.tokenizer.padding_side = "right"
 
-        prompt = self._text_preprocessing(prompt, clean_caption=clean_caption)
-
         # prepare complex human instruction
-        if not complex_human_instruction:
-            max_length_all = max_sequence_length
-        else:
-            chi_prompt = "\n".join(complex_human_instruction)
-            prompt = [chi_prompt + p for p in prompt]
-            num_chi_prompt_tokens = len(self.tokenizer.encode(chi_prompt))
-            max_length_all = num_chi_prompt_tokens + max_sequence_length - 2
+        chi_prompt = "\n".join(complex_human_instruction) if complex_human_instruction else ""
+        max_length_all = max_sequence_length
+        if complex_human_instruction:
+            max_length_all += len(self.tokenizer.encode(chi_prompt)) - 2
+        suffix = f" motion score: {motion_score}." if motion_score is not None else ""
+
+        def render(text):
+            if structured_caption(text) is not None:
+                return chi_prompt + text + suffix
+            return chi_prompt + self._text_preprocessing([text + suffix], clean_caption=clean_caption)[0]
+
+        prompt = prepare_text_inputs(self.tokenizer, prompt, max_length_all, render=render)
 
         text_inputs = self.tokenizer(
             prompt,
@@ -313,6 +318,7 @@ class SanaVideoPipeline(DiffusionPipeline, SanaLoraLoaderMixin):
         max_sequence_length: int = 300,
         complex_human_instruction: Optional[List[str]] = None,
         lora_scale: Optional[float] = None,
+        motion_score: Optional[float] = None,
     ):
         r"""
         Encodes the prompt into text encoder hidden states.
@@ -382,6 +388,7 @@ class SanaVideoPipeline(DiffusionPipeline, SanaLoraLoaderMixin):
                 clean_caption=clean_caption,
                 max_sequence_length=max_sequence_length,
                 complex_human_instruction=complex_human_instruction,
+                motion_score=motion_score,
             )
 
             prompt_embeds = prompt_embeds[:, select_index]

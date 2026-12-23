@@ -377,6 +377,8 @@ Both `textfile` and `parquet` support multi-captions:
 - textfiles are split by newlines. Each new line will be its own separate caption.
 - parquet tables can have an iterable type in the field.
 
+**Structured JSON captions.** If the entire caption is a JSON object with a string field named `high_level_description`, SimpleTuner fits it to the input limit of supported T5 XXL, UMT5, Qwen, Gemma and Mistral encoders. The limit includes special tokens and any prompt template. Captions that fit keep their original formatting. For longer captions, SimpleTuner removes whitespace, then drops metadata, style details and whole scene elements as needed. It shortens the description only as a last step. If even the empty description and its JSON wrapper cannot fit, encoding raises an error. CLIP inputs keep their usual handling, including on models that also use T5 or Qwen.
+
 ### `disable_multiline_split`
 
 - When set to `true`, prevents caption text files from being split by newlines into multiple caption variants.

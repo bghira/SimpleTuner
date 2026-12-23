@@ -43,6 +43,7 @@ else:
 
 class Chroma(ImageModelFoundation):
     SUPPORTS_MUON_CLIP = True
+    FITS_JSON_CAPTIONS = True
     NAME = "Chroma 1"
     MODEL_DESCRIPTION = "Flow-matching image transformer from Lodestone Labs"
     ENABLED_IN_WIZARD = True

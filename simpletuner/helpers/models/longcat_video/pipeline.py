@@ -23,6 +23,7 @@ from diffusers.utils.torch_utils import randn_tensor
 from diffusers.video_processor import VideoProcessor
 from transformers import AutoTokenizer, UMT5EncoderModel
 
+from simpletuner.helpers.models.json_caption import prepare_text_inputs
 from simpletuner.helpers.models.longcat_video import optimized_scale, pack_video_latents, unpack_video_latents
 from simpletuner.helpers.models.longcat_video.transformer import LongCatVideoTransformer3DModel
 from simpletuner.helpers.models.wan.pipeline import prompt_clean
@@ -385,10 +386,11 @@ class LongCatVideoPipeline(DiffusionPipeline, LongCatLoraLoaderMixin):
             target_dtype = torch.float32
 
         def encode(texts):
+            max_length = max_sequence_length or self.max_tokenizer_len
             tokens = self.tokenizer(
-                [prompt_clean(text) for text in texts],
+                prepare_text_inputs(self.tokenizer, [prompt_clean(text) for text in texts], max_length),
                 padding="max_length",
-                max_length=max_sequence_length or self.max_tokenizer_len,
+                max_length=max_length,
                 truncation=True,
                 add_special_tokens=True,
                 return_attention_mask=True,

@@ -42,6 +42,7 @@ from transformers import (
     T5TokenizerFast,
 )
 
+from simpletuner.helpers.models.json_caption import prepare_text_inputs
 from simpletuner.helpers.models.sd3.pipeline import SD3LoraLoaderMixin  # ControlNet LoRA capable version
 
 if is_torch_xla_available():
@@ -274,6 +275,7 @@ class StableDiffusion3ControlNetPipeline(DiffusionPipeline, SD3LoraLoaderMixin, 
                 dtype=dtype,
             )
 
+        prompt = prepare_text_inputs(self.tokenizer_3, prompt, max_sequence_length)
         text_inputs = self.tokenizer_3(
             prompt,
             padding="max_length",

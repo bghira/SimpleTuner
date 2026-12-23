@@ -375,6 +375,8 @@ Tanto `textfile` como `parquet` soportan multi-captions:
 - Los textfiles se dividen por saltos de línea. Cada nueva línea será un caption independiente.
 - Las tablas parquet pueden tener un tipo iterable en el campo.
 
+**Captions JSON estructurados.** Si el caption completo es un objeto JSON con un campo de texto `high_level_description`, SimpleTuner lo ajusta al límite de entrada de los codificadores T5 XXL, UMT5, Qwen, Gemma y Mistral compatibles. El límite incluye los tokens especiales y la plantilla del prompt. Los captions que caben conservan su formato. Para los demás, SimpleTuner elimina espacios innecesarios y después descarta metadatos, detalles de estilo y elementos enteros de la escena según haga falta. Solo al final acorta la descripción. Si ni siquiera cabe el objeto JSON con la descripción vacía, la codificación genera un error. CLIP conserva su comportamiento habitual, incluso en modelos que también usan T5 o Qwen.
+
 ### `disable_multiline_split`
 
 - Cuando se establece a `true`, evita que los archivos de texto de caption se dividan por saltos de línea en múltiples variantes de caption.

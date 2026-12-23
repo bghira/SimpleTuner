@@ -38,7 +38,7 @@ Treine grandes modelos de linguagem (LLMs) como o [Qwen4](quickstart/QWEN4.pt-BR
 
     Gere captions de datasets com workers GPU locais
 
-    [:octicons-arrow-right-24: CaptionFlow captioning](CAPTIONFLOW.pt-BR.md)
+    [:octicons-arrow-right-24: CaptionFlow captioning](CAPTIONFLOW.pt-BR.md) · [:octicons-arrow-right-24: Legendas JSON estruturadas](DATALOADER.pt-BR.md#caption_strategy)
 
 -   :material-shield-check:{ .lg .middle } __Verificações NSFW__
 

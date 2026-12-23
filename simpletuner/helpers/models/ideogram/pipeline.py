@@ -63,6 +63,7 @@ from simpletuner.helpers.models.ideogram.scheduler import (
     make_step_intervals,
 )
 from simpletuner.helpers.models.ideogram.transformer import Ideogram4Config, Ideogram4Transformer
+from simpletuner.helpers.models.json_caption import fit_json_caption
 from simpletuner.helpers.models.prompt_upsampling import upsample_prompt_batch
 from simpletuner.helpers.training.lora_format import collect_lora_alphas, get_peft_kwargs
 
@@ -368,14 +369,21 @@ def _tokenize_prompt(
     *,
     has_reference: bool = False,
 ):
-    if config.is_v46:
-        text = f"<|im_start|>user\n{prompt}<|im_end|>\n"
-        if not has_reference:
-            text += "<|im_start|>assistant\n"
-    else:
-        messages = [{"role": "user", "content": [{"type": "text", "text": prompt}]}]
-        text = tokenizer.apply_chat_template(messages, add_generation_prompt=True, tokenize=False)
-    token_ids = tokenizer(text, return_tensors="pt", add_special_tokens=False)["input_ids"][0]
+    def tokenize(caption):
+        if config.is_v46:
+            text = f"<|im_start|>user\n{caption}<|im_end|>\n"
+            if not has_reference:
+                text += "<|im_start|>assistant\n"
+        else:
+            messages = [{"role": "user", "content": [{"type": "text", "text": caption}]}]
+            text = tokenizer.apply_chat_template(messages, add_generation_prompt=True, tokenize=False)
+        return tokenizer(text, return_tensors="pt", add_special_tokens=False)["input_ids"][0]
+
+    token_ids = tokenize(prompt)
+    if token_ids.shape[0] > config.max_text_tokens:
+        fitted = fit_json_caption(prompt, config.max_text_tokens, lambda text: tokenize(text).shape[0])
+        if fitted != prompt:
+            token_ids = tokenize(fitted)
     count = token_ids.shape[0]
     if count > config.max_text_tokens:
         raise ValueError(f"prompt has {count} tokens, exceeds max_text_tokens={config.max_text_tokens}")

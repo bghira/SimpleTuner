@@ -27,12 +27,13 @@ from diffusers.pipelines.pipeline_utils import DiffusionPipeline
 from diffusers.pipelines.wan.pipeline_output import WanPipelineOutput
 from diffusers.schedulers import FlowMatchEulerDiscreteScheduler
 from diffusers.utils import is_torch_xla_available, logging, replace_example_docstring
-from diffusers.utils.torch_utils import randn_tensor
+from diffusers.utils.torch_utils import get_module_execution_device, randn_tensor
 from diffusers.video_processor import VideoProcessor
 from PIL import Image
 from transformers import AutoTokenizer, CLIPImageProcessor, CLIPVisionModel, UMT5EncoderModel
 
 from simpletuner.helpers.distillation.anyflow2.scheduler import AnyFlow2EulerScheduler, NativeAnyFlow2EulerScheduler
+from simpletuner.helpers.models.json_caption import prepare_text_inputs, structured_caption
 from simpletuner.helpers.training.lycoris import apply_tlora_inference_mask, clear_tlora_mask
 
 if is_torch_xla_available():
@@ -88,8 +89,7 @@ def whitespace_clean(text):
 
 
 def prompt_clean(text):
-    text = whitespace_clean(basic_clean(text))
-    return text
+    return text if structured_caption(text) is not None else whitespace_clean(basic_clean(text))
 
 
 def retrieve_latents(encoder_output: torch.Tensor, generator: Optional[torch.Generator] = None, sample_mode: str = "sample"):
@@ -165,7 +165,7 @@ class WanPipeline(DiffusionPipeline, WanLoraLoaderMixin):
         dtype: Optional[torch.dtype] = None,
     ):
         encoder_param = next(self.text_encoder.parameters(), None)
-        encoder_device = encoder_param.device if encoder_param is not None else torch.device("cpu")
+        encoder_device = get_module_execution_device(self.text_encoder)
         encoder_dtype = encoder_param.dtype if encoder_param is not None else torch.float32
 
         target_device = device or self._execution_device or encoder_device
@@ -175,6 +175,7 @@ class WanPipeline(DiffusionPipeline, WanLoraLoaderMixin):
         prompt = [prompt_clean(u) for u in prompt]
         batch_size = len(prompt)
 
+        prompt = prepare_text_inputs(self.tokenizer, prompt, max_sequence_length)
         text_inputs = self.tokenizer(
             prompt,
             padding="max_length",

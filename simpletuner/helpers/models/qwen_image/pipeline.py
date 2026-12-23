@@ -30,6 +30,7 @@ from diffusers.utils import deprecate, is_torch_xla_available, logging, replace_
 from diffusers.utils.torch_utils import randn_tensor
 from transformers import Qwen2_5_VLForConditionalGeneration, Qwen2Tokenizer, Qwen2VLProcessor
 
+from simpletuner.helpers.models.json_caption import fit_json_caption
 from simpletuner.helpers.training.lycoris import apply_tlora_inference_mask, clear_tlora_mask
 
 if is_torch_xla_available():
@@ -204,6 +205,33 @@ def calculate_dimensions(target_area, ratio):
 
 
 class QwenImagePipeline(DiffusersQwenImagePipeline):
+    def encode_prompt(
+        self,
+        prompt,
+        device=None,
+        num_images_per_prompt=1,
+        prompt_embeds=None,
+        prompt_embeds_mask=None,
+        max_sequence_length=1024,
+    ):
+        # Diffusers slices the encoded sequence again after removing the system prefix.
+        if prompt_embeds is None and max_sequence_length < self.tokenizer_max_length:
+            limit = max_sequence_length + self.prompt_template_encode_start_idx
+
+            def token_count(text):
+                return len(self.tokenizer(self.prompt_template_encode.format(text), truncation=False)["input_ids"])
+
+            prompts = [prompt] if isinstance(prompt, str) else prompt
+            prompt = [fit_json_caption(text, limit, token_count) for text in prompts]
+        return super().encode_prompt(
+            prompt,
+            device=device,
+            num_images_per_prompt=num_images_per_prompt,
+            prompt_embeds=prompt_embeds,
+            prompt_embeds_mask=prompt_embeds_mask,
+            max_sequence_length=max_sequence_length,
+        )
+
     @torch.no_grad()
     def __call__(
         self,

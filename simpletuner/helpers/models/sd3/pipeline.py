@@ -52,6 +52,7 @@ from diffusers.utils.torch_utils import randn_tensor
 from huggingface_hub.utils import validate_hf_hub_args
 from transformers import CLIPTextModelWithProjection, CLIPTokenizer, T5EncoderModel, T5TokenizerFast
 
+from simpletuner.helpers.models.json_caption import prepare_text_inputs
 from simpletuner.helpers.training.attention_backend import use_native_sdpa
 from simpletuner.helpers.training.lora_format import get_peft_kwargs
 from simpletuner.helpers.training.lycoris import apply_tlora_inference_mask, clear_tlora_mask
@@ -1037,6 +1038,7 @@ class StableDiffusion3Pipeline(DiffusionPipeline, SD3LoraLoaderMixin, FromSingle
                 dtype=dtype,
             )
 
+        prompt = prepare_text_inputs(self.tokenizer_3, prompt, max_sequence_length)
         text_inputs = self.tokenizer_3(
             prompt,
             padding="max_length",
@@ -1974,6 +1976,7 @@ class StableDiffusion3Img2ImgPipeline(DiffusionPipeline, SD3LoraLoaderMixin, Fro
                 dtype=dtype,
             )
 
+        prompt = prepare_text_inputs(self.tokenizer_3, prompt, max_sequence_length)
         text_inputs = self.tokenizer_3(
             prompt,
             padding="max_length",

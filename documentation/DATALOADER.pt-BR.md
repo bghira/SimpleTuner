@@ -375,6 +375,8 @@ Tanto `textfile` quanto `parquet` suportam multi-captions:
 - textfiles são separadas por novas linhas. Cada nova linha será sua própria caption.
 - tabelas parquet podem ter um tipo iterável no campo.
 
+**Legendas JSON estruturadas.** Se a legenda inteira for um objeto JSON com o campo de texto `high_level_description`, o SimpleTuner a ajusta ao limite de entrada dos codificadores T5 XXL, UMT5, Qwen, Gemma e Mistral compatíveis. O limite inclui os tokens especiais e o modelo de prompt. As legendas que cabem mantêm a formatação original. Para as demais, o SimpleTuner elimina espaços desnecessários e depois remove metadados, detalhes de estilo e elementos inteiros da cena conforme necessário. A descrição só é encurtada na última etapa. Se nem o objeto JSON com a descrição vazia couber, a codificação gera um erro. O CLIP mantém o comportamento habitual, inclusive em modelos que também usam T5 ou Qwen.
+
 ### `disable_multiline_split`
 
 - Quando definido como `true`, impede que arquivos de texto de caption sejam divididos por novas linhas em múltiplas variantes de caption.

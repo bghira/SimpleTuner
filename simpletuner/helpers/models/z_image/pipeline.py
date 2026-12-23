@@ -37,6 +37,7 @@ from diffusers.utils import (
 from diffusers.utils.torch_utils import randn_tensor
 from transformers import AutoTokenizer, PreTrainedModel
 
+from simpletuner.helpers.models.json_caption import prepare_qwen_inputs
 from simpletuner.helpers.training.lora_format import (
     PEFTLoRAFormat,
     convert_comfyui_to_diffusers,
@@ -527,18 +528,7 @@ class ZImagePipeline(DiffusionPipeline, ZImageLoraLoaderMixin, FromSingleFileMix
         if isinstance(prompt, str):
             prompt = [prompt]
 
-        for i, prompt_item in enumerate(prompt):
-            messages = [
-                {"role": "user", "content": prompt_item},
-            ]
-            prompt_item = self.tokenizer.apply_chat_template(
-                messages,
-                tokenize=False,
-                add_generation_prompt=True,
-                enable_thinking=True,
-            )
-            prompt[i] = prompt_item
-
+        prompt = prepare_qwen_inputs(self.tokenizer, prompt, max_sequence_length, enable_thinking=True)
         text_inputs = self.tokenizer(
             prompt,
             padding="max_length",

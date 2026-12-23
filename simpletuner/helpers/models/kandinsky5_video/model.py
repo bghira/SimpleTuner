@@ -39,6 +39,7 @@ class Kandinsky5Video(VideoModelFoundation):
     Qwen2.5-VL + CLIP dual text encoders.
     """
 
+    FITS_JSON_CAPTIONS = True
     NAME = "Kandinsky5-Video"
     MODEL_DESCRIPTION = "Text-to-video diffusion transformer (flow matching)"
     ENABLED_IN_WIZARD = True

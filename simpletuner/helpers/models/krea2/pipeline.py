@@ -27,6 +27,7 @@ from diffusers.utils.torch_utils import randn_tensor
 from PIL import Image
 from transformers import AutoTokenizer, Qwen3VLModel
 
+from simpletuner.helpers.models.json_caption import prepare_text_inputs
 from simpletuner.helpers.models.krea2.lora_pipeline import Krea2LoraLoaderMixin
 from simpletuner.helpers.models.krea2.pipeline_output import Krea2PipelineOutput
 from simpletuner.helpers.models.krea2.transformer import Krea2Transformer2DModel
@@ -274,12 +275,15 @@ class Krea2Pipeline(DiffusionPipeline, Krea2LoraLoaderMixin):
             attention_mask = text_tokens.attention_mask.bool()
             return hidden_states[:, prefix_idx:], attention_mask[:, prefix_idx:]
 
-        text = [self.prompt_template_encode_prefix + e for e in prompt]
+        max_length = max_sequence_length + prefix_idx - self.prompt_template_encode_num_suffix_tokens
+        text = prepare_text_inputs(
+            self.tokenizer, prompt, max_length, render=lambda entry: self.prompt_template_encode_prefix + entry
+        )
         text_tokens = self.tokenizer(
             text,
             truncation=True,
             padding="max_length",
-            max_length=max_sequence_length + prefix_idx - self.prompt_template_encode_num_suffix_tokens,
+            max_length=max_length,
             return_tensors="pt",
         ).to(device)
         suffix_tokens = self.tokenizer([self.prompt_template_encode_suffix] * len(text), return_tensors="pt").to(device)

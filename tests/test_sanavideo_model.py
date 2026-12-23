@@ -88,8 +88,8 @@ class TestSanaVideoModel(unittest.TestCase):
 
         args, kwargs = self.mock_pipeline.encode_prompt.call_args
 
-        # Check that prompt was modified
-        self.assertIn("motion score: 30.0", kwargs["prompt"][0])
+        self.assertEqual(kwargs["prompt"], prompts)
+        self.assertEqual(kwargs["motion_score"], 30.0)
         # Check complex human instruction
         self.assertEqual(kwargs["complex_human_instruction"], self.model.COMPLEX_HUMAN_INSTRUCTION)
 
@@ -99,8 +99,8 @@ class TestSanaVideoModel(unittest.TestCase):
 
         args, kwargs = self.mock_pipeline.encode_prompt.call_args
 
-        # Check that prompt was NOT modified with motion score
-        self.assertNotIn("motion score", kwargs["prompt"][0])
+        self.assertEqual(kwargs["prompt"], prompts)
+        self.assertIsNone(kwargs["motion_score"])
         # Check complex human instruction is None
         self.assertIsNone(kwargs["complex_human_instruction"])
 

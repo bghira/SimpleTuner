@@ -507,6 +507,7 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
     # CPU pixel preparation can overlap caption encoding when prompt metadata is independent of pixels.
     SUPPORTS_PARALLEL_PIXEL_PREPARATION = False
     AUTO_LORA_FORMAT_DETECTION = False
+    FITS_JSON_CAPTIONS = False
     SUPPORTS_MUON_CLIP = False
     DDP_FIND_UNUSED_PARAMETERS = False
     DEFAULT_AUDIO_CHANNELS = 1

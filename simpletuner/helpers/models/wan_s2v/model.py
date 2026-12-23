@@ -35,6 +35,7 @@ class WanS2V(VideoModelFoundation):
     Wav2Vec2 for audio conditioning.
     """
 
+    FITS_JSON_CAPTIONS = True
     NAME = "WanS2V"
     MODEL_DESCRIPTION = "Speech-to-Video generation model"
     ENABLED_IN_WIZARD = True

@@ -44,6 +44,7 @@ else:
 
 
 class PixartSigma(ImageModelFoundation):
+    FITS_JSON_CAPTIONS = True
     NAME = "PixArt Sigma"
     MODEL_DESCRIPTION = "Efficient high-resolution image synthesis"
     ENABLED_IN_WIZARD = True

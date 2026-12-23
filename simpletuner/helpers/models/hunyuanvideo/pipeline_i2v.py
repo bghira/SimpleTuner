@@ -37,7 +37,7 @@ from transformers import (
 from simpletuner.helpers.training.lycoris import apply_tlora_inference_mask, clear_tlora_mask
 
 from .autoencoder import AutoencoderKLConv3D
-from .pipeline import HunyuanVideo15ImageProcessor, HunyuanVideo15PipelineOutput
+from .pipeline import HunyuanVideo15ImageProcessor, HunyuanVideo15Pipeline, HunyuanVideo15PipelineOutput
 from .transformer import HunyuanVideo15Transformer3DModel
 
 if is_torch_xla_available():
@@ -72,26 +72,6 @@ EXAMPLE_DOC_STRING = """
         >>> export_to_video(output, "output.mp4", fps=24)
         ```
 """
-
-
-# Copied from diffusers.pipelines.hunyuan_video1_5.pipeline_hunyuan_video1_5.format_text_input
-def format_text_input(prompt: List[str], system_message: str) -> List[Dict[str, Any]]:
-    """
-    Apply text to template.
-
-    Args:
-        prompt (List[str]): Input text.
-        system_message (str): System message.
-
-    Returns:
-        List[Dict[str, Any]]: List of chat conversation.
-    """
-
-    template = [
-        [{"role": "system", "content": system_message}, {"role": "user", "content": p if p else " "}] for p in prompt
-    ]
-
-    return template
 
 
 # Copied from diffusers.pipelines.hunyuan_video1_5.pipeline_hunyuan_video1_5.extract_glyph_texts
@@ -274,54 +254,7 @@ class HunyuanVideo15ImageToVideoPipeline(DiffusionPipeline, LoraLoaderMixin):
         self.tokenizer_2_max_length = 256
         self.vision_num_semantic_tokens = 729
 
-    @staticmethod
-    # Copied from diffusers.pipelines.hunyuan_video1_5.pipeline_hunyuan_video1_5.HunyuanVideo15Pipeline._get_mllm_prompt_embeds
-    def _get_mllm_prompt_embeds(
-        text_encoder: Qwen2_5_VLTextModel,
-        tokenizer: Qwen2Tokenizer,
-        prompt: Union[str, List[str]],
-        device: torch.device,
-        tokenizer_max_length: int = 1000,
-        num_hidden_layers_to_skip: int = 2,
-        # fmt: off
-        system_message: str = "You are a helpful assistant. Describe the video by detailing the following aspects: \
-        1. The main content and theme of the video. \
-        2. The color, shape, size, texture, quantity, text, and spatial relationships of the objects. \
-        3. Actions, events, behaviors temporal relationships, physical movement changes of the objects. \
-        4. background environment, light, style and atmosphere. \
-        5. camera angles, movements, and transitions used in the video.",
-        # fmt: on
-        crop_start: int = 108,
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
-        prompt = [prompt] if isinstance(prompt, str) else prompt
-
-        prompt = format_text_input(prompt, system_message)
-
-        text_inputs = tokenizer.apply_chat_template(
-            prompt,
-            add_generation_prompt=True,
-            tokenize=True,
-            return_dict=True,
-            padding="max_length",
-            max_length=tokenizer_max_length + crop_start,
-            truncation=True,
-            return_tensors="pt",
-        )
-
-        text_input_ids = text_inputs.input_ids.to(device=device)
-        prompt_attention_mask = text_inputs.attention_mask.to(device=device)
-
-        prompt_embeds = text_encoder(
-            input_ids=text_input_ids,
-            attention_mask=prompt_attention_mask,
-            output_hidden_states=True,
-        ).hidden_states[-(num_hidden_layers_to_skip + 1)]
-
-        if crop_start is not None and crop_start > 0:
-            prompt_embeds = prompt_embeds[:, crop_start:]
-            prompt_attention_mask = prompt_attention_mask[:, crop_start:]
-
-        return prompt_embeds, prompt_attention_mask
+    _get_mllm_prompt_embeds = staticmethod(HunyuanVideo15Pipeline._get_mllm_prompt_embeds)
 
     @staticmethod
     # Copied from diffusers.pipelines.hunyuan_video1_5.pipeline_hunyuan_video1_5.HunyuanVideo15Pipeline._get_byt5_prompt_embeds

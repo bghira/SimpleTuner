@@ -30,6 +30,7 @@ from transformers import T5EncoderModel, T5TokenizerFast
 
 from simpletuner.helpers.models.cosmos.scheduler import RectifiedFlowAB2Scheduler
 from simpletuner.helpers.models.flux.pipeline import FluxLoraLoaderMixin
+from simpletuner.helpers.models.json_caption import prepare_text_inputs
 from simpletuner.helpers.training.lycoris import apply_tlora_inference_mask, clear_tlora_mask
 
 if is_torch_xla_available():
@@ -209,6 +210,7 @@ class Cosmos2TextToImagePipeline(DiffusionPipeline, FluxLoraLoaderMixin):
         dtype = dtype or self.text_encoder.dtype
         prompt = [prompt] if isinstance(prompt, str) else prompt
 
+        prompt = prepare_text_inputs(self.tokenizer, prompt, max_sequence_length)
         text_inputs = self.tokenizer(
             prompt,
             padding="max_length",

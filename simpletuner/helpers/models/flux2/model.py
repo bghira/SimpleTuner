@@ -34,8 +34,9 @@ from simpletuner.helpers.configuration.registry import (
 from simpletuner.helpers.models.common import ImageModelFoundation, ModelTypes, PipelineTypes, PredictionTypes
 from simpletuner.helpers.models.flux2 import build_flux2_conditioning_inputs, pack_latents, pack_text, unpack_latents
 from simpletuner.helpers.models.flux2.autoencoder import AutoencoderKLFlux2
-from simpletuner.helpers.models.flux2.pipeline import Flux2Pipeline
+from simpletuner.helpers.models.flux2.pipeline import Flux2Pipeline, tokenize_mistral_prompts
 from simpletuner.helpers.models.flux2.transformer import Flux2Transformer2DModel
+from simpletuner.helpers.models.json_caption import prepare_qwen_inputs
 from simpletuner.helpers.models.tae.types import Flux2TAESpec
 from simpletuner.helpers.musubi_block_swap import apply_musubi_pretrained_defaults
 
@@ -82,6 +83,7 @@ class Flux2(ImageModelFoundation):
 
     SUPPORTS_MUON_CLIP = True
 
+    FITS_JSON_CAPTIONS = True
     NAME = "Flux.2"
     MODEL_DESCRIPTION = "FLUX.2 with Mistral-3 or Qwen3 text encoder"
     ENABLED_IN_WIZARD = True
@@ -607,22 +609,6 @@ class Flux2(ImageModelFoundation):
         )
         logger.info(f"TREAD initialized with routes: {routes}")
 
-    def _format_mistral_input(self, prompts: List[str]) -> List[List[dict]]:
-        """Format prompts for Mistral chat template."""
-        # Remove any [IMG] tokens to avoid issues
-        cleaned = [p.replace("[IMG]", "") for p in prompts]
-
-        return [
-            [
-                {
-                    "role": "system",
-                    "content": [{"type": "text", "text": SYSTEM_MESSAGE}],
-                },
-                {"role": "user", "content": [{"type": "text", "text": prompt}]},
-            ]
-            for prompt in cleaned
-        ]
-
     def _encode_prompts(self, prompts: list, is_negative_prompt: bool = False):
         """
         Encode prompts using the appropriate text encoder.
@@ -678,14 +664,7 @@ class Flux2(ImageModelFoundation):
         all_attention_masks = []
 
         for single_prompt in prompts:
-            # Format as chat messages (no system message for Klein)
-            messages = [{"role": "user", "content": single_prompt}]
-            text = self._qwen_tokenizer.apply_chat_template(
-                messages,
-                tokenize=False,
-                add_generation_prompt=True,
-                enable_thinking=False,
-            )
+            text = prepare_qwen_inputs(self._qwen_tokenizer, single_prompt, MAX_SEQUENCE_LENGTH, enable_thinking=False)
             inputs = self._qwen_tokenizer(
                 text,
                 return_tensors="pt",
@@ -728,21 +707,7 @@ class Flux2(ImageModelFoundation):
         if not isinstance(prompts, list):
             prompts = [prompts]
 
-        # Format input messages
-        messages_batch = self._format_mistral_input(prompts)
-
-        # Tokenize
-        inputs = self._mistral_processor.apply_chat_template(
-            messages_batch,
-            add_generation_prompt=False,
-            tokenize=True,
-            return_dict=True,
-            return_tensors="pt",
-            padding="max_length",
-            truncation=True,
-            max_length=MAX_SEQUENCE_LENGTH,
-        )
-
+        inputs = tokenize_mistral_prompts(self._mistral_processor, prompts, SYSTEM_MESSAGE, MAX_SEQUENCE_LENGTH)
         input_ids = inputs["input_ids"].to(device)
         attention_mask = inputs["attention_mask"].to(device)
 

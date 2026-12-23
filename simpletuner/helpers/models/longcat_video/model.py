@@ -40,6 +40,7 @@ else:
 
 
 class LongCatVideo(VideoModelFoundation):
+    FITS_JSON_CAPTIONS = True
     NAME = "LongCat-Video"
     MODEL_DESCRIPTION = "Flow-matching text-to-video and image-to-video transformer"
     ENABLED_IN_WIZARD = True

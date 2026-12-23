@@ -28,6 +28,7 @@ from diffusers.video_processor import VideoProcessor
 from torch.nn import functional as F
 from transformers import CLIPTextModel, CLIPTokenizer, Qwen2_5_VLForConditionalGeneration, Qwen2VLProcessor
 
+from simpletuner.helpers.models.json_caption import prepare_text_inputs, structured_caption
 from simpletuner.helpers.models.kandinsky_lora_loader import KandinskyLoraLoaderMixin
 from simpletuner.helpers.training.lycoris import apply_tlora_inference_mask, clear_tlora_mask
 
@@ -289,13 +290,14 @@ class Kandinsky5T2VPipeline(DiffusionPipeline, KandinskyLoraLoaderMixin):
         device = device or self._execution_device
         dtype = dtype or self.text_encoder.dtype
 
-        full_texts = [self.prompt_template.format(p) for p in prompt]
+        max_length = max_sequence_length + self.prompt_template_encode_start_idx
+        full_texts = prepare_text_inputs(self.tokenizer.tokenizer, prompt, max_length, render=self.prompt_template.format)
 
         inputs = self.tokenizer(
             text=full_texts,
             images=None,
             videos=None,
-            max_length=max_sequence_length + self.prompt_template_encode_start_idx,
+            max_length=max_length,
             truncation=True,
             return_tensors="pt",
             padding="max_length",
@@ -393,7 +395,8 @@ class Kandinsky5T2VPipeline(DiffusionPipeline, KandinskyLoraLoaderMixin):
 
         batch_size = len(prompt)
 
-        prompt = [prompt_clean(p) for p in prompt]
+        clip_prompt = [prompt_clean(p) for p in prompt]
+        prompt = [p if structured_caption(p) is not None else clean for p, clean in zip(prompt, clip_prompt, strict=True)]
 
         # Encode with Qwen2.5-VL
         prompt_embeds_qwen, prompt_cu_seqlens = self._encode_prompt_qwen(
@@ -406,7 +409,7 @@ class Kandinsky5T2VPipeline(DiffusionPipeline, KandinskyLoraLoaderMixin):
 
         # Encode with CLIP
         prompt_embeds_clip = self._encode_prompt_clip(
-            prompt=prompt,
+            prompt=clip_prompt,
             device=device,
             dtype=dtype,
         )

@@ -65,6 +65,7 @@ from transformers import (
     T5TokenizerFast,
 )
 
+from simpletuner.helpers.models.json_caption import prepare_text_inputs
 from simpletuner.helpers.training.attention_backend import use_native_sdpa
 from simpletuner.helpers.training.lora_format import (
     PEFTLoRAFormat,
@@ -1060,6 +1061,7 @@ class FluxPipeline(DiffusionPipeline, FluxLoraLoaderMixin):
         prompt = [prompt] if isinstance(prompt, str) else prompt
         batch_size = len(prompt)
 
+        prompt = prepare_text_inputs(self.tokenizer_2, prompt, max_sequence_length)
         text_inputs = self.tokenizer_2(
             prompt,
             padding="max_length",
@@ -1797,6 +1799,7 @@ class FluxKontextPipeline(DiffusionPipeline, FluxLoraLoaderMixin):
         prompt = [prompt] if isinstance(prompt, str) else prompt
         batch_size = len(prompt)
 
+        prompt = prepare_text_inputs(self.tokenizer_2, prompt, max_sequence_length)
         text_inputs = self.tokenizer_2(
             prompt,
             padding="max_length",

@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 class Krea2(ImageModelFoundation):
     SUPPORTS_MUON_CLIP = True
+    FITS_JSON_CAPTIONS = True
     NAME = "Krea 2"
     MODEL_DESCRIPTION = "Krea 2 flow-matching transformer"
     ENABLED_IN_WIZARD = True

@@ -34,6 +34,7 @@ from diffusers.utils import is_bs4_available, is_ftfy_available, is_torch_xla_av
 from diffusers.utils.torch_utils import randn_tensor
 from transformers import Gemma2PreTrainedModel, GemmaTokenizer, GemmaTokenizerFast
 
+from simpletuner.helpers.models.json_caption import prepare_text_inputs, structured_caption
 from simpletuner.helpers.training.lycoris import apply_tlora_inference_mask, clear_tlora_mask
 
 logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
@@ -193,6 +194,8 @@ class SanaImg2ImgPipeline(DiffusionPipeline, SanaLoraLoaderMixin):
             text = [text]
 
         def process(txt: str):
+            if structured_caption(txt) is not None:
+                return txt
             if clean_caption:
                 txt = self._clean_caption(txt)
                 txt = self._clean_caption(txt)
@@ -335,13 +338,11 @@ class SanaImg2ImgPipeline(DiffusionPipeline, SanaLoraLoaderMixin):
         prompt = self._text_preprocessing(prompt, clean_caption=clean_caption)
 
         # handle complex human instruction
-        if not complex_human_instruction:
-            max_length_all = max_sequence_length
-        else:
-            chi_prompt = "\n".join(complex_human_instruction)
-            prompt = [chi_prompt + p for p in prompt]
-            num_chi_tokens = len(self.tokenizer.encode(chi_prompt))
-            max_length_all = num_chi_tokens + max_sequence_length - 2
+        chi_prompt = "\n".join(complex_human_instruction) if complex_human_instruction else ""
+        max_length_all = max_sequence_length
+        if complex_human_instruction:
+            max_length_all += len(self.tokenizer.encode(chi_prompt)) - 2
+        prompt = prepare_text_inputs(self.tokenizer, prompt, max_length_all, render=lambda text: chi_prompt + text)
 
         text_inputs = self.tokenizer(
             prompt,

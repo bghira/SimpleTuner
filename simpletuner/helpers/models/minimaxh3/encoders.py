@@ -20,6 +20,8 @@ from diffusers.modular_pipelines.modular_pipeline_utils import ComponentSpec, In
 from diffusers.utils import logging
 from transformers import Qwen2TokenizerFast, Qwen3VLForConditionalGeneration, Qwen3VLProcessor
 
+from simpletuner.helpers.models.json_caption import prepare_text_inputs
+
 from .autoencoder import AutoencoderKLMiniMaxH3
 from .autoencoder_audio import AutoencoderKLMiniMaxH3Audio
 from .modular_pipeline import MiniMaxH3ModularPipeline, MiniMaxH3Ref2VAModularPipeline
@@ -73,8 +75,10 @@ def _resolve_max_text_length(max_length: int | None) -> int | None:
 
 
 def _encode_instruction_token_ids(tokenizer, prompt: str, null_instruction: bool, max_length: int | None) -> list[int]:
-    prompt_ids = tokenizer(prompt, add_special_tokens=False)["input_ids"]
     max_length = _resolve_max_text_length(max_length)
+    if max_length is not None:
+        prompt = prepare_text_inputs(tokenizer, prompt, max_length, add_special_tokens=False)
+    prompt_ids = tokenizer(prompt, add_special_tokens=False)["input_ids"]
     if max_length is not None:
         prompt_ids = prompt_ids[:max_length]
     if null_instruction:

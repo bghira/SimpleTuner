@@ -7,7 +7,7 @@ HDiT+ 是一个在像素空间进行文本条件图像生成的开源研究实�
 ## 模型和训练设计
 
 - **RGB 流匹配。** 模型从带噪 RGB 图块预测干净的 RGB。训练时，SimpleTuner 将预测转换为速度以计算流匹配损失。推理时，Skrample 的 Euler 采样器沿偏移后的噪声调度直接使用应用引导后的干净 RGB 预测。精细层采用 4×4 图块和 KohakuFA-CuTe 邻域注意力。每 2×2 个 token 合并后，瓶颈的 token 数量降至四分之一。图像宽高都应为 8 的倍数。
-- **双文本编码器。** 冻结的 SigLIP 2 So400m Long 和 UMT5 Base 分别提供最多 256 和 512 个 token。当前模型分别投影两者的倒数第二层特征，拼接带掩码的 token，并在每个块中做交叉注意力。使用 JSON 提示词时，SigLIP 读取 `high_level_description`，UMT5 读取完整 JSON。训练可以丢弃其中一路，`256px` 还使用整条提示词的 dropout 来训练 CFG。[SigLIP Long](https://huggingface.co/fancyfeast/so400m-long) · [UMT5 Base](https://huggingface.co/google/umt5-base)
+- **双文本编码器。** 冻结的 SigLIP 2 So400m Long 和 UMT5 Base 分别提供最多 256 和 512 个 token。当前模型分别投影两者的倒数第二层特征，拼接带掩码的 token，并在每个块中做交叉注意力。使用 JSON 提示词时，SigLIP 读取 `high_level_description`，UMT5 读取限制在 512 个 token 以内的 JSON 对象。训练可以丢弃其中一路，`256px` 还使用整条提示词的 dropout 来训练 CFG。[SigLIP Long](https://huggingface.co/fancyfeast/so400m-long) · [UMT5 Base](https://huggingface.co/google/umt5-base)
 - **瓶颈循环。** `hdit_coarse_loops: 2` 让同一组粗粒度层权重运行两次。训练期间用共享解码器监督每一轮。采样时解码最后一轮。循环增加计算量，参数量保持不变。[Looped Diffusion Transformer](https://arxiv.org/abs/2609.40305)
 - **iREPA。** 将选定粗粒度块的特征投影后，与冻结的 DINOv2 从干净 RGB 图像提取的特征做空间对齐。[iREPA 论文](https://arxiv.org/abs/2512.10794) · [指南](../experimental/IREPA.md)
 - **探索式建模（XM）。** 编辑实验为同一图像在同一时间步选择两个噪声候选。训练选取损失最低的候选，也将该选择用于循环损失。推理仍通过 Euler 采样。[XM 论文](https://arxiv.org/abs/2607.27372) · [指南](../experimental/EXPLORATION_MODELING.md)
