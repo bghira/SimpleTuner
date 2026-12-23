@@ -42,6 +42,12 @@ simpletuner train example=hdit_plus/256px/default/public-webshart-full
 
 启用 `dataloader_prefetch` 后，HDiT+ 会在 CPU 线程上准备未经裁剪的 RGB 像素，同时在加速器上编码图像描述。这要求数据集按批次在线编码文本，且不使用条件图像。
 
+## 像素画检查点
+
+请使用训练时在 Transformer 配置中设置了正整数 `pixel_size` 的文生图检查点。值为 4 时，每个网格单元包含 4×4 个 RGB 像素。请在每张图的元数据中提供 `pixel_size`。如果缺少该值，加载器可从清晰的网格推断尺寸。请按原始比例裁剪，或使用已达到目标尺寸的图像。宽高都必须能被 8 和单元尺寸整除。此模式不支持 RGB 参考图。
+
+训练会惩罚单元内的颜色差异，同时保留原始预测。在验证提示中设置 `"pipeline_options": {"pixel_size": 4}` 可覆盖检查点的默认值。管线在最后一步采样后对各单元取平均值。在 `pipeline_options` 中添加 `"enforce_pixel_grid": false` 可查看未经平均的结果。
+
 ## 数据集
 
 示例中的独立数据集在 Hugging Face 上公开提供图像字节和匹配的 Webshart 元数据。使用前请查看各数据集的条款。

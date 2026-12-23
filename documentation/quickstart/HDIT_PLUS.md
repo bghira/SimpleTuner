@@ -42,6 +42,12 @@ The public recipe uses sequential shard-local sampling, online text encoding, an
 
 With `dataloader_prefetch` enabled, HDiT+ prepares uncropped RGB pixels on a CPU thread while the accelerator encodes captions. This applies to image datasets with encode-only text embeddings and no conditioning images.
 
+## Pixel-art checkpoints
+
+Use a text-to-image checkpoint trained with a positive integer `pixel_size` in its transformer config. A size of 4 means each cell covers 4×4 RGB pixels. Supply `pixel_size` in each image’s metadata. The loader can infer a missing size from a clear grid. Use native crops or images already at the target size. Both dimensions must be divisible by 8 and by the cell size. This mode excludes RGB references.
+
+Training penalizes color variation inside cells while preserving the raw prediction. Set `"pipeline_options": {"pixel_size": 4}` in a validation prompt to override the checkpoint default. The pipeline averages each cell after the last sampling step. Add `"enforce_pixel_grid": false` inside `pipeline_options` to inspect the raw result.
+
 ## Datasets
 
 The example's standalone datasets have public image bytes and matching Webshart metadata on Hugging Face. Check the upstream dataset terms for your use.
