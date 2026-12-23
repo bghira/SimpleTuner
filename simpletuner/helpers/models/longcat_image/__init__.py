@@ -38,7 +38,7 @@ def split_quotation(prompt: str, quote_pairs=None):
     mapping_word_internal_quote = []
 
     for i, word_src in enumerate(set(matches_word_internal_quote_pattern)):
-        word_tgt = "longcat_$##$_longcat" * (i + 1)
+        word_tgt = f"longcat_$##{i}##$_longcat"
         prompt = prompt.replace(word_src, word_tgt)
         mapping_word_internal_quote.append([word_src, word_tgt])
 
