@@ -9,6 +9,7 @@ from mup import MuReadout, set_base_shapes
 from torch import nn
 
 from simpletuner.helpers.models.hdit_plus.router import HDiTPlusRouter, route_batch
+from simpletuner.helpers.training.gradient_checkpointing_interval import checkpoint_sequential_state
 from simpletuner.helpers.training.kohaku_fa_cute import neighborhood_attention
 
 HEAD_DIM = 64
@@ -141,6 +142,8 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
     _repeated_blocks = ["HDiTPlusBlock"]
     _no_split_modules = ["HDiTPlusBlock"]
     _supports_gradient_checkpointing = True
+    gradient_checkpointing_interval = 1
+    gradient_checkpointing_segment_stride = None
 
     @register_to_config
     def __init__(
@@ -302,16 +305,21 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
         if type(loops) is not int or loops < 1:
             raise ValueError("HDiT+ coarse_loops must be a positive integer.")
 
-    def _block(self, block, *args):
-        if self.gradient_checkpointing and torch.is_grad_enabled():
-            return self._gradient_checkpointing_func(block, *args)
-        return block(*args)
+    def set_gradient_checkpointing_interval(self, interval):
+        self.gradient_checkpointing_interval = interval
+        for expert in getattr(self, "experts", ()):
+            expert.set_gradient_checkpointing_interval(interval)
+
+    def set_gradient_checkpointing_segment_stride(self, stride):
+        self.gradient_checkpointing_segment_stride = stride
+        for expert in getattr(self, "experts", ()):
+            expert.set_gradient_checkpointing_segment_stride(stride)
 
     def _stage(self, blocks, hidden, time, rotary, grid, context, mask, states=None, exclusive=False):
         history = (hidden,) if self.config.deep_cross_attention else ()
-        for index, block in enumerate(blocks):
-            previous = hidden
-            hidden = self._block(block, hidden, time, rotary, grid, context, mask, history, exclusive)
+
+        def run_block(index, block, previous, *history):
+            hidden = block(previous, time, rotary, grid, context, mask, history, exclusive)
             if states is not None:
                 states[f"layer_{index}"] = hidden
             if history and index + 1 < len(blocks):
@@ -319,6 +327,23 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
                 if len(history) == 4:
                     history = (history[0], history[1] + history[2], history[3])
                 history = (*history, hidden - previous)
+            return (hidden, *history)
+
+        if self.gradient_checkpointing and torch.is_grad_enabled():
+            result = checkpoint_sequential_state(
+                blocks,
+                self.gradient_checkpointing_interval,
+                (hidden, *history),
+                run_block,
+                self._gradient_checkpointing_func,
+                segment_stride=self.gradient_checkpointing_segment_stride,
+            )
+            # Backward replay must not repopulate the caller's consumed iREPA taps.
+            states = None
+            return result[0]
+
+        for index, block in enumerate(blocks):
+            hidden, *history = run_block(index, block, hidden, *history)
         return hidden
 
     def forward(

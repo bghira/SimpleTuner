@@ -31,7 +31,9 @@ For finer VRAM control, add a stride:
 
 That checkpoints blocks `0-1`, runs `2-3` normally, checkpoints `4-5`, runs `6-7` normally, and repeats. The stride must be at least the interval; overlapping schedules are not valid.
 
-Supported segmented whole-block paths: Flux.1, Flux.2, Flux.3 Image Klein, HunyuanVideo, Krea 2, LongCat Image, LongCat Video, LTXVideo 0.9, LTXVideo2, Lumina2, MageFlow, MiniMax H3, PixArt, Qwen4, Qwen Image 2.1, SD3, SanaVideo, Z-Image, ZLab I1, and Wan.
+Supported segmented whole-block paths: Flux.1, Flux.2, Flux.3 Image Klein, HDiT+, HunyuanVideo, Krea 2, LongCat Image, LongCat Video, LTXVideo 0.9, LTXVideo2, Lumina2, MageFlow, MiniMax H3, PixArt, Qwen4, Qwen Image 2.1, SD3, SanaVideo, Z-Image, ZLab I1, and Wan.
+
+HDiT+ restarts the segment pattern in each encoder, coarse pass and decoder exit of each expert. Checkpointing a pair recomputes both blocks together during backward. Compilation boundaries are independent.
 
 Qwen4 groups consecutive language decoder layers with `torch` or `unsloth`. With Musubi block swap or an FFN-only backend, it checkpoints layers individually. In that case, interval 2 alone selects layers 0, 2, 4 and so on. Adding stride 4 selects layers 0, 1, 4, 5 and so on. FFN-only recomputes the mixture of experts and leaves attention outside the checkpoint.
 
