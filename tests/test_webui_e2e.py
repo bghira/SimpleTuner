@@ -8988,6 +8988,95 @@ class DatasetViewerSourceShardsTestCase(_ImagesEnabledBrowserMixin, _TrainerPage
     SERVER_MODE = ServerMode.UNIFIED
     MAX_BROWSERS = 1
 
+    def test_source_grid_inspection_and_dataset_options(self):
+        self.seed_defaults()
+        source = self.home_path / "grid-images"
+        source.mkdir()
+        art = Image.new("RGB", (32, 32))
+        art.putdata([(18 * (x % 12), 18 * (y % 12), 180) for y in range(32) for x in range(32)])
+        art.resize((256, 256), Image.Resampling.NEAREST).crop((2, 1, 256, 256)).save(source / "grid.png")
+        Image.new("RGB", (256, 256), "teal").save(source / "solid.png")
+        plan = [
+            {
+                "id": "pixel-art",
+                "type": "local",
+                "dataset_type": "image",
+                "resolution": 128,
+                "instance_data_dir": str(source),
+                "crop": True,
+            }
+        ]
+        config_path = self.config_dir / "default" / "multidatabackend.json"
+        config_path.write_text(json.dumps(plan))
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 20)
+
+            def open_options():
+                driver.get(f"{self.base_url}/web/trainer#datasets")
+                wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, '[data-dataset-id="pixel-art"]')))
+                self.dismiss_onboarding(driver)
+                driver.execute_script(
+                    """
+                    const row = document.querySelector('[data-dataset-id="pixel-art"]');
+                    const toggle = row.querySelector('.list-item-toggle');
+                    if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
+                """
+                )
+                tab = wait.until(
+                    EC.element_to_be_clickable((By.CSS_SELECTOR, ".dataset-list-item-expanded [data-editor-tab=basic]"))
+                )
+                tab.click()
+                return [
+                    wait.until(
+                        EC.visibility_of_element_located(
+                            (By.CSS_SELECTOR, f'.dataset-list-item-expanded input[id^="{key}-"]')
+                        )
+                    )
+                    for key in ("grid-align", "uniform-skip")
+                ]
+
+            for control in open_options():
+                self.assertFalse(control.is_selected())
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", control)
+                control.click()
+            DatasetsTab(driver, base_url=self.base_url).save_datasets()
+            saved = json.loads(config_path.read_text())[0]
+            self.assertTrue(saved["align_pixel_grid"] and saved["exclude_uniform_images"])
+            driver.refresh()
+            controls = open_options()
+            self.assertTrue(all(control.is_selected() for control in controls))
+            tab = wait.until(EC.element_to_be_clickable((By.ID, "dataset-tab-viewer")))
+            driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", tab)
+            tab.click()
+            for name, expected in (("grid.png", "Detected 8 px grid"), ("solid.png", "#008080")):
+                driver.execute_script(
+                    """
+                    const view = Alpine.$data(document.querySelector('[x-data="datasetViewerComponent()"]'));
+                    view.showFileDetail("pixel-art", arguments[0]);
+                """,
+                    name,
+                )
+                inspect = (By.CSS_SELECTOR, '[data-testid="inspect-pixels"]')
+                wait.until(EC.element_to_be_clickable(inspect)).click()
+                summary = (By.CSS_SELECTOR, '[data-testid="pixel-summary"]')
+                wait.until(EC.text_to_be_present_in_element(summary, expected))
+                panel = driver.find_element(*summary)
+                if name == "grid.png":
+                    self.assertIn("Top 7 px · Left 6 px", panel.text)
+                    self.assertEqual(len(panel.find_elements(By.CSS_SELECTOR, ".viewer-grid-visible")), 1)
+                    panel.find_element(By.CSS_SELECTOR, "input").click()
+                    wait.until_not(EC.presence_of_element_located((By.CSS_SELECTOR, ".viewer-grid-visible")))
+                else:
+                    self.assertFalse(panel.find_elements(By.CSS_SELECTOR, ".viewer-grid-visible"))
+                driver.find_element(*inspect).click()
+                wait.until_not(EC.presence_of_element_located(summary))
+                dialog = (By.CSS_SELECTOR, '[aria-label="Dataset image details"]')
+                driver.find_element(*dialog).find_element(By.CSS_SELECTOR, ".btn-close").click()
+                wait.until(EC.invisibility_of_element_located(dialog))
+
+        self.for_each_browser("source_grid_inspection", scenario)
+
     def test_viewer_filters_shards_and_pages_selected_samples_without_preparation(self):
         self.seed_defaults()
         source = self.home_path / "viewer-shard-source"
@@ -9616,6 +9705,7 @@ class DatasetViewerRevisionTestCase(_TrainerPageMixin, WebUITestCase):
                 };
                 """
             )
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center', behavior: 'instant'})", thumbnail)
             thumbnail.click()
             wait.until(lambda d: "portrait" in d.find_element(By.CSS_SELECTOR, ".viewer-bucket-list").text)
             self.assertFalse(driver.find_elements(By.CSS_SELECTOR, ".viewer-bucket-btn.active"))

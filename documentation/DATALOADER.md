@@ -445,6 +445,10 @@ The first tag "dog" stays fixed while the remaining tags are shuffled.
 
 ### Cropping Options
 
+Both source pixel options default to `false` and require TrainingSample 0.5 or newer. Rebuild existing discovery metadata when changing either option. In the dataset viewer, open an image and select **Inspect pixels** to check its original grid, solid color and near-white or near-black fractions.
+
+- `align_pixel_grid` keeps whole cells at native resolution before pixel training or VAE encoding. Supply `pixel_size` in sample metadata or use images with repeated, exact color boundaries on both axes. Use center or random crops with target dimensions divisible by the cell size. Resizing, ambiguous grids and partial cells cannot be aligned. References must share the source canvas.
+- `exclude_uniform_images` skips exact single-color RGB targets without deleting files. Discovery checks decoded pixels. Webshart requires an explicit `sampling_policy` and replaces rejected rows during batch loading on the same rank. A batch can repeat eligible samples. Existing white and black fraction limits are separate.
 - `crop`: Enables or disables image cropping.
 - `crop_style`: Selects the cropping style (`random`, `center`, `corner`, `face`).
 - `crop_aspect`: Chooses the cropping aspect (`closest`, `random`, `square` or `preserve`).

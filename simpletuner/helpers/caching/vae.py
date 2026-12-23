@@ -93,6 +93,12 @@ def prepare_sample(image, data_backend_id, filepath, model, *, metadata, config,
     return prepared.image, prepared.crop_coordinates, prepared.aspect_ratio
 
 
+def vae_pixel_cache_dir(directory, config):
+    if config and config.get("align_pixel_grid") is True:
+        return os.path.join(directory, "pixel-grid-v1")
+    return directory
+
+
 def legacy_vae_cache_filename(filepath, instance_data_dir, cache_dir, *, hash_filenames=True):
     """Return the existing file-backed latent key for a source sample."""
     base_filename = os.path.splitext(os.path.basename(filepath))[0]
@@ -168,7 +174,8 @@ class VAECache(WebhookMixin):
         self.hash_filenames = hash_filenames
         self.vae = vae
         self.accelerator = accelerator
-        self.cache_dir = cache_dir
+        self.dataset_config = getattr(metadata_backend, "dataset_config", None) if dataset_config is None else dataset_config
+        self.cache_dir = vae_pixel_cache_dir(cache_dir, self.dataset_config)
         if len(self.cache_dir) > 0 and self.cache_dir[-1] == "/":
             # Remove trailing slash
             self.cache_dir = self.cache_dir[:-1]
@@ -200,7 +207,6 @@ class VAECache(WebhookMixin):
         self.transform_sample = model.get_transforms(dataset_type=transform_type)
         self.rank_info = rank_info()
         self.metadata_backend = metadata_backend
-        self.dataset_config = getattr(metadata_backend, "dataset_config", None) if dataset_config is None else dataset_config
         if getattr(metadata_backend, "native_policy", None) in (
             "global",
             "shard_local",

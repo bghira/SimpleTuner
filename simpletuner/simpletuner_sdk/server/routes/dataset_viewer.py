@@ -241,6 +241,27 @@ def get_viewer_thumbnails(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
+@router.get("/viewer/pixel-grid")
+def get_viewer_pixel_grid(
+    dataset_id: str, file_path: str, view_revision: Optional[str] = None, _user: User = Depends(get_current_user)
+) -> Dict[str, Any]:
+    try:
+        result = _get_viewer_service().get_pixel_analysis(
+            _require_dataset_config(dataset_id), file_path, view_revision=view_revision
+        )
+    except DatasetViewChanged as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ImportError as exc:
+        if exc.name != "trainingsample":
+            raise
+        raise HTTPException(status_code=503, detail="Pixel analysis requires TrainingSample 0.5 or later.") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail="Image not available")
+    return result
+
+
 @router.get("/viewer/preview")
 def get_viewer_preview(
     dataset_id: str,
@@ -281,6 +302,10 @@ def _viewer_file_action():
         yield
     except DatasetViewChangedError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ImportError as exc:
+        if exc.name != "trainingsample":
+            raise
+        raise HTTPException(status_code=503, detail="Pixel analysis requires TrainingSample 0.5 or later.") from exc
     except DatasetFileMutationUnavailable as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -312,7 +337,7 @@ async def update_viewer_crop_coordinates(
 
     return {
         "saved": True,
-        "crop_coordinates": request.crop_coordinates,
+        "crop_coordinates": edit.record["crop_coordinates"],
         "cropped": result.get("cropped") if result else None,
         "metadata_revision": edit.revision,
     }

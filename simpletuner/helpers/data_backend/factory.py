@@ -440,6 +440,11 @@ def init_backend_config(backend: dict, args: dict, accelerator) -> dict:
     if "repeats" in backend:
         output["config"]["repeats"] = int(backend["repeats"]) if backend["repeats"] else 0
     if not is_audio_dataset:
+        for flag in ("align_pixel_grid", "exclude_uniform_images"):
+            if not isinstance(backend.get(flag, False), bool):
+                raise ValueError(f"{flag} must be a boolean.")
+            if backend.get(flag):
+                output["config"][flag] = True
         if "crop" in backend:
             output["config"]["crop"] = backend["crop"]
         else:

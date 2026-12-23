@@ -443,6 +443,10 @@ A primeira tag "dog" permanece fixa enquanto as tags restantes são embaralhadas
 
 ### Opções de corte
 
+As duas opções ficam desativadas por padrão e exigem TrainingSample 0.5 ou posterior. Ao alterá-las, recrie os metadados de descoberta. No visualizador, abra a imagem e selecione **Inspect pixels** para ver a grade original, a cor uniforme e os percentuais de pixels quase brancos ou pretos.
+
+- `align_pixel_grid` preserva células inteiras na escala original antes do treinamento em pixels ou da codificação VAE. Informe `pixel_size` nos metadados ou use imagens com limites de cor exatos e repetidos nos dois eixos. Use cortes centrais ou aleatórios com dimensões divisíveis pelo tamanho da célula. Não aceita redimensionamento, grades ambíguas nem células parciais. As referências devem usar a mesma tela de origem.
+- `exclude_uniform_images` ignora imagens de destino com uma única cor RGB exata sem apagar arquivos. A descoberta verifica pixels decodificados. O Webshart exige uma `sampling_policy` explícita e substitui linhas rejeitadas no mesmo processo durante o carregamento do lote. Pode repetir amostras válidas. Os limites de branco e preto são independentes.
 - `crop`: Habilita ou desabilita o corte de imagem.
 - `crop_style`: Seleciona o estilo de corte (`random`, `center`, `corner`, `face`).
 - `crop_aspect`: Escolhe o aspecto do corte (`closest`, `random`, `square` ou `preserve`).

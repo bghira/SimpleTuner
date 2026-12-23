@@ -156,6 +156,30 @@ class TestMetadataBackend(unittest.TestCase):
         self.assertEqual(buckets, {"2.0": ["image.png"]})
         self.assertEqual(metadata_updates["image.png"]["original_size"], (512, 256))
 
+    def test_uniform_filter_skips_color_without_deleting_source(self):
+        self.data_backend.type = "local"
+        self.metadata_backend.dataset_type = DatasetType.IMAGE
+        self.metadata_backend.dataset_config = {"dataset_type": "image", "exclude_uniform_images": True}
+        self.metadata_backend._queue_or_delete_filtered_file = Mock()
+        self.data_backend.read = Mock(return_value=b"image payload")
+        with (
+            patch.object(self.metadata_backend, "_probe_image_dimensions") as probe,
+            patch(
+                "simpletuner.helpers.metadata.backends.discovery.load_image",
+                return_value=Image.new("RGB", (128, 128), "teal"),
+            ),
+        ):
+            updates = {}
+            self.assertEqual(
+                self.metadata_backend._process_for_bucket(
+                    "solid.png", {}, metadata_updates=updates, delete_problematic_images=True
+                ),
+                {},
+            )
+        probe.assert_not_called()
+        self.metadata_backend._queue_or_delete_filtered_file.assert_not_called()
+        self.assertFalse(updates)
+
     def test_face_crop_forces_full_image_decode(self):
         self.data_backend.type = "local"
         self.metadata_backend.dataset_type = DatasetType.IMAGE

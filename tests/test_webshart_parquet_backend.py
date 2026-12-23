@@ -548,6 +548,53 @@ class TestWebshartParquetBackend(unittest.TestCase):
             ],
         )
 
+    def test_window_uniform_filter_replaces_only_exact_solids(self):
+        from simpletuner.helpers.metadata.backends.webshart import WebshartMetadataBackend
+
+        red = Image.new("RGB", (8, 8), "red")
+        art = red.copy()
+        art.putpixel((0, 0), (254, 0, 0))
+        reader = Mock(side_effect=lambda refs: (refs, [red if ref == "solid" else art for ref in refs]))
+        backend = WebshartMetadataBackend.__new__(WebshartMetadataBackend)
+        backend.id = "colors"
+        backend.cache_file = "membership.json"
+        backend.data_backend = SimpleNamespace(
+            _cache_path=lambda name: self.root / name, read_image_batch=reader, shard_of=lambda _: 0
+        )
+        backend.native_policy = "rank_shard_local"
+        backend.exclude_uniform_images = True
+        window = SimpleNamespace(excluded=set(), pins={0: "pin"}, buckets={"square": ["solid", "first", "second"]})
+        refs, images = backend._read_window_batch(window, "square", ["solid", "first"])
+        self.assertEqual(refs, ["second", "first"])
+        self.assertEqual(set(images), {"first", "second"})
+        self.assertEqual(window.excluded, {"solid"})
+
+    def test_published_uniform_filter_replaces_row_and_respects_view_and_disable(self):
+        from simpletuner.helpers.metadata.backends.webshart import WebshartMetadataBackend
+
+        pixels = {"solid": Image.new("RGB", (8, 8), "red"), "art": Image.new("RGB", (8, 8), "red")}
+        pixels["art"].putpixel((7, 7), (255, 1, 0))
+        reader = Mock(side_effect=lambda refs: (refs, [pixels[r] for r in refs]))
+        backend = WebshartMetadataBackend.__new__(WebshartMetadataBackend)
+        backend.data_backend = SimpleNamespace(
+            _cache_path=lambda name: self.root / name, read_image_batch=reader, shard_of=lambda _: 0
+        )
+        backend.cache_file = "membership.json"
+        backend.exclude_uniform_images = True
+        cursor = SimpleNamespace(view="a", position=27)
+        for view, enabled, expected_reads in (
+            ("a", True, ["solid", "art"]),
+            ("a", True, ["art"]),
+            ("b", True, ["solid", "art"]),
+            ("b", False, ["solid", "art"]),
+        ):
+            cursor.view = view
+            backend.exclude_uniform_images = enabled
+            _, refs, _, _ = backend.read_paired_batch(cursor, "square", ["solid", "art"])
+            self.assertEqual(refs, ["art", "art"] if enabled else ["solid", "art"])
+            self.assertEqual(reader.call_args.args[0], expected_reads)
+            self.assertEqual(cursor.position, 27)
+
     def test_paired_decode_excludes_either_side_and_preserves_consumed_cursor(self):
         from simpletuner.helpers.metadata.backends.webshart import WebshartMetadataBackend
 
@@ -562,7 +609,11 @@ class TestWebshartParquetBackend(unittest.TestCase):
         target.shard_of = lambda _: 0
         target.dataset = SimpleNamespace(source_revision_for_shard=lambda _: "physical-pin")
         source = reader("source", {"b"})
-        metadata = SimpleNamespace(data_backend=target, membership_path=self.root / "membership.json", id="edits")
+        metadata = WebshartMetadataBackend.__new__(WebshartMetadataBackend)
+        metadata.data_backend = target
+        metadata.cache_file = "membership.json"
+        target._cache_path = lambda name: self.root / name
+        metadata.id = "edits"
         reference = SimpleNamespace(data_backend=source)
 
         class Cursor:

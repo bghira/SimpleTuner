@@ -2,6 +2,37 @@
 
 /* --- Shared utilities --- */
 
+.viewer-pixel-detail {
+    overflow: auto;
+    max-height: 32vh;
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--bs-border-radius);
+}
+
+.viewer-pixel-detail > div {
+    position: relative;
+}
+
+.viewer-pixel-detail img {
+    display: block;
+    width: 100%;
+    max-width: none;
+    image-rendering: pixelated;
+}
+
+.viewer-grid-visible::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image:
+        linear-gradient(to right, #0009 1px, #fff8 1px 2px, transparent 2px),
+        linear-gradient(to bottom, #0009 1px, #fff8 1px 2px, transparent 2px);
+    background-position: var(--phase-x) var(--phase-y);
+    background-size: var(--cell) var(--cell);
+    pointer-events: none;
+}
+
+
 .viewer-section {
     border-bottom: 1px solid rgba(148, 163, 184, 0.1);
     padding-bottom: 0.75rem;

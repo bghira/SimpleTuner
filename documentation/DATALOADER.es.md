@@ -443,6 +443,10 @@ La primera tag "dog" permanece fija mientras las tags restantes se mezclan.
 
 ### Opciones de recorte
 
+Ambas opciones están desactivadas por defecto y requieren TrainingSample 0.5 o posterior. Regenera los metadatos de descubrimiento al cambiarlas. En el visor, abre una imagen y selecciona **Inspect pixels** para ver la cuadrícula original, los colores uniformes y los porcentajes de píxeles casi blancos o negros.
+
+- `align_pixel_grid` conserva celdas completas a escala nativa antes del entrenamiento en píxeles o la codificación VAE. Indica `pixel_size` en los metadatos o usa imágenes con bordes de color exactos y repetidos en ambos ejes. Usa recortes centrales o aleatorios con dimensiones divisibles por el tamaño de celda. No admite cambios de escala, cuadrículas ambiguas ni celdas parciales. Las referencias deben compartir el mismo lienzo.
+- `exclude_uniform_images` omite imágenes de destino de un solo color RGB exacto sin borrar archivos. El descubrimiento comprueba los píxeles decodificados. Webshart exige una `sampling_policy` explícita y sustituye las filas rechazadas en el mismo proceso al cargar el lote. Puede repetir muestras válidas. Los límites de blanco y negro son independientes.
 - `crop`: Habilita o deshabilita el recorte de imágenes.
 - `crop_style`: Selecciona el estilo de recorte (`random`, `center`, `corner`, `face`).
 - `crop_aspect`: Elige el aspecto de recorte (`closest`, `random`, `square` o `preserve`).

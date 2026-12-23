@@ -312,6 +312,17 @@ class TestImageBackendConfig(unittest.TestCase):
         self.assertEqual(config.resolution, 1.0)
         self.assertEqual(config.resolution_type, "area")
 
+    def test_uniform_filter_and_grid_options(self):
+        backend = {"id": "pixel", "type": "local", "align_pixel_grid": True, "exclude_uniform_images": True}
+        saved = ImageBackendConfig.from_dict(backend, self.args).to_dict()["config"]
+        self.assertTrue(saved["align_pixel_grid"] and saved["exclude_uniform_images"])
+        with self.assertRaisesRegex(ValueError, "sampling_policy"):
+            ImageBackendConfig.from_dict(dict(backend, type="webshart"), self.args)
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            ImageBackendConfig.from_dict(dict(backend, align_pixel_grid="false"), self.args)
+        with self.assertRaisesRegex(ValueError, "discovery metadata"):
+            ImageBackendConfig.from_dict(dict(backend, metadata_backend="parquet"), self.args)
+
     def test_zero_sampling_probability_round_trips(self):
         config = ImageBackendConfig.from_dict({"id": "disabled", "type": "local", "probability": 0}, self.args)
         self.assertEqual(config.to_dict()["config"]["probability"], 0.0)

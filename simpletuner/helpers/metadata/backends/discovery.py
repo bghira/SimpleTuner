@@ -12,6 +12,7 @@ from simpletuner.helpers.data_backend.base import BaseDataBackend
 from simpletuner.helpers.data_backend.dataset_types import DatasetType
 from simpletuner.helpers.data_backend.filters import filter_file_list
 from simpletuner.helpers.image_manipulation.load import load_image, load_video
+from simpletuner.helpers.image_manipulation.pixel_grid import PixelAnalysis, PixelGridError
 from simpletuner.helpers.image_manipulation.training_sample import TrainingSample
 from simpletuner.helpers.metadata.backends.base import MetadataBackend
 from simpletuner.helpers.metadata.backends.legacy_geometry import SQLiteGeometryMetadata
@@ -97,11 +98,14 @@ class DiscoveryMetadataBackend(SQLiteGeometryMetadata, MetadataBackend):
         pixel-derived metadata is stored. Videos already take this path via
         ffprobe; still images can do the same from the file header.
 
-        Face cropping is the one crop style whose coordinates depend on pixel
-        content, so it always requires a full decode.
+        Face crops, pixel-grid alignment and uniform-color filtering need decoded pixels.
         """
         crop_enabled = bool(self.dataset_config.get("crop", False))
         crop_style = str(self.dataset_config.get("crop_style") or "random").lower()
+        if not is_video_file and (
+            self.dataset_config.get("align_pixel_grid") or self.dataset_config.get("exclude_uniform_images")
+        ):
+            return False
         if crop_enabled and crop_style == "face":
             return False
 
@@ -540,6 +544,14 @@ class DiscoveryMetadataBackend(SQLiteGeometryMetadata, MetadataBackend):
                 image_metadata["num_frames"] = image.shape[0]
             elif hasattr(image, "resize"):
                 image_metadata["original_size"] = image.size
+            if (
+                not is_video_file
+                and self.dataset_config.get("exclude_uniform_images")
+                and PixelAnalysis.uniform_flags([image])[0]
+            ):
+                skipped = statistics.setdefault("skipped", {})
+                skipped["uniform_color"] = skipped.get("uniform_color", 0) + 1
+                return aspect_ratio_bucket_indices
             training_sample = TrainingSample(
                 image=image,
                 data_backend_id=self.id,
@@ -556,6 +568,10 @@ class DiscoveryMetadataBackend(SQLiteGeometryMetadata, MetadataBackend):
                 "aspect_ratio": prepared_sample.aspect_ratio,
             }
             bbox_entities = self._discover_bbox_metadata(image_path_str)
+            if self.dataset_config.get("align_pixel_grid"):
+                cur_image_metadata.update(
+                    pixel_grid_crop=True, prepared_geometry=True, pixel_size=training_sample.image_metadata["pixel_size"]
+                )
             if bbox_entities:
                 cur_image_metadata["bbox_entities"] = bbox_entities
             image_metadata.update(cur_image_metadata)
@@ -577,6 +593,12 @@ class DiscoveryMetadataBackend(SQLiteGeometryMetadata, MetadataBackend):
             if metadata_updates is not None:
                 metadata_updates[image_path_str] = image_metadata
 
+        except PixelGridError as error:
+            skipped = statistics.setdefault("skipped", {})
+            skipped["pixel_grid"] = skipped.get("pixel_grid", 0) + 1
+            logger.debug("Skipping %s due to incompatible pixel grid. %s", image_path_str, error)
+        except ImportError:
+            raise
         except Exception as e:
             logger.error(f"Error processing image: {e}")
             logger.error(f"Error traceback: {traceback.format_exc()}")

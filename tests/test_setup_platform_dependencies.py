@@ -25,12 +25,12 @@ def load_setup_kwargs() -> dict:
 
 
 class SetupPlatformDependencyTests(unittest.TestCase):
-    def test_base_dependencies_pin_trainingsample_0_4_0(self):
+    def test_base_dependencies_pin_trainingsample_with_pixel_grid(self):
         install_requires = load_setup_kwargs()["install_requires"]
 
         self.assertEqual(
             [dependency for dependency in install_requires if Requirement(dependency).name == "trainingsample"],
-            ["trainingsample==0.4.0"],
+            ["trainingsample==0.5.1"],
         )
 
     def test_training_stack_omits_unused_evaluation_and_language_packages(self):
