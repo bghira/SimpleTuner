@@ -2529,6 +2529,7 @@ class Trainer:
         self.guidance_values_list = []
         self.train_loss = 0.0
         self.train_diffusion_loss = 0.0
+        self.model_loss_metrics = {}
         self.bf = None
         self.grad_norm = None
         self.extra_lr_scheduler_kwargs = {}
@@ -5962,6 +5963,7 @@ class Trainer:
             loss_value = self._normalize_metric_value(getattr(self, "train_loss", None))
             if loss_value is not None:
                 metrics["loss"] = loss_value
+            metrics.update(getattr(self, "model_loss_metrics", {}))
             parent_loss_value = self._normalize_metric_value(parent_loss)
             if parent_loss_value is not None:
                 metrics["parent_loss"] = parent_loss_value
@@ -6988,12 +6990,18 @@ class Trainer:
             if dataset.training_dataloader is not None and name not in eval_ids
         }
 
+    def _loss_metrics(self, loss, diffusion_loss, loss_logs):
+        metrics = {"loss": loss.detach(), "diffusion_loss": diffusion_loss.detach() if diffusion_loss is not None else None}
+        for key in self.model.PROGRESS_LOSS_KEYS:
+            value = (loss_logs or {}).get(key)
+            metrics[key] = value.detach() if value is not None else None
+        return metrics
+
     def _record_accumulated_losses(self, loss_window):
-        train_loss, diffusion_loss = reduce_accumulated_losses(
-            loss_window, self.config.gradient_accumulation_steps, self.accelerator
-        )
-        self.train_loss += train_loss
-        self.train_diffusion_loss += diffusion_loss
+        reduced = reduce_accumulated_losses(loss_window, self.config.gradient_accumulation_steps, self.accelerator)
+        self.train_loss += reduced.pop("loss")
+        self.train_diffusion_loss += reduced.pop("diffusion_loss", 0.0)
+        self.model_loss_metrics = reduced
         loss_window.clear()
 
     def _acknowledge_training_batch(self, dataset_id, epoch, *, mixer_state, dataset, continuation):
@@ -7349,9 +7357,8 @@ class Trainer:
                             f"filepaths={batch_filepaths}, loss_logs={loss_logs_context})."
                         )
 
-                    loss_window.append(
-                        (loss.detach(), diffusion_loss.detach() if aux_loss_logs is not None else None, int(bsz))
-                    )
+                    metrics = self._loss_metrics(loss, diffusion_loss if aux_loss_logs is not None else None, loss_logs)
+                    loss_window.append((int(bsz), metrics))
                     # Backpropagate
                     self.grad_norm = None
                     if not self.config.disable_accelerator:
@@ -7580,6 +7587,7 @@ class Trainer:
                         wandb_logs["diffusion_loss"] = self.train_diffusion_loss
                     if loss_logs is not None:
                         wandb_logs.update(loss_logs)
+                    wandb_logs.update(self.model_loss_metrics)
                     self._update_grad_metrics(wandb_logs, is_regularisation_data=is_regularisation_data)
                     if self.validation is not None and hasattr(self.validation, "evaluation_result"):
                         eval_result = self.validation.get_eval_result()
@@ -7778,6 +7786,9 @@ class Trainer:
                     "lr": float(self.lr),
                 }
                 progress_logs = dict(logs)
+                if self.accelerator.sync_gradients:
+                    progress_logs.update(self.model_loss_metrics)
+                    self.model_loss_metrics = {}
                 if "prodigy" in self.config.optimizer:
                     _pg = self.optimizer.param_groups[0]
                     _d_val = float(_pg.get("d", 0.0))

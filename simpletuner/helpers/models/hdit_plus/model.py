@@ -35,6 +35,7 @@ PIPELINE_FIELDS = ("prompt_embeds", "prompt_attention_mask", "prompt_embeds_2", 
 
 class HDiTPlus(ImageModelFoundation):
     NAME = "HDiT+"
+    PROGRESS_LOSS_KEYS = ("hdit_grid_loss",)
     MODEL_DESCRIPTION = "Pixel-space hourglass flow transformer"
     PREDICTION_TYPE = PredictionTypes.FLOW_MATCHING
     MODEL_TYPE = ModelTypes.TRANSFORMER

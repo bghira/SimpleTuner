@@ -63,6 +63,7 @@ _WORKER_GPU_METRICS = {
 _WORKER_TRAINING_METRICS = {
     "loss": ("training_loss", "Latest worker training loss"),
     "parent_loss": ("training_parent_loss", "Latest worker training parent loss"),
+    "hdit_grid_loss": ("training_hdit_grid_loss", "HDiT+ within-cell RGB loss included in the training objective"),
     "learning_rate": ("training_learning_rate", "Latest worker training learning rate"),
     "epoch": ("training_epoch", "Current worker training epoch"),
     "steps_per_second": ("training_steps_per_second", "Worker training steps per second"),

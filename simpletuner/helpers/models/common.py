@@ -432,6 +432,8 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
     """
 
     MODEL_LICENSE = "other"
+    # Keep the loss reduction columns identical across ranks, even when a metric is absent locally.
+    PROGRESS_LOSS_KEYS: tuple[str, ...] = ()
     CONTROLNET_LORA_STATE_DICT_PREFIX = "controlnet"
     MAXIMUM_CANVAS_SIZE = None
     SUPPORTS_LORA = None
