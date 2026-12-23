@@ -19,6 +19,7 @@ from .cloud.base import UnifiedJob
 _METRIC_NAMES = (
     "loss",
     "parent_loss",
+    "hdit_grid_loss",
     "learning_rate",
     "epoch",
     "steps_per_second",

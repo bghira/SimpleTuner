@@ -358,7 +358,7 @@ class WorkerPrometheusExportTests(APITestCase, unittest.TestCase):
                     client.post(
                         f"/api/workers/job/{job_id}/status",
                         headers=headers,
-                        json={"progress": {"current": 42, "metrics": {"loss": 0.2}}},
+                        json={"progress": {"current": 42, "metrics": {"loss": 0.2, "hdit_grid_loss": 0.003}}},
                     ).raise_for_status()
 
                 settings = {"prometheus_enabled": True, "prometheus_categories": ["workers"]}
@@ -371,6 +371,10 @@ class WorkerPrometheusExportTests(APITestCase, unittest.TestCase):
                 )
                 self.assertIn(
                     'simpletuner_worker_training_loss{job_id="metrics-job-1",worker_id="metrics-worker-1"} 0.2', scrape
+                )
+                self.assertIn(
+                    'simpletuner_worker_training_hdit_grid_loss{job_id="metrics-job-1",worker_id="metrics-worker-1"} 0.003',
+                    scrape,
                 )
                 self.assertNotIn("metrics-worker-2", scrape)
                 self.assertNotIn("metrics-job-2", scrape)

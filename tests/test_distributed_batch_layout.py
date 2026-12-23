@@ -76,9 +76,12 @@ def _check_batch_windows(rank, accelerator):
                 value = torch.tensor(float(2 + 2 * rank))
                 # Only one rank reports auxiliary loss on even microbatches.
                 aux = value if rank == 0 or step % 2 else None
-                window.append((value, aux, count))
+                window.append((count, {"loss": value, "diffusion_loss": aux, "hdit_grid_loss": value / 8, "absent": None}))
                 if step % accumulation == 0 or step == 5:
-                    mean, diffusion = reduce_accumulated_losses(window, accumulation, accelerator)
+                    metrics = reduce_accumulated_losses(window, accumulation, accelerator)
+                    mean, diffusion = metrics["loss"], metrics["diffusion_loss"]
+                    assert metrics["hdit_grid_loss"] == mean / 8
+                    assert "absent" not in metrics
                     steps = range(step - len(window) + 1, step + 1)
                     assert mean == sum(3.5 if i % 2 else 2.5 for i in steps) / accumulation
                     assert diffusion == sum(3.5 if i % 2 else 2.0 for i in steps) / accumulation
@@ -176,8 +179,10 @@ class DistributedBatchLayoutTests(unittest.TestCase):
                 )
                 for rank in range(2)
             ]
-            for process in processes:
-                process.start()
+            # CLI imports can disable torch before the spawned workers import distributed helpers.
+            with patch.dict(os.environ, SIMPLETUNER_SKIP_TORCH="0"):
+                for process in processes:
+                    process.start()
 
             deadline = time.monotonic() + 30
             for process in processes:
