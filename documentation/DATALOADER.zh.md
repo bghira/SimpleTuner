@@ -442,6 +442,10 @@ LTX-2 使用原生纯音频分支；MiniMax-H3 在打包序列中为每个 laten
 
 ### 裁剪选项
 
+这两个选项默认关闭，需要 TrainingSample 0.5 或更高版本。更改后请重建已有的发现阶段元数据。在数据集查看器中打开图像，选择 **Inspect pixels** 可查看原始网格、纯色和接近白色或黑色的像素比例。
+
+- `align_pixel_grid` 在像素训练或 VAE 编码前按原始比例保留完整网格单元。在样本元数据中指定 `pixel_size`，或使用两个轴都有精确重复颜色边界的图像。选择居中或随机裁剪，目标宽高须为单元边长的整数倍。不支持缩放、无法确定的网格或不完整的单元。参考图必须与源图使用相同的画布。
+- `exclude_uniform_images` 跳过所有像素 RGB 值完全相同的目标图，不删除文件。发现阶段检查解码后的像素。Webshart 需要显式指定 `sampling_policy`，加载批次时会在同一进程内替换被排除的行，可能重复使用合格样本。白色和黑色比例的限制独立生效。
 - `crop`: 启用或禁用图像裁剪。
 - `crop_style`: 选择裁剪方式（`random`、`center`、`corner`、`face`）。
 - `crop_aspect`: 选择裁剪纵横比（`closest`、`random`、`square` 或 `preserve`）。

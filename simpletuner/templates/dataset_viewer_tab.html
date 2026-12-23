@@ -588,8 +588,9 @@
     </div>
 
     <!-- File detail modal -->
+    <template x-teleport="body">
     <div x-show="selectedFile" x-cloak
-         class="modal fade"
+         class="modal fade" role="dialog" aria-modal="true" aria-label="Dataset image details"
          :class="{ 'show d-block': selectedFile }"
          tabindex="-1"
          style="background-color: rgba(0,0,0,0.5);"
@@ -607,10 +608,58 @@
                 <div class="modal-body">
 
                     <!-- Preview loading -->
-                    <div x-show="loadingPreview && !previewOriginal" class="text-center py-4">
-                        <i class="fas fa-spinner fa-spin text-info"></i>
-                        <span class="text-muted small ms-2">Loading preview...</span>
-                    </div>
+                    <template x-if="loadingPreview && !previewOriginal">
+                        <div class="text-center py-4">
+                            <i class="fas fa-spinner fa-spin text-info"></i>
+                            <span class="text-muted small ms-2">Loading preview...</span>
+                        </div>
+                    </template>
+
+                    <section x-show="previewOriginal" class="viewer-section mb-3 small">
+                        <div class="d-flex gap-2 align-items-center flex-wrap">
+                            <button type="button" class="btn btn-sm btn-outline-secondary" data-testid="inspect-pixels"
+                                    :disabled="loadingPixels" :aria-expanded="!!pixelAnalysis"
+                                    @click="pixelAnalysis ? pixelAnalysis = null : inspectPixels()">
+                                <i class="fas fa-border-all me-1" aria-hidden="true"></i>
+                                <span x-text="loadingPixels ? 'Inspecting…' : pixelAnalysis ? 'Hide pixel details' : 'Inspect pixels'"></span>
+                            </button>
+                            <span x-show="pixelError" x-text="pixelError" role="alert" class="text-danger"></span>
+                            <template x-if="pixelAnalysis">
+                                <span class="text-muted" x-text="pixelAnalysis.width + ' × ' + pixelAnalysis.height + ' px · ' + (100 * pixelAnalysis.white_fraction).toFixed(1) + '% near white · ' + (100 * pixelAnalysis.black_fraction).toFixed(1) + '% near black'"></span>
+                            </template>
+                        </div>
+                        <template x-if="pixelAnalysis">
+                            <div class="mt-2" data-testid="pixel-summary" aria-live="polite">
+                                <template x-if="pixelAnalysis.uniform_color">
+                                    <div class="alert alert-warning mb-0 py-2">
+                                        <i class="fas fa-exclamation-triangle me-1" aria-hidden="true"></i>
+                                        Solid color <strong x-text="pixelAnalysis.uniform_color"></strong>. No visible grid.
+                                    </div>
+                                </template>
+                                <template x-if="!pixelAnalysis.uniform_color && !pixelAnalysis.detail">
+                                    <span>No unambiguous grid detected.</span>
+                                </template>
+                                <template x-if="pixelAnalysis.detail">
+                                    <div>
+                                        <div class="d-flex gap-2 flex-wrap justify-content-between align-items-center">
+                                            <span x-text="(pixelAnalysis.label ? 'Labeled ' : 'Detected ') + pixelAnalysis.pixel_size + ' px grid · Top ' + pixelAnalysis.offset[0] + ' px · Left ' + pixelAnalysis.offset[1] + ' px'"></span>
+                                            <label class="form-check mb-0">
+                                                <input class="form-check-input" type="checkbox" x-model="showPixelGrid">
+                                                Show grid
+                                            </label>
+                                        </div>
+                                        <p class="mb-1" x-show="pixelAnalysis.boundary_fraction.some(n => n !== null && n < 1)">Some color changes fall inside cells. Check the label.</p>
+                                        <div class="viewer-pixel-detail mt-1">
+                                            <div :style="pixelDetailStyle()" :class="{'viewer-grid-visible': showPixelGrid}">
+                                                <img :src="pixelAnalysis.detail" alt="Top left of the source image at integer zoom">
+                                            </div>
+                                        </div>
+                                        <div class="text-muted mt-1" x-text="'Top-left detail · ' + pixelAnalysis.detail_size.join(' × ') + ' source pixels'"></div>
+                                    </div>
+                                </template>
+                            </div>
+                        </template>
+                    </section>
 
                     <!-- Crop simulation pipeline -->
                     <div x-show="previewIntermediary" class="viewer-preview-container mb-3">
@@ -736,9 +785,11 @@
                     </template>
 
                     <!-- Loading metadata -->
-                    <div x-show="loadingFileDetail" class="text-center py-3">
-                        <i class="fas fa-spinner fa-spin text-info"></i>
-                    </div>
+                    <template x-if="loadingFileDetail">
+                        <div class="text-center py-3">
+                            <i class="fas fa-spinner fa-spin text-info"></i>
+                        </div>
+                    </template>
 
                     <!-- Caption + Metadata side by side -->
                     <div x-show="!loadingFileDetail && selectedFile" class="viewer-detail-columns">
@@ -804,6 +855,7 @@
         </div>
     </div>
 
+    </template>
     <!-- Force Scan Confirmation Dialog -->
     <template x-if="showingForceScanDialog">
     <div class="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center"

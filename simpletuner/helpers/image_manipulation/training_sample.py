@@ -19,6 +19,7 @@ from tqdm import tqdm
 
 from simpletuner.helpers.image_manipulation.batched_training_samples import BatchedTrainingSamples
 from simpletuner.helpers.image_manipulation.cropping import crop_handlers
+from simpletuner.helpers.image_manipulation.pixel_grid import PixelAnalysis, PixelGridError
 from simpletuner.helpers.multiaspect.image import ImageGeometry, MultiaspectImage, resize_helpers
 from simpletuner.helpers.multiaspect.video import resize_video_frames
 from simpletuner.helpers.training.multi_process import should_log
@@ -385,6 +386,48 @@ class TrainingSample:
         # Default to 1.0 if none of the conditions above match
         return 1.0
 
+    def align_pixel_grid(self, pixel_size):
+        """Resolve one native RGB crop for a target and its spatial references."""
+        if not self.valid_metadata:
+            self.calculate_target_size()
+        grid = PixelAnalysis.grid(self.image, pixel_size, measure_cells=False)
+        if grid is None:
+            raise ValueError(f"Cannot infer pixel_size for {self._image_path}. Supply an explicit label.")
+        source = self.image.size
+        target = tuple(self.target_size)
+        if source != target and (not self.crop_enabled or self._should_resize_before_crop()):
+            raise ValueError("Pixel-grid training needs native crops or images prepared at the target resolution.")
+        if self.valid_metadata and self.image_metadata.get("prepared_geometry"):
+            # Prepared coordinates refer to the intermediary canvas. Retain the
+            # crop center when taking native cells instead of resampling them.
+            coordinates = tuple(
+                round((start + length / 2) * original / intermediate - length / 2)
+                for start, length, original, intermediate in zip(
+                    self.crop_coordinates, reversed(target), reversed(source), reversed(self.intermediary_size), strict=True
+                )
+            )
+        elif self.crop_style == "center":
+            coordinates = tuple((a - b) // 2 for a, b in zip(reversed(source), reversed(target), strict=True))
+        elif self.crop_style == "random":
+            rng = self.rng if self.rng is not None else random
+            coordinates = tuple(
+                rng.randint(0, max(a - b, 0)) for a, b in zip(reversed(source), reversed(target), strict=True)
+            )
+        else:
+            raise ValueError("Pixel-grid training supports prepared, center and random crops.")
+        geometry = {
+            "prepared_geometry": True,
+            "pixel_grid_crop": True,
+            "original_size": source,
+            "intermediary_size": source,
+            "target_size": target,
+            "aspect_ratio": target[0] / target[1],
+            "crop_coordinates": grid.aligned_crop(coordinates, source, target),
+        }
+        self.image_metadata = {**(self.image_metadata or {}), **geometry}
+        self._validate_image_metadata()
+        return grid.pixel_size, geometry
+
     def prepare_like(self, other_sample, return_tensor=False):
         """
         Prepare the current TrainingSample in the same way as other_sample.
@@ -423,10 +466,25 @@ class TrainingSample:
         has_pixels = self.image is not None
         if has_pixels:
             self.save_debug_image(f"images/{time.time()}-0-original.png")
-        self.crop()
+        grid_crop = has_pixels and self.valid_metadata and self.image_metadata.get("pixel_grid_crop") is True
+        if has_pixels and not grid_crop and self.data_backend_config.get("align_pixel_grid"):
+            label = PixelAnalysis.label(self.image_metadata)
+            try:
+                size, _ = self.align_pixel_grid(label)
+            except ValueError as exc:
+                raise PixelGridError(str(exc)) from exc
+            self.image_metadata["pixel_size"] = size
+            grid_crop = True
+        if grid_crop:
+            if self.image.size != self.original_size:
+                raise ValueError("Pixel-grid references must have the same canvas as their training target.")
+            if self.image.size != self.target_size:
+                self._apply_prepared_crop()
+        else:
+            self.crop()
         if has_pixels:
             self.save_debug_image(f"images/{time.time()}-1-cropped.png")
-        if not self.crop_enabled:
+        if not self.crop_enabled and not grid_crop:
             if has_pixels:
                 self.save_debug_image(f"images/{time.time()}-1b-nocrop-resize.png")
             self.resize()

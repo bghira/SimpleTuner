@@ -79,14 +79,15 @@ def window_exclusion_db(path):
         yield db
 
 
-def load_window_exclusions(path, pins):
+def load_window_exclusions(path, pins, *, uniform=False, decode=True):
     if not path.exists():
         return set()
     with window_exclusion_db(path) as db:
         return {
             ref
             for shard, pin in pins.items()
-            for (ref,) in db.execute("SELECT ref FROM exclusions WHERE shard=? AND pin=?", (shard, pin))
+            for ref, reason in db.execute("SELECT ref,reason FROM exclusions WHERE shard=? AND pin=?", (shard, pin))
+            if (uniform if reason == "uniform_color" else decode)
         }
 
 

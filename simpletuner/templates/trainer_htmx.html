@@ -2654,6 +2654,12 @@ function trainerComponent() {
                 return null;
             }
         },
+        supportsUniformFilter(dataset) {
+            if (dataset.dataset_type !== 'image') return false;
+            if (dataset.type === 'webshart') return !!dataset.webshart?.sampling_policy;
+            return dataset.type !== 'huggingface' && ['discovery', 'json'].includes(dataset.metadata_backend || 'discovery');
+        },
+
         prepareDatasetsForSave(datasets = null) {
             let source = Array.isArray(datasets) ? datasets : this.datasets;
             if (!Array.isArray(source)) {
@@ -2806,6 +2812,8 @@ function trainerComponent() {
                 }
 
                 const normalizedDatasetType = (cleaned.dataset_type || '').toLowerCase();
+                if (normalizedDatasetType !== 'image' || !cleaned.align_pixel_grid) delete cleaned.align_pixel_grid;
+                if (!this.supportsUniformFilter(cleaned) || !cleaned.exclude_uniform_images) delete cleaned.exclude_uniform_images;
                 window.datasetBatchSize.normalize(cleaned);
                 const batchError = window.datasetBatchSize.error(cleaned);
                 if (batchError) validationErrors[datasetId + '.train_batch_size'] = batchError;

@@ -60,6 +60,29 @@
         </div>
     </div>
 
+    <div class="section-group" x-show="editingDataset.dataset_type === 'image'">
+        <h6 class="modal-section-title">Source pixels</h6>
+        <div class="form-check">
+            <input class="form-check-input" type="checkbox" :id="'grid-align-' + editingDataset._uiKey"
+                   x-model="editingDataset.align_pixel_grid" @change="markAsUnsaved()">
+            <label class="form-check-label small" :for="'grid-align-' + editingDataset._uiKey">Align crops to pixel grid</label>
+        </div>
+        <div class="form-text small text-muted ps-4 mb-2">
+            Keep whole cells at native scale. Use center or random crops and a target that fits the source.
+        </div>
+        <div x-show="supportsUniformFilter(editingDataset)">
+            <div class="form-check">
+                <input class="form-check-input" type="checkbox" :id="'uniform-skip-' + editingDataset._uiKey"
+                       x-model="editingDataset.exclude_uniform_images" @change="markAsUnsaved()">
+                <label class="form-check-label small" :for="'uniform-skip-' + editingDataset._uiKey">Skip solid-color images</label>
+            </div>
+            <div class="form-text small text-muted ps-4">Skip images with one exact RGB color. Keep the source files.</div>
+        </div>
+        <div class="form-text small text-muted" x-show="editingDataset.align_pixel_grid || editingDataset.exclude_uniform_images">
+            Requires TrainingSample 0.5 or later. Rebuild existing discovery metadata after changes.
+        </div>
+    </div>
+
     <!-- Cropping Section -->
     <div class="section-group" x-show="editingDataset.dataset_type !== 'text_embeds' && editingDataset.dataset_type !== 'image_embeds' && editingDataset.dataset_type !== 'audio'">
         <h6 class="modal-section-title">Cropping</h6>

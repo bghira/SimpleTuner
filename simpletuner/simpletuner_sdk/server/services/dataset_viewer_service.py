@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field
 
 from simpletuner.helpers.data_backend.source_inventory import SourceShard, SourceShardSample
 from simpletuner.helpers.image_manipulation.load import load_image
+from simpletuner.helpers.image_manipulation.pixel_grid import PixelAnalysis, PixelGridError
 from simpletuner.helpers.metadata.backends.webshart_exclusions import read_exclusion_page
 from simpletuner.helpers.metadata.backends.webshart_geometry import (
     _read_index,
@@ -910,10 +911,29 @@ class DatasetViewerService:
         view_revision: Optional[str] = None,
         metadata_revision: Optional[str] = None,
     ):
+        def update(record):
+            if not dataset_config.get("align_pixel_grid"):
+                return dict(record, crop_coordinates=crop_coordinates)
+            image = self._load_pil_image(dataset_config, file_path, view_revision=view_revision)
+            if image is None or tuple(record.get("intermediary_size", ())) != image.size:
+                raise DatasetFileMutationUnavailable("Rebuild grid metadata for the original image before editing its crop.")
+            try:
+                grid = PixelAnalysis.inspect(image, PixelAnalysis.label(record))
+                coordinates = grid.aligned_crop(tuple(crop_coordinates), image.size, tuple(record["target_size"]))
+            except ValueError as exc:
+                raise DatasetFileMutationUnavailable(str(exc)) from exc
+            return dict(
+                record,
+                pixel_size=grid.pixel_size,
+                prepared_geometry=True,
+                pixel_grid_crop=True,
+                crop_coordinates=list(coordinates),
+            )
+
         return self._edit_file_metadata(
             dataset_config,
             file_path,
-            lambda record: dict(record, crop_coordinates=crop_coordinates),
+            update,
             view_revision=view_revision,
             metadata_revision=metadata_revision,
         )
@@ -977,15 +997,28 @@ class DatasetViewerService:
                 if vkey in existing:
                     rebuild_meta[vkey] = existing[vkey]
 
+            image = None
+            if config.align_pixel_grid:
+                image = self._load_pil_image(dataset_config, file_path, view_revision=view_revision)
+                if image is None:
+                    raise DatasetFileMutationUnavailable("Rebuilding grid metadata requires the original pixels.")
+                rebuild_meta["pixel_size"] = PixelAnalysis.label(existing)
             sample = TrainingSample(
-                image=None,
+                image=image,
                 data_backend_id=config.id,
                 image_metadata=rebuild_meta,
                 image_path=file_path,
                 data_backend_config=config.to_dict()["config"],
                 geometry=geometry,
             )
-            prepared = sample.prepare()
+            try:
+                prepared = sample.prepare()
+            except PixelGridError as exc:
+                raise DatasetFileMutationUnavailable(str(exc)) from exc
+            if config.align_pixel_grid:
+                existing.update(pixel_grid_crop=True, prepared_geometry=True, pixel_size=sample.image_metadata["pixel_size"])
+            elif existing.pop("pixel_grid_crop", False):
+                existing.pop("prepared_geometry", None)
 
             # Merge recalculated fields into existing metadata
             existing["target_size"] = list(prepared.target_size)
@@ -1014,7 +1047,7 @@ class DatasetViewerService:
         dataset_plan=None,
     ) -> Dict[str, Any]:
         """Delete a file-backed latent using the dataset's configured artifact store."""
-        from simpletuner.helpers.caching.vae import legacy_vae_cache_filename
+        from simpletuner.helpers.caching.vae import legacy_vae_cache_filename, vae_pixel_cache_dir
         from simpletuner.helpers.data_backend.factory import default_vae_cache_dir
 
         from .cache_job_service import CacheJobService, resolve_image_artifact_entry
@@ -1048,7 +1081,8 @@ class DatasetViewerService:
         directory = dataset_config.get("cache_dir_vae") or default_vae_cache_dir(
             args, dataset_config["id"], dataset_config.get("dataset_type", "image")
         )
-        directory = Path(CacheJobService._resolve_cache_dir(directory, global_config, dataset_config)).resolve()
+        directory = CacheJobService._resolve_cache_dir(directory, global_config, dataset_config)
+        directory = Path(vae_pixel_cache_dir(directory, dataset_config)).resolve()
         source_root = dataset_config.get("instance_data_dir") or dataset_config.get("csv_cache_dir")
         key, _ = legacy_vae_cache_filename(file_path, source_root, str(directory))
         artifact = Path(key)
@@ -1328,6 +1362,37 @@ class DatasetViewerService:
         except Exception as e:
             logger.warning("Failed to load remote image %s: %s", file_path, e)
             return None
+
+    def get_pixel_analysis(self, dataset_config, file_path, *, view_revision=None):
+        """Measure the original pixels, never a resized preview."""
+        meta = self.get_file_metadata(dataset_config, file_path, view_revision=view_revision)
+        image = self._load_pil_image(dataset_config, file_path, view_revision=view_revision)
+        if image is None:
+            return None
+        label = PixelAnalysis.label(meta.extra if meta else None)
+        grid = PixelAnalysis.inspect(image, label)
+        color = grid.uniform_color
+        data = {
+            "width": image.width,
+            "height": image.height,
+            "pixel_size": grid.pixel_size,
+            "label": label,
+            "inferred_size": grid.inferred_size,
+            "offset": grid.offset,
+            "crop_shift": grid.crop_shift,
+            "boundary_fraction": grid.boundary_fraction,
+            "uniform_color": "#%02x%02x%02x" % color if color is not None else None,
+            "white_fraction": grid.white_fraction,
+            "black_fraction": grid.black_fraction,
+        }
+        if color is None and grid.pixel_size and None not in grid.offset:
+            # Keep the overlay lossless and bounded even on large originals.
+            detail = image.crop((0, 0, min(512, image.width), min(512, image.height))).convert("RGB")
+            buffer = io.BytesIO()
+            detail.save(buffer, format="PNG")
+            data["detail"] = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+            data["detail_size"] = detail.size
+        return data
 
     def get_image_preview(
         self,

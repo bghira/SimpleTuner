@@ -369,6 +369,9 @@ class DatasetRuntime:
             if not legacy_cache and (
                 config.get("type") == "webshart" or getattr(dataset.data_backend, "type", None) == "webshart"
             ):
+                # Runtime exclusions replace decoded occurrences without changing the scheduled cursor.
+                if dataset.uses_native_schedule:
+                    config.pop("exclude_uniform_images", None)
                 # Webshart exposes its cache root as instance_data_dir and accepts top-level cache aliases.
                 for key in ("instance_data_dir", *WEBSHART_CACHE_KEYS):
                     config.pop(key, None)
