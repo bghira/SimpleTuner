@@ -7,15 +7,19 @@
 जिस Linux x86-64 मशीन पर Docker को NVIDIA GPU का ऐक्सेस है, उस पर ये कमांड CUDA 13.2 की इमेज डाउनलोड करती हैं और WebUI शुरू करती हैं।
 
 ```bash
-docker pull ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
-docker run --gpus all -p 127.0.0.1:8001:8001 ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
+docker pull ghcr.io/bghira/simpletuner:5.2.0-cu132-vast.1
+docker run --gpus all -p 127.0.0.1:8001:8001 ghcr.io/bghira/simpletuner:5.2.0-cu132-vast.1
 ```
 
 Docker चलाने वाली मशीन पर [WebUI](http://localhost:8001) खोलें। प्रकाशित टैग [GitHub Container Registry](https://ghcr.io/bghira/simpletuner) पर देखें।
 
+Vast.ai वर्कर रजिस्टर करते समय या **GPU Workers → Configure Worker → Storage → Image profile** में **Development** चुनें। पुष्टि करने से पहले वर्शन जाँचें। कंटेनर को दोबारा बनाने पर माउंट किए गए वॉल्यूम के बाहर की फ़ाइलें मिट जाती हैं। अगर इंस्टेंस हट चुका है, तो अगली बार किराए पर लेते समय यह चयन लागू होगा।
+
+`ghcr.io/bghira/simpletuner-devel:5.2.0-cu132-vast.1` — इस पहले टैग के लिए दोनों रिपॉज़िटरी में एक ही पूर्ण इमेज है। आगे की रिलीज़ में स्टैंडर्ड इमेज छोटी होगी।
+
 ## कंटेनर फीचर्स
 
-- **CUDA‑enabled Base Image**: GPU‑accelerated एप्लिकेशन समर्थन के लिए `nvidia/cuda:13.2.1-devel-ubuntu24.04` पर आधारित।
+- Standard में ट्रेनिंग एक्सटेंशन के लिए CUDA कंपाइलर शामिल है। Development में इसके साथ Nsight Systems, Nsight Compute, CUDA-GDB और Compute Sanitizer भी मिलते हैं।
 - Git, Git LFS, FFmpeg, SSH और CUDA एक्सटेंशन के लिए ज़रूरी कंपाइलर।
 - Python 3.12 और प्रोजेक्ट के CUDA एक्स्ट्रा वाली CUDA 13.2 PyTorch डिपेंडेंसी। बिल्ड मौजूदा चेकआउट इंस्टॉल करता है।
 - Hugging Face और W&B की क्रेडेंशियल रनटाइम एनवायरनमेंट से पढ़ी जाती हैं।
@@ -33,6 +37,7 @@ Docker चलाने वाली मशीन पर [WebUI](http://localhost
 
 ```bash
 docker build --platform linux/amd64 -t simpletuner .
+docker build --platform linux/amd64 --build-arg IMAGE_VARIANT=devel -t simpletuner-devel .
 ```
 
 ### 2. कंटेनर चलाना
@@ -40,17 +45,17 @@ docker build --platform linux/amd64 -t simpletuner .
 GPU समर्थन के साथ कंटेनर चलाने के लिए:
 
 ```bash
-docker run --gpus all -it -p 22:22 -p 127.0.0.1:8001:8001 simpletuner
+docker run --gpus all -it -p 127.0.0.1:8001:8001 simpletuner
 ```
 
-कंटेनर स्टार्ट होने पर WebUI पोर्ट 8001 पर चलता है। Docker होस्ट पर `http://localhost:8001` खोलें। पब्लिक की देने पर पोर्ट 22 से SSH ऐक्सेस मिलता है।
+Docker होस्ट पर `http://localhost:8001` खोलकर WebUI का इस्तेमाल करें। SSH के लिए कंटेनर के पोर्ट 22 को लोकल पोर्ट से मैप करें और पब्लिक की दें।
 
 ### 3. Environment variables
 
 बाहरी टूल्स के साथ इंटीग्रेशन के लिए, कंटेनर Huggingface और WandB tokens के environment variables सपोर्ट करता है। रनटाइम पर इन्हें ऐसे पास करें:
 
 ```bash
-docker run --gpus all -e HF_TOKEN='your_token' -e WANDB_API_KEY='your_token' -it -p 22:22 -p 127.0.0.1:8001:8001 simpletuner
+docker run --gpus all -e HF_TOKEN='your_token' -e WANDB_API_KEY='your_token' -it -p 127.0.0.1:8001:8001 simpletuner
 ```
 
 ### 4. Data volumes
@@ -58,12 +63,20 @@ docker run --gpus all -e HF_TOKEN='your_token' -e WANDB_API_KEY='your_token' -it
 होस्ट और कंटेनर के बीच persistent storage और डेटा शेयरिंग के लिए, डेटा वॉल्यूम माउंट करें:
 
 ```bash
-docker run --gpus all -v /path/on/host:/workspace -it -p 22:22 -p 127.0.0.1:8001:8001 simpletuner
+docker run --gpus all -v /path/on/host:/workspace -it -p 127.0.0.1:8001:8001 simpletuner
 ```
 
 ### 5. SSH एक्सेस
 
-इमेज SSH केवल सर्वर मोड में और पब्लिक की देने पर शुरू करती है। Vast.ai में `SSH_PUBLIC_KEY` और Runpod में `PUBLIC_KEY` इस्तेमाल करें। शेल में मैन्युअल कमांड के लिए ज़रूरत पड़ने पर उसी शेल में क्रेडेंशियल सेट करें।
+ऊपर बनाई गई इमेज किसी भी कमांड के साथ `sshd` शुरू करती है। हर कंटेनर की अलग पहचान के लिए `ssh-keygen -A` सिर्फ़ वे होस्ट कुंजियाँ बनाता है जो मौजूद नहीं हैं। SSH का सेटअप और स्टार्टअप छोड़ने के लिए `SIMPLETUNER_DISABLE_SSH=1` सेट करें। Vast.ai पर वर्कर डिप्लॉय करते समय SimpleTuner इसे अपने आप सेट करता है।
+
+लॉग इन के लिए पब्लिक की ज़रूरी है। इसे `SSH_PUBLIC_KEY` (Vast.ai) या `PUBLIC_KEY` (Runpod) में दें या कंटेनर में `~/.ssh/authorized_keys` माउंट करें। दोनों वेरिएबल खाली हों तो स्टार्टअप के बाद भी कुंजियाँ जोड़ सकते हैं। पासवर्ड से लॉग इन बंद है। प्रकाशित `5.2.0-cu132-vast.1` इमेज में SSH तभी शुरू होता है जब आप पब्लिक की वाला वेरिएबल सेट करके `simpletuner server` चलाते हैं।
+
+Vast.ai पर इन सेटिंग्स के लिए [Entrypoint मोड](https://docs.vast.ai/guides/instances/docker-environment#launch-modes) (`args`) चुनें। SSH और Jupyter मोड इमेज का एंट्रीपॉइंट बदल देते हैं। अगर Vast पर `no hostkeys available` दिखे, तो होस्ट कुंजियाँ बनाने और SSH को फिर से शुरू करने के लिए **On-start Script** में यह कमांड जोड़ें।
+
+```bash
+mkdir -p /etc/ssh /run/sshd && ssh-keygen -A && service ssh start
+```
 
 ### 6. SimpleTuner का उपयोग
 
@@ -78,10 +91,11 @@ simpletuner train
 
 ### इमेज को GPU वर्कर की तरह चलाएँ
 
-रनटाइम एनवायरनमेंट में ऑर्केस्ट्रेटर का URL और वर्कर क्रेडेंशियल दें। वर्कर WebUI और SSH शुरू किए बिना फ़ोरग्राउंड में चलता है। इसके लिए ऑर्केस्ट्रेटर तक आउटबाउंड ऐक्सेस चाहिए, इनबाउंड पोर्ट नहीं।
+यह उदाहरण SSH बंद करके वर्कर को WebUI के बिना फ़ोरग्राउंड में चलाता है। ऑर्केस्ट्रेटर का URL और वर्कर क्रेडेंशियल दें। वर्कर को सिर्फ़ ऑर्केस्ट्रेटर तक आउटबाउंड कनेक्शन चाहिए।
 
 ```bash
 docker run --rm --gpus all --shm-size=16g \
+  -e SIMPLETUNER_DISABLE_SSH=1 \
   -e SIMPLETUNER_ORCHESTRATOR_URL \
   -e SIMPLETUNER_WORKER_TOKEN \
   simpletuner simpletuner worker
@@ -143,9 +157,9 @@ docker compose exec simpletuner /bin/bash
    ```bash
    service ssh status
    ```
-2. **Exposed Ports**: सुनिश्चित करें कि SSH पोर्ट (22) ठीक से exposed और mapped है, जैसा कि रनिंग निर्देशों में दिखाया गया है:
+2. लोकल कनेक्शन के लिए कंटेनर के पोर्ट 22 को Docker होस्ट के लूपबैक इंटरफ़ेस पर प्रकाशित करें। फिर दूसरे टर्मिनल में `ssh -p 2222 root@127.0.0.1` चलाएँ।
    ```bash
-   docker run --gpus all -it -p 22:22 -p 127.0.0.1:8001:8001 simpletuner
+   docker run --gpus all -it -p 127.0.0.1:2222:22 -e SSH_PUBLIC_KEY="$(cat ~/.ssh/id_ed25519.pub)" simpletuner
    ```
 
 ### सामान्य सलाह

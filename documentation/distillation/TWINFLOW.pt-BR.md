@@ -3,10 +3,10 @@
 TwinFlow e uma receita leve e independente de poucos steps baseada em **recursive consistency gradient matching (RCGM)**. Ele **nao faz parte das opcoes principais de `distillation_method`** - voce ativa diretamente via flags `twinflow_*`. O loader define `twinflow_enabled` como `false` por padrao em configs vindos do hub para que configs de transformer vanilla permaneçam intocadas.
 
 TwinFlow no SimpleTuner:
-* Apenas flow-matching, a menos que voce conecte modelos de difusao com `diff2flow_enabled` + `twinflow_allow_diff2flow`.
+* Use um modelo compatível com flow matching. No SimpleTuner 5.2.0, a ponte Diff2Flow e o ramo adversarial são internos e não estão disponíveis na configuração do treinador.
 * Teacher EMA por padrao; captura/restaura RNG esta **sempre ligada** em torno de passagens do teacher/CFG para espelhar o run de referencia TwinFlow.
 * Embeddings de sinal opcionais para semantica de tempo negativo sao conectados nos transformers, mas so usados quando `twinflow_enabled` e true; configs HF sem a flag evitam qualquer mudanca de comportamento.
-* Losses padrao usam RCGM + real-velocity; opcionalmente habilite treinamento auto-adversarial completo com `twinflow_adversarial_enabled: true` para losses L_adv e L_rectify. Espera geracao em 1-4 steps com guidance `0.0`.
+* O treinador usa as perdas de RCGM e de velocidade real. Use guidance `0.0` para gerar em poucos passos.
 * Logs W&B podem emitir um scatter experimental de trajetoria TwinFlow (teoria nao verificada) para debug.
 
 ---
@@ -27,10 +27,6 @@ Adicione os trechos TwinFlow ao seu config normal (deixe `distillation_method` s
 
   "twinflow_enabled": true,
   "twinflow_target_step_count": 2,
-  "twinflow_estimate_order": 2,
-  "twinflow_enhanced_ratio": 0.5,
-  "twinflow_delta_t": 0.01,
-  "twinflow_target_clamp": 1.0,
 
   "learning_rate": 1e-4,
   "train_batch_size": 1,
@@ -40,18 +36,6 @@ Adicione os trechos TwinFlow ao seu config normal (deixe `distillation_method` s
   "validation_num_inference_steps": 2
 }
 ```
-
-Para modelos de difusao (epsilon/v prediction), ative explicitamente:
-
-```json
-{
-  "prediction_type": "epsilon",
-  "diff2flow_enabled": true,
-  "twinflow_allow_diff2flow": true
-}
-```
-
-> Por padrao, TwinFlow usa losses RCGM + real-velocity. Habilite `twinflow_adversarial_enabled: true` para treinamento auto-adversarial completo com losses L_adv e L_rectify (sem necessidade de discriminador externo).
 
 ---
 
@@ -71,31 +55,15 @@ Trate como expectativas direcionais, nao garantias. Para hardware/runtime exatos
 
 * `twinflow_enabled`: Ativa a loss auxiliar RCGM; mantenha `distillation_method` vazio e scheduled sampling desabilitado. Padrao `false` se ausente no config.
 * `twinflow_target_step_count` (1-4 recomendado): Guia o treino e e reutilizado para validacao/inferencia. Guidance e forcado para `0.0` porque CFG esta embutido.
-* `twinflow_estimate_order`: Ordem de integracao para o rollout RCGM (padrao 2). Valores maiores adicionam passagens do teacher.
-* `twinflow_enhanced_ratio`: Refinamento opcional estilo CFG do alvo a partir de predicoes cond/uncond do teacher (padrao 0.5; defina 0.0 para desativar). Usa RNG capturado para manter cond/uncond alinhados.
-* `twinflow_delta_t` / `twinflow_target_clamp`: Moldam o alvo recursivo; padroes espelham as configuracoes estaveis do paper.
-* `use_ema` + `twinflow_require_ema` (padrao true): Pesos EMA sao usados como teacher. Defina `twinflow_allow_no_ema_teacher: true` apenas se aceitar qualidade student-as-teacher.
-* `twinflow_allow_diff2flow`: Habilita ponte para modelos epsilon/v-prediction quando `diff2flow_enabled` tambem e true.
+* Defina `use_ema: true` para que o TwinFlow use os pesos EMA como modelo professor.
 * Captura/restauracao de RNG: Sempre habilitada para espelhar a implementacao TwinFlow de referencia para passagens teacher/CFG consistentes. Nao ha opcao para desligar.
 * Embeddings de sinal: Quando `twinflow_enabled` e true, modelos passam `twinflow_time_sign` para transformers que suportam `timestep_sign`; caso contrario nenhum embedding extra e usado.
-
-### Branch adversarial (TwinFlow completo)
-
-Habilite o treinamento auto-adversarial do paper original para melhor qualidade:
-
-* `twinflow_adversarial_enabled` (padrao false): Habilita losses L_adv e L_rectify. Usam tempo negativo para treinar uma trajetoria "fake", permitindo correspondencia de distribuicao sem discriminadores externos.
-* `twinflow_adversarial_weight` (padrao 1.0): Multiplicador de peso para a loss adversarial (L_adv).
-* `twinflow_rectify_weight` (padrao 1.0): Multiplicador de peso para a loss de retificacao (L_rectify).
-
-Quando habilitado, o treinamento gera amostras fake via geracao de um passo, entao treina ambas:
-- **L_adv**: Loss de velocidade fake com tempo negativo—ensina o modelo a mapear amostras fake de volta para ruido.
-- **L_rectify**: Loss de correspondencia de distribuicao—alinha predicoes de trajetoria real e fake para caminhos mais retos.
 
 ---
 
 ## Fluxo de treino e validacao
 
-1. Treine como um run flow-matching normal (sem distiller). EMA deve existir a menos que voce opte explicitamente por nao usar; alinhamento de RNG e automatico.
+1. Treine como em uma execução normal de flow matching. Ative `use_ema` e mantenha a amostragem programada e a destilação desativadas.
 2. A validacao troca automaticamente para o **scheduler TwinFlow/UCGM** e usa `twinflow_target_step_count` steps com `guidance_scale=0.0`.
 3. Para pipelines exportados, conecte o scheduler manualmente:
 
@@ -118,7 +86,5 @@ result = pipe(prompt="A cinematic portrait, 35mm", guidance_scale=0.0, num_infer
 
 ## Solucao de problemas
 
-* **Erro sobre flow-matching**: TwinFlow exige `prediction_type=flow_matching` a menos que voce habilite `diff2flow_enabled` + `twinflow_allow_diff2flow`.
-* **EMA obrigatorio**: Habilite `use_ema` ou defina `twinflow_allow_no_ema_teacher: true` / `twinflow_require_ema: false` se aceitar fallback de student-teacher.
-* **Qualidade plana em 1 step**: Tente `twinflow_target_step_count: 2`–`4`, mantenha guidance em `0.0`, e reduza `twinflow_enhanced_ratio` se estiver overfitting.
+* Se o modelo apresentar resultados ruins em um passo, teste `twinflow_target_step_count` entre 2 e 4 e use guidance `0.0`.
 * **Drift teacher/student**: Alinhamento de RNG sempre habilitado; drift deve vir de incompatibilidade de modelo, nao de diferencas estocasticas. Se seu transformer nao tiver `timestep_sign`, deixe `twinflow_enabled` desligado ou atualize o modelo para consumi-lo antes de habilitar TwinFlow.

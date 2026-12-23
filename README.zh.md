@@ -2,6 +2,8 @@
 
 > 除非通过手动配置的 `report_to`、`push_to_hub` 或 webhooks 选项明确启用，否则不会向任何第三方发送数据。
 
+使用 **SimpleTuner** 训练 [Qwen4](/documentation/quickstart/QWEN4.zh.md) 等大语言模型（LLM），也可训练图像、视频和音频模型。
+
 **SimpleTuner** 专注于简洁性，致力于让代码易于理解。这个代码库是一个开放的学术实践项目，欢迎贡献。
 
 如果您想加入我们的社区，可以通过 Terminus Research Group 在 [Discord](https://discord.gg/JGkSwEbjRb) 上找到我们。
@@ -45,13 +47,14 @@
 
 ## 功能特性
 
-SimpleTuner 为多种扩散模型架构提供全面的训练支持，并保持一致的功能可用性：
+SimpleTuner 通过同一套 WebUI、CLI 和 API 支持扩散模型和自回归模型训练。
 
 ### 核心训练功能
 
 - **用户友好的 Web UI** - 通过简洁的仪表板管理整个训练生命周期
 - **多模态训练** - 统一的**图像、视频和音频**生成模型训练流程
-- **多 GPU 训练** - 跨多个 GPU 的分布式训练，自动优化
+- **大语言模型训练** — 从纯文本采样进行持续预训练，或使用问答、对话和工具调用微调 Qwen4。用户消息中可包含图像和视频。
+- **多 GPU 和多节点训练** — SimpleTuner 不对分布式训练收费。你可以使用自己的硬件或向算力服务商付费。
 - **高级缓存** - 图像、视频、音频和文本嵌入缓存到磁盘，加快训练速度
 - **CaptionFlow 集成** - 通过 Web UI 作业队列使用本地 GPU 和 [bghira/CaptionFlow](https://github.com/bghira/CaptionFlow) 生成数据集 captions；参见 [CaptionFlow 集成指南](/documentation/CAPTIONFLOW.zh.md)
 - **宽高比分桶** - 支持各种图像/视频尺寸和宽高比
@@ -114,6 +117,7 @@ SimpleTuner 支持以下模型系列。详细的训练功能支持请参阅[快�
 | **MiniMax H3** | 33B | MiniMax H3 Community License | 有条件（含地区排除；美国/EU/英国/韩国需要授权） |
 | **OmniGen** | 3.8B | MIT | 是 |
 | **PixArt Sigma** | 0.6B-0.9B | OpenRAIL++ | 是（受限） |
+| **[Qwen4-35B-A3B](/documentation/quickstart/QWEN4.zh.md)** | 35B + 20.5B PLE | Apache-2.0 | 是 |
 | **Qwen Image** | 20B | Apache-2.0 | 是 |
 | **Sana** | 0.6B-4.8B | Apache-2.0 | 是 |
 | **Sana Video** | 2B | Apache-2.0 | 是 |
@@ -184,6 +188,7 @@ SimpleTuner 支持以下模型系列。详细的训练功能支持请参阅[快�
 - **[HiDream 指南](/documentation/quickstart/HIDREAM.md)** - 带高级功能的 MoE 模型
 - **[Cosmos2 指南](/documentation/quickstart/COSMOS2IMAGE.md)** - 多模态图像生成
 - **[OmniGen 指南](/documentation/quickstart/OMNIGEN.md)** - 统一图像生成模型
+- **[Qwen4 LoRA](/documentation/quickstart/QWEN4.zh.md)** — 微调 LoRA，评估留出的文本，并用导出的 PEFT 适配器进行推理
 - **[Qwen Image 指南](/documentation/quickstart/QWEN_IMAGE.md)** - 20B 参数大规模训练
 - **[Stable Cascade Stage C 指南](/documentation/quickstart/STABLE_CASCADE_C.zh.md)** - 带先验+解码器联合验证的先验 LoRA
 - **[Kandinsky 5.0 Image 指南](/documentation/quickstart/KANDINSKY5_IMAGE.md)** - 使用 Qwen2.5-VL + Flux VAE 的图像生成
@@ -200,6 +205,8 @@ SimpleTuner 支持以下模型系列。详细的训练功能支持请参阅[快�
 - **Apple**：M3 Max+ 配合 24GB+ 统一内存用于 LoRA 训练
 
 ### 按模型大小的内存指南
+
+仅 **Qwen4** 的 BF16 权重就需要约 104 GiB。请参阅 [Qwen4 指南](/documentation/quickstart/QWEN4.zh.md) 中的 INT8 和 CPU 卸载选项。
 
 - **大型模型（12B+）**：全秩训练需要 A100-80G，LoRA/Lycoris 需要 24G+
 - **中型模型（2B-8B）**：LoRA 需要 16G+，全秩训练需要 40G+

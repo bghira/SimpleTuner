@@ -159,8 +159,7 @@ Tu configuración se verá algo así al final:
     "validation_num_inference_steps": 20,
     "validation_resolution": "1024x1024",
     "validation_seed": 42,
-    "validation_step_interval": 10,
-    "validation_torch_compile": false
+    "validation_step_interval": 10
 }
 ```
 

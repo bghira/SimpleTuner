@@ -288,20 +288,6 @@ Update queue on terminal statuses (completed, failed, cancelled)
 
 </details>
 
-<details>
-<summary>自动启用逻辑</summary>
-
-若未配置 webhook URL，轮询会自动启动：
-
-```python
-# In background_tasks.py
-async def _should_auto_enable_polling(self) -> bool:
-    config = await store.get_config("replicate")
-    return not config.get("webhook_url")  # Enable if no webhook
-```
-
-</details>
-
 ### 队列处理工作器 { #队列处理工作器 }
 
 根据队列优先级和并发限制调度与分发任务。
@@ -350,53 +336,17 @@ Mark approval requests as expired
 
 ### 配置选项 { #配置选项 }
 
-#### 环境变量
+在 **Job Queue → Scheduler → Operations → Background polling** 中管理轮询。开启后，标准服务器每 30 秒检查一次 Replicate 任务状态。如果没有保存偏好，且 Replicate 没有 webhook URL，服务器会自动开启轮询。可选的企业集成可以单独指定轮询间隔。
 
 ```bash
-# Set custom polling interval (seconds)
-export SIMPLETUNER_JOB_POLL_INTERVAL="60"
+curl -sS http://localhost:8001/api/cloud/polling/status
+
+curl -sS -X PUT http://localhost:8001/api/cloud/polling/setting \
+  -H 'Content-Type: application/json' \
+  -d '{"enabled": true}'
 ```
 
-<details>
-<summary>Enterprise 配置文件</summary>
-
-创建 `simpletuner-enterprise.yaml`：
-
-```yaml
-background:
-  job_status_polling:
-    enabled: true
-    interval_seconds: 30
-  queue_processing:
-    enabled: true
-    interval_seconds: 5
-```
-
-</details>
-
-#### 配置属性
-
-| 属性 | 默认值 | 说明 |
-|----------|---------|-------------|
-| `job_polling_enabled` | false（若无 webhook 则自动） | 显式启用轮询 |
-| `job_polling_interval` | 30 seconds | 轮询间隔 |
-| Queue processing | 始终启用 | 不可禁用 |
-| Approval expiration | 始终启用 | 每 5 分钟检查 |
-
-<details>
-<summary>以编程方式访问配置</summary>
-
-```python
-from simpletuner.simpletuner_sdk.server.config.enterprise import get_enterprise_config
-
-config = get_enterprise_config()
-
-if config.job_polling_enabled:
-    interval = config.job_polling_interval
-    print(f"Polling enabled with {interval}s interval")
-```
-
-</details>
+状态响应包含 `is_active` 和 `preference`。发送 `false` 可关闭轮询，发送 `null` 可恢复自动模式。
 
 ---
 
@@ -508,8 +458,7 @@ scrape_configs:
    - 检查 JSON 输出是否启用
 
 3. **轮询不工作？**
-   - 检查是否配置 webhook URL（会禁用自动轮询）
-   - 若使用显式轮询，检查 enterprise 配置
+   - 如果云任务状态停止更新，请检查 **Job Queue → Scheduler → Operations → Background polling**，并确认 Replicate 是否配置了 webhook URL。
    - 查看是否有 “Starting job status polling” 日志
 
 4. **队列未处理？**

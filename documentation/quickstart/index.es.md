@@ -7,6 +7,10 @@ En el creador de entornos y el asistente de configuración de la WebUI, seleccio
 
 Guías paso a paso para entrenar cada arquitectura de modelo compatible.
 
+## Modelos de lenguaje
+
+- **[Qwen4-35B-A3B](QWEN4.es.md)** — Entrena una LoRA, evalúa texto reservado y ejecuta inferencia con el adaptador PEFT exportado · [Ajusta el rendimiento](QWEN4.es.md#performance-tuning)
+
 ## Modelos de imagen
 
 ### Flow Matching
@@ -66,7 +70,7 @@ Guías paso a paso para entrenar cada arquitectura de modelo compatible.
 
 | Modelo | Parámetros | Licencia | Permite uso comercial | Guía |
 | ------- | ------------ | --- | :---: | ------- |
-| **Wan Video** | 1.3-14B | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) | Sí | [Guía de Wan](WAN.md) |
+| **Wan Video** | 1.3-14B | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) | Sí | [Guía de Wan](WAN.es.md) · [Wan 2.2 S2V](WAN_S2V.es.md) |
 | **InfiniteTalk** | 14B | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) | Sí | [Guía de InfiniteTalk](INFINITETALK.es.md) |
 | **LTX Video** | 5B | [LTX Video OpenRAIL-M](https://huggingface.co/Lightricks/LTX-Video-0.9.5/blob/main/ltx-video-2b-v0.9.5.license.txt) | Aplican condiciones<sup>10</sup> | [Guía de LTX](LTXVIDEO.md) |
 | **LTX Video 2** | 19B | [LTX-2 Community](https://ltx.io/model/license) | Aplican condiciones<sup>10</sup> | [Guía de LTX Video 2](LTXVIDEO2.md) |

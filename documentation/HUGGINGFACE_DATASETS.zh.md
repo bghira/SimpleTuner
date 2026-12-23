@@ -24,6 +24,7 @@ Hugging Face 数据集后端允许你：
   "id": "my-hf-dataset",
   "type": "huggingface",
   "dataset_name": "username/dataset-name",
+  "dataset_config": "english",
   "split": "train",
   "caption_strategy": "huggingface",
   "metadata_backend": "huggingface",
@@ -42,8 +43,9 @@ Hugging Face 数据集后端允许你：
 
 ### 可选字段
 
-- `split`: 使用的数据集分割（默认: "train"）
-- `revision`: 特定数据集修订版
+- `dataset_config`: 仓库中的命名配置或子集，例如示例中的 `english`。在 WebUI 中使用 **Config** 设置。省略此键时使用仓库的默认配置。
+- `split`: 要加载的所选配置的数据划分（默认为 `train`）。
+- `revision`: 要加载的 Hub 仓库分支、标签或提交。
 - `image_column`: 图像列（默认: "image"）
 - `caption_column`: 字幕列
 - `cache_dir`: 数据集文件的本地缓存目录

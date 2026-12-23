@@ -1,7 +1,88 @@
 import unittest
 from unittest.mock import MagicMock, patch
 
+import httpx
+from huggingface_hub.errors import HTTPError as HubHTTPError
+from huggingface_hub.utils import HfHubHTTPError
+
+from simpletuner.simpletuner_sdk.server.routes import publishing
+from simpletuner.simpletuner_sdk.server.services.cloud.auth.middleware import AuthContext
+from simpletuner.simpletuner_sdk.server.services.cloud.auth.models import User
 from simpletuner.simpletuner_sdk.server.services.publishing_service import PublishingService, PublishingServiceError
+from tests.unittest_support import APITestCase, create_router_client
+
+
+class RepositorySquashTestCase(APITestCase, unittest.TestCase):
+    endpoint = "/api/publishing/repository/super-squash"
+    payload = {"repo_id": "team/model", "confirm_repo_id": "team/model"}
+
+    def setUp(self):
+        super().setUp()
+        service = PublishingService()
+        self.api = service._api = MagicMock()
+        self.api.repo_info.return_value.id = "team/model"
+        self.token = self.enterContext(patch.object(service, "_get_token", return_value="test-token"))
+        self.enterContext(patch.object(publishing, "PUBLISHING_SERVICE", service))
+        self.client = self.enterContext(create_router_client(publishing.router))
+
+    def test_squash_only_confirmed_model_main(self):
+        response = self.client.post(self.endpoint, json=self.payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn("team/model", response.json()["message"])
+        self.api.repo_info.assert_called_once_with(
+            repo_id="team/model", repo_type="model", revision="main", token="test-token"
+        )
+        self.api.super_squash_history.assert_called_once_with(
+            repo_id="team/model", repo_type="model", branch="main", token="test-token"
+        )
+
+    def test_reject_invalid_or_unconfirmed_target_before_hub_access(self):
+        for body, code in [
+            ({"repo_id": "team/model"}, 422),
+            ({**self.payload, "branch": "dev"}, 422),
+            ({**self.payload, "confirm_repo_id": "other/model"}, 400),
+            ({"repo_id": "model", "confirm_repo_id": "model"}, 400),
+            ({"repo_id": "team/foo/bar", "confirm_repo_id": "team/foo/bar"}, 400),
+        ]:
+            with self.subTest(body=body):
+                self.assertEqual(self.client.post(self.endpoint, json=body).status_code, code)
+        self.token.assert_not_called()
+        self.api.super_squash_history.assert_not_called()
+
+    def test_non_admin_cannot_use_shared_token(self):
+        user = User(id=2, email="member@example.org", username="member")
+        auth = AuthContext(user=user, is_authenticated=True)
+        with patch("simpletuner.simpletuner_sdk.server.services.cloud.auth.middleware.get_auth_context", return_value=auth):
+            self.assertEqual(self.client.post(self.endpoint, json=self.payload).status_code, 403)
+        self.token.assert_not_called()
+
+    def test_require_connected_account(self):
+        self.token.return_value = None
+        self.assertEqual(self.client.post(self.endpoint, json=self.payload).status_code, 401)
+        self.api.repo_info.assert_not_called()
+        self.api.super_squash_history.assert_not_called()
+
+    def test_reject_redirect_to_another_repository(self):
+        self.api.repo_info.return_value.id = "team/renamed"
+        self.assertEqual(self.client.post(self.endpoint, json=self.payload).status_code, 409)
+        self.api.super_squash_history.assert_not_called()
+
+    def test_hub_error_does_not_leak_details_or_retry(self):
+        self.api.super_squash_history.side_effect = HfHubHTTPError(
+            "private detail", response=httpx.Response(403, request=httpx.Request("POST", "https://example.org"))
+        )
+        response = self.client.post(self.endpoint, json=self.payload)
+        self.assertEqual(response.status_code, 403)
+        self.assertIn("permission", response.json()["detail"])
+        self.assertNotIn("private detail", response.text)
+        self.api.super_squash_history.assert_called_once()
+
+    def test_unknown_outcome_does_not_repeat_the_write(self):
+        self.api.super_squash_history.side_effect = HubHTTPError("connection lost")
+        response = self.client.post(self.endpoint, json=self.payload)
+        self.assertEqual(response.status_code, 502)
+        self.assertIn("before retrying", response.json()["detail"])
+        self.api.super_squash_history.assert_called_once()
 
 
 class PublishingServiceTestCase(unittest.TestCase):

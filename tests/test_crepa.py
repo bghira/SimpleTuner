@@ -219,6 +219,37 @@ class IrepaTests(unittest.TestCase):
         torch.testing.assert_close(projected[0, 0, :, 0], torch.tensor([4.0, 6.0, 4.0, 4.0, 6.0, 4.0]))
         torch.testing.assert_close(projected[0, 1, :, 0], torch.tensor([40.0, 60.0, 40.0, 40.0, 60.0, 40.0]))
 
+    def test_irepa_sigma_scaling_controls_gradients_in_mixed_image_batch(self):
+        config = SimpleNamespace(
+            crepa_enabled=True,
+            irepa_enabled=True,
+            crepa_block_index=0,
+            crepa_feature_source="backbone",
+            crepa_sigma_scaling=True,
+            crepa_sigma_floor=0.0,
+        )
+        reg = CrepaRegularizer(
+            config,
+            SimpleNamespace(device=torch.device("cpu")),
+            hidden_size=4,
+            model_foundation=SimpleNamespace(crepa_mode=CrepaMode.IMAGE),
+        )
+        reg.attach_to_model(torch.nn.Module())
+        hidden = torch.randn(1, 4, 4).repeat(3, 1, 1).requires_grad_()
+        teacher = torch.randn(1, 1, 4, 4).repeat(3, 1, 1, 1)
+        latents = torch.empty(3, 3, 16, 16)
+        loss, _ = reg.compute_loss(hidden, latents, frame_features=teacher, sigmas=torch.tensor([0.6, 0.7, 0.8]))
+        loss.backward()
+        self.assertEqual(hidden.grad[0].count_nonzero().item(), 0)
+        self.assertGreater(hidden.grad[2].abs().max().item(), 0)
+        torch.testing.assert_close(hidden.grad[1], hidden.grad[2] * 0.5)
+        reg.projector.zero_grad()
+        zero, logs = reg.compute_loss(hidden, latents, frame_features=teacher, sigmas=torch.zeros(3))
+        zero.backward()
+        self.assertEqual(zero.item(), 0)
+        self.assertFalse(logs["crepa_cutoff"])
+        self.assertTrue(all(p.grad is not None and not p.grad.count_nonzero() for p in reg.projector.parameters()))
+
     def test_irepa_uses_framewise_video_geometry(self):
         config = SimpleNamespace(
             irepa_enabled=True,
@@ -850,6 +881,51 @@ class CrepaNeighbourSumTests(unittest.TestCase):
         reg = CrepaRegularizer(config, accelerator, hidden_size=3)
         reg.projector = _IdentityProjector()
         return reg
+
+    def test_sigma_ramp_weights_samples_before_reduction(self):
+        reg = self._make_regularizer(crepa_sigma_scaling=True, crepa_warmup_steps=10)
+        features = torch.eye(3).view(3, 1, 1, 3)
+        teacher = features.clone()
+        teacher[1].neg_()
+        sigma = torch.tensor([0.1, 0.7, 0.9]).view(3, 1, 1, 1, 1)
+        loss, logs = reg.compute_loss(features, None, frame_features=teacher, sigmas=sigma, step=5)
+        self.assertAlmostEqual(loss.item(), -0.25 * (0.1 - 0.55 + 1.0) / 3)
+        self.assertAlmostEqual(logs["crepa_weight"], 0.25 * 0.55)
+        self.assertAlmostEqual(logs["crepa_alignment_score"], 1.0 / 3)
+        self.assertFalse(logs["crepa_cutoff"])
+
+    def test_sigma_bounds_and_patchwise_weights(self):
+        reg = self._make_regularizer(
+            crepa_sigma_scaling=True, crepa_sigma_min=0.25, crepa_sigma_max=0.75, crepa_sigma_floor=0.0
+        )
+        sigma = torch.tensor([[0.25, 0.5], [0.75, 1.0], [0.0, 0.0]], dtype=torch.bfloat16)
+        torch.testing.assert_close(reg._sigma_factors(sigma, 3), torch.tensor([0.25, 1.0, 0.0]))
+        for bad in (None, torch.tensor(0.4), torch.ones(2), torch.empty(3, 0)):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "crepa_sigma_scaling"):
+                reg._sigma_factors(bad, 3)
+
+    def test_sigma_scaling_requires_valid_ramp(self):
+        for options in [
+            dict(crepa_sigma_min=0.8),
+            dict(crepa_sigma_min=-0.01),
+            dict(crepa_sigma_max=1.01),
+            dict(crepa_sigma_max=0.3),
+            dict(crepa_sigma_floor=-1),
+            dict(crepa_sigma_floor=1.1),
+        ]:
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, "crepa_sigma_"):
+                self._make_regularizer(crepa_sigma_scaling=True, **options)
+
+    def test_sigma_scaling_disabled_and_scheduler_cutoff(self):
+        features = torch.eye(3).view(3, 1, 1, 3)
+        reg = self._make_regularizer()
+        first, _ = reg.compute_loss(features, None, frame_features=features)
+        second, _ = reg.compute_loss(features, None, frame_features=features, sigmas=torch.zeros(3))
+        self.assertEqual(first.item(), second.item())
+        reg = self._make_regularizer(crepa_sigma_scaling=True, crepa_cutoff_step=5)
+        loss, logs = reg.compute_loss(features, None, frame_features=features, sigmas=torch.ones(3), step=5)
+        self.assertIsNone(loss)
+        self.assertTrue(logs["crepa_cutoff"])
 
     def test_paper_neighbour_sum_can_exceed_one(self):
         reg = self._make_regularizer(crepa_normalize_neighbour_sum=False)

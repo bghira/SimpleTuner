@@ -271,7 +271,8 @@ class DatasetRuntime:
         return len(self.training_dataloader)
 
     def reset_evaluation(self):
-        self.sampler.reset_evaluation()
+        if self.sampler is not None:
+            self.sampler.reset_evaluation()
 
     @property
     def supports_validation_samples(self):
@@ -368,6 +369,9 @@ class DatasetRuntime:
             if not legacy_cache and (
                 config.get("type") == "webshart" or getattr(dataset.data_backend, "type", None) == "webshart"
             ):
+                # Runtime exclusions replace decoded occurrences without changing the scheduled cursor.
+                if dataset.uses_native_schedule:
+                    config.pop("exclude_uniform_images", None)
                 # Webshart exposes its cache root as instance_data_dir and accepts top-level cache aliases.
                 for key in ("instance_data_dir", *WEBSHART_CACHE_KEYS):
                     config.pop(key, None)
@@ -511,7 +515,7 @@ class DatasetRuntime:
             data_backend_id=self.id,
             image_metadata=metadata,
             image_path=ref,
-            conditioning_type=self.config.get("conditioning_type"),
+            conditioning_type=self.conditioning_type,
             data_backend_config=self.config,
             model=model,
         )

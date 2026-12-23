@@ -14,7 +14,7 @@
 ## पूर्वापेक्षाएँ
 
 1. Python 3.13 (प्रोजेक्ट `.venv` से मेल)।
-2. GPU acceleration के लिए CUDA 12.1+ या ROCm 5.7+ (या Apple Metal for M‑series Macs, हालांकि Stage C मुख्यतः CUDA पर टेस्ट हुआ है)।
+2. GPU एक्सेलरेशन के लिए [इंस्टॉलेशन गाइड](../INSTALL.hi.md) से अपने हार्डवेयर के पैकेज चुनें। Stage C के ज़्यादातर टेस्ट CUDA पर हुए हैं।
 3. `torchvision` (Stable Cascade autoencoder के लिए आवश्यक) और training launch के लिए `accelerate`.
 
 Python संस्करण जांचें:
@@ -64,11 +64,6 @@ cp config/config.json.example config/config.json
 | `gradient_checkpointing` | `true` | 3–4 GB VRAM बचाता है |
 | `vae_batch_size` | `1` | Stage C autoencoder भारी है; छोटा रखें |
 | `validation_resolution` | `"1024x1024"` | downstream decoder अपेक्षाओं से मेल खाता है |
-| `stable_cascade_use_decoder_for_validation` | `true` | validation में संयुक्त prior+decoder pipeline उपयोग करता है |
-| `stable_cascade_decoder_model_name_or_path` | `"stabilityai/stable-cascade"` | यदि आपके पास custom Stage B/C decoder है तो local path दें |
-| `stable_cascade_validation_prior_num_inference_steps` | `20` | prior denoising steps |
-| `stable_cascade_validation_prior_guidance_scale` | `3.0–4.0` | prior पर CFG |
-| `stable_cascade_validation_decoder_guidance_scale` | `0.0–0.5` | decoder CFG (0.0 photorealistic, >0.0 अधिक prompt adherence) |
 
 #### उदाहरण `config/config.json`
 
@@ -77,7 +72,7 @@ cp config/config.json.example config/config.json
 
 ```json
 {
-  "base_model_precision": "int8-torchao",
+  "base_model_precision": "no_change",
   "checkpoint_step_interval": 100,
   "data_backend_config": "config/stable_cascade/multidatabackend.json",
   "gradient_accumulation_steps": 2,
@@ -89,24 +84,19 @@ cp config/config.json.example config/config.json
   "lora_type": "standard",
   "lr_scheduler": "cosine",
   "max_train_steps": 30000,
+  "num_train_epochs": 0,
   "mixed_precision": "no",
   "model_family": "stable_cascade",
   "model_flavour": "stage-c",
   "model_type": "lora",
-  "optimizer": "adamw_bf16",
+  "optimizer": "torch-adamw",
   "output_dir": "output/stable_cascade_stage_c",
   "report_to": "wandb",
   "seed": 42,
-  "stable_cascade_decoder_model_name_or_path": "stabilityai/stable-cascade",
-  "stable_cascade_decoder_subfolder": "decoder_lite",
-  "stable_cascade_use_decoder_for_validation": true,
-  "stable_cascade_validation_decoder_guidance_scale": 0.0,
-  "stable_cascade_validation_prior_guidance_scale": 3.5,
-  "stable_cascade_validation_prior_num_inference_steps": 20,
   "train_batch_size": 4,
   "use_ema": true,
   "vae_batch_size": 1,
-  "validation_guidance": 4.0,
+  "validation_guidance": 3.5,
   "validation_negative_prompt": "ugly, blurry, low-res",
   "validation_num_inference_steps": 30,
   "validation_prompt": "a cinematic photo of a shiba inu astronaut",
@@ -119,7 +109,6 @@ cp config/config.json.example config/config.json
 
 - `model_flavour` `stage-c` और `stage-c-lite` स्वीकार करता है। यदि VRAM कम है या distilled prior चाहिए तो lite का उपयोग करें।
 - `mixed_precision` को `"no"` पर रखें। यदि आप override करते हैं, तो `i_know_what_i_am_doing=true` सेट करें और NaNs के लिए तैयार रहें।
-- `stable_cascade_use_decoder_for_validation` सक्षम करने पर prior आउटपुट Stage B/C decoder में जाता है ताकि validation gallery में prior latents की बजाय वास्तविक इमेज दिखें।
 
 ### 2. डेटा बैकएंड कॉन्फ़िगर करें
 
@@ -133,10 +122,12 @@ cp config/config.json.example config/config.json
   {
     "id": "primary",
     "type": "local",
-    "dataset_type": "images",
+    "dataset_type": "image",
     "instance_data_dir": "/data/stable-cascade",
-    "resolution": "1024x1024",
-    "bucket_resolutions": ["1024x1024", "896x1152", "1152x896"],
+    "resolution": 1024,
+    "resolution_type": "pixel_area",
+    "crop_aspect": "closest",
+    "crop_aspect_buckets": [0.78, 1.0, 1.29],
     "crop": true,
     "crop_style": "random",
     "minimum_image_size": 768,
@@ -159,10 +150,10 @@ cp config/config.json.example config/config.json
 
 > `caption_strategy` विकल्प और आवश्यकताओं के लिए [DATALOADER.md](../DATALOADER.md#caption_strategy) देखें।
 
+`pixel_area` में लक्ष्य क्षेत्रफल 1024×1024 इमेज के बराबर है। `crop_aspect: "closest"` के साथ तीन आस्पेक्ट रेशियो लगभग उसी क्षेत्रफल में स्क्वेयर, पोर्ट्रेट और लैंडस्केप क्रॉप देते हैं।
+
 टिप्स:
 
-- Stage C latents autoencoder से आते हैं, इसलिए 1024×1024 (या portrait/landscape का सीमित रेंज) पर टिके रहें। decoder 1024px इनपुट से ~24×24 latent grids अपेक्षित करता है।
-- `target_downsample_size` को 1024 पर रखें ताकि narrow crops ~2:1 से अधिक आस्पेक्ट रेशियो में न जाएँ।
 - एक dedicated text‑embed cache हमेशा कॉन्फ़िगर करें। इसके बिना, हर रन CLIP‑G के साथ captions re‑embed करने में 30–60 मिनट खर्च करेगा।
 
 ### 3. Prompt library (वैकल्पिक)
@@ -182,7 +173,7 @@ cp config/config.json.example config/config.json
 ```
 </details>
 
-इसे सक्षम करने के लिए अपने कॉन्फ़िग में `"validation_prompt_library": "config/stable_cascade/prompt_library.json"` जोड़ें।
+इसे सक्षम करने के लिए अपने कॉन्फ़िग में `"user_prompt_library": "config/stable_cascade/prompt_library.json"` जोड़ें।
 
 ## प्रशिक्षण
 
@@ -196,9 +187,7 @@ accelerate config
 2. प्रशिक्षण शुरू करें:
 
 ```bash
-accelerate launch simpletuner/train.py \
-  --config_file config/config.json \
-  --data_backend_config config/stable_cascade/multidatabackend.json
+simpletuner train
 ```
 
 पहले epoch के दौरान, यह मॉनिटर करें:
@@ -209,9 +198,9 @@ accelerate launch simpletuner/train.py \
 
 ## वैलिडेशन और इंफ़रेंस नोट्स
 
-- Stage C prior अकेले केवल image embeddings बनाता है। `stable_cascade_use_decoder_for_validation=true` होने पर SimpleTuner validation wrapper उन्हें अपने‑आप decoder से गुज़ारता है।
-- decoder flavour बदलने के लिए `stable_cascade_decoder_subfolder` को `"decoder"`, `"decoder_lite"`, या Stage B/C weights वाले किसी custom फ़ोल्डर पर सेट करें।
-- तेज़ previews के लिए `stable_cascade_validation_prior_num_inference_steps` को ~12 और `validation_num_inference_steps` को 20 तक घटाएँ। संतुष्ट होने पर गुणवत्ता के लिए इन्हें बढ़ाएँ।
+Stage C का प्रायर इमेज एम्बेडिंग बनाता है। SimpleTuner 5.2.0 वैलिडेशन के दौरान इन्हें Stable Cascade के डिफ़ॉल्ट डिकोडर को देता है। प्रायर 20 स्टेप लेता है और डिकोडर के स्टेप `validation_num_inference_steps` से तय होते हैं। दोनों स्टेज `validation_guidance` इस्तेमाल करते हैं। इस रिलीज़ में ट्रेनर कॉन्फ़िगरेशन से अलग गाइडेंस मान या कस्टम डिकोडर वेट्स नहीं चुन सकते।
+
+तेज़ प्रीव्यू के लिए `validation_num_inference_steps` को 30 से 20 कर दें।
 
 ## उन्नत प्रयोगात्मक विशेषताएँ
 
@@ -233,14 +222,13 @@ SimpleTuner में प्रयोगात्मक फीचर्स श�
 | लक्षण | समाधान |
 | --- | --- |
 | "Stable Cascade Stage C requires --mixed_precision=no" | `"mixed_precision": "no"` सेट करें या `"i_know_what_i_am_doing": true` जोड़ें (अनुशंसित नहीं) |
-| Validation केवल priors दिखाता है (green noise) | सुनिश्चित करें कि `stable_cascade_use_decoder_for_validation` `true` है और decoder weights डाउनलोड हैं |
 | Text embed caching में घंटों लगते हैं | cache डायरेक्टरी के लिए SSD/NVMe उपयोग करें और network mounts से बचें। prompts prune करें या `simpletuner-text-cache` CLI से pre‑compute करें |
-| Autoencoder import error | अपनी `.venv` में torchvision इंस्टॉल करें (`pip install torchvision --extra-index-url https://download.pytorch.org/whl/cu124`)। Stage C को EfficientNet weights चाहिए |
+| Autoencoder import error | Stage C के EfficientNet ऑटोएनकोडर को torchvision चाहिए। समान बिल्ड वाले PyTorch और torchvision इंस्टॉल करने के लिए [इंस्टॉलेशन गाइड](../INSTALL.hi.md) देखें। |
 
 ## अगले कदम
 
 - विषय की जटिलता के अनुसार `lora_rank` (8–32) और `learning_rate` (5e-5 से 2e-4) प्रयोग करें।
 - prior प्रशिक्षण के बाद Stage B पर ControlNet/conditioning adapters जोड़ें।
-- यदि तेज़ iteration चाहिए, `stage-c-lite` flavour ट्रेन करें और validation के लिए `decoder_lite` weights रखें।
+- तेज़ इटरेशन के लिए `stage-c-lite` फ़्लेवर ट्रेन करें।
 
 सफल ट्यूनिंग!

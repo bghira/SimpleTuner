@@ -22,11 +22,7 @@ apt -y install python3.13 python3.13-venv
 
 #### Container image dependencies
 
-For Vast, RunPod, and TensorDock (among others), the following will work on a CUDA 12.2-12.8 image to enable compiling of CUDA extensions:
-
-```bash
-apt -y install nvidia-cuda-toolkit
-```
+If you need to compile CUDA extensions, follow the [CUDA toolchain setup](../INSTALL.md#cuda-extensions).
 
 ### Installation
 
@@ -91,7 +87,7 @@ There, you will need to modify the following variables:
   "output_dir": "output/models",
   "validation_resolution": "1024x1024,1280x768",
   "validation_guidance": 3.4,
-  "use_gradient_checkpointing": true,
+  "gradient_checkpointing": true,
   "learning_rate": 1e-4
 }
 ```
@@ -105,7 +101,7 @@ There, you will need to modify the following variables:
 - `VALIDATION_RESOLUTION` - Set this to `1024x1024` for this example.
   - Additionally, Kolors was fine-tuned on multi-aspect buckets, and other resolutions may be specified using commas to separate them: `1024x1024,1280x768`
 - `VALIDATION_GUIDANCE` - Use whatever value you are comfortable with for testing at inference time. Set this between `4.2` to `6.4`.
-- `USE_GRADIENT_CHECKPOINTING` - This should probably be `true` unless you have a LOT of VRAM and want to sacrifice some to make it go faster.
+- `gradient_checkpointing` - This should probably be `true` unless you have a LOT of VRAM and want to sacrifice some to make it go faster.
 - `LEARNING_RATE` - `1e-4` is fairly common for low-rank networks, though `1e-5` might be a more conservative choice if you notice any "burning" or early overtraining.
 
 There are a few more if using a Mac M-series machine:

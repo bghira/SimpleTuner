@@ -32,11 +32,7 @@ apt -y install python3.13 python3.13-venv
 
 #### Dependencias de la imagen de contenedor
 
-Para Vast, RunPod y TensorDock (entre otros), lo siguiente funcionará en una imagen CUDA 12.2-12.8 para habilitar la compilación de extensiones CUDA:
-
-```bash
-apt -y install nvidia-cuda-toolkit
-```
+Si necesitas compilar extensiones CUDA, sigue las [instrucciones para configurar el toolkit CUDA](../INSTALL.es.md#cuda-extensions).
 
 ### Instalación
 
@@ -531,7 +527,7 @@ Algunos modelos ajustados en Hugging Face Hub carecen de la estructura completa 
     "pretrained_model_name_or_path": "Lightricks/LTX-Video",
     "pretrained_transformer_model_name_or_path": "path/to-the-other-model",
     "pretrained_vae_model_name_or_path": "Lightricks/LTX-Video",
-    "pretrained_transformer_subfolder": "none",
+    "pretrained_transformer_subfolder": "none"
 }
 ```
 </details>

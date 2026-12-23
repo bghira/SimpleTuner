@@ -8,7 +8,9 @@ bypass and proxy header trust.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
+import os
 from functools import wraps
 from typing import Callable, List, Optional, Union
 
@@ -70,6 +72,55 @@ def _raise_permission_denied(
         status_code=status.HTTP_403_FORBIDDEN,
         detail=f"Permission denied: {permission}",
     )
+
+
+_PROXY_HEADERS = {
+    "cf-connecting-ip",
+    "fastly-client-ip",
+    "fly-client-ip",
+    "forwarded",
+    "true-client-ip",
+    "via",
+    "x-azure-clientip",
+    "x-client-ip",
+    "x-cluster-client-ip",
+    "x-original-forwarded-for",
+    "x-real-ip",
+}
+
+# Whole proxy header families are untrusted, not just individual names:
+# new variants (X-Forwarded-Client-Cert, X-Envoy-External-Address, ...)
+# must not lend loopback trust to a proxied client.
+_PROXY_HEADER_PREFIXES = ("x-forwarded-", "x-envoy-")
+
+
+def single_user_auto_auth_allowed(client_host: Optional[str], headers) -> bool:
+    """Return whether unauthenticated single-user admin access is trusted.
+
+    Trusted only for a direct loopback client with no proxy headers, so a
+    same-host reverse proxy cannot lend loopback trust to remote callers.
+    Operators who intentionally expose single-user mode can opt in with
+    SIMPLETUNER_ALLOW_REMOTE_SINGLE_USER=1.
+    """
+    if headers is not None:
+        try:
+            names = {
+                (name.decode("latin-1") if isinstance(name, (bytes, bytearray)) else str(name)).lower()
+                for name in headers.keys()
+            }
+        except AttributeError:
+            # Unexpected header container: fail closed.
+            return False
+        if names & _PROXY_HEADERS or any(name.startswith(_PROXY_HEADER_PREFIXES) for name in names):
+            return False
+    if os.environ.get("SIMPLETUNER_ALLOW_REMOTE_SINGLE_USER", "").strip().lower() in {"1", "true", "yes"}:
+        return True
+    if not client_host:
+        return False
+    try:
+        return ipaddress.ip_address(client_host).is_loopback
+    except ValueError:
+        return False
 
 
 # Lazy import to avoid circular dependencies
@@ -337,7 +388,12 @@ class AuthMiddleware:
                     logger.debug("Invalid or expired session")
 
         # Check for single-user mode (local development without auth setup)
-        local_admin = None if explicit else await self._ensure_single_user_mode()
+        direct_host = request.client.host if request.client else None
+        local_admin = (
+            None
+            if explicit or not single_user_auto_auth_allowed(direct_host, request.headers)
+            else await self._ensure_single_user_mode()
+        )
         if local_admin:
             logger.debug("Authenticated via single-user mode as: %s", local_admin.username)
             return AuthContext(
@@ -490,7 +546,12 @@ async def get_auth_context_ws(websocket: WebSocket) -> AuthContext:
             )
 
     # Check for single-user mode
-    local_admin = None if explicit else await middleware._ensure_single_user_mode()
+    local_admin = (
+        None
+        if explicit
+        or not single_user_auto_auth_allowed(websocket.client.host if websocket.client else None, websocket.headers)
+        else await middleware._ensure_single_user_mode()
+    )
     if local_admin:
         logger.debug("WebSocket authenticated via single-user mode")
         return AuthContext(

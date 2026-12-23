@@ -12,9 +12,17 @@ from .credential_resolver import get_credential_resolver
 from .replicate_client import REPLICATE_API_BASE, ReplicateCogClient, get_hardware_info_async, profile_rate
 from .replicate_profiles import REPLICATE_HARDWARE_PROFILES
 from .storage.worker_pools import WorkerPoolStore
-from .vast_client import VAST_WORKER_DISK_GB, VastClient, VastOfferConflict, search_vast_offers, vast_api_token
+from .vast_client import (
+    VAST_WORKER_DISK_GB,
+    VAST_WORKER_IMAGE,
+    VastClient,
+    VastOfferConflict,
+    relay_worker_image,
+    search_vast_offers,
+    vast_api_token,
+)
 from .worker_costs import WorkerCost
-from .worker_pools import Member, Offer, Rejected, Rental, Requirements
+from .worker_pools import Member, Offer, PoolConnection, Rejected, Rental, Requirements
 
 
 class VastPoolProvider:
@@ -65,6 +73,8 @@ class VastPoolProvider:
         )
 
     async def quotes(self, targets: list[str], requirements: Requirements):
+        if requirements.transport == "cloudflare" and not relay_worker_image():
+            return []
         await self.client()
         store = await WorkerPoolStore.get_instance()
         prefs = await store.settings(self.user_id)
@@ -115,7 +125,10 @@ class VastPoolProvider:
                 )
         return quotes
 
-    async def launch(self, offer, worker_id, token, url):
+    async def launch(self, offer, worker_id, token, connection: PoolConnection):
+        image = relay_worker_image() if connection.relay_token else VAST_WORKER_IMAGE
+        if not image:
+            raise Rejected
         client = await self.client()
         account = await client.account_id()
         try:
@@ -123,7 +136,9 @@ class VastPoolProvider:
                 offer_id=int(offer.offer_id),
                 worker_id=worker_id,
                 token=token,
-                url=url,
+                url=connection.url,
+                relay_token=connection.relay_token,
+                image=image,
                 storage_only=False,
                 volume_id=None,
                 disk_gb=int(offer.labels["vast_disk_gb"]),
@@ -154,17 +169,22 @@ class ReplicatePoolProvider:
             raise ValueError("Missing Replicate credential")
         return token
 
-    async def versions(self, profile):
+    async def versions(self, profile, transport="direct"):
         model = REPLICATE_HARDWARE_PROFILES[profile].model
         client = ReplicateCogClient(hardware_profile=profile)
         try:
             versions = await client.model_versions(model, await self.token())
         finally:
             await client.close()
+        required = {"worker_token", "worker_name"}
+        if transport == "cloudflare":
+            required.update(("worker_relay_url", "worker_relay_token"))
+        else:
+            required.add("worker_orchestrator_url")
         result = []
         for v in versions:
             schema = v["openapi_schema"]["components"]["schemas"]["Input"]
-            if {"worker_token", "worker_orchestrator_url", "worker_name"} <= schema["properties"].keys():
+            if required <= schema["properties"].keys():
                 result.append(v["id"])
         return result
 
@@ -184,7 +204,7 @@ class ReplicatePoolProvider:
             if count != requirements.num_gpus or requirements.min_vram_gb > vram_gb:
                 continue
             if profile not in available:
-                available[profile] = await self.versions(profile)
+                available[profile] = await self.versions(profile, requirements.transport)
             if version not in available[profile]:
                 continue
             quotes.append(
@@ -199,21 +219,22 @@ class ReplicatePoolProvider:
             )
         return quotes
 
-    async def launch(self, offer, worker_id, token, url):
+    async def launch(self, offer, worker_id, token, connection: PoolConnection):
         credential = await get_credential_resolver().resolve_replicate_credential(self.user_id)
         if not credential:
             raise ValueError("Missing Replicate credential")
+        inputs = {"worker_name": worker_id, "worker_token": token}
+        if connection.relay_token:
+            inputs.update(worker_relay_url=connection.url, worker_relay_token=connection.relay_token)
+        else:
+            inputs["worker_orchestrator_url"] = connection.url
         async with httpx.AsyncClient(timeout=30) as client:
             response = await client.post(
                 f"{REPLICATE_API_BASE}/predictions",
                 headers={"Authorization": f"Bearer {credential.token}"},
                 json={
                     "version": offer.offer_id,
-                    "input": {
-                        "worker_name": worker_id,
-                        "worker_token": token,
-                        "worker_orchestrator_url": url,
-                    },
+                    "input": inputs,
                 },
             )
             if response.status_code in (404, 409, 422) and not response.json().get("id"):

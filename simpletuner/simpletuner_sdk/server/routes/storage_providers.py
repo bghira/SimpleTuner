@@ -100,6 +100,7 @@ class R2Target(R2Bucket):
     path: str = ""
     checkpoints: bool = False
     validations: bool = False
+    datasets: bool = False
     revision: int
 
 
@@ -122,6 +123,7 @@ async def save_r2_target(body: R2Target, connection=Depends(r2_account), user: U
             r2_jurisdiction=body.jurisdiction,
             checkpoints=body.checkpoints,
             validations=body.validations,
+            datasets=body.datasets,
         )
     except ValueError as exc:
         raise HTTPException(400, "Enter a valid target name and key prefix.") from exc

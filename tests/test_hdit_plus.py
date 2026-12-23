@@ -22,8 +22,9 @@ from torch import nn
 
 from simpletuner.helpers.models.hdit_plus.model import TEXT_FIELDS, HDiTPlus
 from simpletuner.helpers.models.hdit_plus.pipeline import HDiTPlusPipeline
+from simpletuner.helpers.models.hdit_plus.pixel_grid import pixel_grid_variance, project_grid
 from simpletuner.helpers.models.hdit_plus.router import sample_expert_sigmas
-from simpletuner.helpers.models.hdit_plus.text import encode_stream
+from simpletuner.helpers.models.hdit_plus.text import encode_stream, fit_umt5_caption, siglip_prompt
 from simpletuner.helpers.models.hdit_plus.transformer import DepthResidualMixer, HDiTPlusTransformer2DModel
 from simpletuner.helpers.publishing.metadata import _model_imports
 from simpletuner.helpers.scheduled_sampling.plan import ScheduledSamplingPlan
@@ -347,6 +348,47 @@ class HDiTPlusTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "positive integer"):
                         loaded(image, sigma, coarse_loops=invalid)
 
+    def test_segmented_experts_preserve_loop_gradients_history_and_consumed_taps(self):
+        model = HDiTPlusTransformer2DModel(
+            width_multiplier=1,
+            local_depth=3,
+            coarse_depth=5,
+            coarse_loops=2,
+            deep_cross_attention=True,
+            expert_sigma_boundaries=(0.5,),
+            expert_routing="fixed",
+        )
+        nn.init.normal_(model.experts[0].rgb_out.weight, std=0.01)
+        image, sigma = torch.randn(1, 3, 24, 24), torch.tensor([0.3])
+
+        def run():
+            model.zero_grad(set_to_none=True)
+            taps = {}
+            outputs = model(image, sigma, return_loop_predictions=True, hidden_states_buffer=taps)
+            aux = taps.pop("layer_0").square().mean()
+            (sum(x.square().mean() for x in outputs) + aux).backward()
+            self.assertNotIn("layer_0", taps)
+            return outputs, {k: p.grad for k, p in model.named_parameters() if p.grad is not None}
+
+        with patch("simpletuner.helpers.models.hdit_plus.transformer.neighborhood_attention", reference_neighborhood):
+            reference = run()
+            model.set_gradient_checkpointing_interval(2)
+            model.set_gradient_checkpointing_segment_stride(4)
+            checkpoint = Mock(
+                side_effect=lambda fn, *args: torch.utils.checkpoint.checkpoint(fn, *args, use_reentrant=False)
+            )
+            model.enable_gradient_checkpointing(gradient_checkpointing_func=checkpoint)
+            for expert in model.experts:
+                self.assertEqual(expert.gradient_checkpointing_interval, 2)
+                self.assertEqual(expert.gradient_checkpointing_segment_stride, 4)
+            actual = run()
+            # One encoder, two coarse segments per pass (including the tail), two decoder exits.
+            self.assertEqual(checkpoint.call_count, 7)
+            torch.testing.assert_close(actual, reference)
+            with torch.no_grad():
+                model(image, sigma)
+            self.assertEqual(checkpoint.call_count, 7)
+
     def test_exclusive_self_attention_removes_each_heads_own_value(self):
         attention = self.make_model().coarse[0].attention
         x = torch.randn(2, 5, attention.to_q.in_features)
@@ -453,6 +495,151 @@ class HDiTPlusTests(unittest.TestCase):
         self.assertEqual(coarse.call_count, 8)
         self.assertEqual(decoder.call_count, 4)
         self.assertTrue(torch.isfinite(sample).all())
+
+    def test_pixel_size_training_penalizes_within_cell_errors(self):
+        model = HDiTPlusTransformer2DModel(width_multiplier=1, local_depth=1, coarse_depth=1, pixel_size=4)
+        nn.init.normal_(model.rgb_out.weight, std=0.01)
+        image = torch.randn(2, 3, 24, 32, dtype=torch.bfloat16)
+        with (
+            patch(
+                "simpletuner.helpers.models.hdit_plus.transformer.neighborhood_attention",
+                reference_neighborhood,
+            ),
+            torch.autocast("cpu", dtype=torch.bfloat16),
+        ):
+            clean = model(image, torch.ones(2), pixel_size=torch.tensor([2, 8]))
+        self.assertEqual(clean.dtype, image.dtype)
+        # This residual cancels exactly under any even-width cell average.
+        loss = (clean.float()[..., ::2] - clean.float()[..., 1::2]).square().mean()
+        loss.backward()
+        self.assertGreater(model.rgb_out.weight.grad.abs().sum().item(), 0)
+        self.assertGreater(model.pixel_embed.weight.grad.abs().sum().item(), 0)
+
+    def test_pixel_size_preserves_unpooled_rgb_for_mixed_experts_at_both_exits(self):
+        dense = HDiTPlusTransformer2DModel(
+            width_multiplier=1,
+            local_depth=1,
+            coarse_depth=1,
+            coarse_loops=2,
+            expert_sigma_boundaries=(0.5,),
+            expert_routing="fixed",
+        )
+        for expert in dense.experts:
+            nn.init.normal_(expert.rgb_out.weight, std=0.01)
+        model = HDiTPlusTransformer2DModel.from_config(dense.config, pixel_size=4)
+        missing, unexpected = model.load_state_dict(dense.state_dict(), strict=False)
+        self.assertEqual(missing, [f"experts.{i}.pixel_embed.weight" for i in range(2)])
+        self.assertFalse(unexpected)
+        x = torch.randn(4, 3, 24, 48)
+        sigma = torch.tensor([0.6, 0.4, 0.2, 0.7])
+        sizes = torch.tensor([2, 8, 3, 1])
+        with patch(
+            "simpletuner.helpers.models.hdit_plus.transformer.neighborhood_attention",
+            reference_neighborhood,
+        ):
+            expected = dense(x, sigma, return_loop_predictions=True)
+            actual = model(x, sigma, pixel_size=sizes, return_loop_predictions=True)
+            for original, prediction in zip(expected, actual, strict=True):
+                self.assertTrue(torch.equal(original, prediction))
+            sum(t.square().mean() for t in actual).backward()
+            for expert in model.experts:
+                self.assertIsNone(expert.reference_patch_in)
+                self.assertGreater(expert.pixel_embed.weight.grad.abs().sum().item(), 0)
+            with tempfile.TemporaryDirectory() as tmp:
+                model.save_pretrained(tmp)
+                loaded = HDiTPlusTransformer2DModel.from_pretrained(tmp)
+                self.assertEqual(loaded.config.pixel_size, 4)
+                self.assertTrue(torch.equal(loaded(x, sigma, pixel_size=1), dense(x, sigma)))
+        with self.assertRaisesRegex(ValueError, "whole"):
+            model(x, sigma, pixel_size=5)
+        with self.assertRaisesRegex(ValueError, "whole"):
+            model(x, sigma, pixel_size=torch.tensor([2, 5, 3, 1]))
+        with self.assertRaisesRegex(ValueError, "integer"):
+            model(x, sigma, pixel_size=sizes.float())
+        with self.assertRaisesRegex(ValueError, "positive"):
+            model(x, sigma, pixel_size=0)
+        with self.assertRaisesRegex(ValueError, "no pixel-size"):
+            dense(x, sigma, pixel_size=2)
+
+    def test_pixel_grid_variance_penalizes_only_within_cell_errors(self):
+        # An alternating signal with variance 1, plus distinct per-cell and per-channel offsets.
+        stripes = torch.tensor([-1.0, 1.0]).repeat(3, 3, 8, 6)
+        stripes[:, 1] += 5
+        stripes[..., 4:] -= 3
+        stripes[2] = project_grid(stripes[2:], 4)[0]
+        x = stripes.bfloat16().requires_grad_()
+        with torch.autocast("cpu", dtype=torch.bfloat16):
+            values = pixel_grid_variance((x, 2 * x, 3 * x), torch.tensor([2, 1, 4]))
+        torch.testing.assert_close(values, torch.tensor([11.5, 0.0, 0.0]))
+        values.sum().backward()
+        self.assertFalse(x.grad[1:].any())
+        self.assertGreater(x.grad[0].abs().sum().item(), 0.0)
+        self.assertFalse(project_grid(x.grad, 2).any())
+        torch.testing.assert_close(pixel_grid_variance((x,), 2), torch.tensor([1.0, 1.0, 0.0]))
+        self.assertEqual(project_grid(x, 2).dtype, x.dtype)
+
+    def test_pixel_grid_loss_uses_clean_rgb_and_clamped_velocity_scale(self):
+        family = HDiTPlus.__new__(HDiTPlus)
+        family.config = SimpleNamespace(controlnet=False)
+        family.accelerator = Accelerator(cpu=True)
+        family.crepa_regularizer = None
+        family.model = HDiTPlusTransformer2DModel(width_multiplier=1, local_depth=1, coarse_depth=1, pixel_size=2)
+        clean = torch.tensor([-1.0, 1.0]).repeat(2, 3, 24, 16).requires_grad_()
+        sigma = torch.tensor([0.01, 0.5])
+        batch = dict(
+            latents=torch.zeros_like(clean),
+            noisy_latents=torch.randn_like(clean),
+            sigmas=sigma,
+            timesteps=sigma * 1000,
+            hdit_conditioning=self.conditioning(2),
+        )
+        with patch.object(family.model, "forward", return_value=(clean,)):
+            output = family.model_predict(batch)
+        loss, logs = family.loss_with_logs(batch, output)
+        expected = torch.tensor((1 / 0.05**2 + 1 / 0.5**2) / 2)
+        torch.testing.assert_close(logs["hdit_grid_loss"], expected)
+        torch.testing.assert_close(loss, 2 * expected)
+        self.assertFalse(logs["hdit_grid_loss"].requires_grad)
+        loss.backward()
+        self.assertTrue(torch.isfinite(clean.grad).all())
+        self.assertTrue((clean.grad * clean > 0).all())
+
+    def test_pixel_size_cfg_projects_only_after_the_last_callback(self):
+        model = HDiTPlusTransformer2DModel(width_multiplier=1, local_depth=1, coarse_depth=1, pixel_size=2)
+        nn.init.normal_(model.rgb_out.weight, std=0.01)
+        pipe = HDiTPlusPipeline(model, FlowMatchEulerDiscreteScheduler(shift=3.0))
+        pipe.set_progress_bar_config(disable=True)
+        calls = []
+
+        def callback(pipeline, step, timestep, kwargs):
+            clean = kwargs["pred_original_sample"]
+            self.assertFalse(torch.equal(clean[..., ::2], clean[..., 1::2]))
+            calls.append(torch.randn_like(clean))
+            return {"latents": calls[-1]}
+
+        args = dict(
+            height=24,
+            width=32,
+            guidance_scale=3,
+            num_inference_steps=2,
+            output_type="latent",
+            callback_on_step_end=callback,
+            callback_on_step_end_tensor_inputs=("pred_original_sample",),
+        )
+        with (
+            patch("simpletuner.helpers.models.hdit_plus.transformer.neighborhood_attention", reference_neighborhood),
+            patch("simpletuner.helpers.models.hdit_plus.pipeline.project_grid", wraps=project_grid) as project,
+        ):
+            x = pipe(**args, pixel_size=8).images
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(project.call_count, 1)
+            torch.testing.assert_close(x, F.avg_pool2d(calls[-1], 8).repeat_interleave(8, 2).repeat_interleave(8, 3))
+            raw = pipe(**args, enforce_pixel_grid=False).images
+            self.assertEqual(project.call_count, 1)
+            self.assertTrue(torch.equal(raw, calls[-1]))
+            default = pipe(**args).images
+            self.assertEqual(project.call_count, 2)
+            torch.testing.assert_close(default, project_grid(calls[-1], 2))
 
     def test_reference_projection_preserves_t2i_and_learns_from_paired_rgb(self):
         base = self.make_model().eval()
@@ -586,6 +773,12 @@ class HDiTPlusTests(unittest.TestCase):
         self.assertGreater(family.model.experts[0].rgb_out.weight.grad.abs().sum().item(), 0)
 
     def test_xm_rolls_candidate_batch_once_and_reuses_winners_across_exits(self):
+        self._check_xm_rollout(pixel_art=False)
+
+    def test_xm_expands_grid_sizes_for_each_candidate_and_rollout(self):
+        self._check_xm_rollout(pixel_art=True)
+
+    def _check_xm_rollout(self, *, pixel_art):
         family = HDiTPlus.__new__(HDiTPlus)
         family.config = SimpleNamespace(
             xm_enabled=True,
@@ -603,7 +796,8 @@ class HDiTPlusTests(unittest.TestCase):
             local_depth=1,
             coarse_depth=1,
             coarse_loops=2,
-            reference_conditioning=True,
+            reference_conditioning=not pixel_art,
+            pixel_size=4 if pixel_art else None,
         )
         with torch.no_grad():
             family.model.rgb_out.weight.normal_(std=0.02)
@@ -620,13 +814,17 @@ class HDiTPlusTests(unittest.TestCase):
             sigmas=sigma,
             timesteps=t.float(),
             hdit_conditioning=text,
-            conditioning_latents=image.clone(),
+            conditioning_latents=None if pixel_art else image.clone(),
             scheduled_sampling_plan=ScheduledSamplingPlan(t, t + steps, steps),
         )
+        if pixel_art:
+            batch["pixel_size"] = torch.tensor([2, 8])
         calls = []
         family.model.register_forward_pre_hook(lambda _, args: calls.append((len(args[0]), torch.is_grad_enabled())))
         with patch("simpletuner.helpers.models.hdit_plus.transformer.neighborhood_attention", reference_neighborhood):
             apply_scheduled_sampling_rollout(family, batch, family.noise_schedule, family.config)
+            if pixel_art:
+                self.assertEqual(batch["pixel_size"].tolist(), [2, 8, 2, 8])
             rolled = batch["noisy_latents"]
             self.assertEqual(len(rolled), 4)
             self.assertEqual(batch["_reflexflow_mask"].tolist(), [True, False, True, False])
@@ -644,7 +842,22 @@ class HDiTPlusTests(unittest.TestCase):
             target = family.get_prediction_target(batch)
             early = (output["intermediate_predictions"][0] - target).square().flatten(1).mean(1).view(2, 2)
             expected = final.mean() + early.gather(0, winners[None]).mean()
-            loss, _ = family.loss_with_logs(batch, output)
+            if pixel_art:
+                # Reconstruct the winning clean RGB independently of the variance implementation.
+                grid = 0
+                for pred in (output["model_prediction"], output["intermediate_predictions"][0]):
+                    for col, size in enumerate((2, 8)):
+                        row = winners[col] * 2 + col
+                        clean = rolled[row : row + 1] - pred[row : row + 1] * sigma[col]
+                        cells = F.avg_pool2d(clean, size).repeat_interleave(size, 2).repeat_interleave(size, 3)
+                        grid += (clean - cells).square().mean() / sigma[col].square() / 2
+                expected += grid
+            loss, logs = family.loss_with_logs(batch, output)
+            if pixel_art:
+                torch.testing.assert_close(logs["hdit_grid_loss"], grid)
+                self.assertEqual(output["hdit_grid_variance"].shape, (2,))
+            else:
+                self.assertNotIn("hdit_grid_loss", logs)
             torch.testing.assert_close(loss, expected)
             torch.testing.assert_close(batch["xm_winner_indices"], winners)
             torch.testing.assert_close(batch["noisy_latents"], rolled[winners * 2 + torch.arange(2)])
@@ -653,6 +866,8 @@ class HDiTPlusTests(unittest.TestCase):
             self.assertEqual(len(batch["hdit_conditioning"]), 4)
             loss.backward()
             self.assertGreater(family.model.rgb_out.weight.grad.abs().sum().item(), 0)
+            if pixel_art:
+                self.assertGreater(family.model.pixel_embed.weight.grad.abs().sum().item(), 0)
             self.assertIsNotNone(text[0].grad)
 
     def test_xm_selects_one_draw_per_image(self):
@@ -703,6 +918,63 @@ class HDiTPlusTests(unittest.TestCase):
             self.assertEqual(mask.tolist(), [[True, True, False, False], [False] * 4])
             self.assertIs(encoder.call_args.kwargs["output_hidden_states"], penultimate)
 
+    def test_umt5_json_reduction_keeps_short_captions_and_removes_low_priority_keys_first(self):
+        def tokenizer(text, **kwargs):
+            return {"input_ids": [*text, "</s>"]}
+
+        caption = {
+            "high_level_description": "A café",
+            "style_description": {"medium": "painting", "color_palette": ["gold"]},
+            "compositional_deconstruction": {"elements": [{"desc": "a sign", "bbox": [1, 2, 3, 4]}]},
+            "inventory": {"items": 1},
+            "watermark_certainty": 0.1,
+        }
+        prompt = json.dumps(caption, indent=2)
+        self.assertEqual(fit_umt5_caption(tokenizer, prompt, len(prompt) + 1), prompt)
+        for original in ("plain", "", "{malformed", '{"other":"literal"}'):
+            self.assertEqual(fit_umt5_caption(tokenizer, original, 4), original)
+        for key in (None, "watermark_certainty", "inventory", "color_palette"):
+            if key == "color_palette":
+                del caption["style_description"][key]
+            elif key:
+                del caption[key]
+            compact = json.dumps(caption, ensure_ascii=False, separators=(",", ":"))
+            self.assertEqual(fit_umt5_caption(tokenizer, prompt, len(compact) + 1), compact)
+
+    def test_umt5_long_captions_retain_whole_elements_and_valid_strings(self):
+        def tokenizer(text, **kwargs):
+            return {"input_ids": [*text, "</s>"]}
+
+        elements = [{"desc": "a sign", "bbox": [1, 2, 3, 4]}, {"desc": "a bench", "bbox": [5, 6, 7, 8]}]
+        caption = {"high_level_description": "A street", "compositional_deconstruction": {"elements": elements}}
+        reduced = json.loads(fit_umt5_caption(tokenizer, json.dumps(caption), 135))
+        self.assertEqual(reduced["compositional_deconstruction"]["elements"], elements[:1])
+        description = 'A "blue" 鳥\n' * 100
+        prompt = json.dumps({"high_level_description": description})
+        result = fit_umt5_caption(tokenizer, prompt, 65)
+        self.assertLessEqual(len(result) + 1, 65)
+        shortened = json.loads(result)["high_level_description"]
+        self.assertTrue(shortened and description.startswith(shortened))
+        self.assertEqual(siglip_prompt(prompt), description)
+        with self.assertRaisesRegex(ValueError, "budget"):
+            fit_umt5_caption(tokenizer, prompt, 3)
+
+    def test_umt5_mixed_batch_encodes_complete_json_with_special_tokens(self):
+        from tokenizers import Tokenizer, models, pre_tokenizers, processors
+        from transformers import PreTrainedTokenizerFast
+
+        backend = Tokenizer(models.WordLevel({"[UNK]": 0, "[PAD]": 1, "</s>": 2}, unk_token="[UNK]"))
+        backend.pre_tokenizer = pre_tokenizers.Whitespace()
+        backend.post_processor = processors.TemplateProcessing(single="$A </s>", special_tokens=[("</s>", 2)])
+        tokenizer = PreTrainedTokenizerFast(tokenizer_object=backend, pad_token="[PAD]", unk_token="[UNK]")
+        encoder = Mock(device=torch.device("cpu"))
+        encoder.side_effect = lambda **kw: SimpleNamespace(last_hidden_state=kw["input_ids"].unsqueeze(-1).float())
+        short = '{"high_level_description":"a ship"}'
+        long = json.dumps({"high_level_description": "a ship", "inventory": {"items": "many " * 40}})
+        _, mask = encode_stream(tokenizer, encoder, [short, long, "sea " * 60, ""], 24, penultimate=False, fit_json=True)
+        self.assertEqual(mask.sum(1).tolist(), [len(tokenizer(short).input_ids)] * 2 + [24, 0])
+        self.assertTrue(torch.equal(*encoder.call_args.kwargs["input_ids"][:2]))
+
     def test_structured_caption_routes_to_each_encoder_in_training_and_sampling(self):
         caption = json.dumps({"high_level_description": "A blue heron", "style_description": {"medium": "photo"}})
         prompts = [caption, "plain text", "", "{literal", '{"other": "text"}']
@@ -728,6 +1000,8 @@ class HDiTPlusTests(unittest.TestCase):
                 siglip, umt5 = stream.call_args_list
                 self.assertEqual(siglip.args[2], ["A blue heron", *prompts[1:]])
                 self.assertEqual(umt5.args[2], prompts)
+                self.assertTrue(umt5.kwargs["fit_json"])
+                self.assertFalse(siglip.kwargs.get("fit_json", False))
         self.assertIsNotNone(foundation.text_embed_cache_context_key({}, prompt=caption))
         self.assertIsNone(foundation.text_embed_cache_context_key({}, prompt="plain text"))
 
@@ -787,6 +1061,7 @@ class HDiTPlusTests(unittest.TestCase):
             crepa_block_index=0,
             crepa_encoder_image_size=112,
             crepa_lambda=0.2,
+            crepa_sigma_scaling=True,
             weight_dtype=torch.float32,
             controlnet=False,
         )
@@ -835,6 +1110,7 @@ class HDiTPlusTests(unittest.TestCase):
             loss, logs = foundation.auxiliary_loss(output, batch, loss)
         self.assertEqual(foundation.crepa_regularizer.encoder.last_frame_shape, (98, 140))
         self.assertIn("crepa_loss", logs)
+        self.assertAlmostEqual(logs["crepa_weight"], 0.02)
         loss.backward()
         self.assertTrue(torch.isfinite(loss))
         self.assertTrue(torch.isfinite(projected.grad).all())

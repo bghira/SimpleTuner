@@ -41,6 +41,8 @@ Aquí está el ejemplo más básico de un archivo de configuración del dataload
 ]
 ```
 
+Si un ejemplo solo muestra los ajustes descritos, combina esas claves con el objeto del dataset correspondiente del array de configuración.
+
 Usa **Dataset Plan** en `simpletuner config [CONFIG_FILE]` para añadir, editar o eliminar datasets. Guarda el plan y después usa **Review & Save** para guardar su referencia `data_backend_config` en la configuración del modelo. Las rutas relativas del plan se interpretan desde el directorio de trabajo.
 
 ## Opciones de configuración
@@ -57,10 +59,49 @@ Usa **Dataset Plan** en `simpletuner config [CONFIG_FILE]` para añadir, editar 
 
 ### `dataset_type`
 
-- **Valores:** `image` | `video` | `audio` | `caption` | `text_embeds` | `image_embeds` | `conditioning_image_embeds` | `conditioning`
+- **Valores:** `image` | `video` | `audio` | `caption` | `text` | `text_embeds` | `image_embeds` | `conditioning_image_embeds` | `conditioning`
 - **Descripción:** Los datasets `image`, `video` y `audio` contienen muestras de entrenamiento primarias. `text_embeds` contiene las salidas de la caché del encoder de texto, `image_embeds` contiene los latentes del VAE (cuando un modelo usa uno), y `conditioning_image_embeds` almacena embeddings de imagen de condicionamiento cacheados (por ejemplo, features de visión de CLIP). Cuando un dataset está marcado como `conditioning`, se puede emparejar con tu dataset `image` mediante [la opción conditioning_data](#conditioning_data)
 - **Nota:** Los datasets de text y image embeds se definen de forma diferente a los datasets de imagen. Un dataset de text embeds almacena SOLO los objetos de text embed. Un dataset de imagen almacena los datos de entrenamiento.
 - **Nota:** No combines imágenes y video en un **único** dataset. Sepáralos.
+
+### `text`
+
+En Dataset pulsa **Add text dataset**, elige una carpeta local y usa **Preview first record**. Cada línea de los archivos .jsonl de la carpeta y sus subcarpetas contiene un ejemplo. Usa `shuffle` en `false` para mantener el orden. Conserva los archivos y el muestreo al reanudar.
+
+```json
+[
+  {"id":"chat","type":"local","dataset_type":"text","instance_data_dir":"data/chat","train_batch_size":1,"shuffle":true},
+  {"id":"dev","type":"local","dataset_type":"text","instance_data_dir":"data/dev","train_batch_size":1,"shuffle":false}
+]
+```
+
+Usa carpetas o valores de `record_file` distintos para entrenamiento y evaluación. En **Validation → Held-out text datasets**, selecciona los ID de evaluación y un intervalo de pasos o épocas. Esta configuración evalúa hasta 64 registros de `dev` cada 100 pasos.
+
+```json
+{"eval_dataset_id":"dev","evaluation_type":"text","eval_steps_interval":100,"num_eval_images":64}
+```
+
+Usa `record_file` (Record file) para leer un solo archivo relativo, como `train.parquet`, en vez de recorrer la carpeta. Se admiten JSONL, listas JSON, CSV con encabezados y columnas de texto, y Parquet. Las tablas usan espacio temporal en disco para el acceso aleatorio. Se detectan Alpaca (`instruction`, `input` opcional, `output`), ShareGPT (`conversations` con `from` y `value`) y `messages`. Si `prompt` y `completion` son listas de mensajes, solo se entrenan las respuestas del asistente en `completion`.
+
+El texto simple entrena todos los tokens siguientes. En pares y chats solo cuentan las respuestas del asistente. Tras el mensaje de sistema opcional, alterna usuario y asistente. El asistente admite `reasoning_content`. Para vídeo elige `fps` o `num_frames`. Se rechazan registros que superen `--tokenizer_max_length` (16 384 por defecto, incluidos los medios).
+
+Cada turno del usuario puede incluir bloques `text`, `image` y `video` con rutas locales relativas a la carpeta. Los campos `images` y `videos` de nivel superior se añaden al primer turno del usuario salvo que haya marcadores correspondientes. Se admiten `tools`, `tool_calls` del asistente y respuestas `tool` con los mismos identificadores. Se entrenan las llamadas y las respuestas del asistente. Los resultados de las herramientas aportan contexto.
+
+```jsonl
+{"text":"A robin is a bird."}
+{"prompt":"What is on the table?","completion":"A pear.","images":["photo.jpg"]}
+{"messages":[{"role":"user","content":"What moves?"},{"role":"assistant","content":"A train."}],"videos":["clip.mp4"],"media_kwargs":{"num_frames":8}}
+{"instruction":"Summarize","input":"A train stops.","output":"The train halted."}
+{"conversations":[{"from":"human","value":"Name a color."},{"from":"gpt","value":"Blue."}]}
+{"messages":[{"role":"user","content":[{"type":"image","image":"photo.jpg"},{"type":"text","text":"What fruit?"}]},{"role":"assistant","content":"A pear."}]}
+```
+
+Importa una partición del Hub y comprueba los tokens antes del entrenamiento. Cada `--column TARGET=SOURCE` selecciona una columna. Omite los mapeos para conservarlas todas. Puedes usar `--subset`, `--split`, `--revision` y `--limit`. La inspección ejecuta el procesador Qwen4 de confianza sin cargar los pesos y devuelve un código distinto de cero si hay registros demasiado largos. Usa `--record-file` para un solo archivo.
+
+```bash
+simpletuner text import tatsu-lab/alpaca data/chat/train.jsonl --column instruction=instruction --column input=input --column output=output --limit 100
+simpletuner text inspect data/chat --trust-remote-code --context-length 16384
+```
 
 ### `caption_file_extensions`
 
@@ -109,7 +150,9 @@ Para descubrir descripciones locales, la salida generada debe quedar fuera del `
 
 ### `train_batch_size`
 
-- **Comportamiento de entrenamiento:** Los datasets primarios muestreados de forma independiente (`image`, `video`, `audio`, `caption`) usan el valor resuelto como tamaño del microbatch de entrenamiento. `conditioning` es información auxiliar emparejada; su valor resuelto todavía puede dimensionar los buckets de metadatos, pero no crea un microbatch de entrenamiento independiente ni cuenta por separado en las muestras de una actualización del optimizador.
+En conjuntos de imágenes y vídeos, un solo entero positivo se aplica a todas las resoluciones. Para reducir el lote a mayor resolución, combina `"resolution": [512, 1024]` con `"train_batch_size": [8, 2]`. Así se usan 8 muestras a 512 y 2 a 1024. Las listas deben tener la misma longitud y seguir el mismo orden. Cuenta las resoluciones repetidas antes de eliminar duplicados y asígnales el mismo tamaño de lote. En la WebUI, escribe `8, 2` en **Sampling → Batch Size**.
+
+- **Comportamiento de entrenamiento:** Los datasets primarios muestreados de forma independiente (`image`, `video`, `audio`, `caption`, `text`) usan el valor resuelto como tamaño del microbatch de entrenamiento. `conditioning` es información auxiliar emparejada; su valor resuelto todavía puede dimensionar los buckets de metadatos, pero no crea un microbatch de entrenamiento independiente ni cuenta por separado en las muestras de una actualización del optimizador.
 - **Descripción:** Sobrescribe el `--train_batch_size` global para este dataset. En datasets primarios, el valor resuelto controla el microbatch del sampler, los buckets y el número instantáneo de muestras cuando se selecciona. En `conditioning`, solo afecta la preparación de metadatos y buckets. Déjalo sin definir para usar el valor global.
 - **Acumulación de gradiente:** Una ventana de acumulación puede seleccionar datasets con distintos tamaños de microbatch resueltos. El total global de muestras de una actualización del optimizador es la suma de los tamaños reales de los microbatches locales en todos los microsteps de acumulación y ranks data-parallel; un dataset seleccionado sin override usa el valor global predeterminado en ese rank.
 - **Referencia global:** El escalado del learning rate a nivel del trainer y otras configuraciones estáticas o informes que requieren un único batch size fijo siguen usando el `--train_batch_size` global. Por tanto, al mezclar overrides por dataset, la fórmula habitual del batch size global/efectivo es una referencia configurada, no el número exacto de muestras de cada actualización del optimizador.
@@ -180,12 +223,14 @@ En el dataset de origen, indica el `id` del almacén `text_embeds`. Si se omite,
 Los backends de audio admiten un bloque `audio` dedicado para que los metadatos y el cálculo de buckets tengan en cuenta la duración. Ejemplo:
 
 ```json
-"audio": {
-  "max_duration_seconds": 90,
-  "channels": 2,
-  "bucket_strategy": "duration",
-  "duration_interval": 15,
-  "truncation_mode": "beginning"
+{
+  "audio": {
+    "max_duration_seconds": 90,
+    "channels": 2,
+    "bucket_strategy": "duration",
+    "duration_interval": 15,
+    "truncation_mode": "beginning"
+  }
 }
 ```
 
@@ -242,9 +287,11 @@ Esto crea automáticamente un dataset `my-videos_audio` y lo enlaza vía `s2v_da
 ### Captions de audio (Hugging Face)
 Para datasets de audio de Hugging Face, puedes especificar qué columnas forman el caption (prompt) y qué columna contiene las letras:
 ```json
-"config": {
-    "audio_caption_fields": ["prompt", "tags"],
-    "lyrics_column": "lyrics"
+{
+  "config": {
+      "audio_caption_fields": ["prompt", "tags"],
+      "lyrics_column": "lyrics"
+  }
 }
 ```
 *   `audio_caption_fields`: Une varias columnas para formar el prompt de texto (usado por el encoder de texto).
@@ -396,10 +443,14 @@ La primera tag "dog" permanece fija mientras las tags restantes se mezclan.
 
 ### Opciones de recorte
 
+Ambas opciones están desactivadas por defecto y requieren TrainingSample 0.5 o posterior. Regenera los metadatos de descubrimiento al cambiarlas. En el visor, abre una imagen y selecciona **Inspect pixels** para ver la cuadrícula original, los colores uniformes y los porcentajes de píxeles casi blancos o negros.
+
+- `align_pixel_grid` conserva celdas completas a escala nativa antes del entrenamiento en píxeles o la codificación VAE. Indica `pixel_size` en los metadatos o usa imágenes con bordes de color exactos y repetidos en ambos ejes. Usa recortes centrales o aleatorios con dimensiones divisibles por el tamaño de celda. No admite cambios de escala, cuadrículas ambiguas ni celdas parciales. Las referencias deben compartir el mismo lienzo.
+- `exclude_uniform_images` omite imágenes de destino de un solo color RGB exacto sin borrar archivos. El descubrimiento comprueba los píxeles decodificados. Webshart exige una `sampling_policy` explícita y sustituye las filas rechazadas en el mismo proceso al cargar el lote. Puede repetir muestras válidas. Los límites de blanco y negro son independientes.
 - `crop`: Habilita o deshabilita el recorte de imágenes.
 - `crop_style`: Selecciona el estilo de recorte (`random`, `center`, `corner`, `face`).
 - `crop_aspect`: Elige el aspecto de recorte (`closest`, `random`, `square` o `preserve`).
-- `crop_aspect_buckets`: Cuando `crop_aspect` se establece en `closest` o `random`, se seleccionará un bucket de esta lista. Por defecto, todos los buckets están disponibles (permitiendo escalado ilimitado). Usa `max_upscale_threshold` para limitar el escalado si es necesario.
+- `crop_aspect_buckets`: Cuando `crop_aspect` se establece en `closest` o `random`, se seleccionará un bucket de esta lista. Por defecto, todos los buckets están disponibles (permitiendo escalado ilimitado). Solo la selección `random` de una lista de proporciones en coma flotante usa `max_upscale_threshold` para filtrar los candidatos.
 
 ### `resolution`
 
@@ -620,9 +671,11 @@ Esta configuración creará buckets como `1280x720@100`, `1920x1080@125`, `640x4
 
 ##### Configuración
 ```json
+{
     "minimum_image_size": 1024,
     "resolution": 1024,
     "resolution_type": "pixel"
+}
 ```
 ##### Resultado
 - Cualquier imagen con un borde más corto menor a **1024px** se excluirá por completo del entrenamiento.
@@ -631,9 +684,11 @@ Esta configuración creará buckets como `1280x720@100`, `1920x1080@125`, `640x4
 
 ##### Configuración
 ```json
+{
     "minimum_image_size": 1024,
     "resolution": 1024,
-    "resolution_type": "pixel_area" # different from the above configuration, which is 'pixel'
+    "resolution_type": "pixel_area"
+}
 ```
 ##### Resultado
 - Si el área total de la imagen (ancho * alto) es menor que el área mínima (1024 * 1024), se excluirá del entrenamiento.
@@ -642,11 +697,15 @@ Esta configuración creará buckets como `1280x720@100`, `1920x1080@125`, `640x4
 
 ##### Configuración
 ```json
-    "minimum_image_size": 0, # or completely unset, not present in the config
+{
+    "minimum_image_size": 0,
     "resolution": 1024,
     "resolution_type": "pixel",
     "crop": false
+}
 ```
+
+También puedes omitir `minimum_image_size`.
 
 ##### Resultado
 - Las imágenes se redimensionarán para que su borde más corto sea 1024px manteniendo la relación de aspecto
@@ -665,12 +724,14 @@ Las imágenes no se redimensionan antes del recorte **a menos que** `maximum_ima
 
 ##### Configuración
 ```json
+{
     "resolution_type": "pixel_area",
     "resolution": 1024,
     "maximum_image_size": 1536,
     "target_downsample_size": 1280,
     "crop": true,
     "crop_aspect": "square"
+}
 ```
 
 ##### Resultado
@@ -680,45 +741,42 @@ Las imágenes no se redimensionan antes del recorte **a menos que** `maximum_ima
 
 ### `max_upscale_threshold`
 
-Por defecto, SimpleTuner escalará hacia arriba imágenes pequeñas para cumplir la resolución objetivo, lo que puede degradar la calidad. La opción `max_upscale_threshold` permite limitar este comportamiento de escalado.
+Con `crop` activado y `crop_aspect` en `random` con una lista de proporciones en coma flotante, SimpleTuner filtra los buckets candidatos. Conserva cada bucket si el ancho y el alto de destino son, como máximo, las dimensiones originales correspondientes multiplicadas por `1 + max_upscale_threshold`. Usa `0.2` para permitir hasta un 20 % de ampliación en cada eje. El valor predeterminado, `null`, deja disponibles todos los candidatos.
 
-- **Default**: `null` (permite escalado ilimitado)
-- **Cuando se configura**: Filtra buckets de aspecto que requerirían escalado más allá del umbral especificado
-- **Rango de valores**: Entre 0 y 1 (p. ej., `0.2` = permitir hasta 20% de escalado)
-- **Aplica a**: Selección de buckets de aspecto cuando `crop_aspect` se establece en `closest` o `random`
+Los buckets aleatorios ponderados, `closest` y los demás modos de recorte omiten este filtro. Si hay metadatos de recorte válidos, SimpleTuner los reutiliza. Si el filtro elimina todos los candidatos, SimpleTuner recurre a un recorte cuadrado que aún puede superar el umbral.
 
 #### Ejemplos
 
 ##### Configuración
 ```json
+{
     "resolution": 1024,
     "resolution_type": "pixel",
     "crop": true,
     "crop_aspect": "random",
     "crop_aspect_buckets": [1.0, 0.5, 2.0],
     "max_upscale_threshold": null
+}
 ```
 
 ##### Resultado
-- Todos los buckets de aspecto están disponibles para selección
-- Una imagen de 256x256 puede escalarse a 1024x1024 (4x de escala)
-- Puede degradar la calidad en imágenes muy pequeñas
+- Los tres buckets configurados están disponibles. Si se elige el bucket cuadrado, una imagen de 256×256 se amplía a 1024×1024.
 
 ##### Configuración
 ```json
+{
     "resolution": 1024,
     "resolution_type": "pixel",
     "crop": true,
     "crop_aspect": "random",
     "crop_aspect_buckets": [1.0, 0.5, 2.0],
     "max_upscale_threshold": 0.2
+}
 ```
 
 ##### Resultado
-- Solo están disponibles buckets de aspecto que requieran ≤20% de escalado
-- Una imagen de 256x256 intentando escalar a 1024x1024 (4x = 300% de escalado) no tendría buckets disponibles
-- Una imagen de 850x850 puede usar todos los buckets ya que 1024/850 ≈ 1.2 (20% de escalado)
-- Ayuda a mantener la calidad de entrenamiento excluyendo imágenes mal escaladas
+- En una imagen de 850×850, cada lado de destino puede medir como máximo 1020 píxeles. Los tres buckets requieren 1024 píxeles de alto, así que SimpleTuner recurre al recorte cuadrado de 1024×1024.
+- En una imagen de 854×854, cada lado de destino puede medir como máximo 1024,8 píxeles. Los buckets `1.0` (1024×1024) y `0.5` (512×1024) pasan el filtro. El bucket `2.0` (2048×1024) supera el límite de ancho.
 
 ---
 
@@ -795,8 +853,7 @@ Esto es especialmente útil cuando:
 ```json
 {
   "id": "regularization-data",
-  "max_num_samples": 1000,
-  ...
+  "max_num_samples": 1000
 }
 ```
 
@@ -1180,7 +1237,7 @@ En orden, las líneas se comportan así:
       "id": "vae-embeds-example",
       "type": "local",
       "dataset_type": "image_embeds",
-      "disabled": false,
+      "disabled": false
   },
   {
       "id": "conditioning-embeds-example",
@@ -1243,12 +1300,15 @@ Claves requeridas:
 - `csv_cache_dir`
 - `caption_strategy: "csv"`
 
+En JSON, indica en `csv_url_column` el nombre de la columna con las URL o rutas locales de las imágenes. En la plantilla de CSV, el campo se llama **asset column**. El valor predeterminado es `url`. El ejemplo usa un CSV con la cabecera `image_url`.
+
 ```json
 [
     {
         "id": "csvtest",
         "type": "csv",
         "csv_caption_column": "caption",
+        "csv_url_column": "image_url",
         "csv_file": "/Volumes/ml/dataset/test_list.csv",
         "csv_cache_dir": "/Volumes/ml/cache/csv/test",
         "cache_dir_vae": "/Volumes/ml/cache/vae/sdxl",
@@ -1426,12 +1486,16 @@ Para un ejemplo básico de cómo usar un dataset de Hugging Face, configura `"ty
   "id": "my-hf-dataset",
   "type": "huggingface",
   "dataset_name": "username/dataset-name",
+  "dataset_config": "english",
+  "split": "train",
   "caption_strategy": "huggingface",
   "metadata_backend": "huggingface",
   "caption_column": "caption",
   "image_column": "image"
 }
 ```
+
+Usa **Config** (`dataset_config`) para elegir un subconjunto con nombre del repositorio del Hub. En el ejemplo, el repositorio (`dataset_name`) debe ofrecer el subconjunto `english`. `split` elige una partición del subconjunto y `revision` selecciona una rama, etiqueta o commit del repositorio. Omite `dataset_config` para usar la configuración predeterminada del repositorio.
 
 ### Datasets Webshart { #webshart-datasets }
 

@@ -45,11 +45,7 @@ apt -y install python3.13 python3.13-venv
 
 ### Container image dependencies
 
-For Vast, RunPod, and TensorDock (among others), the following will work on a CUDA 12.2-12.8 image to enable compiling of CUDA extensions:
-
-```bash
-apt -y install nvidia-cuda-toolkit
-```
+If you need to compile CUDA extensions, follow the [CUDA toolchain setup](../INSTALL.md#cuda-extensions).
 
 ## Installation
 
@@ -462,15 +458,7 @@ For more information, see the [dataloader](../DATALOADER.md) and [tutorial](../T
 
 ## Multi-GPU Configuration
 
-SimpleTuner includes **automatic GPU detection** through the WebUI. During onboarding, you'll configure:
-
-- **Auto Mode**: Automatically uses all detected GPUs with optimal settings
-- **Manual Mode**: Select specific GPUs or set custom process count
-- **Disabled Mode**: Single GPU training
-
-The WebUI detects your hardware and configures `--num_processes` and `CUDA_VISIBLE_DEVICES` automatically.
-
-For manual configuration or advanced setups, see the [Multi-GPU Training section](../INSTALL.md#multiple-gpu-training) in the installation guide.
+For local training, choose a GPU launch strategy during WebUI setup or under **Settings → GPU Workers → Local GPU defaults**. Each environment can inherit that setting or override it under **Hardware → Use global defaults**. See [multi-GPU setup](../INSTALL.md#multiple-gpu-training) for all four modes and the CLI configuration.
 
 ## Inference tips
 
@@ -638,7 +626,7 @@ We can partially reintroduce distillation to a de-distilled model by continuing 
 ### Crashing
 
 - If you get SIGKILL after the text encoders are unloaded, this means you do not have enough system memory to quantise Flux.
-  - Try loading the `--base_model_precision=bf16` but if that does not work, you might just need more memory..
+  - Try loading the `--base_model_precision=no_change` but if that does not work, you might just need more memory..
   - Try `--quantize_via=accelerator` to use the GPU instead
 
 ### Schnell
@@ -705,7 +693,7 @@ Make sure to set these options `flux_guidance_value`,  `validation_guidance_real
     "pretrained_model_name_or_path": "black-forest-labs/FLUX.1-dev",
     "pretrained_transformer_model_name_or_path": "ashen0209/Flux-Dev2Pro",
     "pretrained_vae_model_name_or_path": "black-forest-labs/FLUX.1-dev",
-    "pretrained_transformer_subfolder": "none",
+    "pretrained_transformer_subfolder": "none"
 }
 ```
 </details>

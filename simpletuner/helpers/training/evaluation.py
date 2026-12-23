@@ -15,6 +15,7 @@ else:
 
 model_evaluator_map = {
     "clip": "CLIPModelEvaluator",
+    "text": "TextModelEvaluator",
 }
 
 
@@ -38,6 +39,26 @@ class ModelEvaluator:
             return globals()[model_evaluator](pretrained_model_path)
 
         return None
+
+
+class TextModelEvaluator(ModelEvaluator):
+    """Score supervised next tokens without materializing sequence × vocabulary logits."""
+
+    def __init__(self, pretrained_model_name_or_path=None):
+        # Text evaluation uses the active model's language head.
+        self.pretrained_model_name_or_path = pretrained_model_name_or_path
+
+    @torch.no_grad()
+    def evaluate(self, states, weight, targets):
+        loss_sum = states.new_zeros((), dtype=torch.float32)
+        correct = states.new_zeros((), dtype=torch.long)
+        for start in range(0, targets.numel(), 128):
+            chunk = states[start : start + 128]
+            labels = targets[start : start + 128]
+            logits = torch.nn.functional.linear(chunk, weight).float()
+            loss_sum += torch.nn.functional.cross_entropy(logits, labels, reduction="sum")
+            correct += logits.argmax(dim=-1).eq(labels).sum()
+        return loss_sum, correct
 
 
 class _CLIPFeatureTensors(torch.nn.Module):

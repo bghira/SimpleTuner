@@ -1046,6 +1046,23 @@ class TestImagePreview(unittest.TestCase):
         img.save(path, format="JPEG")
         return path
 
+    def test_source_pixel_analysis_uses_exact_color_and_original_grid(self):
+        config = {"id": "test", "type": "local", "instance_data_dir": self.tmpdir}
+        path = Path(self.tmpdir) / "source.png"
+        Image.new("RGB", (1024, 256), (245, 252, 243)).save(path)
+        data = self.service.get_pixel_analysis(config, path.name)
+        self.assertEqual(data["uniform_color"], "#f5fcf3")
+        self.assertEqual(data["white_fraction"], 1)
+        self.assertNotIn("detail", data)
+        source = Image.new("RGB", (4, 4))
+        source.putdata([255 * (i % 2) + 256 * (i // 4) for i in range(16)])
+        source.resize((1024, 1024), Image.Resampling.NEAREST).crop((3, 5, 1024, 1024)).save(path)
+        data = self.service.get_pixel_analysis(config, path.name)
+        self.assertEqual(data["pixel_size"], 256)
+        self.assertEqual(data["offset"], (251, 253))
+        self.assertEqual(data["detail_size"], (512, 512))
+        self.assertTrue(data["detail"].startswith("data:image/png;base64,"))
+
     def test_preview_without_metadata(self):
         self._create_image()
         config = {"id": "test", "type": "local", "instance_data_dir": self.tmpdir}
@@ -1267,6 +1284,22 @@ class TestUpdateCropCoordinates(unittest.TestCase):
 
     def _config(self):
         return {"id": "crop-ds", "type": "local", "instance_data_dir": str(self.img_dir)}
+
+    def test_grid_edits_snap_to_the_nearest_whole_cell(self):
+        config = dict(self._config(), align_pixel_grid=True)
+        path = self.img_dir / "grid.png"
+        shape = Image.new("RGB", (32, 32))
+        shape.putdata(list(range(1024)))
+        shape.resize((256, 256), Image.Resampling.NEAREST).crop((2, 1, 256, 256)).save(path)
+        cache = self.img_dir / "aspect_ratio_bucket_metadata_crop-ds.json"
+        cache.write_text(
+            json.dumps(
+                {path.name: {"original_size": [254, 255], "intermediary_size": [254, 255], "target_size": [128, 128]}}
+            )
+        )
+        result = self.service.update_crop_coordinates(config, path.name, [8, 15])
+        self.assertEqual(result.record["crop_coordinates"], [7, 14])
+        self.assertTrue(result.record["pixel_grid_crop"])
 
     def test_update_saves_to_cache(self):
         ok = self.service.update_crop_coordinates(self._config(), "photo.jpg", [50, 30])

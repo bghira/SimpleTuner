@@ -41,6 +41,8 @@
 ]
 ```
 
+如果示例仅列出正在说明的设置，请将其键合并到配置数组中对应的数据集对象。
+
 在 `simpletuner config [CONFIG_FILE]` 中使用 **Dataset Plan** 添加、编辑或移除数据集。保存数据集方案后，使用 **Review & Save** 将其 `data_backend_config` 引用写入模型配置。数据集方案的相对路径以当前工作目录为基准。
 
 ## 配置选项
@@ -57,10 +59,49 @@
 
 ### `dataset_type`
 
-- **取值:** `image` | `video` | `audio` | `caption` | `text_embeds` | `image_embeds` | `conditioning_image_embeds` | `conditioning`
+- **取值:** `image` | `video` | `audio` | `caption` | `text` | `text_embeds` | `image_embeds` | `conditioning_image_embeds` | `conditioning`
 - **说明:** `image`、`video`、`audio` 数据集包含主要训练样本。`text_embeds` 存放文本编码器缓存输出，`image_embeds` 存放 VAE 潜变量（当模型使用时），`conditioning_image_embeds` 存放条件图像嵌入缓存（例如 Wan 2.2 I2V 的 CLIP 视觉特征）。当数据集标记为 `conditioning` 时，可通过 [conditioning_data 选项](#conditioning_data) 与 `image` 数据集配对。
 - **注记:** 文本/图像嵌入数据集的定义不同于图像数据集。文本嵌入数据集只存储文本嵌入对象；图像数据集存储训练数据。
 - **注记:** 不要在**同一个**数据集中混合图片和视频。请分开配置。
+
+### `text`
+
+在数据集页面选择 **Add text dataset**，指定本地文件夹，点击 **Preview first record**。文件夹及其子目录中 .jsonl 文件的每一行都是一个样本。将 `shuffle` 设为 `false` 可保留顺序。恢复训练时请保持文件和采样设置不变。
+
+```json
+[
+  {"id":"chat","type":"local","dataset_type":"text","instance_data_dir":"data/chat","train_batch_size":1,"shuffle":true},
+  {"id":"dev","type":"local","dataset_type":"text","instance_data_dir":"data/dev","train_batch_size":1,"shuffle":false}
+]
+```
+
+训练和评估请使用不同的文件夹或不同的 `record_file`。在 **Validation → Held-out text datasets** 中选择评估集 ID，并按步数或轮次设置间隔。以下训练配置每 100 步评估一次，每次最多读取 `dev` 的 64 条记录。
+
+```json
+{"eval_dataset_id":"dev","evaluation_type":"text","eval_steps_interval":100,"num_eval_images":64}
+```
+
+用 `record_file`（Record file）指定单个相对路径，如 `train.parquet`，即可只读取该文件。支持 JSONL、JSON 数组、带表头的文本列 CSV 和 Parquet。表格数据会用临时磁盘空间实现随机读取。自动识别 Alpaca（`instruction`、可选的 `input`、`output`）、ShareGPT（`conversations` 中的 `from` 和 `value`）及 `messages`。当 `prompt` 和 `completion` 都是消息列表时，仅训练 `completion` 中的助手回复。
+
+纯文本训练所有下一个词元。问答对和对话只计算助手回复的损失。可选的系统消息之后，用户和助手轮流发言。助手可包含 `reasoning_content`。视频可选 `fps` 或 `num_frames`。超过 `--tokenizer_max_length`（默认 16,384，包含媒体）的记录会被拒绝。
+
+任一用户轮次都可以包含 `text`、`image` 和 `video` 块，路径相对于数据集目录。顶层 `images` 和 `videos` 默认放在首个用户轮次，也可以用对应的占位符指定位置。支持 `tools`、助手的 `tool_calls` 和 ID 匹配的 `tool` 回复。训练目标包括工具调用和助手回复，工具结果仅提供上下文。
+
+```jsonl
+{"text":"A robin is a bird."}
+{"prompt":"What is on the table?","completion":"A pear.","images":["photo.jpg"]}
+{"messages":[{"role":"user","content":"What moves?"},{"role":"assistant","content":"A train."}],"videos":["clip.mp4"],"media_kwargs":{"num_frames":8}}
+{"instruction":"Summarize","input":"A train stops.","output":"The train halted."}
+{"conversations":[{"from":"human","value":"Name a color."},{"from":"gpt","value":"Blue."}]}
+{"messages":[{"role":"user","content":[{"type":"image","image":"photo.jpg"},{"type":"text","text":"What fruit?"}]},{"role":"assistant","content":"A pear."}]}
+```
+
+从 Hub 导入数据划分，在训练前检查词元数。每个 `--column TARGET=SOURCE` 选择一列，省略映射则保留全部列。可用 `--subset`、`--split`、`--revision` 或 `--limit` 限定范围。检查时执行可信的 Qwen4 处理器代码，无需加载模型权重。发现超长样本时返回非零状态码。用 `--record-file` 指定单个文件。
+
+```bash
+simpletuner text import tatsu-lab/alpaca data/chat/train.jsonl --column instruction=instruction --column input=input --column output=output --limit 100
+simpletuner text inspect data/chat --trust-remote-code --context-length 16384
+```
 
 ### `caption_file_extensions`
 
@@ -109,7 +150,9 @@
 
 ### `train_batch_size`
 
-- **训练行为:** 独立采样的主要数据集（`image`、`video`、`audio`、`caption`）使用解析后的值作为训练微批大小。`conditioning` 是配对的辅助数据；其解析值仍可用于确定元数据 bucket 的大小，但不会生成独立的训练微批，也不会单独计入优化器更新的样本总数。
+对于图像和视频数据集，单个正整数适用于所有分辨率。若要在高分辨率下减小批大小，可将 `"resolution": [512, 1024]` 与 `"train_batch_size": [8, 2]` 搭配使用。这样，分辨率为 512 时每批使用 8 个样本，1024 时使用 2 个。两个列表的长度必须相同，按顺序一一对应。重复的分辨率也要计入长度，并指定相同的批大小。在 WebUI 的 **Sampling → Batch Size** 中输入 `8, 2`。
+
+- **训练行为:** 独立采样的主要数据集（`image`、`video`、`audio`、`caption`、`text`）使用解析后的值作为训练微批大小。`conditioning` 是配对的辅助数据；其解析值仍可用于确定元数据 bucket 的大小，但不会生成独立的训练微批，也不会单独计入优化器更新的样本总数。
 - **说明:** 为此数据集覆盖全局 `--train_batch_size`。对于主要数据集，解析后的值控制采样器微批大小、bucket 大小以及每次被选中时的即时样本数；对于 `conditioning`，它只影响元数据和 bucket 准备。不设置时使用全局值。
 - **梯度累积:** 一个累积窗口可以选中解析后微批大小不同的数据集。一次优化器更新的全局样本总数，是所有累积微步和所有数据并行 rank 上实际本地微批大小之和；被选中且没有覆盖值的数据集在对应 rank 上使用全局默认值。
 - **全局参考值:** 训练器级学习率缩放，以及其他必须使用单个固定批大小的静态配置或报告，仍以全局 `--train_batch_size` 为准。因此，混用数据集覆盖值时，常用的全局/有效批大小公式只是配置参考值，并不表示每次优化器更新的准确样本数。
@@ -180,12 +223,14 @@
 音频后端支持专用 `audio` 块，使元数据与分桶计算基于时长进行处理。示例：
 
 ```json
-"audio": {
-  "max_duration_seconds": 90,
-  "channels": 2,
-  "bucket_strategy": "duration",
-  "duration_interval": 15,
-  "truncation_mode": "beginning"
+{
+  "audio": {
+    "max_duration_seconds": 90,
+    "channels": 2,
+    "bucket_strategy": "duration",
+    "duration_interval": 15,
+    "truncation_mode": "beginning"
+  }
 }
 ```
 
@@ -241,9 +286,11 @@ LTX-2 使用原生纯音频分支；MiniMax-H3 在打包序列中为每个 laten
 ### 音频字幕（Hugging Face）
 对 Hugging Face 音频数据集，可以指定哪些列用于组成字幕（提示词），以及哪一列包含歌词：
 ```json
-"config": {
-    "audio_caption_fields": ["prompt", "tags"],
-    "lyrics_column": "lyrics"
+{
+  "config": {
+      "audio_caption_fields": ["prompt", "tags"],
+      "lyrics_column": "lyrics"
+  }
 }
 ```
 *   `audio_caption_fields`: 合并多个列形成文本提示词（供文本编码器使用）。
@@ -395,10 +442,14 @@ LTX-2 使用原生纯音频分支；MiniMax-H3 在打包序列中为每个 laten
 
 ### 裁剪选项
 
+这两个选项默认关闭，需要 TrainingSample 0.5 或更高版本。更改后请重建已有的发现阶段元数据。在数据集查看器中打开图像，选择 **Inspect pixels** 可查看原始网格、纯色和接近白色或黑色的像素比例。
+
+- `align_pixel_grid` 在像素训练或 VAE 编码前按原始比例保留完整网格单元。在样本元数据中指定 `pixel_size`，或使用两个轴都有精确重复颜色边界的图像。选择居中或随机裁剪，目标宽高须为单元边长的整数倍。不支持缩放、无法确定的网格或不完整的单元。参考图必须与源图使用相同的画布。
+- `exclude_uniform_images` 跳过所有像素 RGB 值完全相同的目标图，不删除文件。发现阶段检查解码后的像素。Webshart 需要显式指定 `sampling_policy`，加载批次时会在同一进程内替换被排除的行，可能重复使用合格样本。白色和黑色比例的限制独立生效。
 - `crop`: 启用或禁用图像裁剪。
 - `crop_style`: 选择裁剪方式（`random`、`center`、`corner`、`face`）。
 - `crop_aspect`: 选择裁剪纵横比（`closest`、`random`、`square` 或 `preserve`）。
-- `crop_aspect_buckets`: 当 `crop_aspect` 为 `closest` 或 `random` 时，从该列表中选择桶。默认可用全部桶（允许无限放大）。如需限制放大请使用 `max_upscale_threshold`。
+- `crop_aspect_buckets`: 当 `crop_aspect` 为 `closest` 或 `random` 时，从该列表中选择桶。默认可用全部桶（允许无限放大）。只有在从浮点数比例列表中以 `random` 方式选择时，才会使用 `max_upscale_threshold` 筛选候选桶。
 
 ### `resolution`
 
@@ -619,9 +670,11 @@ LTX-2 使用原生纯音频分支；MiniMax-H3 在打包序列中为每个 laten
 
 ##### Configuration
 ```json
+{
     "minimum_image_size": 1024,
     "resolution": 1024,
     "resolution_type": "pixel"
+}
 ```
 ##### Outcome
 - 短边小于 **1024px** 的图像会被完全排除出训练。
@@ -630,9 +683,11 @@ LTX-2 使用原生纯音频分支；MiniMax-H3 在打包序列中为每个 laten
 
 ##### Configuration
 ```json
+{
     "minimum_image_size": 1024,
     "resolution": 1024,
-    "resolution_type": "pixel_area" # different from the above configuration, which is 'pixel'
+    "resolution_type": "pixel_area"
+}
 ```
 ##### Outcome
 - 图像的总面积（宽 * 高）小于最小面积（1024 * 1024）时会被排除。
@@ -641,11 +696,15 @@ LTX-2 使用原生纯音频分支；MiniMax-H3 在打包序列中为每个 laten
 
 ##### Configuration
 ```json
-    "minimum_image_size": 0, # or completely unset, not present in the config
+{
+    "minimum_image_size": 0,
     "resolution": 1024,
     "resolution_type": "pixel",
     "crop": false
+}
 ```
+
+也可以省略 `minimum_image_size`。
 
 ##### Outcome
 - 图像将保持纵横比并缩放到短边 1024px。
@@ -664,12 +723,14 @@ LTX-2 使用原生纯音频分支；MiniMax-H3 在打包序列中为每个 laten
 
 ##### Configuration
 ```json
+{
     "resolution_type": "pixel_area",
     "resolution": 1024,
     "maximum_image_size": 1536,
     "target_downsample_size": 1280,
     "crop": true,
     "crop_aspect": "square"
+}
 ```
 
 ##### Outcome
@@ -679,45 +740,42 @@ LTX-2 使用原生纯音频分支；MiniMax-H3 在打包序列中为每个 laten
 
 ### `max_upscale_threshold`
 
-默认情况下，SimpleTuner 会将小图放大到目标分辨率，可能造成质量下降。`max_upscale_threshold` 可用于限制这种放大行为。
+启用 `crop`、将 `crop_aspect` 设为 `random`，并提供由浮点数构成的纵横比列表时，SimpleTuner 会筛选候选桶。目标宽度和高度分别不超过原始对应尺寸的 `1 + max_upscale_threshold` 倍时，才会保留该桶。设为 `0.2` 允许每个方向最多放大 20%。默认值 `null` 保留所有候选桶。
 
-- **默认值**: `null`（允许无限放大）
-- **设置后**: 过滤掉需要超过阈值放大的纵横比桶
-- **取值范围**: 0 到 1（例如 `0.2` 表示最多允许 20% 放大）
-- **适用范围**: 当 `crop_aspect` 为 `closest` 或 `random` 时的纵横比桶选择
+加权随机桶、`closest` 和其他裁剪模式会跳过此筛选。有有效的裁剪元数据时，SimpleTuner 会复用这些数据。如果筛选后没有候选桶，SimpleTuner 会改用方形裁剪，仍可能超过阈值。
 
 #### 示例
 
 ##### Configuration
 ```json
+{
     "resolution": 1024,
     "resolution_type": "pixel",
     "crop": true,
     "crop_aspect": "random",
     "crop_aspect_buckets": [1.0, 0.5, 2.0],
     "max_upscale_threshold": null
+}
 ```
 
 ##### Outcome
-- 所有纵横比桶都可选
-- 256x256 图像可以放大到 1024x1024（4 倍）
-- 对非常小的图像可能导致质量下降
+- 配置的三个桶都可供选择。如果选中方形桶，256×256 的图像会放大至 1024×1024。
 
 ##### Configuration
 ```json
+{
     "resolution": 1024,
     "resolution_type": "pixel",
     "crop": true,
     "crop_aspect": "random",
     "crop_aspect_buckets": [1.0, 0.5, 2.0],
     "max_upscale_threshold": 0.2
+}
 ```
 
 ##### Outcome
-- 仅允许需要 ≤20% 放大的纵横比桶
-- 256x256 图像尝试放大到 1024x1024（4 倍 = 300% 放大）将没有可用桶
-- 850x850 图像可使用所有桶，因为 1024/850 ≈ 1.2（20% 放大）
-- 通过排除劣质放大的图像来帮助保持训练质量
+- 对于 850×850 的图像，目标各边最多为 1020 像素。三个桶都要求高度为 1024 像素，因此 SimpleTuner 会改用 1024×1024 的方形裁剪。
+- 对于 854×854 的图像，目标各边最多为 1024.8 像素。`1.0`（1024×1024）和 `0.5`（512×1024）两个桶能通过筛选。`2.0`（2048×1024）超过宽度上限。
 
 ---
 
@@ -794,8 +852,7 @@ effective_batch_size = 数据集 train_batch_size × num_gpus × gradient_accumu
 ```json
 {
   "id": "regularization-data",
-  "max_num_samples": 1000,
-  ...
+  "max_num_samples": 1000
 }
 ```
 
@@ -1180,7 +1237,7 @@ s/this/will be found and replaced/
       "id": "vae-embeds-example",
       "type": "local",
       "dataset_type": "image_embeds",
-      "disabled": false,
+      "disabled": false
   },
   {
       "id": "conditioning-embeds-example",
@@ -1243,12 +1300,15 @@ s/this/will be found and replaced/
 - `csv_cache_dir`
 - `caption_strategy: "csv"`
 
+在 JSON 中，用 `csv_url_column` 指定包含图像 URL 或本地文件路径的列名。CSV 蓝图中的字段名为 **asset column**。默认值为 `url`。示例 CSV 使用 `image_url` 作为列标题。
+
 ```json
 [
     {
         "id": "csvtest",
         "type": "csv",
         "csv_caption_column": "caption",
+        "csv_url_column": "image_url",
         "csv_file": "/Volumes/ml/dataset/test_list.csv",
         "csv_cache_dir": "/Volumes/ml/cache/csv/test",
         "cache_dir_vae": "/Volumes/ml/cache/vae/sdxl",
@@ -1426,12 +1486,16 @@ SimpleTuner 现在支持直接从 Hugging Face Hub 加载数据集，无需完�
   "id": "my-hf-dataset",
   "type": "huggingface",
   "dataset_name": "username/dataset-name",
+  "dataset_config": "english",
+  "split": "train",
   "caption_strategy": "huggingface",
   "metadata_backend": "huggingface",
   "caption_column": "caption",
   "image_column": "image"
 }
 ```
+
+使用 **Config**（`dataset_config`）选择 Hub 仓库中的命名子集。本例中，`dataset_name` 指定的仓库必须包含 `english` 子集。`split` 选择该子集中的数据划分，`revision` 选择仓库的分支、标签或提交。省略 `dataset_config` 时使用仓库的默认配置。
 
 ### Webshart 数据集 { #webshart-datasets }
 

@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import torch
 import torch.distributed as dist
@@ -59,6 +60,12 @@ def _distributed_shared_buffer_worker(rank: int, world_size: int, rendezvous_pat
     )
     try:
         model = _QuantizedBufferModel(rank)
+        with patch("sys.platform", "linux"), patch("shutil.disk_usage") as usage:
+            # Both ranks must fail before rank zero allocates either payload.
+            usage.return_value.free = 79
+            with unittest.TestCase().assertRaisesRegex(RuntimeError, r"/dev/shm.*SIMPLETUNER_RAMTORCH_SHARED_PARAMETERS=0"):
+                attach_shared_ramtorch_parameters(model)
+
         attached = attach_shared_ramtorch_parameters(model)
         if attached != 2:
             raise AssertionError(f"expected two shared payload storages, got {attached}")
@@ -90,6 +97,16 @@ def _distributed_shared_buffer_worker(rank: int, world_size: int, rendezvous_pat
 
 
 class RamTorchSharedStorageTests(unittest.TestCase):
+    def test_prefetched_quantized_weights_record_payloads_on_the_compute_stream(self):
+        from simpletuner.helpers.ramtorch.modules.linear import _record_stream_if_supported
+
+        weight = _QuantizedBufferModel(0).quantized_weight
+        stream = object()
+        recorded = []
+        with patch.object(torch.Tensor, "record_stream", lambda tensor, s: recorded.append((id(tensor), s))):
+            _record_stream_if_supported(weight, stream)
+        self.assertCountEqual(recorded, [(id(weight.weight), stream), (id(weight.scale), stream)])
+
     def test_tensor_subclass_payloads_share_storage_across_independent_ranks(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             rendezvous_path = os.path.join(temp_dir, "gloo-store")

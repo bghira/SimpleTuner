@@ -110,7 +110,7 @@ Admin はキューパネルまたは API から制限を更新できます。
 <summary>例</summary>
 
 ```bash
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{"max_concurrent": 10, "user_max_concurrent": 3}'
 ```
@@ -292,11 +292,11 @@ Admin 専用。指定日数より古い完了エントリを削除します。
 
 ```bash
 # 7 日より古いエントリを削除
-curl -X POST "http://localhost:8000/api/queue/cleanup?days=7" \
+curl -X POST "http://localhost:8001/api/queue/cleanup?days=7" \
   -H "Authorization: Bearer $ADMIN_TOKEN"
 
 # 90 日より古いエントリを削除（四半期クリーンアップ）
-curl -X POST "http://localhost:8000/api/queue/cleanup?days=90" \
+curl -X POST "http://localhost:8001/api/queue/cleanup?days=90" \
   -H "Authorization: Bearer $ADMIN_TOKEN"
 ```
 
@@ -352,43 +352,9 @@ curl -X POST "http://localhost:8000/api/queue/cleanup?days=90" \
 
 ### データベーススキーマ
 
-キューとジョブエントリは統合 SQLite データベース（`~/.simpletuner/cloud/jobs.db`）に保存されます。
+キュー項目、ジョブ履歴、プロバイダー設定はすべて `<state root>/cloud/jobs.db` に保存されます。サーバーの状態ディレクトリの特定方法は [データベースの場所](experimental/cloud/OPERATIONS_TUTORIAL.md#database-location) を参照してください。
 
-<details>
-<summary>スキーマ定義</summary>
-
-```sql
-CREATE TABLE queue (
-    id INTEGER PRIMARY KEY,
-    job_id TEXT UNIQUE NOT NULL,
-    user_id INTEGER,
-    team_id TEXT,
-    provider TEXT DEFAULT 'replicate',
-    config_name TEXT,
-    priority INTEGER DEFAULT 10,
-    priority_override INTEGER,
-    status TEXT DEFAULT 'pending',
-    position INTEGER DEFAULT 0,
-    queued_at TEXT NOT NULL,
-    started_at TEXT,
-    completed_at TEXT,
-    estimated_cost REAL DEFAULT 0.0,
-    requires_approval INTEGER DEFAULT 0,
-    approval_id INTEGER,
-    attempt INTEGER DEFAULT 1,
-    max_attempts INTEGER DEFAULT 3,
-    error_message TEXT,
-    metadata TEXT,
-    -- GPU allocation (schema v3)
-    allocated_gpus TEXT,          -- JSON array of device indices, e.g., "[0,1]"
-    job_type TEXT DEFAULT 'cloud', -- "local" or "cloud"
-    num_processes INTEGER DEFAULT 1 -- Number of GPUs required
-);
-```
-
-起動時にマイグレーションが自動実行されます。
-
-</details>
+`jobs` テーブルにはジョブごとのキュー項目が含まれます。プロバイダー設定は `provider_config` に保存されます。スキーマの移行はサーバーの起動時に実行されます。
 
 ## ローカル GPU の同時実行
 
@@ -547,7 +513,7 @@ POST /api/queue/concurrency
 
 ```bash
 # ローカルジョブを最大 2 件、合計 6 GPU まで許可
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{"local_gpu_max_concurrent": 6, "local_job_max_concurrent": 2}'
 ```
@@ -643,24 +609,7 @@ simpletuner jobs retry wjob-123 --idempotency-key retry-wjob-123 --format json
 
 ### ワーカー選択
 
-ジョブはワーカーのラベル要件を指定できます:
-
-```bash
-curl -s -X POST http://localhost:8001/api/queue/submit \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "config_name": "my-config",
-    "target": "worker",
-    "worker_labels": {"gpu_type": "a100*", "location": "us-*"}
-  }'
-```
-
-ラベルは glob パターンに対応します。スケジューラは以下の順でマッチします:
-
-1. ラベル要件（すべて一致）
-2. GPU 数要件
-3. ワーカーの可用性（IDLE ステータス）
-4. 一致するワーカー内の FIFO
+送信するアカウントで起動できるワーカー一覧から ID を選びます。A100 などの条件でクライアント側で候補を絞り込みます。`target: "worker"` と、少なくとも 1 件の ID をランク順に並べた `worker_ids` を指定します。[選択のプレビューと送信](api/TUTORIAL.md#select-workers-by-id) には同じ ID を使います。
 
 ### 起動時の挙動
 
@@ -684,7 +633,7 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
 <summary>API 設定例</summary>
 
 ```bash
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{
     "max_concurrent": 5,
@@ -734,7 +683,7 @@ curl -X POST http://localhost:8000/api/queue/concurrency \
 <summary>API 例</summary>
 
 ```bash
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{
     "max_concurrent": 10,
@@ -794,7 +743,7 @@ curl -X POST http://localhost:8000/api/queue/concurrency \
 
 同時実行制限を確認:
 ```bash
-curl http://localhost:8000/api/queue/stats
+curl http://localhost:8001/api/queue/stats
 ```
 
 `running` が `max_concurrent` に等しい場合、ジョブはスロット待ちです。
@@ -822,7 +771,7 @@ Queue scheduler started with 5s processing interval
 
 完了または失敗していないか確認:
 ```bash
-curl "http://localhost:8000/api/queue?include_completed=true"
+curl "http://localhost:8001/api/queue?include_completed=true"
 ```
 
 </details>

@@ -45,11 +45,7 @@ apt -y install python3.13 python3.13-venv
 
 ### Dependências da imagem de contêiner
 
-Para Vast, RunPod e TensorDock (entre outros), o seguinte funciona em uma imagem CUDA 12.2-12.8 para habilitar a compilação de extensões CUDA:
-
-```bash
-apt -y install nvidia-cuda-toolkit
-```
+Se precisar compilar extensões CUDA, veja como [configurar o toolkit CUDA](../INSTALL.pt-BR.md#cuda-extensions).
 
 ## Instalação
 
@@ -461,15 +457,7 @@ Para mais informações, veja os documentos do [dataloader](../DATALOADER.md) e 
 
 ## Configuração multi-GPU
 
-O SimpleTuner inclui **detecção automática de GPU** pela WebUI. Durante o onboarding, você vai configurar:
-
-- **Modo Automático**: Usa automaticamente todas as GPUs detectadas com configurações ideais
-- **Modo Manual**: Seleciona GPUs específicas ou define uma contagem de processos personalizada
-- **Modo Desativado**: Treino com uma única GPU
-
-A WebUI detecta seu hardware e configura `--num_processes` e `CUDA_VISIBLE_DEVICES` automaticamente.
-
-Para configuração manual ou setups avançados, veja a [seção de treinamento multi-GPU](../INSTALL.md#multiple-gpu-training) no guia de instalação.
+Para o treinamento local, escolha como usar as GPUs na configuração inicial da WebUI ou em **Settings → GPU Workers → Local GPU defaults**. Em **Hardware → Use global defaults**, cada ambiente pode herdar esse padrão ou substituí-lo. Consulte a [configuração multi-GPU](../INSTALL.pt-BR.md#multiple-gpu-training) para ver os quatro modos e a configuração pela CLI.
 
 ## Dicas de inferência
 
@@ -637,7 +625,7 @@ Podemos reintroduzir parcialmente a destilação em um modelo de-destilado conti
 ### Crashes
 
 - Se você receber SIGKILL após os encoders de texto serem descarregados, isso significa que não há memória de sistema suficiente para quantizar o Flux.
-  - Tente carregar com `--base_model_precision=bf16`, mas se isso não funcionar, talvez você só precise de mais memória.
+  - Tente carregar com `--base_model_precision=no_change`, mas se isso não funcionar, talvez você só precise de mais memória.
   - Tente `--quantize_via=accelerator` para usar a GPU em vez disso
 
 ### Schnell
@@ -704,7 +692,7 @@ Certifique-se de definir estas opções `flux_guidance_value`, `validation_guida
     "pretrained_model_name_or_path": "black-forest-labs/FLUX.1-dev",
     "pretrained_transformer_model_name_or_path": "ashen0209/Flux-Dev2Pro",
     "pretrained_vae_model_name_or_path": "black-forest-labs/FLUX.1-dev",
-    "pretrained_transformer_subfolder": "none",
+    "pretrained_transformer_subfolder": "none"
 }
 ```
 </details>

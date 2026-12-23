@@ -11,7 +11,7 @@ from collections.abc import Mapping, Sequence
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from ..services.cloud.auth.middleware import SESSION_COOKIE_NAME, get_auth_middleware, get_current_user
 from ..services.cloud.auth.models import User
@@ -39,11 +39,13 @@ except ModuleNotFoundError:  # pragma: no cover - fallback to basic streaming
             super().__init__(_adapt(), media_type="text/event-stream", *args, **kwargs)
 
 
-from ..services.callback_events import EventType
+from ..services.callback_events import CallbackEvent, EventType
 from ..services.callback_presenter import CallbackPresenter
 from ..services.callback_service import CallbackService, get_default_callback_service
+from ..services.cloud.base import UnifiedJob
 from ..services.cloud.storage.job_repository import get_job_repository
 from ..services.sse_manager import get_sse_manager
+from ..services.validation_media import VALIDATION_SOURCES, decode_validation_output, validation_url
 from ..services.worker_event_feed import WorkerEventFeed
 
 logger = logging.getLogger("EventRoutes")
@@ -219,8 +221,61 @@ async def broadcast(
         raise HTTPException(status_code=499, detail="Client disconnected")
 
 
+def _can_view_event(event: CallbackEvent, job: UnifiedJob | None, user: User) -> bool:
+    remote = job and job.provider in {"worker", "kubeflow"}
+    validation = event.type == EventType.VALIDATION or event.type.is_validation_preview
+    if validation and event.data.get("worker_id") and not remote:
+        # A worker's job may have been deleted since the result was recorded.
+        return False
+    if remote or (job and validation and job.user_id is not None):
+        return job.user_id == user.id or user.has_permission("job.view.all")
+    return True
+
+
+def _defer_validation_media(event: CallbackEvent, payload: dict) -> None:
+    """Keep the dock replay small even when the original callback contains inline media."""
+    if event.validation:
+        # The typed validation assets duplicate the top-level images.
+        payload["validation"].pop("assets", None)
+    for kind, (attribute, _) in VALIDATION_SOURCES.items():
+        payload[attribute] = [
+            validation_url(item) or f"/api/events/{event.index}/validation-media/{kind}/{index}"
+            for index, item in enumerate(getattr(event, attribute), 1)
+        ]
+
+
+@router.get("/api/events/{event_id}/validation-media/{kind}/{output_index}")
+async def validation_media(
+    request: Request,
+    event_id: int,
+    kind: str,
+    output_index: int,
+    thumbnail: bool = False,
+    _user: User = Depends(get_current_user),
+) -> Response:
+    """Serve a single retained validation from this callback server, subject to SSE visibility."""
+    event = _get_callback_service(request).get_by_index(event_id)
+    missing = HTTPException(status_code=404, detail="Validation output is unavailable")
+    if not event or event.type != EventType.VALIDATION or event.stage is not None:
+        raise missing
+    job = await get_job_repository().get(event.job_id) if event.job_id else None
+    if not _can_view_event(event, job, _user):
+        raise missing
+    output = await asyncio.to_thread(decode_validation_output, event, kind, output_index, thumbnail=thumbnail)
+    if output is None:
+        raise missing
+    content, media_type = output
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
+
 @router.get("/api/events")
-async def events_stream(request: Request, worker_logs: bool = False, _user: User = Depends(get_current_user)):
+async def events_stream(
+    request: Request, worker_logs: bool = False, compact_replay: bool = False, _user: User = Depends(get_current_user)
+):
     """
     Server-Sent Events endpoint for real-time updates with connection management.
     """
@@ -302,10 +357,14 @@ async def events_stream(request: Request, worker_logs: bool = False, _user: User
                             event.job_id
                             for event in events
                             if event.job_id
-                            and (worker_feed is not None or event.type in {EventType.VALIDATION, EventType.VALIDATION_IMAGE})
+                            and (
+                                worker_feed is not None
+                                or event.type == EventType.VALIDATION
+                                or event.type.is_validation_preview
+                            )
                         }
                         jobs = await get_job_repository().list(job_ids=list(job_ids), limit=len(job_ids)) if job_ids else []
-                        worker_jobs = {job.job_id: job for job in jobs if job.provider in {"worker", "kubeflow"}}
+                        jobs_by_id = {job.job_id: job for job in jobs}
 
                         for event in events:
                             # Skip events that are already directly broadcast via SSE
@@ -336,15 +395,8 @@ async def events_stream(request: Request, worker_logs: bool = False, _user: User
                                 and event.index <= replay_cutoff_index
                             )
 
-                            remote_job = worker_jobs.get(event.job_id)
-                            if (
-                                remote_job
-                                and _user
-                                and not (_user.has_permission("job.view.all") or remote_job.user_id == _user.id)
-                            ):
-                                should_skip = True
-                            if event.type == EventType.VALIDATION and event.data.get("worker_id") and not remote_job:
-                                # The worker's job may have been deleted since the result was recorded.
+                            job = jobs_by_id.get(event.job_id)
+                            if not _can_view_event(event, job, _user):
                                 should_skip = True
 
                             if should_skip:
@@ -354,7 +406,7 @@ async def events_stream(request: Request, worker_logs: bool = False, _user: User
                                 continue
 
                             # Sampling previews are only useful during validation.
-                            if is_replay_event and event.type == EventType.VALIDATION_IMAGE:
+                            if is_replay_event and event.type.is_validation_preview:
                                 if event.index is not None:
                                     last_index = event.index
                                 continue
@@ -362,14 +414,16 @@ async def events_stream(request: Request, worker_logs: bool = False, _user: User
                             # Send non-broadcast events via polling
                             event_type, payload = CallbackPresenter.to_sse(event)
                             payload["local"] = callback_service.is_local_job(event.job_id)
-                            if remote_job:
-                                metadata = remote_job.metadata or {}
+                            if job and job.provider in {"worker", "kubeflow"}:
+                                metadata = job.metadata or {}
                                 payload["worker_id"] = event.data.get("worker_id") or metadata.get("worker_id")
                                 payload["worker_name"] = (
                                     event.data.get("worker") or (metadata.get("worker_names") or [None])[0]
                                 )
                             if is_replay_event and event.type == EventType.VALIDATION:
                                 payload["is_replay"] = True
+                                if compact_replay:
+                                    _defer_validation_media(event, payload)
 
                             await sse_manager.send_to_connection(
                                 connection.connection_id,
@@ -435,9 +489,8 @@ async def get_recent_events(request: Request, _user: User = Depends(get_current_
 
     events = callback_service.get_recent(limit=10)
 
-    # Filter out intermediary validation images - these are only for the streaming lightbox
-    # Final validation images (from validation events) should still appear in the event list
-    events = [event for event in events if event.type != EventType.VALIDATION_IMAGE]
+    # Live previews are only for the streaming lightbox.
+    events = [event for event in events if not event.type.is_validation_preview]
 
     if not events:
         return HTMLResponse(

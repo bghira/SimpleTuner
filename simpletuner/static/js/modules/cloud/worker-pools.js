@@ -28,7 +28,16 @@ window.cloudWorkerPools = function() {
         },
         name: '', newName: '', provider: '', host: '', profile: 'h100', version: '',
         page: 'members', error: '', busy: false, preview: null, limit: null, timeout: 15,
-        filters: {},
+        filters: {}, transport: 'inherit', defaultTransport: 'direct',
+
+        get resolvedTransport() { return this.transport === 'inherit' ? this.defaultTransport : this.transport; },
+
+        changeTransport(value) {
+            this.transport = value;
+            this.preview = null;
+            this.versions = null;
+            if (this.page === 'members') this.loadVersions();
+        },
 
         get members() { return this.pools[this.name] || []; },
         get pricingPolicy() {
@@ -75,7 +84,7 @@ window.cloudWorkerPools = function() {
 
         async open(detail) {
             this.preview = null;
-            this.provider = this.selectedProviderTab.id;
+            const tab = this.selectedProviderTab.id;
             this.host = detail?.host ? String(detail.host) : '';
             this.versions = null;
             this.version = '';
@@ -83,11 +92,14 @@ window.cloudWorkerPools = function() {
             this.$refs.poolBody.scrollTop = 0;
             await this.action(async () => {
                 const data = await request('');
+                this.transport = 'inherit';
+                this.defaultTransport = data.default_transport;
                 this.pools = data.pools;
                 this.pricingPolicies = data.pricing_policies;
                 this.profiles = data.profiles;
                 const names = Object.keys(this.pools);
-                const matching = names.find(name => this.pools[name].some(m => m.provider === this.provider));
+                const matching = tab === 'cloudflare' ? names[0] : names.find(name => this.pools[name].some(m => m.provider === tab));
+                this.provider = tab === 'cloudflare' ? (matching ? this.pools[matching][0].provider : 'replicate') : tab;
                 this.selectPool(detail?.pool || matching || names[0] || '', detail?.filters);
                 this.page = matching && !this.host ? 'deploy' : 'members';
             });
@@ -99,7 +111,7 @@ window.cloudWorkerPools = function() {
             this.versions = null;
             this.error = '';
             if (this.provider === 'replicate') await this.action(async () => {
-                this.versions = await request('/replicate/versions?profile=' + encodeURIComponent(this.profile));
+                this.versions = await request('/replicate/versions?' + new URLSearchParams({profile: this.profile, transport: this.resolvedTransport}));
                 this.version = this.versions[0] || '';
             });
         },
@@ -108,7 +120,7 @@ window.cloudWorkerPools = function() {
             await this.action(async () => {
                 const pool = this.name || this.newName.trim();
                 this.pools = await request('/members', remove ? 'DELETE' : 'PUT', {
-                    pool, member: remove || {provider: this.provider, target: this.target},
+                    pool, member: remove || {provider: this.provider, target: this.target}, transport: this.resolvedTransport,
                 });
                 if (!Object.hasOwn(this.pools, pool)) delete this.pricingPolicies[pool];
                 this.host = '';
@@ -141,10 +153,11 @@ window.cloudWorkerPools = function() {
         async compare() {
             this.preview = null;
             await this.action(async () => {
-                const filters = {...this.filters, pool: this.name};
+                const filters = {...this.filters, pool: this.name, transport: this.transport};
                 filters.min_download_mbps ??= 0;
                 filters.min_upload_mbps ??= 0;
                 const data = await request('/quotes', 'POST', filters);
+                if (this.transport === 'inherit') this.defaultTransport = data.transport;
                 this.pricingPolicies = {...this.pricingPolicies, [this.name]: data.pricing_policy};
                 this.preview = {...data, filters, request_id: Array.from(crypto.getRandomValues(new Uint8Array(16)),
                     byte => byte.toString(16).padStart(2, '0')).join('')};
@@ -167,7 +180,8 @@ window.cloudWorkerPools = function() {
             await this.action(async () => {
                 const {request_id, filters, pricing_policy} = this.preview;
                 await request('/deployments', 'POST', {
-                    ...filters, request_id, pricing_policy, timeout_minutes: this.timeout, max_usd_per_hour: this.limit,
+                    ...filters, request_id, pricing_policy, quoted_transport: this.preview.transport,
+                    timeout_minutes: this.timeout, max_usd_per_hour: this.limit,
                     offers: this.approved.map(({member, offer_id}) => ({member, offer_id})),
                 });
                 this.preview = null;

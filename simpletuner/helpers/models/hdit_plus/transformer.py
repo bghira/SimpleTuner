@@ -8,7 +8,9 @@ from diffusers.models.modeling_utils import ModelMixin
 from mup import MuReadout, set_base_shapes
 from torch import nn
 
+from simpletuner.helpers.models.hdit_plus.pixel_grid import validate_pixel_batch, validate_pixel_size
 from simpletuner.helpers.models.hdit_plus.router import HDiTPlusRouter, route_batch
+from simpletuner.helpers.training.gradient_checkpointing_interval import checkpoint_sequential_state
 from simpletuner.helpers.training.kohaku_fa_cute import neighborhood_attention
 
 HEAD_DIM = 64
@@ -141,6 +143,8 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
     _repeated_blocks = ["HDiTPlusBlock"]
     _no_split_modules = ["HDiTPlusBlock"]
     _supports_gradient_checkpointing = True
+    gradient_checkpointing_interval = 1
+    gradient_checkpointing_segment_stride = None
 
     @register_to_config
     def __init__(
@@ -158,9 +162,14 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
         expert_sigma_boundaries: tuple[float, ...] | None = None,
         near_clean_probability: float = 0.0,
         expert_routing: str = "learned",
+        pixel_size: int | None = None,
     ):
         super().__init__()
         self._validate_loops(coarse_loops)
+        if pixel_size is not None:
+            validate_pixel_size(pixel_size)
+            if reference_conditioning:
+                raise ValueError("HDiT+ pixel-art checkpoints do not accept RGB references.")
         if width_multiplier < 1 or patch_size < 1 or local_depth < 1 or window_size < 1:
             raise ValueError("HDiT+ width, patch size, local depth and window size must be positive.")
         if text_attention_interval is not None and not 1 <= text_attention_interval <= coarse_depth:
@@ -188,6 +197,7 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
                     window_size=window_size,
                     base_widths=base_widths,
                     reference_conditioning=reference_conditioning,
+                    pixel_size=pixel_size,
                     deep_cross_attention=deep_cross_attention,
                     coarse_loops=coarse_loops,
                 )
@@ -242,6 +252,9 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
         self.reference_patch_in = nn.Linear(rgb_width, local_width, bias=False) if reference_conditioning else None
         if self.reference_patch_in is not None:
             nn.init.zeros_(self.reference_patch_in.weight)
+        self.pixel_embed = nn.Linear(192, time_width, bias=False) if pixel_size is not None else None
+        if self.pixel_embed is not None:
+            nn.init.zeros_(self.pixel_embed.weight)
         self.gradient_checkpointing = False
         if not self.patch_in.weight.is_meta:
             self.set_mup_shapes(rescale_params=True)
@@ -267,6 +280,7 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
             "window_size",
             "base_widths",
             "reference_conditioning",
+            "pixel_size",
             "deep_cross_attention",
         )
         config = {key: self.config[key] for key in shape_keys}
@@ -302,16 +316,21 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
         if type(loops) is not int or loops < 1:
             raise ValueError("HDiT+ coarse_loops must be a positive integer.")
 
-    def _block(self, block, *args):
-        if self.gradient_checkpointing and torch.is_grad_enabled():
-            return self._gradient_checkpointing_func(block, *args)
-        return block(*args)
+    def set_gradient_checkpointing_interval(self, interval):
+        self.gradient_checkpointing_interval = interval
+        for expert in getattr(self, "experts", ()):
+            expert.set_gradient_checkpointing_interval(interval)
+
+    def set_gradient_checkpointing_segment_stride(self, stride):
+        self.gradient_checkpointing_segment_stride = stride
+        for expert in getattr(self, "experts", ()):
+            expert.set_gradient_checkpointing_segment_stride(stride)
 
     def _stage(self, blocks, hidden, time, rotary, grid, context, mask, states=None, exclusive=False):
         history = (hidden,) if self.config.deep_cross_attention else ()
-        for index, block in enumerate(blocks):
-            previous = hidden
-            hidden = self._block(block, hidden, time, rotary, grid, context, mask, history, exclusive)
+
+        def run_block(index, block, previous, *history):
+            hidden = block(previous, time, rotary, grid, context, mask, history, exclusive)
             if states is not None:
                 states[f"layer_{index}"] = hidden
             if history and index + 1 < len(blocks):
@@ -319,6 +338,23 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
                 if len(history) == 4:
                     history = (history[0], history[1] + history[2], history[3])
                 history = (*history, hidden - previous)
+            return (hidden, *history)
+
+        if self.gradient_checkpointing and torch.is_grad_enabled():
+            result = checkpoint_sequential_state(
+                blocks,
+                self.gradient_checkpointing_interval,
+                (hidden, *history),
+                run_block,
+                self._gradient_checkpointing_func,
+                segment_stride=self.gradient_checkpointing_segment_stride,
+            )
+            # Backward replay must not repopulate the caller's consumed iREPA taps.
+            states = None
+            return result[0]
+
+        for index, block in enumerate(blocks):
+            hidden, *history = run_block(index, block, hidden, *history)
         return hidden
 
     def forward(
@@ -336,7 +372,12 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
         return_loop_predictions=False,
         routing_target=None,
         expert_ids=None,
+        pixel_size=None,
     ):
+        if pixel_size is None:
+            pixel_size = self.config.pixel_size
+        elif self.config.pixel_size is None:
+            raise ValueError("This HDiT+ checkpoint has no pixel-size conditioning.")
         if self.config.expert_sigma_boundaries is not None:
             fixed = self.config.expert_routing == "fixed"
             prediction = route_batch(
@@ -352,6 +393,7 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
                 routing_target,
                 expert_ids,
                 fixed=fixed,
+                pixel_size=pixel_size,
             )
             if self.training and torch.is_grad_enabled() and hasattr(self, "crepa_projector"):
                 # DDP discovers the projector here. Its actual loss is evaluated after forward.
@@ -384,6 +426,10 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
             # DDP also reduces this parameter on text-only steps.
             hidden = hidden + self.reference_patch_in.weight[0, 0] * 0
         time = self.time_embed(self.time_proj(sigma.reshape(-1).float() * 1000).to(hidden))
+        if self.pixel_embed is not None:
+            validate_pixel_batch(image, pixel_size)
+            sizes = torch.as_tensor(pixel_size, device=image.device, dtype=torch.float32).expand(len(image))
+            time = time + self.pixel_embed(self.time_proj(sizes.log2() * 16).to(hidden))
         fine_grid = (height, width)
         fine_rotary = _rotary(*fine_grid, image.device)
         context, mask = self._context(hidden, siglip, siglip_mask, umt5, umt5_mask)
@@ -412,10 +458,15 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
                 fine = _unpatchify(self.split(hidden), *coarse_grid, 2).flatten(2).transpose(1, 2)
                 fine = torch.lerp(fine, skip, self.skip.sigmoid().to(fine.dtype))
                 fine = self._stage(self.decoder, fine, time, fine_rotary, fine_grid, context, mask)
-                predictions.append(_unpatchify(self.rgb_out(self.norm_out(fine)), height, width, patch))
+                clean = _unpatchify(self.rgb_out(self.norm_out(fine)), height, width, patch)
+                predictions.append(clean)
         return tuple(predictions) if return_loop_predictions else predictions[-1]
 
     @staticmethod
-    def velocity(image, clean, sigma):
+    def velocity_scale(sigma):
+        return sigma.float().reshape(-1, 1, 1, 1).clamp_min(0.05)
+
+    @classmethod
+    def velocity(cls, image, clean, sigma):
         # The scheduler uses sigma=1 for noise and sigma=0 for RGB.
-        return (image.float() - clean.float()) / sigma.float().reshape(-1, 1, 1, 1).clamp_min(0.05)
+        return (image.float() - clean.float()) / cls.velocity_scale(sigma)

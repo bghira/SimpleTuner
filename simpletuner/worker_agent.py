@@ -24,6 +24,7 @@ import signal
 import socket
 import subprocess
 import sys
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
@@ -50,6 +51,7 @@ from simpletuner.worker_protocol import (
     redact_dataset_config,
 )
 from simpletuner.worker_throughput import ThroughputEndpoint
+from simpletuner.worker_transport import WorkerTransport, build_worker_transport, normalize_worker_transport_mode
 from simpletuner.worker_update import clean_revision, restart_worker, update_worker_checkout, worker_checkout
 
 logger = logging.getLogger(__name__)
@@ -64,6 +66,20 @@ class WorkerConfig:
     persistent: bool = False
     worker_token_file: Path | None = None
     max_lifetime: int | None = None
+    transport: str = "direct"
+    relay_url: str | None = None
+    relay_token: str | None = None
+    worker_id: str | None = None
+
+    @property
+    def control_url(self) -> str:
+        return self.relay_url if self.transport == "cloudflare" else self.orchestrator_url
+
+    def relay_headers(self) -> dict[str, str]:
+        return {"X-Relay-Token": self.relay_token} if self.transport == "cloudflare" else {}
+
+    def control_headers(self) -> dict[str, str]:
+        return {"X-Worker-Token": self.worker_token, **self.relay_headers()}
 
     @classmethod
     def from_env(cls) -> "WorkerConfig":
@@ -71,24 +87,41 @@ class WorkerConfig:
 
     @classmethod
     def from_args(cls, args: argparse.Namespace) -> "WorkerConfig":
+        transport = normalize_worker_transport_mode(
+            getattr(args, "transport", None) or os.environ.get("SIMPLETUNER_WORKER_TRANSPORT") or "direct"
+        )
+        relay_url = getattr(args, "relay_url", None) or os.environ.get("SIMPLETUNER_CF_RELAY_URL")
+        relay_token = getattr(args, "relay_token", None) or os.environ.get("SIMPLETUNER_CF_RELAY_TOKEN")
+        worker_id = getattr(args, "worker_id", None) or os.environ.get("SIMPLETUNER_WORKER_ID")
         url = getattr(args, "orchestrator_url", None) or os.environ.get("SIMPLETUNER_ORCHESTRATOR_URL")
         token = getattr(args, "worker_token", None)
         path = getattr(args, "worker_token_file", None)
         if not token and not path:
             token = os.environ.get("SIMPLETUNER_WORKER_TOKEN")
             path = os.environ.get("SIMPLETUNER_WORKER_TOKEN_FILE")
-        if not url or not (token or path) or (token and path):
+        if transport == "cloudflare":
+            if not relay_url:
+                raise ValueError("Cloudflare worker transport requires --relay-url or SIMPLETUNER_CF_RELAY_URL")
+            if not relay_token:
+                raise ValueError("Cloudflare worker transport requires --relay-token or SIMPLETUNER_CF_RELAY_TOKEN")
+            if not (token or path) or (token and path):
+                raise ValueError("Set exactly one worker token or worker token file")
+        elif not url or not (token or path) or (token and path):
             raise ValueError("Set the orchestrator URL and exactly one worker token or worker token file")
         lifetime = getattr(args, "max_lifetime", None)
         return cls(
             max_lifetime=lifetime,
-            orchestrator_url=url.rstrip("/"),
+            orchestrator_url=url.rstrip("/") if url else "",
             worker_token=token or "",
             worker_token_file=Path(path).expanduser() if path else None,
             name=getattr(args, "name", None) or os.environ.get("SIMPLETUNER_WORKER_NAME") or socket.gethostname(),
             persistent=lifetime is not None
             or getattr(args, "persistent", False)
             or os.environ.get("SIMPLETUNER_WORKER_PERSISTENT", "").lower() == "true",
+            transport=transport,
+            relay_url=relay_url.rstrip("/") if relay_url else None,
+            relay_token=relay_token or None,
+            worker_id=worker_id or None,
         )
 
 
@@ -167,9 +200,13 @@ class WorkerAgent:
                 if not self.code_revision:
                     self.package_version = None
         self._throughput = ThroughputEndpoint()
-        self.worker_id: Optional[str] = None
+        self.worker_id: Optional[str] = config.worker_id
+        self.transport: WorkerTransport = build_worker_transport(config)
+        self._directive_acks: dict[str, list[int]] = {}
+        self._pending_transport_switch: dict[str, Any] | None = None
+        self._reconnect_transport: bool = False
         self.current_job: Optional[Dict[str, Any]] = None
-        self._resume_directory: TemporaryDirectory | None = None
+        self._job_directories = ExitStack()
         self._dataset_copy: DatasetCopy | None = None
         self._copy_start: asyncio.Task | None = None
         self._expiry_task: asyncio.Task | None = None
@@ -226,6 +263,10 @@ class WorkerAgent:
             try:
                 await self._register()
                 await self._run_event_loop()
+            except (httpx.ReadError, httpx.StreamClosed):
+                if not self._reconnect_transport:
+                    logger.warning("Worker connection closed, reconnecting in 10s")
+                    await asyncio.sleep(10)
             except WorkerEnrollmentError:
                 raise
             except httpx.HTTPStatusError as e:
@@ -272,40 +313,29 @@ class WorkerAgent:
         gpu_info["worker_rollover_protocol"] = 1
         logger.info(f"Detected GPU: {gpu_info}")
 
-        async with httpx.AsyncClient() as client:
-            if self.config.worker_token_file:
+        if self.config.worker_token_file and not self.config.worker_token:
+            async with httpx.AsyncClient(headers=self.config.relay_headers()) as client:
                 self.config.worker_token = await worker_token_from_file(
-                    self.config.worker_token_file, self.config.orchestrator_url, client
+                    self.config.worker_token_file, self.config.control_url, client
                 )
-            response = await client.post(
-                f"{self.config.orchestrator_url}/api/workers/register",
-                headers={"X-Worker-Token": self.config.worker_token},
-                json={
-                    "name": self.config.name,
-                    "gpu_info": gpu_info,
-                    "persistent": self.config.persistent,
-                    "revision": self.revision,
-                    "package_version": self.package_version,
-                    "code_revision": self.code_revision,
-                    "session_id": self.session_id,
-                    **(
-                        {
-                            "max_lifetime_seconds": self.config.max_lifetime,
-                            "worker_uptime_seconds": monotonic() - self._started_at,
-                        }
-                        if self.config.max_lifetime is not None
-                        else {}
-                    ),
-                    "update_enabled": self._update_checkout is not None,
-                    "current_job_id": self.current_job["job_id"] if self.current_job else None,
-                },
-                timeout=30,
-            )
-            response.raise_for_status()
-            data = response.json()
+            self.transport = build_worker_transport(self.config)
+
+        data = await self.transport.register(
+            name=self.config.name,
+            gpu_info=gpu_info,
+            persistent=self.config.persistent,
+            revision=self.revision,
+            package_version=self.package_version,
+            code_revision=self.code_revision,
+            session_id=self.session_id,
+            max_lifetime_seconds=self.config.max_lifetime,
+            worker_uptime_seconds=monotonic() - self._started_at if self.config.max_lifetime is not None else None,
+            update_enabled=self._update_checkout is not None,
+            current_job_id=self.current_job["job_id"] if self.current_job else None,
+        )
 
         self.worker_id = data["worker_id"]
-        logger.info(f"Registered as worker: {self.worker_id}")
+        logger.info(f"Registered as worker: {self.worker_id} (transport={self.transport.mode})")
 
         # Handle reconciliation instructions
         if data.get("resume_job"):
@@ -315,43 +345,72 @@ class WorkerAgent:
             logger.info(f"Abandoning job: {data['abandon_job']}")
             await self._stop_current_job()
 
+    def _apply_pending_transport_switch(self) -> bool:
+        """Apply a deferred transport switch once the worker is idle."""
+        switch = self._pending_transport_switch
+        if not switch or self.current_job is not None:
+            return False
+        target = normalize_worker_transport_mode(switch.get("transport"))
+        relay_url = switch.get("relay_url") or self.config.relay_url
+        relay_token = switch.get("relay_token") or self.config.relay_token
+        if target == "cloudflare" and not (relay_url and relay_token):
+            logger.warning("Ignoring switch_transport without Cloudflare relay credentials")
+            self._pending_transport_switch = None
+            return False
+        if target == "direct" and switch.get("orchestrator_url"):
+            self.config.orchestrator_url = switch["orchestrator_url"].rstrip("/")
+        if target == "direct" and not self.config.orchestrator_url:
+            logger.warning("Ignoring switch_transport to direct without orchestrator_url")
+            self._pending_transport_switch = None
+            return False
+        self.config.transport = target
+        self.config.relay_url = relay_url.rstrip("/") if relay_url else None
+        self.config.relay_token = relay_token
+        self.config.worker_id = self.worker_id
+        self.transport = build_worker_transport(self.config)
+        self._pending_transport_switch = None
+        self._reconnect_transport = True
+        logger.info("Switched worker transport to %s; reconnecting", target)
+        return True
+
     async def _run_event_loop(self):
-        """Connect to SSE stream and process events"""
+        """Connect to control stream (direct SSE or Cloudflare relay WebSocket) and process events."""
+        self._reconnect_transport = False
+        active = self.transport
         self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
+        capabilities = {
+            "manual_controls": "true",
+            "runtime_config": "true",
+            "latency_test": "true",
+            "throughput_test": "true",
+            "dataset_config": "true",
+            "checkpoint_browsing": "true",
+            "model_inventory": "true",
+            "checkpoint_gallery": "true" if self.transport.mode == "direct" else "false",
+            "model_cache": "true",
+            "checkpoint_inference": "true" if self.transport.mode == "direct" else "false",
+            "dataset_preflight": "true",
+        }
 
         try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(None)) as client:
-                async with client.stream(
-                    "GET",
-                    f"{self.config.orchestrator_url}/api/workers/stream",
-                    headers={"X-Worker-Token": self.config.worker_token},
-                    params={
-                        "worker_id": self.worker_id,
-                        "session_id": self.session_id,
-                        "worker_uptime_seconds": monotonic() - self._started_at,
-                        "manual_controls": "true",
-                        "runtime_config": "true",
-                        "latency_test": "true",
-                        "throughput_test": "true",
-                        "dataset_config": "true",
-                        "checkpoint_browsing": "true",
-                        "model_inventory": "true",
-                        "checkpoint_gallery": "true",
-                        "model_cache": "true",
-                        "checkpoint_inference": "true",
-                        "dataset_preflight": "true",
-                    },
-                ) as response:
-                    response.raise_for_status()
-                    logger.info("Connected to SSE stream")
-                    if self._runtime_relay:
-                        self._runtime_relay.wake.set()
-
-                    async for line in response.aiter_lines():
-                        if self.shutdown_requested:
-                            break
-                        await self._handle_sse_line(line)
+            logger.info("Connecting to worker control stream (transport=%s)", self.transport.mode)
+            if self._runtime_relay:
+                self._runtime_relay.wake.set()
+            async for event in active.iter_commands(
+                worker_id=self.worker_id or "",
+                session_id=self.session_id,
+                worker_uptime_seconds=monotonic() - self._started_at,
+                capabilities=capabilities,
+            ):
+                if self.shutdown_requested or self._reconnect_transport:
+                    break
+                await self._handle_event(event)
+                if self._pending_transport_switch and self.current_job is None:
+                    self._apply_pending_transport_switch()
+                if self.shutdown_requested or self._reconnect_transport:
+                    break
         finally:
+            await active.close()
             self._throughput.close()
             if self._inference_task:
                 await self._stop_current_job()
@@ -377,6 +436,10 @@ class WorkerAgent:
             logger.warning("Invalid SSE data from orchestrator")
             return
 
+        await WorkerAgent._handle_event(self, event)
+
+    async def _handle_event(self, event: dict[str, Any]):
+        """Process a decoded control event from either direct SSE or Cloudflare relay."""
         event_type = event.get("type")
         logger.debug(f"Received event: {event_type}")
 
@@ -439,6 +502,16 @@ class WorkerAgent:
             await self._stop_current_job(report_cancelled=False)
         elif event_type == "job_cancel" and self.current_job and self.current_job["job_id"] == event.get("job_id"):
             await self._stop_current_job()
+        elif event_type == "switch_transport":
+            self._pending_transport_switch = event
+            if self.current_job is None:
+                self._apply_pending_transport_switch()
+            else:
+                logger.info(
+                    "Deferring transport switch to %s until active job %s finishes",
+                    event.get("transport"),
+                    self.current_job.get("job_id"),
+                )
         elif event_type == "shutdown":
             logger.info(f"Shutdown requested: {event.get('reason', 'unknown')}")
             self.shutdown_requested = True
@@ -494,8 +567,8 @@ class WorkerAgent:
             try:
                 async with httpx.AsyncClient() as client:
                     response = await client.post(
-                        f"{self.config.orchestrator_url}/api/workers/update-failed",
-                        headers={"X-Worker-Token": self.config.worker_token},
+                        f"{self.config.control_url}/api/workers/update-failed",
+                        headers=self.config.control_headers(),
                         json={"request_id": event["request_id"], "session_id": self.session_id, "error": message},
                         timeout=10,
                     )
@@ -569,8 +642,8 @@ class WorkerAgent:
         try:
             async with httpx.AsyncClient() as client:
                 response = await client.post(
-                    f"{self.config.orchestrator_url}/api/workers/{kind}-result",
-                    headers={"X-Worker-Token": self.config.worker_token},
+                    f"{self.config.control_url}/api/workers/{kind}-result",
+                    headers=self.config.control_headers(),
                     json={"request_id": request_id, **payload},
                     timeout=5,
                 )
@@ -642,8 +715,8 @@ class WorkerAgent:
         try:
             async with httpx.AsyncClient() as client:
                 response = await client.post(
-                    f"{self.config.orchestrator_url}/api/workers/job/{job['job_id']}/datasets",
-                    headers={"X-Worker-Token": self.config.worker_token},
+                    f"{self.config.control_url}/api/workers/job/{job['job_id']}/datasets",
+                    headers=self.config.control_headers(),
                     json={"request_id": request_id, "dataloader": dataloader},
                     timeout=5,
                 )
@@ -709,8 +782,8 @@ class WorkerAgent:
         try:
             async with httpx.AsyncClient() as client:
                 response = await client.post(
-                    f"{self.config.orchestrator_url}/api/workers/job/{job_id}/checkpoints",
-                    headers={"X-Worker-Token": self.config.worker_token},
+                    f"{self.config.control_url}/api/workers/job/{job_id}/checkpoints",
+                    headers=self.config.control_headers(),
                     json={"request_id": event["request_id"], field: result},
                     timeout=5,
                 )
@@ -748,8 +821,8 @@ class WorkerAgent:
         try:
             async with httpx.AsyncClient() as client:
                 response = await client.post(
-                    f"{self.config.orchestrator_url}/api/workers/job/{job_id}/checkpoint-gallery",
-                    headers={"X-Worker-Token": self.config.worker_token},
+                    f"{self.config.control_url}/api/workers/job/{job_id}/checkpoint-gallery",
+                    headers=self.config.control_headers(),
                     json={"request_id": event["request_id"], operation: result},
                     timeout=5,
                 )
@@ -801,8 +874,8 @@ class WorkerAgent:
         try:
             async with httpx.AsyncClient() as client:
                 response = await client.post(
-                    f"{self.config.orchestrator_url}/api/workers/job/{job_id}/durable-checkpoint",
-                    headers={"X-Worker-Token": self.config.worker_token},
+                    f"{self.config.control_url}/api/workers/job/{job_id}/durable-checkpoint",
+                    headers=self.config.control_headers(),
                     json=payload,
                     timeout=10,
                 )
@@ -907,11 +980,6 @@ class WorkerAgent:
         event["launch_input"] = details
         return checkpoint if replay is not None else None
 
-    def _release_resume_directory(self):
-        if self._resume_directory is not None:
-            self._resume_directory.cleanup()
-            self._resume_directory = None
-
     async def _receive_job(self, event):
         try:
             await self._start_job(event)
@@ -928,7 +996,7 @@ class WorkerAgent:
         if self._dataset_copy:
             self._dataset_copy.release()
             self._dataset_copy = None
-        self._release_resume_directory()
+        self._job_directories.close()
 
     async def _start_job(self, event: Dict[str, Any]):
         """Start a training job received from the orchestrator.
@@ -980,10 +1048,8 @@ class WorkerAgent:
         if event.get("checkpoint_source") and not event.get("worker_resume"):
             from simpletuner.checkpoint_storage import restore_worker_checkpoint
 
-            self._resume_directory = TemporaryDirectory(dir=job_dir, prefix="resume-")
-            checkpoint = await asyncio.to_thread(
-                restore_worker_checkpoint, event, delivery, self.config, Path(self._resume_directory.name)
-            )
+            resume_dir = self._job_directories.enter_context(TemporaryDirectory(dir=job_dir, prefix="resume-"))
+            checkpoint = await asyncio.to_thread(restore_worker_checkpoint, event, delivery, self.config, Path(resume_dir))
             job_config.pop("--resume_from_checkpoint", None)
             job_config["resume_from_checkpoint"] = checkpoint.name
         if resume := event.get("worker_resume"):
@@ -1003,7 +1069,7 @@ class WorkerAgent:
         dataloader = event.get("dataloader")
         if plan := event.get("dataset_copy"):
             job = self.current_job
-            lease = DatasetCopy(self.config.orchestrator_url, self.worker_id, plan)
+            lease = DatasetCopy(self.config.control_url, self.worker_id, plan)
             logger.info("Preparing %d local dataset files (%d bytes)", plan["count"], plan["bytes"])
             dataloader = await asyncio.to_thread(
                 lease.prepare, self.config, job_id, dataloader, lambda: self._stopping_job is job or self.shutdown_requested
@@ -1043,6 +1109,11 @@ class WorkerAgent:
 
         # Set up environment
         env = os.environ.copy()
+        cache_setting = "SIMPLETUNER_RANK_LOCAL_INDUCTOR_CACHE_ROOT"
+        if not event.get("group_check") and (cache_root := env.get(cache_setting)):
+            # Interrupted compiles can leave partial libraries that Inductor reuses by filename.
+            Path(cache_root).mkdir(parents=True, exist_ok=True)
+            env[cache_setting] = self._job_directories.enter_context(TemporaryDirectory(dir=cache_root, prefix="launch-"))
         self._runtime_relay = None
         if execution := event.get("runtime_execution"):
             from simpletuner.helpers.training.runtime_config.relay import RuntimeRelay
@@ -1053,7 +1124,7 @@ class WorkerAgent:
                 SIMPLETUNER_RUNTIME_EXECUTION=execution,
                 SIMPLETUNER_RUNTIME_RECOVERY=json.dumps(event["runtime_recovery"]),
             )
-            if not distributed or distributed["node_rank"] == 0:
+            if (not distributed or distributed["node_rank"] == 0) and self.config.control_url:
                 self._runtime_relay = RuntimeRelay(path, execution, job_id, self.config)
         env.pop("SIMPLETUNER_REPLAY_LOCAL_CHECKPOINT", None)
         env.pop("SIMPLETUNER_WORKER_RESUME_CHECKPOINT", None)
@@ -1064,19 +1135,30 @@ class WorkerAgent:
             env["SIMPLETUNER_WORKER_RESUME_CHECKPOINT"] = "1"
         if checkpoint is not None:
             env["SIMPLETUNER_REPLAY_LOCAL_CHECKPOINT"] = str(checkpoint)
+        upload_endpoint = event.get("upload_endpoint") or ""
         env.update(
             {
-                "SIMPLETUNER_UPLOAD_ENDPOINT": f"{self.config.orchestrator_url}{event['upload_endpoint']}",
-                "SIMPLETUNER_UPLOAD_TOKEN": event.get("upload_token", ""),
                 "CONFIG_PATH": str(config_path),
                 "SIMPLETUNER_JOB_ID": job_id,
                 "SIMPLETUNER_ACCELERATE_SIGNAL_FILE": str(self._signal_file),
-                "SIMPLETUNER_WORKER_STATUS_URL": f"{self.config.orchestrator_url}/api/workers/job/{job_id}/status",
-                "SIMPLETUNER_WORKER_TOKEN": self.config.worker_token,
+                "SIMPLETUNER_WORKER_STATUS_URL": self.transport.telemetry_status_url(job_id),
+                "SIMPLETUNER_WORKER_TOKEN": self.transport.telemetry_token(),
                 "SIMPLETUNER_CONFIG_BACKEND": "json",
             }
         )
-        if event.get("worker_session_id"):
+        if self.config.orchestrator_url and upload_endpoint:
+            env["SIMPLETUNER_UPLOAD_ENDPOINT"] = f"{self.config.orchestrator_url}{upload_endpoint}"
+            env["SIMPLETUNER_UPLOAD_TOKEN"] = event.get("upload_token", "")
+        if self.transport.mode == "direct":
+            for key in ("SIMPLETUNER_CF_RELAY_URL", "SIMPLETUNER_CF_RELAY_TOKEN", "SIMPLETUNER_CF_WORKER_TOKEN"):
+                env.pop(key, None)
+            env["SIMPLETUNER_WORKER_TRANSPORT"] = "direct"
+        env.update(self.transport.telemetry_extra_env())
+        if self.transport.mode == "cloudflare" and event.get("attempt") is not None:
+            env["SIMPLETUNER_WORKER_ATTEMPT"] = str(event["attempt"])
+        else:
+            env.pop("SIMPLETUNER_WORKER_ATTEMPT", None)
+        if self.transport.mode == "cloudflare" or event.get("worker_session_id"):
             env["SIMPLETUNER_WORKER_SESSION_ID"] = self.session_id
         else:
             env.pop("SIMPLETUNER_WORKER_SESSION_ID", None)
@@ -1218,8 +1300,9 @@ class WorkerAgent:
                 output_dir = await asyncio.to_thread(self._checkpoint_output_dir, job_dir / "config.json")
                 await return_worker_outputs(
                     output_dir,
-                    orchestrator=self.config.orchestrator_url,
+                    orchestrator=self.config.control_url,
                     worker_token=self.config.worker_token,
+                    relay_headers=self.config.relay_headers(),
                     job_id=job["job_id"],
                     still_assigned=still_assigned,
                 )
@@ -1301,9 +1384,8 @@ class WorkerAgent:
         job_id = self.current_job["job_id"]
         payload = {"status": status, "error": error}
         job = self.current_job
-        headers = {"X-Worker-Token": self.config.worker_token}
-        if job.get("worker_session_id"):
-            headers["X-Worker-Session"] = self.session_id
+        if job.get("attempt") is not None:
+            payload["attempt"] = job["attempt"]
         if status == "starting" and job.get("launch_input"):
             payload["launch_input"] = job["launch_input"]
         config_path = self._job_config_path
@@ -1322,17 +1404,11 @@ class WorkerAgent:
             payload["log_tail"] = self._log_tail
 
         group_result = job.get("distributed") and status in {"completed", "failed", "cancelled"}
+        session_id = self.session_id if self.transport.mode == "cloudflare" or job.get("worker_session_id") else None
         while self.current_job is job:
             try:
-                async with httpx.AsyncClient() as client:
-                    response = await client.post(
-                        f"{self.config.orchestrator_url}/api/workers/job/{job_id}/status",
-                        headers=headers,
-                        json=payload,
-                        timeout=10,
-                    )
-                    response.raise_for_status()
-                    return
+                await self.transport.report_job_status(job_id, payload, session_id=session_id)
+                return
             except httpx.HTTPError as exc:
                 logger.error("Failed to report job status: %s", exc)
                 if not group_result or (isinstance(exc, httpx.HTTPStatusError) and exc.response.is_client_error):
@@ -1343,9 +1419,33 @@ class WorkerAgent:
         """Send periodic heartbeats"""
         while not self.shutdown_requested:
             await self._send_heartbeat()
+            if self._pending_transport_switch and self.current_job is None:
+                previous = self.transport
+                if self._apply_pending_transport_switch():
+                    await previous.close()
+                    return
             if not self._expiry_task or self._expiry_task.done():
                 self._expiry_task = self._start_response(asyncio.to_thread(expire_dataset_copies))
             await asyncio.sleep(WORKER_HEARTBEAT_SECONDS)
+
+    async def _poll_directives(self, job_id):
+        acknowledged = self._directive_acks.get(job_id, [])
+        pending = await self.transport.directives(job_id, acknowledged)
+        self._directive_acks = {job_id: []}
+        for directive in pending:
+            if not self.current_job or self.current_job["job_id"] != job_id:
+                break
+            action = directive["action"]
+            event = {**directive["payload"], "job_id": job_id}
+            if action in ("validation", "validate", "checkpoint"):
+                event.update(type="job_manual_action", action="validation" if action == "validate" else action)
+            elif action == "cancel":
+                event.update(type="job_cancel")
+            elif action == "runtime_config":
+                event.update(type="runtime_config")
+            if action != "continue":
+                await self._handle_event(event)
+            self._directive_acks[job_id].append(directive["id"])
 
     async def _send_heartbeat(self):
         """Send heartbeat to orchestrator"""
@@ -1370,15 +1470,11 @@ class WorkerAgent:
             payload["system_metrics"] = system_metrics
 
         try:
-            async with httpx.AsyncClient() as client:
-                response = await client.post(
-                    f"{self.config.orchestrator_url}/api/workers/heartbeat",
-                    headers={"X-Worker-Token": self.config.worker_token},
-                    json=payload,
-                    timeout=10,
-                )
-                if response.is_success and payload.get("finished_inference_id") == self._finished_inference_id:
-                    self._finished_inference_id = None
+            await self.transport.send_heartbeat(payload)
+            if self.transport.mode == "cloudflare" and payload["current_job_id"]:
+                await self._poll_directives(payload["current_job_id"])
+            if payload.get("finished_inference_id") == self._finished_inference_id:
+                self._finished_inference_id = None
         except Exception as e:
             logger.warning(f"Heartbeat failed: {e}")
 
@@ -1387,8 +1483,8 @@ class WorkerAgent:
         try:
             async with httpx.AsyncClient() as client:
                 response = await client.get(
-                    f"{self.config.orchestrator_url}/api/workers/queue",
-                    headers={"X-Worker-Token": self.config.worker_token},
+                    f"{self.config.control_url}/api/workers/queue",
+                    headers=self.config.control_headers(),
                     params={"worker_id": self.worker_id},
                     timeout=10,
                 )
@@ -1403,39 +1499,9 @@ class WorkerAgent:
 def main():
     """Entry point for worker agent"""
     parser = argparse.ArgumentParser(description="SimpleTuner Worker Agent")
-    parser.add_argument(
-        "--orchestrator-url",
-        help="URL of the orchestrator panel",
-    )
-    parser.add_argument("--worker-token-file", help="Private enrollment file or saved worker credential")
-    parser.add_argument(
-        "--worker-token",
-        help="Worker authentication token",
-    )
-    parser.add_argument(
-        "--name",
-        help="Worker name (defaults to hostname)",
-    )
-    parser.add_argument(
-        "--persistent",
-        action="store_true",
-        help="Run as persistent worker (don't shutdown after job)",
-    )
-    from simpletuner.worker_protocol import parse_worker_lifetime
+    from simpletuner.cli.worker import add_worker_arguments
 
-    parser.add_argument(
-        "--max-lifetime",
-        type=parse_worker_lifetime,
-        metavar="DURATION",
-        help="Checkpoint and drain a supervised worker after this process uptime.",
-    )
-    parser.add_argument(
-        "-v",
-        "--verbose",
-        action="store_true",
-        help="Enable verbose logging",
-    )
-
+    add_worker_arguments(parser)
     args = parser.parse_args()
 
     # Configure logging

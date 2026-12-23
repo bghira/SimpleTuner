@@ -933,6 +933,9 @@ function trainerComponent() {
             return this.selectedWorkerIds.length >= 2;
         },
         configValues: {},
+        get recordDatasetType() {
+            return ({qwen4: 'text'})[this.configValues.model_family || this.configValues['--model_family']];
+        },
         showConfigJsonModal: false,
         configJsonDraft: '',
         removedConfigFields: new Set(),
@@ -1790,7 +1793,7 @@ function trainerComponent() {
             }
             const working = datasets.map((dataset) => ({ ...dataset }));
             const hasText = working.some((dataset) => (dataset?.dataset_type || '').toLowerCase() === 'text_embeds');
-            if (hasText) {
+            if (hasText || this.recordDatasetType || working.some(d => d.dataset_type === 'text' && !d.disabled)) {
                 return working;
             }
             const existingIds = new Set(working.map((d) => d.id).filter(Boolean));
@@ -1880,8 +1883,7 @@ function trainerComponent() {
                     return;
                 }
 
-                // Check instance_data_dir for local image/video/audio/conditioning datasets
-                if (type === 'local' && ['image', 'video', 'audio', 'conditioning'].includes(datasetType)) {
+                if (type === 'local' && ['image', 'video', 'audio', 'conditioning', 'text'].includes(datasetType)) {
                     if (!dataset.instance_data_dir || !dataset.instance_data_dir.trim()) {
                         validations.push({
                             field: `${id}.instance_data_dir`,
@@ -2045,7 +2047,7 @@ function trainerComponent() {
                 dataset.crop_aspect = 'square';
             }
 
-            const allowedResolutionTypes = ['pixel', 'pixel_area'];
+            const allowedResolutionTypes = ['pixel', 'pixel_area', 'area'];
             if (!allowedResolutionTypes.includes(dataset.resolution_type)) {
                 dataset.resolution_type = 'pixel';
             }
@@ -2222,16 +2224,7 @@ function trainerComponent() {
                 delete dataset.write_batch_size;
             }
 
-            if (['image', 'video', 'audio', 'caption'].includes(dataset.dataset_type)) {
-                const trainBatch = this._coerceInt(dataset.train_batch_size);
-                if (Number.isFinite(trainBatch) && trainBatch > 0) {
-                    dataset.train_batch_size = trainBatch;
-                } else {
-                    delete dataset.train_batch_size;
-                }
-            } else {
-                delete dataset.train_batch_size;
-            }
+            window.datasetBatchSize.normalize(dataset);
 
             dataset._showAdvanced = Boolean(dataset._showAdvanced);
 
@@ -2661,6 +2654,12 @@ function trainerComponent() {
                 return null;
             }
         },
+        supportsUniformFilter(dataset) {
+            if (dataset.dataset_type !== 'image') return false;
+            if (dataset.type === 'webshart') return !!dataset.webshart?.sampling_policy;
+            return dataset.type !== 'huggingface' && ['discovery', 'json'].includes(dataset.metadata_backend || 'discovery');
+        },
+
         prepareDatasetsForSave(datasets = null) {
             let source = Array.isArray(datasets) ? datasets : this.datasets;
             if (!Array.isArray(source)) {
@@ -2813,6 +2812,18 @@ function trainerComponent() {
                 }
 
                 const normalizedDatasetType = (cleaned.dataset_type || '').toLowerCase();
+                if (normalizedDatasetType !== 'image' || !cleaned.align_pixel_grid) delete cleaned.align_pixel_grid;
+                if (!this.supportsUniformFilter(cleaned) || !cleaned.exclude_uniform_images) delete cleaned.exclude_uniform_images;
+                window.datasetBatchSize.normalize(cleaned);
+                const batchError = window.datasetBatchSize.error(cleaned);
+                if (batchError) validationErrors[datasetId + '.train_batch_size'] = batchError;
+
+                if (normalizedDatasetType === 'text') {
+                    if (!cleaned.record_file) delete cleaned.record_file;
+                    const keys = ['id', 'type', 'dataset_type', 'instance_data_dir', 'record_file', 'disabled', 'shuffle', 'repeats',
+                                  'probability', 'train_batch_size', 'start_step', 'start_epoch', 'end_step', 'end_epoch'];
+                    return Object.fromEntries(keys.filter(key => cleaned[key] != null).map(key => [key, cleaned[key]]));
+                }
                 if (cleaned.maximum_image_size && !cleaned.target_downsample_size && !cleaned.disabled) {
                     validationErrors[datasetId + '.target_downsample_size'] = 'Set a downsample target when using a maximum size.';
                 }
@@ -2916,7 +2927,7 @@ function trainerComponent() {
                     cleaned.crop_aspect = 'square';
                 }
 
-                const allowedResolutionTypes = ['pixel', 'pixel_area'];
+                const allowedResolutionTypes = ['pixel', 'pixel_area', 'area'];
                 if (!allowedResolutionTypes.includes(cleaned.resolution_type)) {
                     cleaned.resolution_type = 'pixel';
                 }
@@ -3093,17 +3104,6 @@ function trainerComponent() {
                     } else {
                         delete cleaned[key];
                     }
-                }
-
-                if (['image', 'video', 'audio', 'caption'].includes(normalizedDatasetType)) {
-                    const trainBatchSize = this._coerceInt(dataset.train_batch_size);
-                    if (Number.isFinite(trainBatchSize) && trainBatchSize > 0) {
-                        cleaned.train_batch_size = trainBatchSize;
-                    } else {
-                        delete cleaned.train_batch_size;
-                    }
-                } else {
-                    delete cleaned.train_batch_size;
                 }
 
                 if (['image', 'video'].includes(cleaned.dataset_type)) {
@@ -5229,6 +5229,7 @@ function trainerComponent() {
             const icons = {
                 'image': '🖼️',
                 'caption': '💬',
+                'text': '📝',
                 'audio': '🎵',
                 'video': '🎬',
                 'conditioning': '🎨',
@@ -5409,9 +5410,15 @@ function trainerComponent() {
             const bare = this.toBareConfigKey(key);
             delete this.activeEnvironmentConfig[bare];
             delete this.configValues[bare];
-            this.activeEnvironmentConfig[key] = value;
-            this.configValues[key] = value;
-            this.removedConfigFields.delete(key);
+            if (key === '--eval_dataset_id' && Array.isArray(value) && !value.length) {
+                delete this.activeEnvironmentConfig[key];
+                delete this.configValues[key];
+                this.removedConfigFields.add(key);
+            } else {
+                this.activeEnvironmentConfig[key] = value;
+                this.configValues[key] = value;
+                this.removedConfigFields.delete(key);
+            }
             this.changedFieldNames.add(key);
         },
 

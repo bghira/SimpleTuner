@@ -28,11 +28,7 @@ apt -y install python3.13 python3.13-venv
 
 ### Container image dependencies
 
-For CUDA 12.x images:
-
-```bash
-apt -y install nvidia-cuda-toolkit-12-8
-```
+If you need to compile CUDA extensions, follow the [CUDA toolchain setup](../INSTALL.md#cuda-extensions).
 
 ## Installation
 

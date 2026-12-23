@@ -28,7 +28,7 @@ class ServerStartupIntegrationTest(unittest.TestCase):
         app = create_app(mode=ServerMode.TRAINER)
         self.assertIsNotNone(app)
 
-        with TestClient(app) as client:
+        with TestClient(app, client=("127.0.0.1", 50000)) as client:
             # Verify health endpoint
             response = client.get("/health")
             self.assertEqual(response.status_code, 200)
@@ -51,7 +51,7 @@ class ServerStartupIntegrationTest(unittest.TestCase):
         app = create_app(mode=ServerMode.UNIFIED)
         self.assertIsNotNone(app)
 
-        with TestClient(app) as client:
+        with TestClient(app, client=("127.0.0.1", 50000)) as client:
             # Verify health endpoint
             response = client.get("/health")
             self.assertEqual(response.status_code, 200)

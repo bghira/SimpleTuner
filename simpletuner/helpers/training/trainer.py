@@ -69,6 +69,7 @@ from simpletuner.helpers.ramtorch import profiling as ramtorch_profile
 from simpletuner.helpers.scheduled_sampling.rollout import apply_scheduled_sampling_rollout
 from simpletuner.helpers.training import _flatten_parameters, trainable_parameter_count
 from simpletuner.helpers.training.attention_backend import AttentionBackendController, AttentionPhase
+from simpletuner.helpers.training.autoregressive import AutoregressiveEvaluation, TextValidation
 from simpletuner.helpers.training.custom_schedule import PeRFlowScheduler, get_lr_scheduler
 from simpletuner.helpers.training.deepspeed import prepare_model_for_deepspeed
 from simpletuner.helpers.training.deepspeed_optimizers import DEFAULT_OPTIMIZER as DS_DEFAULT_OPTIMIZER
@@ -108,10 +109,10 @@ from simpletuner.helpers.training.quantisation import (
     MANUAL_FP8_NATIVE_PRESETS,
     MANUAL_TRANSFORMERENGINE_PRESETS,
     PIPELINE_ONLY_PRESETS,
-    PIPELINE_QUANTIZATION_PRESETS,
     mark_fp8_native_ddp_ignore_params,
     mark_torchao_ddp_ignore_params,
     mark_transformerengine_ddp_ignore_params,
+    pipeline_quantization_presets,
 )
 from simpletuner.helpers.training.reporting import normalize_report_to, report_to_contains, report_to_tokens
 from simpletuner.helpers.training.runtime_config import RuntimeConfigController
@@ -222,11 +223,6 @@ from simpletuner.helpers.training.context_parallel import (
 )
 
 try:
-    from lycoris import LycorisNetwork
-except:
-    print("[ERROR] Lycoris not available. Please install.")
-
-try:
     from peft_singlora import update_singlora_global_step
 except:
     pass
@@ -245,7 +241,13 @@ from peft.utils import get_peft_model_state_dict
 from tqdm.auto import tqdm
 
 from simpletuner.helpers.models.anyflow2 import uses_wan_reference_precision
-from simpletuner.helpers.models.common import ImageModelFoundation, ModelFoundation, VideoModelFoundation
+from simpletuner.helpers.models.common import (
+    ImageModelFoundation,
+    ModelFoundation,
+    PipelineTypes,
+    PredictionTypes,
+    VideoModelFoundation,
+)
 from simpletuner.helpers.training.ema import EMAModel
 
 is_optimi_available = False
@@ -2527,6 +2529,7 @@ class Trainer:
         self.guidance_values_list = []
         self.train_loss = 0.0
         self.train_diffusion_loss = 0.0
+        self.model_loss_metrics = {}
         self.bf = None
         self.grad_norm = None
         self.extra_lr_scheduler_kwargs = {}
@@ -2553,7 +2556,9 @@ class Trainer:
 
         gguf_requested = any(_is_gguf_path(path) for path in base_paths if path)
         pipeline_only_precision = base_model_precision in PIPELINE_ONLY_PRESETS
-        pipeline_capable_precision = base_model_precision in PIPELINE_QUANTIZATION_PRESETS
+        pipeline_capable_precision = base_model_precision in pipeline_quantization_presets(
+            getattr(self.config, "model_family", None)
+        )
         base_pipeline_precision = pipeline_only_precision or (quantize_via_pipeline and pipeline_capable_precision)
         self.config.is_quanto = False
         self.config.is_torchao = False
@@ -3142,29 +3147,11 @@ class Trainer:
                     if not pipeline_base_quantization:
                         self.quantise_model(ema=self.ema_model, args=self.config)
                     return
-                self.quantise_model(
-                    model=(
-                        None
-                        if preprocessing_models_only or pipeline_base_quantization
-                        else self.model.unwrap_model(model=self.model.model)
-                    ),
-                    text_encoders=None,
-                    controlnet=None,
-                    ema=self.ema_model if not pipeline_base_quantization else None,
-                    args=self.config,
-                )
-
-                self.quantise_model(
-                    model=(
-                        None
-                        if preprocessing_models_only or pipeline_base_quantization
-                        else self.model.get_trained_component()
-                    ),
-                    text_encoders=self.model.text_encoders,
-                    controlnet=None,
-                    ema=None,
-                    args=self.config,
-                )
+                base = None if preprocessing_models_only else self.model.unwrap_model(model=self.model.model)
+                self.quantise_model(model=base, text_encoders=self.model.text_encoders, ema=self.ema_model, args=self.config)
+                component = None if preprocessing_models_only else self.model.get_trained_component()
+                if component is not None and component is not base:
+                    self.quantise_model(model=component, args=self.config)
         elif self.config.is_torchao:
             with self.accelerator.local_main_process_first():
                 if ema_only:
@@ -3483,38 +3470,32 @@ class Trainer:
                         "temporal compression blending frames across timestep boundaries."
                     )
 
-            multiplier = int(self.lycoris_config.get("multiplier", 1))
-            linear_dim = int(self.lycoris_config.get("linear_dim", 4))
-            linear_alpha = int(self.lycoris_config.get("linear_alpha", 1))
-            tlora_min_rank = int(self.lycoris_config.get("tlora_min_rank", 1))
-            tlora_alpha = float(self.lycoris_config.get("tlora_alpha", 1.0))
-            apply_preset = self.lycoris_config.get("apply_preset", None)
-            if apply_preset is not None and apply_preset != {}:
-                if self.model.supports_grounding() and getattr(self.model, "_data_has_grounding", False):
-                    gligen_targets = self.model.GLIGEN_LYCORIS_TARGET
-                    apply_preset["target_module"] = gligen_targets
-                    if "module_algo_map" in apply_preset:
-                        algo_settings = next(iter(apply_preset["module_algo_map"].values()), {})
-                        apply_preset["module_algo_map"] = {t: dict(algo_settings) for t in gligen_targets}
-                    logger.info(f"GLIGEN: overriding LyCORIS target_module to {gligen_targets}")
-                LycorisNetwork.apply_preset(apply_preset)
-
-            # Remove the positional arguments we extracted.
-            keys_to_remove = ["multiplier", "linear_dim", "linear_alpha", "tlora_min_rank", "tlora_alpha"]
-            for key in keys_to_remove:
-                if key in self.lycoris_config:
-                    del self.lycoris_config[key]
+            network_kwargs = self.lycoris_config.copy()
+            multiplier = float(network_kwargs.pop("multiplier", 1))
+            linear_dim = int(network_kwargs.pop("linear_dim", 4))
+            linear_alpha = float(network_kwargs.pop("linear_alpha", 1))
+            tlora_min_rank = int(network_kwargs.pop("tlora_min_rank", 1))
+            tlora_alpha = float(network_kwargs.pop("tlora_alpha", 1.0))
+            apply_preset = self.model.lycoris_preset(self.lycoris_config)
+            network_kwargs.pop("apply_preset", None)
+            if apply_preset and self.model.supports_grounding() and getattr(self.model, "_data_has_grounding", False):
+                gligen_targets = self.model.GLIGEN_LYCORIS_TARGET
+                apply_preset = dict(apply_preset, target_module=gligen_targets)
+                if "module_algo_map" in apply_preset:
+                    algo_settings = next(iter(apply_preset["module_algo_map"].values()), {})
+                    apply_preset["module_algo_map"] = {t: dict(algo_settings) for t in gligen_targets}
+                logger.info(f"GLIGEN: overriding LyCORIS target_module to {gligen_targets}")
 
             logger.info("Using lycoris training mode")
             self._send_webhook_msg(message="Using lycoris training mode.")
 
-            if "bypass_mode" not in self.lycoris_config:
+            if "bypass_mode" not in network_kwargs:
                 from simpletuner.helpers.models.ideogram.quantized_loading import Fp8Linear
 
                 component = self.model.get_trained_component()
                 if any(isinstance(module, Fp8Linear) for module in component.modules()):
                     logger.info("Enabling LyCORIS bypass_mode for Ideogram FP8 Linear layers.")
-                    self.lycoris_config["bypass_mode"] = True
+                    network_kwargs["bypass_mode"] = True
 
             if self.model.supports_grounding() and getattr(self.model, "_data_has_grounding", False):
                 component = self.model.get_trained_component()
@@ -3553,31 +3534,44 @@ class Trainer:
                         gligen_count = sum(1 for m in component.modules() if isinstance(m, GatedSelfAttentionDense))
                         logger.info(f"GLIGEN: post-hoc injection complete, {gligen_count} fuser layers")
 
-            if self.config.init_lora is not None:
-                from lycoris import create_lycoris_from_weights
+            from simpletuner.helpers.training.lycoris import lycoris_preset_scope
+            from simpletuner.helpers.training.lycoris_lokr import patch_lokr_bypass
 
-                self.lycoris_wrapped_network = create_lycoris_from_weights(
-                    multiplier,
-                    self.config.init_lora,
-                    self.model.get_trained_component(),
-                    weights_sd=None,
-                    **self.lycoris_config,
-                )[0]
-            else:
-                self.lycoris_wrapped_network = create_lycoris(
-                    self.model.get_trained_component(),
-                    multiplier,
-                    linear_dim,
-                    linear_alpha,
-                    **self.lycoris_config,
-                )
+            with lycoris_preset_scope(apply_preset):
+                if self.config.init_lora is not None:
+                    from lycoris import create_lycoris_from_weights
 
-                if self.config.init_lokr_norm is not None:
-                    init_lokr_network_with_perturbed_normal(
-                        self.lycoris_wrapped_network,
-                        scale=self.config.init_lokr_norm,
+                    self.lycoris_wrapped_network = create_lycoris_from_weights(
+                        multiplier,
+                        self.config.init_lora,
+                        self.model.get_trained_component(),
+                        weights_sd=None,
+                        **network_kwargs,
+                    )[0]
+                else:
+                    self.lycoris_wrapped_network = create_lycoris(
+                        self.model.get_trained_component(),
+                        multiplier,
+                        linear_dim,
+                        linear_alpha,
+                        **network_kwargs,
                     )
 
+                    if self.config.init_lokr_norm is not None:
+                        init_lokr_network_with_perturbed_normal(
+                            self.lycoris_wrapped_network,
+                            scale=self.config.init_lokr_norm,
+                        )
+
+            if not self.lycoris_wrapped_network.loras:
+                raise ValueError("No LyCORIS modules matched the model. Check the target modules and names in apply_preset.")
+            if getattr(self.config, "model_family", None) == "qwen4" and (
+                self.config.is_quantized or self._ramtorch_enabled()
+            ):
+                # Loading existing LoKr weights ignores the network constructor options.
+                for adapter in self.lycoris_wrapped_network.loras:
+                    adapter.bypass_mode = True
+            patch_lokr_bypass(self.lycoris_wrapped_network.loras)
             self.lycoris_wrapped_network.apply_to()
             if self.lycoris_config.get("algo") == "tlora":
                 self._tlora_active = True
@@ -4786,11 +4780,25 @@ class Trainer:
             not eval_loss_disable
             and (_normalize_interval(eval_step_interval, int) or _normalize_interval(eval_epoch_interval, float))
         )
+        language = getattr(self.model, "DEFAULT_PIPELINE_TYPE", None) is PipelineTypes.LANGUAGE
+        metric = getattr(self.config, "evaluation_type", None)
+        autoregressive = getattr(self.model, "PREDICTION_TYPE", None) is PredictionTypes.AUTOREGRESSIVE_NEXT_TOKEN
+        if (autoregressive and metric == "clip") or (not language and metric == "text"):
+            raise ValueError("Use evaluation_type=text for language models and clip for image models.")
+        model_evaluator = ModelEvaluator.from_config(args=self.config)
         if has_eval_schedule:
             from simpletuner.helpers.training.validation import Evaluation
 
-            self.evaluation = Evaluation(accelerator=self.accelerator)
-        model_evaluator = ModelEvaluator.from_config(args=self.config)
+            if autoregressive:
+                self.evaluation = AutoregressiveEvaluation(self.accelerator, model_evaluator)
+            else:
+                self.evaluation = Evaluation(accelerator=self.accelerator)
+        if language:
+            metadata = self.validation_prompt_metadata or {}
+            prompts = [entry for entry in metadata.get("validation_prompts", []) if entry.prompt.strip()]
+            self.validation = TextValidation(self.accelerator, self.model, self.config, prompts) if prompts else None
+            self.accelerator.wait_for_everyone()
+            return
         weight_dtype = getattr(self.config, "weight_dtype", torch.float32)
         use_deepspeed_optimizer = getattr(self.config, "use_deepspeed_optimizer", False)
         self.validation = Validation(
@@ -5543,6 +5551,18 @@ class Trainer:
         # Get the block swap manager if it exists
         block_swap_manager = getattr(model, "_musubi_block_swap", None)
 
+        # Transformers models can nest the decoder stack below a multimodal backbone.
+        block_path = getattr(model, "musubi_block_container", None)
+        if block_path and block_swap_manager is not None:
+            parent = model
+            for part in block_path.split("."):
+                parent._apply(lambda tensor: tensor.to(target_device), recurse=False)
+                for name, child in parent.named_children():
+                    if name != part:
+                        block_swap_manager.move_module(child, target_device)
+                parent = parent.get_submodule(part)
+            model = parent
+
         # Collect all transformer blocks in the same order as the musubi manager
         # For Kandinsky: text_transformer_blocks + visual_transformer_blocks
         # For Flux: transformer_blocks + single_transformer_blocks
@@ -5943,6 +5963,7 @@ class Trainer:
             loss_value = self._normalize_metric_value(getattr(self, "train_loss", None))
             if loss_value is not None:
                 metrics["loss"] = loss_value
+            metrics.update(getattr(self, "model_loss_metrics", {}))
             parent_loss_value = self._normalize_metric_value(parent_loss)
             if parent_loss_value is not None:
                 metrics["parent_loss"] = parent_loss_value
@@ -6877,7 +6898,8 @@ class Trainer:
         if should_validate:
             self.mark_optimizer_eval()
             AttentionBackendController.apply(self.config, AttentionPhase.EVAL)
-            self.disable_gradient_checkpointing()
+            if not isinstance(self.validation, TextValidation):
+                self.disable_gradient_checkpointing()
 
         try:
             self.validation.run_validations(
@@ -6894,10 +6916,12 @@ class Trainer:
             root_logger = logging.getLogger()
             root_logger.exception(f"Validation run failed at step {step}: {error}")
 
-        if should_validate:
-            AttentionBackendController.apply(self.config, AttentionPhase.TRAIN)
-            self.enable_gradient_checkpointing()
-            self.mark_optimizer_train()
+        finally:
+            if should_validate:
+                AttentionBackendController.apply(self.config, AttentionPhase.TRAIN)
+                if not isinstance(self.validation, TextValidation):
+                    self.enable_gradient_checkpointing()
+                self.mark_optimizer_train()
 
         return should_validate
 
@@ -6954,7 +6978,9 @@ class Trainer:
 
     @staticmethod
     def _registered_training_datasets():
-        return StateTracker.get_datasets(DatasetType.IMAGE, DatasetType.VIDEO, DatasetType.AUDIO, DatasetType.CAPTION)
+        return StateTracker.get_datasets(
+            DatasetType.IMAGE, DatasetType.VIDEO, DatasetType.AUDIO, DatasetType.CAPTION, DatasetType.TEXT
+        )
 
     def _training_datasets(self):
         eval_ids = selected_dataset_ids(getattr(self.config, "eval_dataset_id", None))
@@ -6964,12 +6990,18 @@ class Trainer:
             if dataset.training_dataloader is not None and name not in eval_ids
         }
 
+    def _loss_metrics(self, loss, diffusion_loss, loss_logs):
+        metrics = {"loss": loss.detach(), "diffusion_loss": diffusion_loss.detach() if diffusion_loss is not None else None}
+        for key in self.model.PROGRESS_LOSS_KEYS:
+            value = (loss_logs or {}).get(key)
+            metrics[key] = value.detach() if value is not None else None
+        return metrics
+
     def _record_accumulated_losses(self, loss_window):
-        train_loss, diffusion_loss = reduce_accumulated_losses(
-            loss_window, self.config.gradient_accumulation_steps, self.accelerator
-        )
-        self.train_loss += train_loss
-        self.train_diffusion_loss += diffusion_loss
+        reduced = reduce_accumulated_losses(loss_window, self.config.gradient_accumulation_steps, self.accelerator)
+        self.train_loss += reduced.pop("loss")
+        self.train_diffusion_loss += reduced.pop("diffusion_loss", 0.0)
+        self.model_loss_metrics = reduced
         loss_window.clear()
 
     def _acknowledge_training_batch(self, dataset_id, epoch, *, mixer_state, dataset, continuation):
@@ -6989,6 +7021,8 @@ class Trainer:
                     # Evaluation runs on the main process. Its forward must not broadcast DDP buffers.
                     self.model.set_prepared_model(model.module)
                     stack.callback(self.model.set_prepared_model, model)
+            if isinstance(self.evaluation, AutoregressiveEvaluation):
+                return self.evaluation.execute_eval(model=self.model, prepare_batch=self.prepare_batch)
             return self.evaluation.execute_eval(
                 prepare_batch=self.prepare_batch,
                 model_predict=self.model_predict,
@@ -7215,7 +7249,7 @@ class Trainer:
                             fault_type="circuit_open",
                             gpu_index=self.gpu_circuit_breaker._state.last_failure_gpu_index,
                         )
-                with self.accelerator.accumulate(*training_models):
+                with self.accelerator.accumulate(*training_models), self.model.training_step_context():
                     if self.model.uses_noise_schedule():
                         batch_label = "latents"
                         bsz = prepared_batch["latents"].shape[0]
@@ -7323,9 +7357,8 @@ class Trainer:
                             f"filepaths={batch_filepaths}, loss_logs={loss_logs_context})."
                         )
 
-                    loss_window.append(
-                        (loss.detach(), diffusion_loss.detach() if aux_loss_logs is not None else None, int(bsz))
-                    )
+                    metrics = self._loss_metrics(loss, diffusion_loss if aux_loss_logs is not None else None, loss_logs)
+                    loss_window.append((int(bsz), metrics))
                     # Backpropagate
                     self.grad_norm = None
                     if not self.config.disable_accelerator:
@@ -7554,6 +7587,7 @@ class Trainer:
                         wandb_logs["diffusion_loss"] = self.train_diffusion_loss
                     if loss_logs is not None:
                         wandb_logs.update(loss_logs)
+                    wandb_logs.update(self.model_loss_metrics)
                     self._update_grad_metrics(wandb_logs, is_regularisation_data=is_regularisation_data)
                     if self.validation is not None and hasattr(self.validation, "evaluation_result"):
                         eval_result = self.validation.get_eval_result()
@@ -7713,14 +7747,25 @@ class Trainer:
                     # here we might run eval loss calculations.
                     if self.evaluation is not None and self.evaluation.would_evaluate(self.state):
                         self.mark_optimizer_eval()
-                        all_accumulated_losses = self._execute_eval_loss()
+                        try:
+                            all_accumulated_losses = self._execute_eval_loss()
+                        finally:
+                            self.mark_optimizer_train()
                         if all_accumulated_losses:
                             tracker_table = self.evaluation.generate_tracker_table(
                                 all_accumulated_losses=all_accumulated_losses
                             )
                             logger.debug(f"Tracking information: {tracker_table}")
                             wandb_logs.update(tracker_table)
-                        self.mark_optimizer_train()
+                            if isinstance(self.evaluation, AutoregressiveEvaluation):
+                                self._emit_event(
+                                    {
+                                        "type": "training.metric",
+                                        "title": "Next-token evaluation",
+                                        "message": f"Held-out loss {tracker_table['loss/val/pooled']:.4f}",
+                                        "data": {"global_step": self.state["global_step"], "metrics": tracker_table},
+                                    }
+                                )
 
                     try:
                         self.accelerator.log(
@@ -7741,6 +7786,9 @@ class Trainer:
                     "lr": float(self.lr),
                 }
                 progress_logs = dict(logs)
+                if self.accelerator.sync_gradients:
+                    progress_logs.update(self.model_loss_metrics)
+                    self.model_loss_metrics = {}
                 if "prodigy" in self.config.optimizer:
                     _pg = self.optimizer.param_groups[0]
                     _d_val = float(_pg.get("d", 0.0))
@@ -7922,13 +7970,14 @@ class Trainer:
                 self._emit_event(event)
                 if self.validation is not None:
                     AttentionBackendController.apply(self.config, AttentionPhase.EVAL)
-                    self.disable_gradient_checkpointing()
+                    if not isinstance(self.validation, TextValidation):
+                        self.disable_gradient_checkpointing()
                     # Emit validation start lifecycle event for final validations
                     validation_start_event = lifecycle_stage_event(
                         key="final_validation",
                         label="Running Final Validations",
                         status="running",
-                        message="Generating final validation images...",
+                        message="Generating final validation samples...",
                         job_id=self.job_id,
                     )
                     self._emit_event(validation_start_event)
@@ -7945,7 +7994,7 @@ class Trainer:
                         key="final_validation",
                         label="Running Final Validations",
                         status="completed",
-                        message="Final validation images completed",
+                        message="Final validation samples completed",
                         job_id=self.job_id,
                     )
                     self._emit_event(validation_completed_event)

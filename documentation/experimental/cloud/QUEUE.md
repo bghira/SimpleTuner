@@ -17,6 +17,8 @@ When you submit a cloud training job, it's added to the queue and processed base
 
 Open **Job Queue** and choose **Queued** for pending jobs or **Approvals** to review requests. Administrators can change concurrency under **Scheduler → Limits** and manage polling, dispatch and cleanup under **Scheduler → Operations**. The runtime chart on **Job Queue** follows the selected source, status, and period.
 
+Viewers without approval permission see **Waiting**.
+
 | Metric | Description |
 |--------|-------------|
 | **Queued** | Jobs waiting to run |
@@ -60,7 +62,7 @@ This prevents one user from consuming all available slots.
 Admins can update limits via the queue panel or API:
 
 ```bash
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{"max_concurrent": 10, "user_max_concurrent": 3}'
 ```
@@ -224,11 +226,11 @@ Deletes queue entries that:
 
 ```bash
 # Clean up entries older than 7 days
-curl -X POST "http://localhost:8000/api/queue/cleanup?days=7" \
+curl -X POST "http://localhost:8001/api/queue/cleanup?days=7" \
   -H "Authorization: Bearer $ADMIN_TOKEN"
 
 # Clean up entries older than 90 days (quarterly cleanup)
-curl -X POST "http://localhost:8000/api/queue/cleanup?days=90" \
+curl -X POST "http://localhost:8001/api/queue/cleanup?days=90" \
   -H "Authorization: Bearer $ADMIN_TOKEN"
 ```
 
@@ -279,38 +281,9 @@ Active jobs (pending, running, blocked) are never removed by cleanup.
 
 ### Database Schema
 
-Queue and job entries are stored in the unified SQLite database (`~/.simpletuner/cloud/jobs.db`):
+Queue entries, job history and provider settings share `<state root>/cloud/jobs.db`. See [Database location](OPERATIONS_TUTORIAL.md#database-location) to find the state root used by your server.
 
-```sql
-CREATE TABLE queue (
-    id INTEGER PRIMARY KEY,
-    job_id TEXT UNIQUE NOT NULL,
-    user_id INTEGER,
-    team_id TEXT,
-    provider TEXT DEFAULT 'replicate',
-    config_name TEXT,
-    priority INTEGER DEFAULT 10,
-    priority_override INTEGER,
-    status TEXT DEFAULT 'pending',
-    position INTEGER DEFAULT 0,
-    queued_at TEXT NOT NULL,
-    started_at TEXT,
-    completed_at TEXT,
-    estimated_cost REAL DEFAULT 0.0,
-    requires_approval INTEGER DEFAULT 0,
-    approval_id INTEGER,
-    attempt INTEGER DEFAULT 1,
-    max_attempts INTEGER DEFAULT 3,
-    error_message TEXT,
-    metadata TEXT,
-    -- GPU allocation (schema v3)
-    allocated_gpus TEXT,          -- JSON array of device indices, e.g., "[0,1]"
-    job_type TEXT DEFAULT 'cloud', -- "local" or "cloud"
-    num_processes INTEGER DEFAULT 1 -- Number of GPUs required
-);
-```
-
-The schema version is currently **v3**. Migrations run automatically on startup.
+The `jobs` table stores queue fields with each job. Provider settings are in `provider_config`. The server applies schema migrations on startup.
 
 ## Local GPU Concurrency
 
@@ -425,7 +398,7 @@ Example:
 
 ```bash
 # Allow up to 2 local jobs using up to 6 GPUs total
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{"local_gpu_max_concurrent": 6, "local_job_max_concurrent": 2}'
 ```
@@ -477,7 +450,7 @@ Queue concurrency limits are configured via the API and persisted in the queue d
 **Via API:**
 
 ```bash
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{
     "max_concurrent": 5,
@@ -526,7 +499,7 @@ Jobs without a `team_id` are not subject to team limits.
 **Via API:**
 
 ```bash
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{
     "max_concurrent": 10,
@@ -564,7 +537,7 @@ Jobs waiting longer than `starvation_threshold_minutes` receive a priority boost
 
 When an authenticated Replicate submission to `POST /api/cloud/jobs/submit` matches a rule or a `require_approval` quota, the response has `status: "pending_approval"`. SimpleTuner encrypts the submitted inputs and holds the request for up to 24 hours. No prediction runs and no concurrency slot stays reserved while it waits.
 
-A different authorized reviewer can use Administration → Approvals or the API below. Quota exceptions require an administrator. Approval rechecks the submitter’s permissions, price, hardware, quotas and shared budget. A higher estimate requires a new review. Rejection or expiry ends the request without a launch.
+A different authorized reviewer can use **Job Queue → Approvals** or the API below. Quota exceptions require an administrator. Approval rechecks the submitter’s permissions, price, hardware, quotas and shared budget. A higher estimate requires a new review. Rejection or expiry ends the request without a launch.
 
 ```http
 GET /api/approvals/requests?pending_only=true
@@ -587,7 +560,7 @@ See [Enterprise Guide](../server/ENTERPRISE.md) for approval rule configuration.
 
 Check concurrency limits:
 ```bash
-curl http://localhost:8000/api/queue/stats
+curl http://localhost:8001/api/queue/stats
 ```
 
 If `running` equals `max_concurrent`, jobs are waiting for slots.
@@ -605,7 +578,7 @@ If not visible, the scheduler may have failed to start.
 
 Check if it was completed or failed:
 ```bash
-curl "http://localhost:8000/api/queue?include_completed=true"
+curl "http://localhost:8001/api/queue?include_completed=true"
 ```
 
 ## See Also

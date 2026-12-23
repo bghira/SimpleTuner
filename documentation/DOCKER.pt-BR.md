@@ -7,15 +7,19 @@ Esta configuração Docker fornece um ambiente abrangente para executar o Simple
 Estes comandos baixam a imagem com CUDA 13.2 e iniciam a interface web em uma máquina Linux x86-64 com acesso à GPU NVIDIA pelo Docker.
 
 ```bash
-docker pull ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
-docker run --gpus all -p 127.0.0.1:8001:8001 ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
+docker pull ghcr.io/bghira/simpletuner:5.2.0-cu132-vast.1
+docker run --gpus all -p 127.0.0.1:8001:8001 ghcr.io/bghira/simpletuner:5.2.0-cu132-vast.1
 ```
 
 Abra a [interface web](http://localhost:8001) na máquina que executa o Docker. Consulte as tags publicadas no [GitHub Container Registry](https://ghcr.io/bghira/simpletuner).
 
+Selecione **Development** ao registrar um worker da Vast.ai ou em **GPU Workers → Configure Worker → Storage → Image profile**. Confira a versão antes de confirmar. A reconstrução do contêiner apaga arquivos fora dos volumes montados. Se a instância não existir mais, a escolha valerá para a próxima locação.
+
+`ghcr.io/bghira/simpletuner-devel:5.2.0-cu132-vast.1` — Os dois repositórios oferecem a mesma imagem completa para esta primeira tag. As próximas versões usam uma imagem padrão menor.
+
 ## Recursos do contêiner
 
-- **Imagem base com CUDA habilitado**: Construída a partir de `nvidia/cuda:13.2.1-devel-ubuntu24.04` para suportar aplicações aceleradas por GPU.
+- Standard inclui o compilador CUDA para extensões de treinamento. Development acrescenta Nsight Systems, Nsight Compute, CUDA-GDB e Compute Sanitizer.
 - Git, Git LFS, FFmpeg, SSH e o compilador necessário para extensões CUDA.
 - Python 3.12 e as mesmas dependências PyTorch para CUDA 13.2 do extra CUDA do projeto. O build instala o checkout atual.
 - As credenciais do Hugging Face e do W&B são lidas das variáveis de ambiente em tempo de execução.
@@ -33,6 +37,7 @@ Clone o repositório e navegue até o diretório que contém o Dockerfile. Const
 
 ```bash
 docker build --platform linux/amd64 -t simpletuner .
+docker build --platform linux/amd64 --build-arg IMAGE_VARIANT=devel -t simpletuner-devel .
 ```
 
 ### 2. Executando o contêiner
@@ -40,17 +45,17 @@ docker build --platform linux/amd64 -t simpletuner .
 Para executar o contêiner com suporte a GPU, execute:
 
 ```bash
-docker run --gpus all -it -p 22:22 -p 127.0.0.1:8001:8001 simpletuner
+docker run --gpus all -it -p 127.0.0.1:8001:8001 simpletuner
 ```
 
-O contêiner inicia a WebUI na porta 8001. Abra `http://localhost:8001` no host do Docker. A porta 22 fornece acesso SSH quando uma chave pública está configurada.
+A WebUI está disponível em `http://localhost:8001` no host do Docker. Para usar o SSH, mapeie a porta 22 do contêiner para uma porta local e forneça uma chave pública.
 
 ### 3. Variáveis de ambiente
 
 Para facilitar a integração com ferramentas externas, o contêiner suporta variáveis de ambiente para os tokens do Hugging Face e WandB. Passe-as em tempo de execução da seguinte forma:
 
 ```bash
-docker run --gpus all -e HF_TOKEN='your_token' -e WANDB_API_KEY='your_token' -it -p 22:22 -p 127.0.0.1:8001:8001 simpletuner
+docker run --gpus all -e HF_TOKEN='your_token' -e WANDB_API_KEY='your_token' -it -p 127.0.0.1:8001:8001 simpletuner
 ```
 
 ### 4. Volumes de dados
@@ -58,12 +63,20 @@ docker run --gpus all -e HF_TOKEN='your_token' -e WANDB_API_KEY='your_token' -it
 Para armazenamento persistente e compartilhamento de dados entre o host e o contêiner, monte um volume de dados:
 
 ```bash
-docker run --gpus all -v /path/on/host:/workspace -it -p 22:22 -p 127.0.0.1:8001:8001 simpletuner
+docker run --gpus all -v /path/on/host:/workspace -it -p 127.0.0.1:8001:8001 simpletuner
 ```
 
 ### 5. Acesso SSH
 
-A imagem só inicia o SSH no modo servidor e se você fornecer uma chave pública. Use `SSH_PUBLIC_KEY` no Vast.ai ou `PUBLIC_KEY` no Runpod. Para comandos manuais, configure as credenciais no shell quando precisar.
+A imagem criada acima inicia o `sshd` com qualquer comando. Ela executa `ssh-keygen -A` para criar as chaves de host ausentes e dar uma identidade própria a cada contêiner. Defina `SIMPLETUNER_DISABLE_SSH=1` para pular a configuração do SSH. O SimpleTuner faz isso automaticamente ao implantar workers na Vast.ai.
+
+O login exige uma chave pública. Use `SSH_PUBLIC_KEY` (Vast.ai) ou `PUBLIC_KEY` (Runpod), ou monte `~/.ssh/authorized_keys` no contêiner. Se nenhuma das variáveis estiver definida, você pode adicionar chaves após a inicialização. O login por senha está desativado. A versão publicada `5.2.0-cu132-vast.1` só inicia o SSH com `simpletuner server` quando uma variável de chave está definida.
+
+Na Vast.ai, selecione o [modo Entrypoint](https://docs.vast.ai/guides/instances/docker-environment#launch-modes) (`args`) para usar essas configurações. Os modos SSH e Jupyter substituem o entrypoint. Se a Vast informar `no hostkeys available`, adicione o comando abaixo a **On-start Script** para gerar as chaves e tentar iniciar o SSH novamente.
+
+```bash
+mkdir -p /etc/ssh /run/sshd && ssh-keygen -A && service ssh start
+```
 
 ### 6. Usando SimpleTuner
 
@@ -78,10 +91,11 @@ Para configuração e setup, consulte a [documentação de instalação](INSTALL
 
 ### Executar a imagem como worker de GPU
 
-Forneça a URL do orquestrador e a credencial do worker no ambiente do contêiner. O worker roda em primeiro plano sem iniciar a interface Web ou o SSH. Ele precisa de acesso de saída ao orquestrador, mas não de uma porta de entrada.
+Este exemplo desativa o SSH e executa o worker em primeiro plano sem a interface web. Forneça a URL do orquestrador e a credencial do worker. O worker só precisa de acesso de saída ao orquestrador.
 
 ```bash
 docker run --rm --gpus all --shm-size=16g \
+  -e SIMPLETUNER_DISABLE_SSH=1 \
   -e SIMPLETUNER_ORCHESTRATOR_URL \
   -e SIMPLETUNER_WORKER_TOKEN \
   simpletuner simpletuner worker
@@ -143,9 +157,9 @@ docker compose exec simpletuner /bin/bash
    ```bash
    service ssh status
    ```
-2. **Portas expostas**: Confirme que a porta SSH (22) está devidamente exposta e mapeada ao iniciar o contêiner, conforme mostrado nas instruções de execução:
+2. Para se conectar localmente, publique a porta 22 do contêiner na interface de loopback do host do Docker. Depois, execute `ssh -p 2222 root@127.0.0.1` em outro terminal.
    ```bash
-   docker run --gpus all -it -p 22:22 -p 127.0.0.1:8001:8001 simpletuner
+   docker run --gpus all -it -p 127.0.0.1:2222:22 -e SSH_PUBLIC_KEY="$(cat ~/.ssh/id_ed25519.pub)" simpletuner
    ```
 
 ### Conselhos gerais

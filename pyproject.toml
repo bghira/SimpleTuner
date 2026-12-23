@@ -71,6 +71,8 @@ exclude = ["tests*", "scripts*", "install*", "config*", "documentation*"]
 [tool.setuptools.package-data]
 simpletuner = [
     "examples/**/*",
+    "cloudflare_relay/wrangler.toml",
+    "cloudflare_relay/src/index.js",
     "simpletuner_sdk/server/services/agents/gemini-job-policy.toml",
     "helpers/ramtorch/LICENSE",
     "helpers/training/kohakufa/LICENSE",
@@ -80,6 +82,7 @@ simpletuner = [
     "helpers/training/kohaku_fa_cute/LICENSE.Apache-2.0",
     "helpers/training/kohaku_fa_cute/NOTICE",
     "helpers/training/kohaku_fa_cute/native.cpp",
+    "helpers/training/kohaku_fa_cute/qwen4_down.cu",
     "py.typed",
 ]
 
@@ -135,6 +138,7 @@ omit = [
 ]
 
 [tool.coverage.report]
+include_namespace_packages = true
 exclude_lines = [
     "pragma: no cover",
     "def __repr__",

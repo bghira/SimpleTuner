@@ -41,6 +41,7 @@ Crea tu `config/config.json` para SDXL LCM:
 {
   "model_type": "lora",
   "model_family": "sdxl",
+  "data_backend_config": "config/sdxl_lcm/multidatabackend.json",
   "output_dir": "output/sdxl-lcm",
   "pretrained_model_name_or_path": "stabilityai/stable-diffusion-xl-base-1.0",
 
@@ -59,14 +60,14 @@ Crea tu `config/config.json` para SDXL LCM:
   "resolution": 1024,
   "resolution_type": "pixel",
   "validation_resolution": "1024x1024,1280x768,768x1280",
-  "aspect_bucket_rounding": 64,
-  "minimum_image_size": 0.5,
-  "maximum_image_size": 1.0,
+  "aspect_bucket_alignment": 64,
+  "aspect_bucket_rounding": 2,
 
   "learning_rate": 1e-4,
   "lr_scheduler": "constant_with_warmup",
   "lr_warmup_steps": 1000,
   "max_train_steps": 10000,
+  "num_train_epochs": 0,
   "train_batch_size": 1,
   "gradient_accumulation_steps": 4,
   "gradient_checkpointing": true,
@@ -128,7 +129,7 @@ Añade estas opciones para reducir el uso de memoria:
 
 ## 🎬 Configuración del dataset
 
-Crea `multidatabackend.json` en tu directorio de salida:
+Guarda la configuración del conjunto de datos en `config/sdxl_lcm/multidatabackend.json`. El entrenador alinea las dimensiones de los buckets a múltiplos de 64 píxeles y redondea las relaciones de aspecto a dos decimales. El conjunto de datos de abajo fija sus límites de tamaño de imagen en megapíxeles.
 
 ```json
 [

@@ -32,7 +32,7 @@
             <span class="editor-badge" x-show="dataset._editedSections || dataset._new">Edited</span>
             <span class="text-danger small" x-show="duplicateId(dataset)">Duplicate ID</span>
             <span class="badge grid-card-type-badge" :class="{
-                'bg-primary': dataset.dataset_type === 'image',
+                'bg-primary': ['image', 'text'].includes(dataset.dataset_type),
                 'bg-info': dataset.dataset_type === 'video',
                 'bg-success': dataset.dataset_type === 'audio',
                 'bg-secondary': dataset.dataset_type === 'text_embeds' || dataset.dataset_type === 'image_embeds',
@@ -61,10 +61,7 @@
         <!-- Resolution Info -->
         <div class="grid-card-stat" x-show="dataset.dataset_type === 'image' || dataset.dataset_type === 'video' || dataset.dataset_type === 'conditioning'">
             <span class="grid-card-stat-label">Resolution</span>
-            <span class="grid-card-stat-value">
-                <span x-text="dataset.resolution || '—'"></span>
-                <span class="text-muted small" x-text="dataset.resolution_type === 'pixel_area' ? 'area' : 'px'"></span>
-            </span>
+            <span class="grid-card-stat-value" x-text="resolutionSummary(dataset)" :title="dataset.resolution"></span>
         </div>
 
         <!-- Size Range -->

@@ -169,14 +169,14 @@ class TrainEntryCleanupTest(unittest.TestCase):
 
                     output_file = Path(tmp_dir) / "rank-3.log"
                     self.assertTrue(output_file.exists())
-                    self.assertEqual(train_module._faulthandler_stream.name, str(output_file))
-                    mock_enable.assert_called_once()
+                    stream = train_module._faulthandler_stream
+                    self.assertEqual(stream.name, str(output_file))
+                    mock_enable.assert_called_once_with(file=stream, all_threads=True)
                     if hasattr(signal, "SIGUSR1"):
-                        mock_register.assert_called_once()
+                        mock_register.assert_called_once_with(signal.SIGUSR1, file=stream, all_threads=False)
                     else:
                         mock_register.assert_not_called()
-                    mock_dump_traceback_later.assert_called_once()
-                    self.assertEqual(mock_dump_traceback_later.call_args.args[0], 11)
+                    mock_dump_traceback_later.assert_called_once_with(11, repeat=True, file=stream, exit=False)
                 finally:
                     if train_module._faulthandler_stream is not None:
                         train_module._faulthandler_stream.close()

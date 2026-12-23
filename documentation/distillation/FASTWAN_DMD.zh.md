@@ -93,7 +93,8 @@ pip install -e .
     "lora_alpha": 128,
     "lora_rank": 128,
     "lora_type": "standard",
-    "lr_scheduler": "cosine_with_min_lr",
+    "lr_scheduler": "cosine",
+    "lr_end": 4e-7,
     "lr_warmup_steps": 100,
     "max_grad_norm": 1.0,
     "max_train_steps": 4000,
@@ -125,13 +126,15 @@ pip install -e .
     "validation_num_inference_steps": 3,
     "validation_num_video_frames": 121,
     "validation_prompt": "A black and white animated scene unfolds featuring a distressed upright cow with prominent horns and expressive eyes, suspended by its legs from a hook on a static background wall. A smaller Mickey Mouse-like character enters, standing near a wooden bench, initiating interaction between the two. The cow's posture changes as it leans, stretches, and falls, while the mouse watches with a concerned expression, its face a mixture of curiosity and worry, in a world devoid of color.",
-    "validation_prompt_library": "config/wan/validation_prompts_dmd.json",
     "validation_resolution": "1280x704",
     "validation_seed": 42,
-    "validation_step_interval": 200,
-    "webhook_config": "config/wan/webhook.json"
+    "validation_step_interval": 200
 }
 ```
+
+SimpleTuner 5.2.0 的余弦调度与 `cosine_with_min_lr` 不同。此配方选择 `cosine`，通过 `lr_end` 设置学习率下限。调度器使用 `lr_warmup_steps` 设置调度间隔。
+
+若要添加自定义验证提示词或发送 Webhook 通知，请在 `user_prompt_library` 或 `webhook_config` 中指定自行创建的 JSON 文件。
 
 ### 关键 DMD 设置：
 
@@ -149,18 +152,35 @@ pip install -e .
 
 要让 DMD 效果良好，需要 **多样且高质量的数据**：
 
+将示例保存为 `config/wan/multidatabackend.json`，并将 `instance_data_dir` 指向视频目录。为每个视频准备一个同名的 `.txt` 字幕文件，放在视频旁边。
+
 ```json
-{
-  "dataset_type": "video",
-  "cache_dir": "cache/wan-dmd",
-  "resolution_type": "pixel_area",
-  "crop": false,
-  "num_frames": 121,
-  "frame_interval": 1,
-  "resolution": 480,
-  "minimum_image_size": 0,
-  "repeats": 0
-}
+[
+  {
+    "id": "wan-dmd-videos",
+    "type": "local",
+    "dataset_type": "video",
+    "instance_data_dir": "/path/to/videos",
+    "caption_strategy": "textfile",
+    "cache_dir_vae": "cache/wan-dmd/vae",
+    "resolution_type": "pixel_area",
+    "crop": false,
+    "resolution": 480,
+    "minimum_image_size": 0,
+    "repeats": 0,
+    "video": {
+      "num_frames": 121,
+      "frame_interval": 1
+    }
+  },
+  {
+    "id": "wan-dmd-text-embeds",
+    "type": "local",
+    "dataset_type": "text_embeds",
+    "cache_dir": "cache/wan-dmd/text",
+    "default": true
+  }
+]
 ```
 
 > **注记**：Disney 数据集对 DMD **不够用**。**不要使用！** 这里只是示意。

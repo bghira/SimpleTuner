@@ -135,7 +135,7 @@ No seu `config.json` você vai querer adicionar:
 
 ```json
 {
-  "eval_dataset_id": "edited-images",
+  "eval_dataset_id": "edited-images"
 }
 ```
 </details>

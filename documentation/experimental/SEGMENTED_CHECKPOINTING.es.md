@@ -31,7 +31,11 @@ Para controlar VRAM con mas detalle, agrega stride:
 
 Esto checkpointa blocks `0-1`, ejecuta `2-3` normalmente, checkpointa `4-5`, ejecuta `6-7` normalmente y repite. El stride debe ser al menos el interval; schedules solapados no son validos.
 
-Rutas segmented whole-block soportadas: Flux.1, Flux.2, Flux.3 Image Klein, HunyuanVideo, Krea 2, LongCat Image, LongCat Video, LTXVideo 0.9, LTXVideo2, Lumina2, MageFlow, MiniMax H3, PixArt, Qwen Image 2.1, SD3, SanaVideo, Z-Image, ZLab I1 y Wan.
+Rutas segmented whole-block soportadas: Flux.1, Flux.2, Flux.3 Image Klein, HDiT+, HunyuanVideo, Krea 2, LongCat Image, LongCat Video, LTXVideo 0.9, LTXVideo2, Lumina2, MageFlow, MiniMax H3, PixArt, Qwen4, Qwen Image 2.1, SD3, SanaVideo, Z-Image, ZLab I1 y Wan.
+
+HDiT+ reinicia el patrón de segmentos en el codificador, en cada pasada de baja resolución y en cada salida del decodificador de cada experto. Al agrupar dos bloques, ambos se vuelven a calcular juntos durante la retropropagación. Los límites de compilación son independientes.
+
+Qwen4 agrupa capas consecutivas del decodificador de lenguaje con `torch` o `unsloth`. Con el intercambio de bloques Musubi o un backend solo FFN, aplica el checkpoint a cada capa seleccionada por separado. En ese caso, el intervalo 2 selecciona las capas 0, 2, 4 y así sucesivamente. Al añadir un stride de 4, selecciona las capas 0, 1, 4, 5 y así sucesivamente. El modo solo FFN recalcula la mezcla de expertos y deja la atención fuera del checkpoint.
 
 Stable Cascade stage C tambien soporta interval y stride, pero aplica el schedule a la secuencia de micro-bloques Res/Timestep/Attention del UNet en vez de a grupos transformer whole-block.
 

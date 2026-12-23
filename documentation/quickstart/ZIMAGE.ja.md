@@ -49,11 +49,7 @@ apt -y install python3.13 python3.13-venv
 
 ### コンテナイメージの依存関係
 
-Vast、RunPod、TensorDock（など）の場合、CUDA 12.x イメージで CUDA 拡張のコンパイルを有効にするには以下が機能します:
-
-```bash
-apt -y install nvidia-cuda-toolkit-12-8
-```
+CUDA 拡張機能をコンパイルする場合は、[CUDA ツールチェーンの設定](../INSTALL.ja.md#cuda-extensions)を参照してください。
 
 ## インストール
 
@@ -405,15 +401,7 @@ bash simpletuner/train.sh
 
 ## マルチ GPU 構成
 
-SimpleTuner は WebUI で **自動 GPU 検出** を提供します。オンボーディング時に以下を設定します:
-
-- **Auto Mode**: 検出した GPU を最適設定で自動使用
-- **Manual Mode**: 使用 GPU の選択やプロセス数のカスタム指定
-- **Disabled Mode**: 単一 GPU 学習
-
-WebUI はハードウェアを検出し、`--num_processes` と `CUDA_VISIBLE_DEVICES` を自動設定します。
-
-手動設定や高度な構成については、インストールガイドの [Multi-GPU Training セクション](../INSTALL.md#multiple-gpu-training) を参照してください。
+ローカルでのトレーニングに使う GPU の起動方法は、WebUI の初回セットアップ時か **Settings → GPU Workers → Local GPU defaults** で選択します。環境ごとに **Hardware → Use global defaults** でその設定を引き継ぐか、個別に指定できます。4 つのモードと CLI での設定は[マルチ GPU の設定](../INSTALL.ja.md#multiple-gpu-training)を参照してください。
 
 ## 推論のヒント
 
@@ -435,7 +423,7 @@ Z-Image はフローマッチングです。低いガイダンス値（0〜1）�
 - `--quantize_via=cpu` を使用して <=16G 起動 OOM を回避
 - `--gradient_checkpointing` を有効化
 
-プリキャッシュ段階で OOM になる場合は、`--text_encoder_precision=int8-torchao` と `--vae_enable_tiling=true` によりテキストエンコーダ量子化と VAE タイリングを有効化できます。起動時のメモリをさらに下げるには `--offload_during_startup=true` を使用し、テキストエンコーダまたは VAE のどちらかだけをロードします。
+プリキャッシュ段階で OOM になる場合は、`--text_encoder_1_precision=int8-torchao` と `--vae_enable_tiling=true` によりテキストエンコーダ量子化と VAE タイリングを有効化できます。起動時のメモリをさらに下げるには `--offload_during_startup=true` を使用し、テキストエンコーダまたは VAE のどちらかだけをロードします。
 
 ### 量子化
 

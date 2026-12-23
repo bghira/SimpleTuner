@@ -804,6 +804,39 @@ def save_model_card(
     args = StateTracker.get_args()
     model_family = StateTracker.get_model_family()
     base_model = _model_card_base_model(args, base_model)
+    if model_family == "qwen4":
+        if args.lora_type.lower() == "lycoris":
+            adapter = "LyCORIS LoKr"
+            metadata = "tags: [qwen4, lycoris, lokr, simpletuner]"
+            usage = """Load the matching Qwen4 checkpoint as `base_model`, then run this from the adapter directory.
+
+```python
+import json
+from pathlib import Path
+from lycoris import create_lycoris_from_weights
+
+config = json.loads(Path("lycoris_config.json").read_text())
+network, _ = create_lycoris_from_weights(config["multiplier"], "pytorch_lora_weights.safetensors", base_model)
+network.apply_to()
+network.eval()
+```"""
+        else:
+            adapter = "LoRA"
+            metadata = "library_name: peft\ntags: [qwen4, lora, simpletuner]"
+            usage = "Use `PeftModel.from_pretrained(base_model, adapter_directory)` with the matching Qwen4 checkpoint."
+        with open(os.path.join(repo_folder, "README.md"), "w", encoding="utf-8") as card:
+            card.write(
+                f"""---
+{metadata}
+inference: false
+---
+
+# Qwen4 {adapter}
+
+SimpleTuner trained this adapter for {global_step} steps. {usage}
+"""
+            )
+        return
     validation_prompts = _normalize_validation_prompts(validation_prompts)
     prompts_by_shortname = dict(zip(validation_shortnames or [], validation_prompts or []))
     logger.debug(f"Validating from prompts: {validation_prompts}")
@@ -1005,6 +1038,9 @@ def save_training_config(repo_folder: str = None, config: dict = None):
         raise ValueError("The repo_folder must be specified and not be None.")
     config_path = os.path.join(repo_folder, "simpletuner_config.json")
     serializable_config = make_public_config_serializable(config)
+    if isinstance(serializable_config, dict):
+        home = os.path.expanduser("~") + os.sep
+        serializable_config = {key: value for key, value in serializable_config.items() if home not in str(value)}
     with open(config_path, "w", encoding="utf-8") as f:
         json.dump(serializable_config, f, indent=4)
     logger.debug(f"Saved model config to {config_path}")

@@ -460,14 +460,8 @@ class ACEStep(AudioModelFoundation):
             original_get_init_context = vars(PreTrainedModel)["get_init_context"]
             original_named_non_persistent_buffers = PreTrainedModel.named_non_persistent_buffers
 
-            def get_cpu_init_context(cls, dtype, is_quantized, _is_ds_init_called, allow_all_kernels):
-                contexts = original_get_init_context.__func__(
-                    cls,
-                    dtype,
-                    is_quantized,
-                    _is_ds_init_called,
-                    allow_all_kernels,
-                )
+            def get_cpu_init_context(cls, *args, **kwargs):
+                contexts = original_get_init_context.__func__(cls, *args, **kwargs)
                 return [
                     context for context in contexts if not (isinstance(context, torch.device) and context.type == "meta")
                 ]

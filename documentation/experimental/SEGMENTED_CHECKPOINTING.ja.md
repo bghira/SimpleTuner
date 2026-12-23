@@ -31,7 +31,11 @@ CPU offload と FFN-only checkpointing は [Unsloth-style checkpointing](UNSLOTH
 
 これは blocks `0-1` を checkpoint し、`2-3` は通常実行、`4-5` を checkpoint、`6-7` は通常実行、という形で繰り返します。stride は interval 以上である必要があり、重複 schedule は無効です。
 
-Segmented whole-block path 対応: Flux.1、Flux.2、Flux.3 Image Klein、HunyuanVideo、Krea 2、LongCat Image、LongCat Video、LTXVideo 0.9、LTXVideo2、Lumina2、MageFlow、MiniMax H3、PixArt、Qwen Image 2.1、SD3、SanaVideo、Z-Image、ZLab I1、Wan。
+Segmented whole-block path 対応: Flux.1、Flux.2、Flux.3 Image Klein、HDiT+、HunyuanVideo、Krea 2、LongCat Image、LongCat Video、LTXVideo 0.9、LTXVideo2、Lumina2、MageFlow、MiniMax H3、PixArt、Qwen4、Qwen Image 2.1、SD3、SanaVideo、Z-Image、ZLab I1、Wan。
+
+HDiT+ は各エキスパートのエンコーダ、低解像度の各パス、デコーダの各出力でセグメントのパターンを最初から適用します。2 ブロックをまとめると、逆伝播時に両方をまとめて再計算します。コンパイルの境界は独立しています。
+
+Qwen4 は `torch` または `unsloth` で言語デコーダーの連続する層をまとめてチェックポイント化します。Musubi ブロックスワップまたは FFN 専用バックエンドを使う場合は、選択した層ごとにチェックポイントを作成します。この場合、interval 2 だけなら層 0、2、4、… が対象になり、stride 4 を追加すると層 0、1、4、5、… が対象になります。FFN 専用モードでは混合エキスパート部分だけを再計算し、アテンションは対象外です。
 
 Stable Cascade stage C も interval と stride に対応していますが、schedule は transformer whole-block group ではなく UNet の Res/Timestep/Attention micro-block sequence に適用されます。
 

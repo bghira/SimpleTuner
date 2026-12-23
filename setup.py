@@ -65,7 +65,8 @@ def _python_tag() -> str:
 
 
 PYTORCH_DEPENDENCIES = [
-    "torch>=2.15.0",
+    # Diffusers 0.43 Kolors imports torch.jit.script, removed in PyTorch 2.16.
+    "torch>=2.15.0,<2.16",
     "torchvision>=0.29.2",
     "torchaudio>=2.11.1",
 ]
@@ -103,7 +104,6 @@ def get_cuda_dependencies(pytorch_dependencies=CUDA_PYTORCH_DEPENDENCIES):
         "deepspeed>=0.20.0",
         TORCHAO_DEPENDENCY,
         "nvidia-ml-py>=12.555",
-        "lm-eval>=0.4.4",
     ]
 
 
@@ -191,12 +191,12 @@ def _collect_package_files(*directories: str):
 # Base dependencies (minimal, works on all platforms)
 base_deps = [
     "diffusers>=0.43.0",
-    "transformers>=5.23.0",
+    "transformers>=5.27.1",
     "datasets>=3.0.1",
     "wandb>=0.21.0",
     "requests>=2.32.4",
     "pillow>=11.3.0",
-    "trainingsample==0.4.0",
+    "trainingsample==0.5.1",
     "accelerate>=1.15.0",
     "filelock>=3.16.1",
     "safetensors>=0.5.3",
@@ -220,15 +220,13 @@ base_deps = [
     "pypinyin>=0.50.0",
     "sentencepiece>=0.2.0",
     "tiktoken>=0.13.0",
-    "spacy>=3.7.4",
     "hangul-romanize>=0.1.0",
     "optimum-quanto>=0.2.7",
     "lycoris-lora>=4.1.3",
-    "kernels>=0.18.3,<0.19.0",
+    "kernels>=0.19.1,<0.20.0",
     "torch-optimi>=0.2.1",
     "librosa>=0.10.2",
     "faiss-cpu>=1.13.0,<2",
-    "onnxruntime>=1.24.4,<2; platform_system != 'Windows'",
     "onnxruntime-directml>=1.24.4,<2; platform_system == 'Windows'",
     "praat-parselmouth>=0.4.5,<1",
     "scikit-learn>=1.6.0,<2",
@@ -341,6 +339,7 @@ setup(
                 "simpletuner/static",
                 "simpletuner/config",
                 "simpletuner/documentation",
+                "simpletuner/cloudflare_relay",
             ),
             "helpers/ramtorch/LICENSE",
         ],

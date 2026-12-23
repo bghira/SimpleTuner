@@ -42,6 +42,8 @@ TorchAO int8 weight-only は VRAM を大きく下げますが、今回テスト�
 - 入るなら `bf16` を使う。
 - メモリが足りない場合は `int8-torchao` を使う。
 - 対応する NVIDIA GPU では `attention_mechanism=kohaku-fa` を使用します。必要な依存パッケージは `cuda` と `cuda13` の extras に含まれています。
+
+CUDA 拡張機能をコンパイルする場合は、[CUDA ツールチェーンの設定](../INSTALL.ja.md#cuda-extensions)を参照してください。
 - `gradient_checkpointing=true` を維持する。
 - `fuse_qkv_projections=true` を維持する。
 - `dynamo_backend=inductor`、`dynamo_mode=reduce-overhead`、`dynamo_use_regional_compilation=true` は、batch/resolution が入ることを確認してから使う。

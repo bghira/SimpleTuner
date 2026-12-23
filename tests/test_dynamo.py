@@ -26,6 +26,42 @@ def _autograd_graph_contains(fn, needle: str) -> bool:
 
 
 class DynamoCudagraphWorkaroundTests(unittest.TestCase):
+    def test_mps_codegen_fixes_are_scoped_to_training(self):
+        from torch._inductor.codegen.mps import MetalOverrides
+
+        from simpletuner.helpers.training.dynamo import dynamo_config_context
+
+        emitted = []
+
+        class Wrapper:
+            def _write_jit_entry_point_signature(self):
+                emitted.append("signature")
+
+        class MpsWrapper(Wrapper):
+            def codegen_additional_funcs(self):
+                emitted.append("shaders")
+
+        original_abs = MetalOverrides.abs
+        bf16 = SimpleNamespace(dtype=torch.bfloat16)
+        fp32 = SimpleNamespace(dtype=torch.float32)
+        module = SimpleNamespace(CppWrapperMps=MpsWrapper)
+        config = SimpleNamespace(dynamo_backend="inductor", dynamo_wrapper="cpp")
+        with (
+            patch.dict(sys.modules, {"torch._inductor.codegen.cpp_wrapper_mps": module}),
+            patch.object(torch, "__version__", "2.15.0"),
+            patch.object(torch.backends.mps, "is_available", return_value=True),
+        ):
+            with dynamo_config_context(config), dynamo_config_context(config):
+                MpsWrapper()._write_jit_entry_point_signature()
+                self.assertIn("static_cast<float>", MetalOverrides.abs(bf16))
+                self.assertEqual(MetalOverrides.abs(fp32), original_abs(fp32))
+            self.assertIs(MetalOverrides.abs, original_abs)
+            self.assertEqual(emitted, ["shaders", "signature"])
+            self.assertIs(MpsWrapper._write_jit_entry_point_signature, Wrapper._write_jit_entry_point_signature)
+            config.dynamo_wrapper = "python"
+            with dynamo_config_context(config):
+                self.assertIs(MpsWrapper._write_jit_entry_point_signature, Wrapper._write_jit_entry_point_signature)
+
     def test_inductor_builds_its_fx_graph_before_prefetched_encoders(self):
         from torch._inductor.loop_body import InterpreterShim
 
@@ -141,6 +177,38 @@ class DynamoCudagraphWorkaroundTests(unittest.TestCase):
                     self.assertEqual(torch._dynamo.config.cache_size_limit, initial_limit)
                     with dynamo_config_context(SimpleNamespace(distillation_method=None)):
                         self.assertEqual(torch._dynamo.config.cache_size_limit, initial_limit)
+
+    def test_regional_compile_cache_budget(self):
+        from simpletuner.helpers.training.dynamo import dynamo_config_context
+
+        config = SimpleNamespace(model_family="hdit_plus", dynamo_backend="inductor", dynamo_use_regional_compilation=True)
+        for family in ("hdit_plus", "qwen4"):
+            for initial_limit in (8, 128):
+                with (
+                    self.subTest(family=family, initial_limit=initial_limit),
+                    patch.object(config, "model_family", family),
+                    torch._dynamo.config.patch(cache_size_limit=initial_limit),
+                ):
+                    with dynamo_config_context(config):
+                        self.assertEqual(torch._dynamo.config.cache_size_limit, max(initial_limit, 64))
+                    self.assertEqual(torch._dynamo.config.cache_size_limit, initial_limit)
+
+        with (
+            patch.dict(os.environ, {"TRAINING_DYNAMO_BACKEND": "no", "ACCELERATE_DYNAMO_BACKEND": "no"}),
+            torch._dynamo.config.patch(cache_size_limit=8),
+        ):
+            for field, value in (
+                ("model_family", "flux"),
+                ("dynamo_use_regional_compilation", "false"),
+                ("dynamo_backend", "no"),
+            ):
+                with self.subTest(field=field), patch.object(config, field, value), dynamo_config_context(config):
+                    self.assertEqual(torch._dynamo.config.cache_size_limit, 8)
+
+            config.distillation_method = "anyflow"
+            with dynamo_config_context(config):
+                self.assertEqual(torch._dynamo.config.cache_size_limit, 64)
+            self.assertEqual(torch._dynamo.config.cache_size_limit, 8)
 
     def test_regional_checkpoint_replays_dynamo_config_on_a_different_thread(self):
         from simpletuner.helpers.training.dynamo import dynamo_config_context
@@ -400,6 +468,8 @@ class DynamoCudagraphWorkaroundTests(unittest.TestCase):
             unittest.mock.patch.dict(
                 os.environ,
                 {
+                    "TRAINING_DYNAMO_BACKEND": "",
+                    "TRAINING_DYNAMO_MODE": "",
                     "ACCELERATE_DYNAMO_BACKEND": "INDUCTOR",
                     "ACCELERATE_DYNAMO_MODE": "reduce-overhead",
                 },

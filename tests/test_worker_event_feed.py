@@ -7,6 +7,7 @@ from unittest.mock import patch
 from simpletuner.simpletuner_sdk.server.models.worker import Worker, WorkerStatus, WorkerType
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.models import User
 from simpletuner.simpletuner_sdk.server.services.cloud.base import JobType, UnifiedJob
+from simpletuner.simpletuner_sdk.server.services.cloud.storage.base import BaseSQLiteStore
 from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import JobRepository
 from simpletuner.simpletuner_sdk.server.services.worker_event_feed import WorkerEventFeed
 from simpletuner.simpletuner_sdk.server.services.worker_repository import WorkerRepository
@@ -15,6 +16,7 @@ from simpletuner.simpletuner_sdk.server.services.worker_repository import Worker
 class WorkerEventFeedTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_streams_visible_logs_with_the_reporting_worker(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(BaseSQLiteStore, "_instances", {}))
         jobs = JobRepository(directory / "jobs.db")
         workers = WorkerRepository(directory / "workers.db")
         self.enterContext(

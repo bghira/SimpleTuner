@@ -18,6 +18,7 @@ async function fetchVastWorkerImage(workerId) {
     }
     return {
         url, instanceId: data.instance_id, current: data.current, selected: data.current,
+        currentVariant: data.current_variant, variant: data.current_variant,
         tags: [...new Set([...data.tags, data.current])],
         missing: !!data.missing, blocked: data.blocked, connectionError: data.connection_error,
     };
@@ -26,12 +27,16 @@ async function fetchVastWorkerImage(workerId) {
 async function confirmVastImageUpdate(name, image) {
     const repair = !!image.connectionError;
     const body = {current: image.current, tag: image.selected};
+    if (image.variant === 'devel' || image.currentVariant === 'devel') {
+        Object.assign(body, {variant: image.variant, current_variant: image.currentVariant});
+    }
     if (image.missing) {
         body.previous_instance_id = image.instanceId;
     } else {
+        const target = (image.variant === 'devel' ? 'Development ' : 'Standard ') + image.selected;
         const action = repair
-            ? `Repair ${name} using ${image.selected} and replace its worker token?`
-            : `Rebuild ${name} using ${image.selected}?`;
+            ? `Repair ${name} using ${target} and replace its worker token?`
+            : `Rebuild ${name} using ${target}?`;
         if (!confirm(`${action} Vast.ai will recreate container #${image.instanceId} and erase files outside attached volumes. Back up your files first.`)) return false;
         Object.assign(body, {repair, recycle_instance_id: image.instanceId});
     }
@@ -373,6 +378,7 @@ window.adminWorkerMethods = {
             output: '',
             name: '',
             worker_type: 'persistent',
+            transport: 'inherit',
             labels_str: '',
         };
         this.workerFormOpen = true;
@@ -391,6 +397,7 @@ window.adminWorkerMethods = {
                     name: this.workerForm.name,
                     output_destination: this.workerForm.output || undefined,
                     worker_type: this.workerForm.worker_type,
+                    transport: this.workerForm.transport || 'inherit',
                     labels: this.parseWorkerLabels(this.workerForm.labels_str),
                 }),
             });
@@ -490,6 +497,8 @@ window.adminWorkerMethods = {
         this.workerConfig = {
             tabs: ['Network', 'GPUs', 'Monitoring', 'Storage'], tab: 'Network', storage: null, volumes: null,
             worker, address: worker.distributed_address_override || '',
+            transport: worker.transport || 'inherit',
+            transportMessage: '',
             ids: [...(worker.gpu_ids || [])],
             breakerEnabled: worker.gpu_circuit_breaker_enabled ?? true,
             slowdownPolls: worker.gpu_slowdown_polls ?? 1,
@@ -536,6 +545,27 @@ window.adminWorkerMethods = {
         }
     },
 
+    async changeVastImageVariant(variant) {
+        const image = this.workerConfig.image;
+        image.loading = true;
+        image.error = '';
+        image.tags = [];
+        try {
+            const response = await fetch('/api/cloud/providers/vast/images/' + variant, {cache: 'no-store'});
+            const data = await response.json();
+            if (!response.ok) throw new Error(window.UIHelpers.extractErrorMessage(data, 'Could not load image versions.'));
+            const tags = data.tags;
+            if (variant === image.currentVariant && !tags.includes(image.current)) tags.push(image.current);
+            if (!tags.length) throw new Error('No versions are published for this image.');
+            image.tags = tags;
+            if (!tags.includes(image.selected)) image.selected = tags[0];
+        } catch (error) {
+            image.error = error.message;
+        } finally {
+            image.loading = false;
+        }
+    },
+
     async updateVastWorkerImage() {
         const form = this.workerConfig;
         const image = form.image;
@@ -552,13 +582,16 @@ window.adminWorkerMethods = {
     },
 
     workerConfigChanges() {
-        const {worker, address, ids, breakerEnabled, slowdownPolls} = this.workerConfig;
+        const {worker, address, transport, ids, breakerEnabled, slowdownPolls} = this.workerConfig;
         const changes = {};
         if (worker.delete_stopped != null && this.workerConfig.deleteStopped !== worker.delete_stopped) {
             changes.delete_stopped = this.workerConfig.deleteStopped;
         }
         if (address.trim() !== (worker.distributed_address_override || '')) {
             changes.distributed_address_override = address.trim() || null;
+        }
+        if ((transport || 'inherit') !== (worker.transport || 'inherit')) {
+            changes.transport = transport || 'inherit';
         }
         if (JSON.stringify(ids) !== JSON.stringify(worker.gpu_ids || [])) changes.gpu_ids = ids.length ? ids : null;
         if (breakerEnabled !== (worker.gpu_circuit_breaker_enabled ?? true)) {
@@ -568,6 +601,53 @@ window.adminWorkerMethods = {
             changes.gpu_slowdown_polls = slowdownPolls;
         }
         return changes;
+    },
+
+    async migrateWorkerTransport() {
+        const form = this.workerConfig;
+        if (!form || form.saving) return;
+        form.saving = true;
+        form.error = '';
+        form.transportMessage = '';
+        try {
+            const path = '/api/admin/workers/' + encodeURIComponent(form.worker.worker_id);
+            if (form.transport !== (form.worker.transport || 'inherit')) {
+                const saved = await fetch(path, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ transport: form.transport }),
+                });
+                if (!saved.ok) {
+                    form.error = window.UIHelpers.extractErrorMessage(await saved.json(), 'Could not save transport.');
+                    return;
+                }
+                form.worker.transport = form.transport;
+            }
+            const response = await fetch(
+                path + '/migrate-transport',
+                { method: 'POST' },
+            );
+            const data = await response.json();
+            if (!response.ok) {
+                form.error = window.UIHelpers.extractErrorMessage(data, 'Could not request transport migration.');
+                return;
+            }
+            form.worker.effective_transport = data.effective_transport;
+            if (data.already_matching) {
+                form.transportMessage = 'Worker is already connected on ' + data.effective_transport + '.';
+            } else if (data.deferred) {
+                form.transportMessage = 'Queued: worker will switch to ' + data.effective_transport + ' after its current job completes.';
+            } else if (data.pushed) {
+                form.transportMessage = 'Switch requested: worker is reconnecting on ' + data.effective_transport + '.';
+            } else {
+                form.transportMessage = 'Saved: worker will use ' + data.effective_transport + ' on its next connection.';
+            }
+            await this.loadWorkers();
+        } catch (error) {
+            form.error = error.message || 'Could not request transport migration.';
+        } finally {
+            form.saving = false;
+        }
     },
 
     async saveWorkerConfiguration(element) {
@@ -858,7 +938,7 @@ window.workersPageComponent = function() {
         // Modal state
         workerConfig: null,
         workerFormOpen: false,
-        workerForm: { output: '', name: '', worker_type: 'persistent', labels_str: '' },
+        workerForm: { output: '', name: '', worker_type: 'persistent', transport: 'inherit', labels_str: '' },
         workerTokenModalOpen: false,
         workerToken: '',
         workerConnectionCommand: '',

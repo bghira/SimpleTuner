@@ -30,12 +30,12 @@
 
 ### クイックスタートチェックリスト
 
-1.  **SimpleTuner を起動**: `simpletuner server`（ローカル利用なら `--webui`）
-2.  **UI で設定**: Administration パネルでユーザー、SSO、クォータを設定
+1. `simpletuner server` で SimpleTuner を起動します。
+2. ユーザーとサインインを設定するには **Administration → Manage Users** を開きます。クォータは **Administration → Quotas** で設定します。
 3.  **ヘルスチェック**（本番向け）：
     *   ライブネス: `GET /api/cloud/health/live`（200 OK）
     *   レディネス: `GET /api/cloud/health/ready`（200 OK）
-    *   ディープチェック: `GET /api/cloud/health`（プロバイダー接続を含む）
+    *   Replicate の接続確認: `GET /api/cloud/health?include_replicate=true`
 
 ### ネットワークセキュリティと認証バイパス
 
@@ -145,7 +145,7 @@ SimpleTuner は Okta、Azure AD、Keycloak、Active Directory 向けに OIDC（O
 
 ### プロバイダー設定
 
-**Web UI:** **Administration → Auth** に移動して追加/設定します。
+**Web UI:** **Administration → Manage Users → Auth Providers** に移動して追加/設定します。
 
 **API:** curl 例は [API Cookbook](#4-api-cookbook) を参照してください。
 
@@ -217,7 +217,7 @@ SimpleTuner は階層的なロールシステムを採用しています。ユ�
 
 認証済みのユーザーが `POST /api/cloud/jobs/submit` で Replicate に送信し、ルールまたは `require_approval` クォータに該当すると、`status: "pending_approval"` が返ります。SimpleTuner は入力を暗号化し、最長 24 時間承認を待ちます。待機中に予測は開始されず、同時実行枠も占有しません。
 
-申請者以外の権限を持つ担当者が、管理 → 承認または以下の API で審査します。クォータ超過の例外には管理者の承認が必要です。承認時に申請者の権限、料金、ハードウェア、クォータ、共有予算を再確認します。見積額が増えると再審査が必要です。却下または期限切れであれば実行されません。
+申請者以外の権限を持つ担当者が、**Job Queue → Approvals**または以下の API で審査します。クォータ超過の例外には管理者の承認が必要です。承認時に申請者の権限、料金、ハードウェア、クォータ、共有予算を再確認します。見積額が増えると再審査が必要です。却下または期限切れであれば実行されません。
 
 ```http
 GET /api/approvals/requests?pending_only=true
@@ -253,7 +253,7 @@ Content-Type: application/json
 **例: $50 を超えるジョブは承認必須**
 
 ```bash
-curl -X POST http://localhost:8080/api/approvals/rules \
+curl -X POST http://localhost:8001/api/approvals/rules \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -311,7 +311,7 @@ background:
 
 **Keycloak（OIDC）：**
 ```bash
-curl -X POST http://localhost:8080/api/auth/external/providers \
+curl -X POST http://localhost:8001/api/auth/external/providers \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -330,7 +330,7 @@ curl -X POST http://localhost:8080/api/auth/external/providers \
 
 **LDAP / Active Directory：**
 ```bash
-curl -X POST http://localhost:8080/api/auth/external/providers \
+curl -X POST http://localhost:8001/api/auth/external/providers \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -358,7 +358,7 @@ curl -X POST http://localhost:8080/api/auth/external/providers \
 
 **Researcher を作成：**
 ```bash
-curl -X POST http://localhost:8080/api/users \
+curl -X POST http://localhost:8001/api/users \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -371,7 +371,7 @@ curl -X POST http://localhost:8080/api/users \
 
 **カスタム権限の付与：**
 ```bash
-curl -X POST http://localhost:8080/api/users/123/permissions \
+curl -X POST http://localhost:8001/api/users/123/permissions \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"permission_name": "admin.approve", "granted": true}'
@@ -392,7 +392,7 @@ SimpleTuner には API 資格情報の追跡、ローテーション、監査の
 | **BYOK** | ✅ | ❌ | 各ユーザーが自分のキーを提供 |
 | **ハイブリッド** | 一部 | ✅ | キーがあるユーザーはそれを使用、他はグローバル |
 
-**ローテーション:** **Admin > Auth** → ユーザー → **Manage Credentials** → **Rotate**。90 日以上更新がない資格情報は警告バッジが表示されます。
+**ローテーション:** **Administration → Manage Users → Users** → ユーザー → **Cloud Provider Credentials** → **Rotate**。90 日以上更新がない資格情報は警告バッジが表示されます。
 
 </details>
 
@@ -404,7 +404,7 @@ SimpleTuner には API 資格情報の追跡、ローテーション、監査の
 ```python
 def submit_and_wait(job_config, provider="replicate", **context):
     resp = requests.post(
-        "http://localhost:8080/api/cloud/jobs/submit",
+        "http://localhost:8001/api/cloud/jobs/submit",
         params={"provider": provider},
         json={**job_config, "idempotency_key": context["run_id"]},
         headers={"X-API-Key": TOKEN}
@@ -418,7 +418,7 @@ def submit_and_wait(job_config, provider="replicate", **context):
     job_id = result["job_id"]
 
     while True:
-        status = requests.get(f"http://localhost:8080/api/cloud/jobs/{job_id}", headers={"X-API-Key": TOKEN})
+        status = requests.get(f"http://localhost:8001/api/cloud/jobs/{job_id}", headers={"X-API-Key": TOKEN})
         status.raise_for_status()
         state = status.json()["job"]["status"]
         if state in ("completed", "failed", "cancelled"):
@@ -474,7 +474,7 @@ Replicate と Vast.ai にはそれぞれ全ユーザーで共有する米ドル�
 
 **組織を作成：**
 ```bash
-curl -X POST http://localhost:8080/api/orgs \
+curl -X POST http://localhost:8001/api/orgs \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"name": "ML Research", "slug": "ml-research"}'
@@ -482,7 +482,7 @@ curl -X POST http://localhost:8080/api/orgs \
 
 **組織クォータ上限を設定：**
 ```bash
-curl -X POST http://localhost:8080/api/orgs/1/quotas \
+curl -X POST http://localhost:8001/api/orgs/1/quotas \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"quota_type": "concurrent_jobs", "limit_value": 100, "action": "block"}'
@@ -490,7 +490,7 @@ curl -X POST http://localhost:8080/api/orgs/1/quotas \
 
 **チームを作成：**
 ```bash
-curl -X POST http://localhost:8080/api/orgs/1/teams \
+curl -X POST http://localhost:8001/api/orgs/1/teams \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"name": "NLP Team", "slug": "nlp"}'
@@ -498,7 +498,7 @@ curl -X POST http://localhost:8080/api/orgs/1/teams \
 
 **ユーザーをチームに追加：**
 ```bash
-curl -X POST http://localhost:8080/api/orgs/1/teams/1/members \
+curl -X POST http://localhost:8001/api/orgs/1/teams/1/members \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"user_id": 123, "role": "member"}'
@@ -515,10 +515,10 @@ curl -X POST http://localhost:8080/api/orgs/1/teams/1/members \
 <details>
 <summary>コスト上限の設定</summary>
 
-コスト上限はプロバイダーごとに **Cloud タブ → Settings** または API で設定できます：
+プロバイダーの共有コスト上限は **Cloud → Replicate → Manage limit**、**Cloud → Vast.ai → Configuration**、またはプロバイダー設定 API で設定します。
 
 ```bash
-curl -X PUT http://localhost:8080/api/cloud/providers/replicate/config \
+curl -X PUT http://localhost:8001/api/cloud/providers/replicate/config \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -545,27 +545,24 @@ SimpleTuner はジョブ依存関係や、あるジョブの出力が次のジ�
 
 **推奨:** Airflow、Prefect、Dagster などの外部オーケストレーションツールで REST API を通じて連携してください。上の [Airflow 例](#external-orchestration-airflow) を参照。
 
-### 学習ランの再開
+### 学習再開
 
-中断/失敗/キャンセルされた学習の再開機能はありません。クラウドジョブはチェックポイントから自動復旧しません。
+管理対象ワーカーで動くジョブを計画停止する前に、[永続チェックポイントを要求します](../../api/TUTORIAL.md#request-a-durable-worker-checkpoint)。保存成功の通知を待ち、代替ワーカーから完全なチェックポイントを読み取れることを確認します。その URI を `resume_from_checkpoint` に指定し、同じモデル、データセット設定、学習トポロジーで再開します。すでに中断している場合は、中断前に保存した完全なチェックポイントを使います。
 
-**回避策：**
-- `--push_checkpoints_to_hub` を有効化して中間状態を保存
-- 出力をダウンロードし、それを新しいジョブの開始点として使う
-- 重要なワークロードでは長時間ジョブを分割
+Replicate に直接送信したジョブは個別に実行されます。実行が停止した場合は、互換性のある学習設定と次の実行からアクセスできる完全なチェックポイントを指定し、新しいジョブを送信します。自動フェイルオーバーとチェックポイントの自動復元には別途オーケストレーションが必要です。
 
 <details>
 <summary>UI 機能リファレンス</summary>
 
 | 機能 | UI の場所 | API |
 |---------|-------------|-----|
-| 組織とチーム | Administration → Orgs | `/api/orgs` |
+| 組織とチーム | Administration → Manage Users → Orgs | `/api/orgs` |
 | クォータ | Administration → Quotas | `/api/quotas`, `/api/orgs/{id}/quotas`, `/api/orgs/{id}/teams/{team_id}/quotas` |
-| OIDC/LDAP | Administration → Auth | `/api/auth/external/providers` |
-| ユーザー | Administration → Users | `/api/users` |
+| OIDC/LDAP | Administration → Manage Users → Auth Providers | `/api/auth/external/providers` |
+| ユーザー | Administration → Manage Users → Users | `/api/users` |
 | 監査ログ | Sidebar → Audit Log | `/api/audit` |
 | キュー | Job Queue → Scheduler → Limits | `/api/queue/concurrency` |
-| 承認 | Administration → Approvals | `/api/approvals/requests` |
+| 承認 | Job Queue → Approvals | `/api/approvals/requests` |
 
 認証未設定（シングルユーザー）または管理者権限の場合に Administration セクションが表示されます。
 
@@ -621,7 +618,7 @@ SimpleTuner には、ジョブ状態、承認、クォータ、システムイ�
 
 **Email:**
 ```bash
-curl -X POST http://localhost:8080/api/cloud/notifications/channels \
+curl -X POST http://localhost:8001/api/cloud/notifications/channels \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -635,7 +632,7 @@ curl -X POST http://localhost:8080/api/cloud/notifications/channels \
 
 **Slack:**
 ```bash
-curl -X POST http://localhost:8080/api/cloud/notifications/channels \
+curl -X POST http://localhost:8001/api/cloud/notifications/channels \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -662,7 +659,7 @@ curl -X POST http://localhost:8080/api/cloud/notifications/channels \
 | `hardware` | `gpu-a100*`, `*-80gb` |
 | `provider` | `replicate`, `runpod` |
 
-ルールは **allow/deny** と「最も許可的なルールが優先」のロジックで処理されます。**Administration → Rules** から設定します。
+ルールは **allow/deny** と「最も許可的なルールが優先」のロジックで処理されます。**Administration → Manage Users → Rules** から設定します。
 
 <details>
 <summary>ルール例</summary>
@@ -736,4 +733,4 @@ Level: lead → hardware: "*" allow
 
 </details>
 
-**権限オーバーライド:** 個別ユーザーに対して **Administration → Users → Permission Overrides** で付与/拒否できます。
+**権限オーバーライド:** 個別ユーザーに対して **Administration → Manage Users → Users → Permission Overrides** で付与/拒否できます。

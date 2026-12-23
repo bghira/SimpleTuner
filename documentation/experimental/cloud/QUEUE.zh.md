@@ -17,6 +17,8 @@
 
 打开 **Job Queue**，选择 **Queued** 查看排队中的任务，或选择 **Approvals** 审核请求。管理员可在 **Scheduler → Limits** 中设置并发限制，在 **Scheduler → Operations** 中管理轮询、调度和清理。**Job Queue** 上的运行时间图表会随所选来源、状态和时间范围更新。
 
+没有审批权限的用户会看到 **Waiting**。
+
 | 指标 | 说明 |
 |--------|-------------|
 | **Queued** | 等待执行的任务 |
@@ -60,7 +62,7 @@ Lead 与 Admin 可以在特殊情况下覆盖任务优先级（例如紧急实�
 管理员可通过队列面板或 API 更新限制：
 
 ```bash
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{"max_concurrent": 10, "user_max_concurrent": 3}'
 ```

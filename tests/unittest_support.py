@@ -26,7 +26,9 @@ def create_router_client(*routers: APIRouter, prefix: str = "") -> TestClient:
     register_exception_handlers(app)
     for router in routers:
         app.include_router(router, prefix=prefix)
-    return TestClient(app)
+    # Loopback client so single-user auto-auth tests are not rejected for
+    # using Starlette's default "testclient" peer.
+    return TestClient(app, client=("127.0.0.1", 50000))
 
 
 class _APIStateGuard:
@@ -259,7 +261,7 @@ class APITestEnvironmentMixin:
 
     def create_test_client(self, mode: ServerMode) -> TestClient:
         app = create_app(mode=mode)
-        return TestClient(app)
+        return TestClient(app, client=("127.0.0.1", 50000))
 
     @contextmanager
     def client_session(self, mode: ServerMode):

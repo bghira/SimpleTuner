@@ -41,6 +41,8 @@
 ]
 ```
 
+説明に必要な設定のみを示した例では、対応するキーを設定配列内のデータセットオブジェクトに追加してください。
+
 `simpletuner config [CONFIG_FILE]` の **Dataset Plan** でデータセットを追加、編集、削除できます。データセットプランを保存してから、**Review & Save** で参照先の `data_backend_config` をモデル設定に保存します。データセットプランの相対パスは作業ディレクトリを基準に解決されます。
 
 ## 設定オプション
@@ -57,10 +59,49 @@
 
 ### `dataset_type`
 
-- **値:** `image` | `video` | `audio` | `caption` | `text_embeds` | `image_embeds` | `conditioning_image_embeds` | `conditioning`
+- **値:** `image` | `video` | `audio` | `caption` | `text` | `text_embeds` | `image_embeds` | `conditioning_image_embeds` | `conditioning`
 - **説明:** `image`、`video`、`audio` は主要な学習サンプルを含むデータセットです。`text_embeds` はテキストエンコーダのキャッシュ出力、`image_embeds` は VAE 潜在（モデルが使用する場合）を保持し、`conditioning_image_embeds` は条件画像埋め込み（例: Wan 2.2 I2V の CLIP ビジョン特徴）をキャッシュします。データセットを `conditioning` に設定した場合、[conditioning_data オプション](#conditioning_data) を介して `image` データセットと関連付けられます。
 - **注記:** テキスト埋め込みと画像埋め込みのデータセットは、画像データセットとは異なる定義です。テキスト埋め込みデータセットはテキスト埋め込みオブジェクトのみを保存し、画像データセットは学習データを保存します。
 - **注記:** 画像と動画を**同一**データセットに混在させないでください。分けてください。
+
+### `text`
+
+データセット画面で **Add text dataset** を選び、ローカルフォルダーを指定して **Preview first record** で確認します。サブフォルダーを含む .jsonl ファイルの各行がサンプルです。順序を保つには `shuffle` を `false` にします。再開時はファイルとサンプリング設定を維持します。
+
+```json
+[
+  {"id":"chat","type":"local","dataset_type":"text","instance_data_dir":"data/chat","train_batch_size":1,"shuffle":true},
+  {"id":"dev","type":"local","dataset_type":"text","instance_data_dir":"data/dev","train_batch_size":1,"shuffle":false}
+]
+```
+
+学習と評価には別々のフォルダーまたは異なる `record_file` を使います。**Validation → Held-out text datasets** で評価用 ID を選び、ステップ数またはエポック数で間隔を指定します。以下の学習設定では 100 ステップごとに `dev` の先頭から最大 64 件を評価します。
+
+```json
+{"eval_dataset_id":"dev","evaluation_type":"text","eval_steps_interval":100,"num_eval_images":64}
+```
+
+`record_file`（Record file）に `train.parquet` などの相対パスを指定すると、そのファイルだけを読み込みます。JSONL、JSON 配列、ヘッダーと文字列列を持つ CSV、Parquet に対応します。表形式ではランダムアクセス用に一時ディスク領域を使います。Alpaca（`instruction`、任意の `input`、`output`）、ShareGPT（`conversations` 内の `from` と `value`）、`messages` を自動判別します。`prompt` と `completion` がメッセージ配列の場合、`completion` 内のアシスタントの応答だけが学習対象です。
+
+プレーンテキストではすべての次トークンを学習し、ペアや会話ではアシスタントの応答だけを損失に含めます。任意のシステムメッセージの後はユーザーとアシスタントを交互に記述します。応答には `reasoning_content` を指定できます。動画には `fps` または `num_frames` を使います。`--tokenizer_max_length`（メディア込みで既定は 16,384）を超える行は拒否されます。
+
+ユーザーの各ターンに `text`、`image`、`video` ブロックを指定できます。パスはデータセットのフォルダーからの相対パスです。最上位の `images` と `videos` は対応するプレースホルダーがなければ最初のユーザーターンに入ります。`tools`、アシスタントの `tool_calls`、ID が一致する `tool` 応答に対応します。呼び出しとアシスタントの応答を学習し、ツールの結果は文脈として使います。
+
+```jsonl
+{"text":"A robin is a bird."}
+{"prompt":"What is on the table?","completion":"A pear.","images":["photo.jpg"]}
+{"messages":[{"role":"user","content":"What moves?"},{"role":"assistant","content":"A train."}],"videos":["clip.mp4"],"media_kwargs":{"num_frames":8}}
+{"instruction":"Summarize","input":"A train stops.","output":"The train halted."}
+{"conversations":[{"from":"human","value":"Name a color."},{"from":"gpt","value":"Blue."}]}
+{"messages":[{"role":"user","content":[{"type":"image","image":"photo.jpg"},{"type":"text","text":"What fruit?"}]},{"role":"assistant","content":"A pear."}]}
+```
+
+Hub の分割データを取り込み、学習前にトークン数を確認できます。`--column TARGET=SOURCE` で列を選択し、省略すると全列を保持します。`--subset`、`--split`、`--revision`、`--limit` で範囲を指定できます。検査はモデルの重みを読み込まず、信頼した Qwen4 プロセッサーのコードを実行します。長さの超過があると終了コードが非ゼロになります。単一ファイルには `--record-file` を使います。
+
+```bash
+simpletuner text import tatsu-lab/alpaca data/chat/train.jsonl --column instruction=instruction --column input=input --column output=output --limit 100
+simpletuner text inspect data/chat --trust-remote-code --context-length 16384
+```
 
 ### `caption_file_extensions`
 
@@ -109,7 +150,9 @@
 
 ### `train_batch_size`
 
-- **学習時の挙動:** 独立してサンプリングされる主要データセット (`image`, `video`, `audio`, `caption`) は、解決後の値を学習マイクロバッチサイズとして使用します。`conditioning` はペアとなる補助データです。解決後の値はメタデータのバケットサイズには使用されますが、独立した学習マイクロバッチを作成せず、オプティマイザ更新のサンプル数にも個別には加算されません。
+画像と動画のデータセットでは、正の整数を 1 つ指定すると全解像度に適用されます。高解像度でバッチを小さくするには、`"resolution": [512, 1024]` と `"train_batch_size": [8, 2]` を組み合わせます。512 では 8 サンプル、1024 では 2 サンプルになります。両リストの要素数と順序を合わせてください。重複する解像度も省略せず、同じバッチサイズを指定してください。WebUI では **Sampling → Batch Size** に `8, 2` と入力します。
+
+- **学習時の挙動:** 独立してサンプリングされる主要データセット (`image`, `video`, `audio`, `caption`, `text`) は、解決後の値を学習マイクロバッチサイズとして使用します。`conditioning` はペアとなる補助データです。解決後の値はメタデータのバケットサイズには使用されますが、独立した学習マイクロバッチを作成せず、オプティマイザ更新のサンプル数にも個別には加算されません。
 - **説明:** このデータセットでグローバルな `--train_batch_size` を上書きします。主要データセットでは、解決後の値がサンプラのマイクロバッチサイズ、バケットサイズ、および選択時の実際のサンプル数を制御します。`conditioning` ではメタデータとバケットの準備だけに影響します。未設定の場合はグローバル値を使います。
 - **勾配蓄積:** 1 つの蓄積ウィンドウで、解決後のマイクロバッチサイズが異なるデータセットが選択されることがあります。1 回のオプティマイザ更新におけるグローバルなサンプル総数は、すべての蓄積マイクロステップおよびデータ並列ランクにおける実際のローカルマイクロバッチサイズの合計です。上書きのないデータセットが選択された場合、そのランクではグローバル既定値を使います。
 - **グローバル参照値:** トレーナーレベルの学習率スケーリングや、単一の固定バッチサイズを必要とするその他の静的設定・レポートでは、引き続きグローバルな `--train_batch_size` を使用します。そのため、データセットごとの上書きを混在させる場合、通常のグローバル/有効バッチサイズ式は設定上の参照値であり、各オプティマイザ更新の正確なサンプル数ではありません。
@@ -180,12 +223,14 @@ AWS の `text_embeds` バックエンドで `text_cache_use_listing` を `true` 
 音声バックエンドは専用の `audio` ブロックをサポートし、メタデータとバケット計算が再生時間に合わせて行われます。例:
 
 ```json
-"audio": {
-  "max_duration_seconds": 90,
-  "channels": 2,
-  "bucket_strategy": "duration",
-  "duration_interval": 15,
-  "truncation_mode": "beginning"
+{
+  "audio": {
+    "max_duration_seconds": 90,
+    "channels": 2,
+    "bucket_strategy": "duration",
+    "duration_interval": 15,
+    "truncation_mode": "beginning"
+  }
 }
 ```
 
@@ -242,9 +287,11 @@ frame ごとに 1 個の偽動画空間トークンを保持し、動画 loss �
 ### 音声キャプション（Hugging Face）
 Hugging Face の音声データセットでは、キャプション（プロンプト）を構成する列と歌詞を含む列を指定できます:
 ```json
-"config": {
-    "audio_caption_fields": ["prompt", "tags"],
-    "lyrics_column": "lyrics"
+{
+  "config": {
+      "audio_caption_fields": ["prompt", "tags"],
+      "lyrics_column": "lyrics"
+  }
 }
 ```
 *   `audio_caption_fields`: 複数の列を結合してテキストプロンプトを作成します（テキストエンコーダで使用）。
@@ -396,10 +443,14 @@ Hugging Face の音声データセットでは、キャプション（プロン�
 
 ### クロップオプション
 
+どちらの設定も既定では無効で、TrainingSample 0.5 以降が必要です。設定変更後は既存の検出メタデータを再構築してください。データセットビューアで画像を開き、**Inspect pixels** を選択すると、元のグリッド、単色の判定、白や黒に近い画素の割合を確認できます。
+
+- `align_pixel_grid` はピクセル学習や VAE エンコードの前に、元の倍率でセル単位に切り抜きます。サンプルのメタデータに `pixel_size` を指定するか、両軸で正確な色境界が繰り返される画像を使います。中央またはランダムの切り抜きを選び、幅と高さをセル幅の倍数にしてください。拡大縮小、不明瞭なグリッド、部分セルには対応しません。参照画像は元画像と同じキャンバスを使います。
+- `exclude_uniform_images` は全画素の RGB 値が完全に同じ対象画像を、ファイルを削除せずに除外します。検出時はデコードした画素を検査します。Webshart では `sampling_policy` の明示が必要です。バッチ読み込み時に同じランク内で行を置換するため、有効なサンプルが重複する場合があります。白と黒の割合の上限は別の設定です。
 - `crop`: 画像クロップを有効/無効にします。
 - `crop_style`: クロップ方法を選択します（`random`、`center`、`corner`、`face`）。
 - `crop_aspect`: クロップのアスペクト比を選択します（`closest`、`random`、`square`、`preserve`）。
-- `crop_aspect_buckets`: `crop_aspect` が `closest` または `random` の場合、このリストからバケットが選択されます。既定ではすべてのバケットが利用可能です（無制限のアップスケールを許可）。必要に応じて `max_upscale_threshold` でアップスケールを制限します。
+- `crop_aspect_buckets`: `crop_aspect` が `closest` または `random` の場合、このリストからバケットが選択されます。既定ではすべてのバケットが利用可能です（無制限のアップスケールを許可）。`max_upscale_threshold` による候補の絞り込みは、浮動小数点数の比率のリストから `random` で選択する場合にのみ適用されます。
 
 ### `resolution`
 
@@ -620,9 +671,11 @@ Canny エッジ検出マップを生成します:
 
 ##### Configuration
 ```json
+{
     "minimum_image_size": 1024,
     "resolution": 1024,
     "resolution_type": "pixel"
+}
 ```
 ##### Outcome
 - 短辺が **1024px** 未満の画像はすべて学習から除外されます。
@@ -631,9 +684,11 @@ Canny エッジ検出マップを生成します:
 
 ##### Configuration
 ```json
+{
     "minimum_image_size": 1024,
     "resolution": 1024,
-    "resolution_type": "pixel_area" # different from the above configuration, which is 'pixel'
+    "resolution_type": "pixel_area"
+}
 ```
 ##### Outcome
 - 画像の総面積（幅 * 高さ）が最小面積（1024 * 1024）未満の場合、学習から除外されます。
@@ -642,11 +697,15 @@ Canny エッジ検出マップを生成します:
 
 ##### Configuration
 ```json
-    "minimum_image_size": 0, # or completely unset, not present in the config
+{
+    "minimum_image_size": 0,
     "resolution": 1024,
     "resolution_type": "pixel",
     "crop": false
+}
 ```
+
+`minimum_image_size` は省略することもできます。
 
 ##### Outcome
 - アスペクト比を維持したまま短辺が 1024px になるようにリサイズされます。
@@ -665,12 +724,14 @@ Canny エッジ検出マップを生成します:
 
 ##### Configuration
 ```json
+{
     "resolution_type": "pixel_area",
     "resolution": 1024,
     "maximum_image_size": 1536,
     "target_downsample_size": 1280,
     "crop": true,
     "crop_aspect": "square"
+}
 ```
 
 ##### Outcome
@@ -680,45 +741,42 @@ Canny エッジ検出マップを生成します:
 
 ### `max_upscale_threshold`
 
-既定では、SimpleTuner は小さな画像を目標解像度に合わせてアップスケールするため、画質劣化が起こり得ます。`max_upscale_threshold` オプションを使うと、このアップスケール動作を制限できます。
+`crop` が有効で、`crop_aspect` に `random`、アスペクト比に浮動小数点数のリストを指定したとき、SimpleTuner はバケットの候補を絞り込みます。出力の幅と高さがそれぞれ元の寸法の `1 + max_upscale_threshold` 倍以下であるバケットを残します。`0.2` にすると各軸で 20% まで拡大できます。既定値の `null` では、すべての候補が残ります。
 
-- **既定値**: `null`（無制限のアップスケールを許可）
-- **設定時**: 指定した閾値を超えるアップスケールが必要なアスペクトバケットを除外します
-- **値の範囲**: 0〜1（例: `0.2` = 最大 20% のアップスケールを許可）
-- **適用範囲**: `crop_aspect` が `closest` または `random` のときのアスペクトバケット選択
+重み付きのランダム選択、`closest`、その他のクロップモードでは、このフィルターを使いません。有効なクロップのメタデータがある場合はその内容を再利用します。フィルターで候補がなくなった場合は正方形にクロップするため、閾値を超えることがあります。
 
 #### 例
 
 ##### Configuration
 ```json
+{
     "resolution": 1024,
     "resolution_type": "pixel",
     "crop": true,
     "crop_aspect": "random",
     "crop_aspect_buckets": [1.0, 0.5, 2.0],
     "max_upscale_threshold": null
+}
 ```
 
 ##### Outcome
-- すべてのアスペクトバケットが選択可能
-- 256x256 の画像を 1024x1024 にアップスケール可能（4 倍）
-- 非常に小さな画像では画質劣化が起こり得ます
+- 設定した 3 つのバケットがすべて候補になります。正方形のバケットが選ばれた場合、256×256 の画像は 1024×1024 に拡大されます。
 
 ##### Configuration
 ```json
+{
     "resolution": 1024,
     "resolution_type": "pixel",
     "crop": true,
     "crop_aspect": "random",
     "crop_aspect_buckets": [1.0, 0.5, 2.0],
     "max_upscale_threshold": 0.2
+}
 ```
 
 ##### Outcome
-- 20% 以内のアップスケールが必要なアスペクトバケットのみ利用可能
-- 256x256 の画像を 1024x1024 に拡大しようとすると（4 倍 = 300% のアップスケール）、利用可能なバケットがありません
-- 850x850 の画像は 1024/850 ≈ 1.2（20% のアップスケール）のためすべてのバケットを使用可能
-- 低品質なアップスケール画像を除外し、学習品質の維持に役立ちます
+- 850×850 の画像で許容される各辺の長さは最大 1020 ピクセルです。3 つのバケットはいずれも高さ 1024 ピクセルが必要なため、SimpleTuner は 1024×1024 の正方形にクロップします。
+- 854×854 の画像で許容される各辺の長さは最大 1024.8 ピクセルです。`1.0`（1024×1024）と `0.5`（512×1024）は条件内です。`2.0`（2048×1024）は幅の上限を超えます。
 
 ---
 
@@ -795,8 +853,7 @@ effective_batch_size = データセットの train_batch_size × num_gpus × gra
 ```json
 {
   "id": "regularization-data",
-  "max_num_samples": 1000,
-  ...
+  "max_num_samples": 1000
 }
 ```
 
@@ -1181,7 +1238,7 @@ s/this/will be found and replaced/
       "id": "vae-embeds-example",
       "type": "local",
       "dataset_type": "image_embeds",
-      "disabled": false,
+      "disabled": false
   },
   {
       "id": "conditioning-embeds-example",
@@ -1244,12 +1301,15 @@ URL リストからデータを手動でダウンロードする代わりに、�
 - `csv_cache_dir`
 - `caption_strategy: "csv"`
 
+画像の URL またはローカルパスが入っている列の名前を JSON の `csv_url_column` に指定します。CSV ブループリントでの項目名は **asset column** です。既定値は `url` です。この例では CSV のヘッダーに `image_url` を使います。
+
 ```json
 [
     {
         "id": "csvtest",
         "type": "csv",
         "csv_caption_column": "caption",
+        "csv_url_column": "image_url",
         "csv_file": "/Volumes/ml/dataset/test_list.csv",
         "csv_cache_dir": "/Volumes/ml/cache/csv/test",
         "cache_dir_vae": "/Volumes/ml/cache/vae/sdxl",
@@ -1427,12 +1487,16 @@ Hugging Face データセットの基本的な使用例としては、データ�
   "id": "my-hf-dataset",
   "type": "huggingface",
   "dataset_name": "username/dataset-name",
+  "dataset_config": "english",
+  "split": "train",
   "caption_strategy": "huggingface",
   "metadata_backend": "huggingface",
   "caption_column": "caption",
   "image_column": "image"
 }
 ```
+
+Hub リポジトリ内の名前付きサブセットは **Config**（`dataset_config`）で選択します。この例では `dataset_name` で指定したリポジトリに `english` サブセットが必要です。`split` はサブセット内の分割を、`revision` はリポジトリのブランチ、タグ、またはコミットを選びます。`dataset_config` を省略すると、リポジトリの既定の設定が使われます。
 
 ### Webshart Datasets
 

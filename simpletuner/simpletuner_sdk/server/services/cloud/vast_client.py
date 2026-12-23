@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+from collections.abc import AsyncIterator
 from typing import Literal
 
 import httpx
@@ -16,8 +17,9 @@ from ..worker_credentials import hash_token
 from .vast_volume import VAST_MOUNT, volume_worker_args
 from .worker_costs import Rate, RentalConflict, WorkerCost
 
-VAST_API_URL = "https://console.vast.ai/api/v0"
-VAST_OFFERS_URL = f"{VAST_API_URL}/bundles/"
+VAST_API_URL = "https://console.vast.ai/api"
+VAST_OFFERS_URL = f"{VAST_API_URL}/v0/bundles/"
+VAST_INSTANCE_LIST_URL = f"{VAST_API_URL}/v1/instances/"
 # ISO 3166-1 alpha-2 codes. Vast reports a country code at the end of geolocation.
 VAST_COUNTRY_CODES = (
     "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ "
@@ -31,16 +33,37 @@ VAST_COUNTRY_CODES = (
     "VN VU WF WS YE YT ZA ZM ZW"
 ).split()
 VAST_WORKER_DISK_GB = 60
-VAST_IMAGE_REPOSITORY = "bghira/simpletuner"
-VAST_IMAGE_PREFIX = f"ghcr.io/{VAST_IMAGE_REPOSITORY}:"
-VAST_WORKER_IMAGE = f"{VAST_IMAGE_PREFIX}5.1.1-cu132-vast.1"
-VAST_VOLUME_IMAGE = f"{VAST_IMAGE_PREFIX}5.2.0-cu132-vast.1"
-VAST_LEGACY_IMAGE = f"{VAST_IMAGE_PREFIX}5.1.0-cu132-vast.1"
+VastImageVariant = Literal["standard", "devel"]
+VAST_IMAGE_REPOSITORIES: dict[VastImageVariant, str] = {
+    "standard": "bghira/simpletuner",
+    "devel": "bghira/simpletuner-devel",
+}
+VAST_IMAGE_PREFIX = f"ghcr.io/{VAST_IMAGE_REPOSITORIES['standard']}:"
+VAST_WORKER_TAG = "5.2.0-cu132-vast.1"
+
+
+def vast_image(tag: str, variant: VastImageVariant = "standard") -> str:
+    return f"ghcr.io/{VAST_IMAGE_REPOSITORIES[variant]}:{tag}"
+
+
+def split_vast_image(image: str) -> tuple[VastImageVariant, str]:
+    for variant in VAST_IMAGE_REPOSITORIES:
+        prefix = vast_image("", variant)
+        if image and image.startswith(prefix):
+            return variant, image.removeprefix(prefix)
+    raise VastOfferConflict("This instance does not use the SimpleTuner Docker image.")
+
+
+VAST_WORKER_IMAGE = vast_image(VAST_WORKER_TAG)
+VAST_VOLUME_IMAGE = VAST_WORKER_IMAGE
+VAST_DEVEL_IMAGE = vast_image(VAST_WORKER_TAG, "devel")
+VAST_LEGACY_IMAGE = vast_image("5.1.0-cu132-vast.1")
 # Rounded unpacked linux/amd64 layer estimates. GHCR advertises compressed transfer sizes.
 VAST_IMAGE_DISK_GB = {
-    f"{VAST_IMAGE_PREFIX}5.1.0-cu132-vast.1": 16,
+    VAST_LEGACY_IMAGE: 16,
+    vast_image("5.1.1-cu132-vast.1"): 16,
     VAST_WORKER_IMAGE: 16,
-    VAST_VOLUME_IMAGE: 16,
+    VAST_DEVEL_IMAGE: 16,
 }
 VAST_IMAGE_UPDATE_MESSAGE = (
     "The 5.1.0 Vast worker cannot load embedded LyCORIS or prompt library files. "
@@ -65,13 +88,36 @@ def check_vast_worker_version(worker) -> None:
         raise VastOfferConflict(VAST_IMAGE_UPDATE_MESSAGE)
 
 
-def worker_environment(worker_id: str, token: str, url: str) -> dict[str, str]:
-    return {
-        "SIMPLETUNER_ORCHESTRATOR_URL": url,
+def relay_worker_image() -> str | None:
+    """Operators can pin a trusted build before the next release image ships."""
+    image = os.environ.get("SIMPLETUNER_CF_VAST_IMAGE")
+    if image:
+        if not re.fullmatch(r"[a-zA-Z0-9._:/-]+@sha256:[a-f0-9]{64}", image):
+            raise ValueError("Pin SIMPLETUNER_CF_VAST_IMAGE by its SHA-256 digest.")
+        return image
+    version = VAST_IMAGE_TAG.fullmatch(VAST_WORKER_TAG)
+    if version and tuple(map(int, version.groups()[:3])) > (5, 2, 0):
+        return VAST_WORKER_IMAGE
+    return None
+
+
+def worker_environment(worker_id: str, token: str, url: str, *, relay_token: str | None = None) -> dict[str, str]:
+    env = {
+        "SIMPLETUNER_DISABLE_SSH": "1",
         "SIMPLETUNER_WORKER_TOKEN": token,
         "SIMPLETUNER_WORKER_NAME": worker_id,
         "SIMPLETUNER_WORKER_PERSISTENT": "true",
     }
+    if relay_token:
+        env.update(
+            SIMPLETUNER_WORKER_TRANSPORT="cloudflare",
+            SIMPLETUNER_WORKER_ID=worker_id,
+            SIMPLETUNER_CF_RELAY_URL=url,
+            SIMPLETUNER_CF_RELAY_TOKEN=relay_token,
+        )
+    else:
+        env["SIMPLETUNER_ORCHESTRATOR_URL"] = url
+    return env
 
 
 def worker_connection_error(env: dict, worker_id: str, token_hash: str, url: str) -> str | None:
@@ -88,18 +134,17 @@ def worker_connection_error(env: dict, worker_id: str, token_hash: str, url: str
     return None
 
 
-async def published_vast_tags() -> list[str]:
+async def published_vast_tags(variant: VastImageVariant = "standard") -> list[str]:
     """Only offer published SimpleTuner builds compatible with the Vast host filters."""
+    repository = VAST_IMAGE_REPOSITORIES[variant]
     async with httpx.AsyncClient(base_url="https://ghcr.io", timeout=8) as client:
-        token = await client.get(
-            "/token", params={"service": "ghcr.io", "scope": f"repository:{VAST_IMAGE_REPOSITORY}:pull"}
-        )
+        token = await client.get("/token", params={"service": "ghcr.io", "scope": f"repository:{repository}:pull"})
         token.raise_for_status()
         headers = {"Authorization": f"Bearer {token.json()['token']}"}
         tags = {}
         params = {"n": "1000"}
         while True:
-            response = await client.get(f"/v2/{VAST_IMAGE_REPOSITORY}/tags/list", params=params, headers=headers)
+            response = await client.get(f"/v2/{repository}/tags/list", params=params, headers=headers)
             response.raise_for_status()
             page = response.json()["tags"]
             for tag in page:
@@ -374,7 +419,7 @@ class VastClient:
 
     async def _request(self, method: str, path: str, **kwargs) -> bytes:
         async with httpx.AsyncClient(
-            base_url=VAST_API_URL, headers={"Authorization": f"Bearer {self._token}"}, timeout=12
+            base_url=f"{VAST_API_URL}/v0", headers={"Authorization": f"Bearer {self._token}"}, timeout=12
         ) as client:
             response = await client.request(method, path, **kwargs)
             response.raise_for_status()
@@ -386,39 +431,41 @@ class VastClient:
     async def account_id(self) -> int:
         return int(json.loads(await self._request("GET", "users/current/"))["id"])
 
+    async def _pages(self, path: str, **params) -> AsyncIterator[dict]:
+        seen = set()
+        while True:
+            page = json.loads(await self._request("GET", path, params=params))
+            if not isinstance(page, dict) or page.get("success") is not True or "next_token" not in page:
+                raise ValueError("Unable to verify Vast page")
+            yield page
+            token = page["next_token"]
+            if token is None:
+                return
+            if not isinstance(token, str) or not token or token in seen:
+                raise ValueError("Invalid Vast pagination cursor")
+            seen.add(token)
+            params["after_token"] = token
+
     async def charges(self, now: int):
         """Fetch whole contract totals including transfers, without counting child items twice."""
         filters = {"day": {"gte": now - 31 * 86400, "lte": now}, "type": {"in": ["instance", "volume"]}}
-        params = {"select_filters": json.dumps(filters), "format": "table", "limit": 500}
         result = {}
-        seen = set()
-        while True:
-            page = json.loads(await self._request("GET", "charges", params=params))
-            if page["success"] is not True:
-                raise ValueError("Unable to verify charges")
+        async for page in self._pages("charges", select_filters=json.dumps(filters), format="table", limit=500):
             for item in page["results"]:
                 start, end, amount = int(item["start"]), int(item["end"]), float(item["amount"])
                 if start >= end or not math.isfinite(amount) or amount < 0:
                     raise ValueError("Invalid charge interval")
                 result.setdefault(item["source"], []).append((start, end, amount))
-            token = page["next_token"]
-            if not token:
-                return result
-            if token in seen:
-                raise ValueError("Duplicate charges cursor")
-            seen.add(token)
-            params["after_token"] = token
+        return result
 
     async def _instances(self) -> list[dict]:
-        result = json.loads(await self._request("GET", "instances/"))
-        if (
-            not isinstance(result, dict)
-            or result.get("success") is False
-            or not isinstance(result.get("instances"), list)
-            or any(not isinstance(item, dict) or not item.get("id") for item in result["instances"])
-        ):
-            raise ValueError("Unable to verify Vast inventory")
-        return result["instances"]
+        instances = []
+        async for page in self._pages(VAST_INSTANCE_LIST_URL):
+            items = page.get("instances")
+            if not isinstance(items, list) or any(not isinstance(item, dict) or not item.get("id") for item in items):
+                raise ValueError("Unable to verify Vast inventory")
+            instances.extend(items)
+        return instances
 
     async def list_instances(self) -> list[VastInstance]:
         return [VastInstance.model_validate(item) for item in await self._instances()]
@@ -454,19 +501,12 @@ class VastClient:
             raise VastOfferConflict("Vast inventory changed. Check the existing rentals before retrying.")
         return matches[0] if matches else None
 
-    @staticmethod
-    def worker_image_tag(instance: dict) -> str:
-        image = instance.get("image_uuid")
-        if not image or not image.startswith(VAST_IMAGE_PREFIX):
-            raise VastOfferConflict("This instance does not use the SimpleTuner Docker image.")
-        return image.removeprefix(VAST_IMAGE_PREFIX)
-
-    async def update_worker_image(self, instance_id: int, tag: str, env: dict[str, str]) -> None:
+    async def update_worker_image(self, instance_id: int, image: str, env: dict[str, str]) -> None:
         # Vast replaces the instance environment even when only the image changes.
         result = await self._request(
             "PUT",
             f"instances/update_template/{instance_id}/",
-            json={"id": instance_id, "image": VAST_IMAGE_PREFIX + tag, "env": env},
+            json={"id": instance_id, "image": image, "env": env},
         )
         if not VastMutationResult.model_validate_json(result).success:
             raise VastOfferConflict("Vast.ai declined the Docker image update. Check the instance in Vast.ai.")
@@ -563,6 +603,7 @@ class VastClient:
         volume_id: int | None,
         volume_data: bool = False,
         image: str = VAST_WORKER_IMAGE,
+        relay_token: str | None = None,
         disk_gb: int = VAST_WORKER_DISK_GB,
     ) -> int:
         payload = {
@@ -572,7 +613,7 @@ class VastClient:
             "disk": disk_gb,
             "runtype": "args",
             "args": volume_worker_args() if volume_data else ["simpletuner", "worker"],
-            "env": worker_environment(worker_id, token, url),
+            "env": worker_environment(worker_id, token, url, relay_token=relay_token),
             "target_state": "stopped" if storage_only else "running",
             "cancel_unavail": not storage_only,
         }

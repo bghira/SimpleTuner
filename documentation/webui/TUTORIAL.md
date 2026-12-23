@@ -83,7 +83,7 @@ ssh -L 8080:localhost:8080 user@remote-server
 > simpletuner server --ssl --port 8080 --env my-training-config
 > ```
 >
-> This is equivalent to starting the server and then manually clicking "Start Training" in the WebUI, but allows for unattended startup.
+> With `--env`, training starts when the server is ready. For an interactive launch, select the environment in the WebUI and click **Run**.
 
 ## First-time setup: Creating an admin account
 
@@ -213,6 +213,8 @@ If you do select to publish your model, be mindful to select `Private repo` if y
 
 <img width="508" height="370" alt="image" src="https://github.com/user-attachments/assets/8d2d282b-e66f-48a8-a40e-4e4ecc2d280b" />
 
+To consolidate an existing model’s history, open **Publishing → Repository**, check the full ID and select **Super-squash history…**. Type the full ID to confirm. This immediately replaces the remote `main` history with one commit and keeps the current files. **You cannot undo this.** On shared installations, only administrators can run it.
+
 #### Checkpoint frequency
 
 This example saves a checkpoint every 100 steps and keeps the five newest checkpoints. Resume from a saved checkpoint to continue training.
@@ -265,7 +267,7 @@ Choose the dataset type and where the data is stored. **Audio Dataset** appears 
 
 [![Dataset type and storage choices including webshart](screenshots/dataset-type.png)](screenshots/dataset-type.png)
 
-For Cloudflare R2, signed-in administrators can open **Browse Cloudflare R2 buckets** in the dataset’s storage settings to choose a bucket in its jurisdiction.
+For Cloudflare R2, signed-in administrators can open **Browse Cloudflare R2 buckets** in the dataset’s storage settings to choose a bucket in its jurisdiction, or manage shared Cloudflare credentials, R2 targets, validation retention, and the Durable Objects worker relay under **Cloud → Cloudflare** (see [Cloudflare Integration](../experimental/cloud/CLOUDFLARE.md)).
 
 For local data, open **Browse directories**. Choose **Use Current** for the open folder, or click a child folder and confirm with **Select: folder-name**. **New Folder** and **Upload** are available here too.
 
@@ -289,7 +291,7 @@ If your images and captions aren't on the box yet, the dataset wizard now includ
 
 ##### Edit a worker’s dataset configuration
 
-In **Datasets**, the worker name identifies the read-only configuration. Choose **Pull locally** to copy it to the server.
+In **Dataset**, the worker name identifies the read-only configuration. Choose **Pull locally** to copy it to the server.
 
 [![Read-only configuration from studio-gpu with the Pull locally button](screenshots/worker-dataset-pull.png)](screenshots/worker-dataset-pull.png)
 
@@ -321,7 +323,7 @@ See [DATALOADER.md](../DATALOADER.md#multi-gpu-training-and-dataset-sizing) for 
 
 #### Memory optimisation presets
 
-Open **Model**. If Easy Mode is visible, dismiss it to see the full form. Under **Memory Optimisation**, choose **Load Presets**.
+Open **Model** and select **Full Form**. Under **Memory Optimisation**, choose **Load Presets**.
 
 [![Load Presets in the Model tab’s Memory Optimisation section](screenshots/model-memory-section.png)](screenshots/model-memory-section.png)
 
@@ -335,13 +337,13 @@ Check the summary. Use **Edit** to revisit a choice, then **Finish** to apply th
 
 [![Wizard summary with Edit and Finish controls](screenshots/wizard-review.png)](screenshots/wizard-review.png)
 
-Open **Environments** to manage saved configurations. Dismiss the introduction to see the environment list.
+Open **Environment → Configurations** to manage saved settings. Choose **Model**, **Dataloader**, **Webhook** or **LyCORIS** to filter the list. The **Active** badge marks the environment you are editing.
 
-[![Training Environments introduction and configuration categories](screenshots/training-environments.png)](screenshots/training-environments.png)
+[![Saved configurations with monet-512 marked Active](screenshots/training-environments.png)](screenshots/training-environments.png)
 
-The **Basic** tab opens in **Quick Start — Easy Mode**. Dismiss that panel for the full form, including **Use environment defaults** to inherit settings from the Default environment.
+In **Basic → Easy Mode**, review **Dataset and checkpoints**. To fill missing settings from the Default environment, switch to **Full Form**, expand **Advanced** under **Project Settings**, and enable **Use environment defaults**.
 
-[![Quick Start panel on the Basic tab](screenshots/basic-easy-mode.png)](screenshots/basic-easy-mode.png)
+[![Dataset and checkpoint settings in Easy Mode with the Full Form button at the top](screenshots/basic-easy-mode.png)](screenshots/basic-easy-mode.png)
 
 ### Monitor a training run
 

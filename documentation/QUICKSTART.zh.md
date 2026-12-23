@@ -7,6 +7,16 @@
 
 **注意**：如需更高级的配置，请参阅[教程](TUTORIAL.md)和[选项参考](OPTIONS.md)。
 
+## 训练文本模型
+
+[Qwen4 快速入门](quickstart/QWEN4.zh.md)用作家创作的小说章节训练续写 LoRA，给基础模型和微调模型同一段开头并比较结果，还介绍如何用整章训练。
+
+**选择训练目标。** 使用 `text` 记录进行持续预训练，逐个预测下一词元。监督微调可使用 `prompt` 和 `completion` 对或 `messages` 对话，只训练助手回答。两种方式都冻结基础模型，使用 LoRA 或 LoKr。
+
+**检查数据。** 添加 `dataset_type: "text"` 本地目录，用 `simpletuner text inspect` 检查词元预算。媒体也占用上下文。在 **Validation → Held-out text datasets** 中选择单独目录的 ID，留作评估。
+
+**衡量进展。** 将 `evaluation_type` 设为 `text`，按步数或轮次计算损失、困惑度和词元准确率。配置验证提示并启用预览后可实时查看生成的回复。
+
 ## 模型快速开始指南
 
 | 模型 | 参数量 | 指南 |
@@ -44,6 +54,7 @@
 | MOSS-Image | 5B | [MOSS_IMAGE.md](quickstart/MOSS_IMAGE.zh.md) |
 | OmniGen | 3.8B | [OMNIGEN.zh.md](quickstart/OMNIGEN.zh.md) |
 | PixArt Sigma | 0.6B-0.9B | [SIGMA.zh.md](quickstart/SIGMA.zh.md) |
+| Qwen4-35B-A3B | 35B + 20.5B PLE | [QWEN4.zh.md](quickstart/QWEN4.zh.md) |
 | Qwen Image 2.1 / Qwen Image | 7B / 20B | [QWEN_IMAGE_2-1.zh.md](quickstart/QWEN_IMAGE_2-1.zh.md)<br>[QWEN_IMAGE.zh.md](quickstart/QWEN_IMAGE.zh.md)<br>[QWEN_EDIT.zh.md](quickstart/QWEN_EDIT.zh.md) |
 | Sana | 0.6B-4.8B | [SANA.zh.md](quickstart/SANA.zh.md) |
 | Sana Video | 2B | [SANAVIDEO.zh.md](quickstart/SANAVIDEO.zh.md) |
@@ -97,6 +108,7 @@
 | MOSS-Image | ✓ | ✓ | ✓ | ✗ | ✗ |
 | OmniGen | ✓ | ✓ | ✓ | ✗ | ✗ |
 | PixArt Sigma | ✗ | ✓ | ✓ | ✓ | ✗ |
+| Qwen4 | ✓ | ✓ LoKr | ✗ | ✗ | 图像和视频可选 |
 | Qwen Image | ✓ | ✓ | ✓* | ✗ | ✓ req (Edit) |
 | Sana | ✗ | ✓ | ✓ | ✗ | ✗ |
 | Sana Video | ✓ | ✓ | ✓ | ✗ | ✗ |
@@ -148,6 +160,7 @@
 | MOSS-Image | int8 / fp8 | bf16 |
 | OmniGen | int8/fp8 optional | bf16 |
 | PixArt Sigma | int8 optional | bf16 |
+| Qwen4 | INT8 (Quanto, TorchAO, SDNQ) | bf16 |
 | Qwen Image 2.1 / Qwen Image | 2.1: 可选; v1.0/v2.0: int8/nf4 | bf16 |
 | Sana | int8 optional | bf16 |
 | Sana Video | not recommended for full | bf16 |
@@ -199,6 +212,7 @@
 | MOSS-Image | ✓ | ✓ | ✓ | ✓ |
 | OmniGen | ✓ | ✗ | ✗ | ✗ |
 | PixArt Sigma | ✓ | ✓ | ✓ | ✗ |
+| Qwen4 | ✓ | ✓ | ✓ | ✗ |
 | Qwen Image | ✓ | ✓ | ✓ | ✗ |
 | Sana | ✓ | ✓ | ✓ | ✗ |
 | Sana Video | ✓ | ✓ | ✓ | ✗ |
@@ -252,6 +266,7 @@
 | MOSS-Image | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | OmniGen | flow matching | ✓ | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | PixArt Sigma | epsilon | ✗ | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Qwen4 | 下一词元预测 | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
 | Qwen Image | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Sana | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Sana Video | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✓ |
@@ -303,6 +318,7 @@
 | MOSS-Image | Qwen3.5-9B | 9B | FLUX.2 VAE |
 | OmniGen | Integrated OmniGen encoder | not specified | AutoencoderKL |
 | PixArt Sigma | T5 XXL v1.1 | 11B | AutoencoderKL |
+| Qwen4 | 无独立编码器 | — | — |
 | Qwen Image 2.1 / Qwen Image | Qwen3-VL / Qwen2.5-VL | 8B / 7B | Qwen Image 2.1 VAE / Qwen Image VAE |
 | Sana | Gemma2 2B-IT | 2B | Sana AutoencoderDC |
 | Sana Video | Gemma 2 | 2B | Wan VAE |
@@ -322,7 +338,7 @@ Kandinsky 6 Video 的 Pro Distill 使用 PiFlow，非蒸馏 Pro 支持真正的 
 破折号（—）表示尚未验证。
 
 *`✓` = 支持，✓* = 支持但 full-rank training 通常需要 DeepSpeed/FSDP2，✗ = 不支持。Ref Inputs 标记现有 reference/edit/I2V conditioning paths；`opt` 表示可选，`req` 表示 edit/I2V flavour 必需。*
-*TwinFlow 在 `twinflow_enabled=true` 时为原生支持；diffusion models 仍需要 `diff2flow_enabled=true` 和 `twinflow_allow_diff2flow=true`。Self-Flow 指 CREPA self-flow support。Internal Guidance 在 diffusion transformer 上使用 auxiliary head。LayerSync 标记公开 hidden states 用于 alignment 的 backbones。NextLat 使用捕获的 hidden states 作为辅助 next-latent 目标。XM 标记 Explorative Modeling support：diffusion models 使用 noise-candidate selection，autoregressive token models 使用 route selection。*
+*在 SimpleTuner 5.2.0 中，请在受支持的流匹配模型上设置 `twinflow_enabled=true`。面向扩散模型的 TwinFlow 桥接属于内部功能。 Self-Flow 指 CREPA self-flow support。Internal Guidance 在 diffusion transformer 上使用 auxiliary head。LayerSync 标记公开 hidden states 用于 alignment 的 backbones。NextLat 使用捕获的 hidden states 作为辅助 next-latent 目标。XM 标记 Explorative Modeling support：diffusion models 使用 noise-candidate selection，autoregressive token models 使用 route selection。*
 
 ### 快速通道：Z-Image Turbo 和 Flux Schnell
 

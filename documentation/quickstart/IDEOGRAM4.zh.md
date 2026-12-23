@@ -189,7 +189,13 @@ label-edits/
 simpletuner train
 ```
 
-首次训练会在第一步前准备元数据、VAE 潜变量和文本嵌入。编辑前后以及训练和验证各用独立缓存。不要用 4.0 的缓存，也不要拿 4.0 的检查点在 4.6 里续训。两者的潜变量归一化不同。4.6 还会缓存 Qwen 的 13 层原始特征。512 token 的描述在序列化前大约占 104 MiB。
+首次训练会在第一步前准备元数据、VAE 潜变量和文本嵌入。编辑前后以及训练和验证各用独立缓存。不要用 4.0 的缓存，也不要拿 4.0 的检查点在 4.6 里续训。两者的潜变量归一化不同。
+
+使用官方 4.6 模型的 `main` 分支时，SimpleTuner 会在写入缓存前加载独立的文本投影组件（[BF16](https://huggingface.co/SimpleTuner/ideogram4.6-component-text-projection-bf16) / [FP8](https://huggingface.co/SimpleTuner/ideogram4.6-component-text-projection-fp8) / [NF4](https://huggingface.co/SimpleTuner/ideogram4.6-component-text-projection-nf4)），无需为投影 Qwen 的 13 层特征下载 Transformer 分片。自定义 4.6 检查点和其他修订版本使用各自的投影权重。
+
+投影后，每个 token 的特征维度从 53,248 降至 4,608。以 BF16 存储时，512 个 token 的描述投影后约占 4.5 MiB，原始特征约占 104 MiB。设置 `--text_embed_full_cache` 可保留原始特征。训练文本编码器或对 `llm_cond_norm` 或 `llm_cond_proj` 应用 LoRA 时，SimpleTuner 也会自动保留原始特征。
+
+投影缓存的键包含投影权重的来源和修订版本。更新后首次运行时，SimpleTuner 会重新生成旧的 4.6 投影缓存。
 
 SimpleTuner 的 4.6 验证不使用 CFG。从 12 步开始，不使用负面提示词、4.0 的提示词扩写器或独立的无条件 Transformer。比较检查点时使用相同的验证图对、种子和分辨率。把参考图、目标图和编辑结果摆在一起，分别看该改的地方是否改了、不该改的地方有没有漂移。
 

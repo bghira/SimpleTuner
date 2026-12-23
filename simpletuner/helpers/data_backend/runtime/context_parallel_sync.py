@@ -351,23 +351,28 @@ def gather_sample_weighted_scalar(value: torch.Tensor, local_batch_size: int, ac
 
 
 def reduce_accumulated_losses(
-    window: list[tuple[torch.Tensor, torch.Tensor | None, int]], accumulation_steps: int, accelerator
-) -> tuple[float, float]:
-    """Average the global sample-weighted microbatch losses, including partial accumulation windows."""
-    if any(size < 1 for _, _, size in window):
+    window: list[tuple[int, dict[str, torch.Tensor | None]]], accumulation_steps: int, accelerator
+) -> dict[str, float]:
+    """Reduce sample-weighted loss columns together, including partial accumulation windows."""
+    if any(size < 1 for size, _ in window):
         raise ValueError("local_batch_size must be greater than 0.")
-    losses = torch.stack([loss.reshape(()) for loss, _, _ in window])
-    diffusion = torch.stack([(loss if aux is None else aux).reshape(()) for loss, aux, _ in window])
-    values = torch.stack((losses, diffusion), dim=1).detach().float()
+    keys = tuple(window[0][1])
+    values = (
+        torch.stack([(row[key] if row[key] is not None else row["loss"]).reshape(()) for _, row in window for key in keys])
+        .reshape(len(window), len(keys))
+        .detach()
+        .float()
+    )
     counts = torch.tensor(
-        [(size, size if aux is not None else 0) for _, aux, size in window], dtype=torch.float32, device="cpu"
+        [[size if row[key] is not None else 0 for key in keys] for size, row in window], dtype=torch.float32, device="cpu"
     ).to(values.device, non_blocking=True)
     totals = torch.cat((values * counts, counts), dim=1)
     if accelerator.num_processes > 1:
         totals = accelerator.reduce(totals, reduction="sum")
-    means = totals[:, :2] / totals[:, 2:].clamp_min(1)
-    train_loss, diffusion_loss = (means.sum(dim=0) / accumulation_steps).tolist()
-    return train_loss, diffusion_loss
+    weighted, counts = totals.chunk(2, dim=1)
+    means = (weighted / counts.clamp_min(1)).sum(dim=0) / accumulation_steps
+    summary = torch.stack((means, counts.sum(dim=0)), dim=1).tolist()
+    return {key: value for key, (value, count) in zip(keys, summary, strict=True) if count}
 
 
 class ContextParallelBatchSynchronizer:

@@ -15,7 +15,11 @@
             <p x-show="searchFilters?.volume_id && !workerPoolName && !workerResult?.token">
                 Deploy with volume #<span x-text="searchFilters?.volume_id"></span> mounted at <code x-text="settings?.volume_mount"></code>
             </p>
-            <p class="small text-break">Image <code x-text="volumeData && !workerResult?.token ? settings?.volume_image : settings?.worker_image"></code></p>
+            <div x-show="!workerResult && !workerPoolName">
+                {% from 'components/worker_image_picker.html' import worker_image_picker %}
+                {{ worker_image_picker('imageVariant', 'workerBusy') }}
+            </div>
+            <p class="small text-break">Image <code x-text="imageVariant === 'devel' ? settings?.devel_image : settings?.worker_image"></code></p>
             <div x-show="!workerResult && !workerPoolName">
                 {% from 'components/worker_storage_picker.html' import worker_storage_picker %}
                 {{ worker_storage_picker('vast', 'workerOutput') }}

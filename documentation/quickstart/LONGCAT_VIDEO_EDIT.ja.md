@@ -60,19 +60,21 @@ CUDA の attention オプション:
 ## 3) データローダー: クリップと開始フレームのペア
 
 - 2 つのデータセットを用意します:
-  - **クリップ**: 目標動画 + キャプション（編集指示）。`is_i2v: true` を付け、`conditioning_data` に開始フレームのデータセット ID を指定します。
+  - **クリップ**: 目標動画 + キャプション（編集指示）。`video.is_i2v: true` を付け、`conditioning_data` に開始フレームのデータセット ID を指定します。
   - **開始フレーム**: 1 クリップにつき 1 枚の画像。ファイル名は一致させ、キャプションは不要です。
 - どちらも 64px グリッド（例: 480x832）に揃えます。高さ/幅は 16 で割り切れる必要があります。フレーム数は `(frames - 1) % 4 == 0` を満たしてください。93 は有効値です。
 - クリップと開始フレームで VAE キャッシュは分けてください。
 
 例 `multidatabackend.json`:
-```jsonc
+```json
 [
   {
     "id": "longcat-video-train",
     "type": "local",
     "dataset_type": "video",
-    "is_i2v": true,
+    "video": {
+      "is_i2v": true
+    },
     "instance_data_dir": "/data/video-clips",
     "caption_strategy": "textfile",
     "resolution": 480,

@@ -90,7 +90,7 @@ SimpleTuner में एक detector शामिल है जो चुने
 5. **Apply Selection** दबाकर `--fsdp_transformer_layer_cls_to_wrap` भरें।
 6. बाद में खोलने पर cached result reuse होगा जब तक आप **Refresh Detection** न दबाएँ।
 
-Detection results `~/.simpletuner/fsdp_block_cache.json` में model family, checkpoint path, और flavour के आधार पर key होते हैं। divergent checkpoints के बीच स्विच करते समय या weights update होने पर **Settings → WebUI Preferences → Cache Maintenance → Clear FSDP Detection Cache** उपयोग करें।
+Detection results `~/.simpletuner/fsdp_block_cache.json` में model family, checkpoint path, और flavour के आधार पर key होते हैं। divergent checkpoints के बीच स्विच करते समय या weights update होने पर **Administration → Settings → Configuration → Full Form → Cache maintenance → Clear FSDP Detection Cache** उपयोग करें।
 
 ## Checkpoint handling
 
@@ -103,7 +103,7 @@ Detection results `~/.simpletuner/fsdp_block_cache.json` में model family,
 
 ## Maintenance tooling
 
-WebUI में **WebUI Preferences → Cache Maintenance** के तहत maintenance helpers उपलब्ध हैं:
+WebUI में **Administration → Settings → Configuration → Full Form → Cache maintenance** के तहत maintenance helpers उपलब्ध हैं:
 
 - **Clear FSDP Detection Cache** सभी cached block scans हटाता है (`FSDP_SERVICE.clear_cache()` का wrapper)।
 - **Clear DeepSpeed Offload Cache** ZeRO users के लिए बना रहता है; यह FSDP से स्वतंत्र रूप से काम करता है।
@@ -117,7 +117,7 @@ WebUI में **WebUI Preferences → Cache Maintenance** के तहत mai
 | `"FSDP and DeepSpeed cannot be enabled simultaneously."` | दोनों plugins specify किए गए (उदा. DeepSpeed JSON + `--fsdp_enable`)। | DeepSpeed config हटाएँ या FSDP disable करें। |
 | `"Context parallelism requires FSDP2."` | `context_parallel_size > 1` जबकि FSDP बंद है या v1 पर है। | FSDP enable करें, `--fsdp_version=2` रखें, या size वापस `1` करें। |
 | Block detection fails with `Unknown model_family` | form में समर्थित family या flavour नहीं है। | dropdown से मॉडल चुनें; custom families को `model_families` में register करना होगा। |
-| Detection shows stale classes | Cached result reuse हो गया। | **Refresh Detection** क्लिक करें या WebUI Preferences से cache साफ़ करें। |
+| Detection shows stale classes | Cached result reuse हो गया। | **Refresh Detection** क्लिक करें या **Settings → Configuration → Full Form → Cache maintenance** से cache साफ़ करें। |
 | Resume exhausts host RAM | load के दौरान full state dict gather हो रहा है। | `SHARDED_STATE_DICT` पर स्विच करें और/या CPU RAM efficient loading सक्षम करें। |
 | Compiled FSDP2 runs लगातार Dynamo recompiles log करते हैं | Dynamic shapes या training/validation shape changes guards invalidate कर रहे हैं। | एक बार compile के बिना चलाएँ, या cache limits बढ़ाने से पहले `TORCH_LOGS=recompiles` से changing inputs खोजें। |
 

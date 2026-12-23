@@ -25,21 +25,40 @@ def load_setup_kwargs() -> dict:
 
 
 class SetupPlatformDependencyTests(unittest.TestCase):
-    def test_base_dependencies_pin_trainingsample_0_4_0(self):
+    def test_base_dependencies_pin_trainingsample_with_pixel_grid(self):
         install_requires = load_setup_kwargs()["install_requires"]
 
         self.assertEqual(
             [dependency for dependency in install_requires if Requirement(dependency).name == "trainingsample"],
-            ["trainingsample==0.4.0"],
+            ["trainingsample==0.5.1"],
         )
 
-    def test_platform_extras_use_latest_torchao_with_expected_torch_floor(self):
+    def test_training_stack_omits_unused_evaluation_and_language_packages(self):
+        setup = load_setup_kwargs()
+        names = {Requirement(dep).name for dep in setup["install_requires"] + setup["extras_require"]["cuda"]}
+        self.assertFalse(names.intersection({"lm-eval", "spacy", "onnxruntime"}))
+        self.assertIn("onnxruntime-directml", names)
+
+    def test_qwen4_uses_the_shared_transformers_stack(self):
+        setup = load_setup_kwargs()
+        base = {req.name: req.specifier for req in map(Requirement, setup["install_requires"])}
+        self.assertNotIn("qwen4", setup["extras_require"])
+        self.assertNotIn("xgrammar", base)
+        self.assertNotIn("5.24.0", base["transformers"])
+        self.assertIn("5.27.1", base["transformers"])
+        self.assertIn("0.19.1", base["kernels"])
+
+    def test_cpu_and_apple_use_torch_versions_compatible_with_kolors(self):
         extras_require = load_setup_kwargs()["extras_require"]
 
         for extra_name in ("cpu", "apple"):
             with self.subTest(extra=extra_name):
                 dependencies = extras_require[extra_name]
-                self.assertIn("torch>=2.15.0", dependencies)
+                torch = next(req for req in map(Requirement, dependencies) if req.name == "torch")
+                self.assertNotIn("2.14.0", torch.specifier)
+                self.assertIn("2.15.0", torch.specifier)
+                self.assertIn("2.15.0+cpu", torch.specifier)
+                self.assertNotIn("2.16.0", torch.specifier)
                 self.assertIn("torchvision>=0.29.2", dependencies)
                 self.assertIn("torchaudio>=2.11.1", dependencies)
                 self.assertIn("torchao>=0.18.0,<0.19.0", dependencies)

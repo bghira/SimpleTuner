@@ -34,11 +34,7 @@ apt -y install python3.13 python3.13-venv
 
 #### Dependências da imagem de contêiner
 
-Para Vast, RunPod e TensorDock (entre outros), o seguinte funciona em uma imagem CUDA 12.2-12.8:
-
-```bash
-apt -y install nvidia-cuda-toolkit
-```
+Se precisar compilar extensões CUDA, veja como [configurar o toolkit CUDA](../INSTALL.pt-BR.md#cuda-extensions).
 
 ### Instalação
 

@@ -1,27 +1,51 @@
-"""
-Different versions appeared,
-they have identical interface, but sutiable for different scenarios.
-"""
-
-__version__ = "0.2.0"
-
-__all__ = ["AdamW_BF16"]
-
-"""
-This implementation uses torch.compile to speed up,
-should be suitable for different backends.
-"""
+"""BF16 AdamW with compensated updates and per-parameter stochastic rounding."""
 
 import random
+from functools import cache
 
 import torch
 from torch.optim.optimizer import Optimizer
 
 from .stochastic import add_stochastic_, addcdiv_stochastic_
 
+__version__ = "0.2.0"
+__all__ = ["AdamWBF16"]
+
+
+@cache
+def _supports_fusion(device):
+    if device.type != "cuda" or torch.version.cuda is None:
+        return False
+    from torch.utils._triton import has_triton
+
+    return torch.cuda.get_device_capability(device)[0] >= 8 and has_triton()
+
+
+def _fusion_error(p, state):
+    if p.grad.device != p.device or not _supports_fusion(p.device):
+        return "Fused AdamWBF16 requires NVIDIA CUDA with native BF16 and Triton on the same device as the gradients."
+    if p.numel() >= 2**31:
+        return "Fused AdamWBF16 requires fewer than 2**31 elements per parameter."
+    tensors = (p, p.grad)
+    if state:
+        tensors += (state["shift"], state["exp_avg"], state["exp_avg_sq"])
+    for t in tensors:
+        if (
+            type(t) not in (torch.Tensor, torch.nn.Parameter)
+            or t.dtype != torch.bfloat16
+            or t.device != p.device
+            or t.shape != p.shape
+            or not t.is_contiguous()
+        ):
+            return (
+                "Fused AdamWBF16 requires contiguous BF16 parameters, gradients and state with matching devices and shapes."
+            )
+    return None
+
 
 class AdamWBF16(Optimizer):
     decay_threshold = 5e-3
+    fused = False
 
     def __init__(
         self,
@@ -32,15 +56,16 @@ class AdamWBF16(Optimizer):
         eps=1e-8,
         weight_decay=0,
         mup=False,
+        fused: bool | None = None,
     ):
         """
         Implements AdamW optimization specifically for bfloat16 models.
         No other dtype is supported.
-        Compatible with cuda graphs.
         Uses delayed accumulation for decays and compensated summation for Adam steps.
         Uses only one additional bfloat16 weight for keeping correction.
-        Do not use schedulers - those can't affect cuda graphs.
         Set mup=True after assigning µP base shapes to the model.
+        By default, fuse eligible µP updates on NVIDIA CUDA with Triton.
+        Set fused=False to disable fusion or fused=True to require it for every active parameter.
         """
         if not 0.0 <= eps:
             raise ValueError(f"Invalid epsilon value: {eps}")
@@ -51,8 +76,12 @@ class AdamWBF16(Optimizer):
         if not 0.0 <= weight_decay:
             raise ValueError(f"Invalid weight_decay value: {weight_decay}")
         defaults = dict(betas=betas, eps=eps, weight_decay=weight_decay, lr=lr, mup=mup)
+        self.fused = fused
         super().__init__(params, defaults)
         self._rounding_generators = {}
+
+    def __getstate__(self):
+        return {**super().__getstate__(), "fused": self.fused}
 
     def __setstate__(self, state):
         super().__setstate__(state)
@@ -89,9 +118,30 @@ class AdamWBF16(Optimizer):
             scaled["weight_decay"] = group["weight_decay"] * width
             self.param_groups.append(scaled)
 
+    def _fused_parameters(self):
+        # Check the active gradients and restored state before mutating any parameters.
+        selected = set()
+        for group in self.param_groups:
+            enabled = group.get("mup", False) if self.fused is None else self.fused
+            if not enabled:
+                continue
+            for p in group["params"]:
+                if p.grad is None:
+                    continue
+                error = _fusion_error(p, self.state.get(p))
+                if error is None:
+                    selected.add(p)
+                elif self.fused:
+                    raise ValueError(error)
+        return selected
+
     @torch.no_grad()
     def step(self, zero_grad: bool = False):
         """Performs a single optimization step."""
+        fused_params = self._fused_parameters()
+        if fused_params:
+            from .fused import fused_step
+
         param_offset = 0
         for group in self.param_groups:
             beta1, beta2 = group["betas"]
@@ -137,6 +187,9 @@ class AdamWBF16(Optimizer):
                     # Replicas share parameter order and checkpointed update counts, even when
                     # training noise, dropout, and the local CUDA device index differ.
                     seed = (int(state["step"]) * 0x9E3779B97F4A7C15 + param_index) & 0xFFFFFFFFFFFFFFFF
+                    if p in fused_params:
+                        fused_step(p, grad, state, seed, beta1, beta2, lr, group["eps"], decay_this_iteration, zero_grad)
+                        continue
                     grad_rng = self._rounding_generator(grad_device, seed)
                     weight_rng = grad_rng if p.device == grad_device else self._rounding_generator(p.device, seed)
                     _make_step(

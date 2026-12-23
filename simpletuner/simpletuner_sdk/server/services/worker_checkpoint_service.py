@@ -188,6 +188,19 @@ async def get_checkpoint_assets(
         raise CheckpointsServiceError("Invalid gallery page.", 400)
     job = await get_checkpoint_job(environment, user, job_id)
     if job is not None and lead_checkpoint_worker(job):
+        from .cloudflare_media import fetch_r2_validation_gallery
+
+        durable = await fetch_r2_validation_gallery(
+            job.job_id,
+            checkpoint_name=checkpoint_name,
+            offset=offset,
+            limit=limit,
+            images_only=images_only,
+            include_inline_data=images_only,
+            user_id=job.user_id,
+        )
+        if durable is not None:
+            return durable
         page = await _request_worker(
             job, "page", checkpoint_name=checkpoint_name, offset=offset, limit=limit, images_only=images_only
         )
@@ -199,15 +212,32 @@ async def get_checkpoint_assets(
     else:
         if job and has_returned_output(job):
             job_id = job.job_id
-        output_dir = await run_in_threadpool(_local_gallery_output, environment, job if job_id else None)
-        page = await run_in_threadpool(
-            CHECKPOINTS_SERVICE.gallery_page,
-            output_dir,
-            checkpoint_name,
-            offset=offset,
-            limit=limit,
-            images_only=images_only,
-        )
+        try:
+            output_dir = await run_in_threadpool(_local_gallery_output, environment, job if job_id else None)
+            page = await run_in_threadpool(
+                CHECKPOINTS_SERVICE.gallery_page,
+                output_dir,
+                checkpoint_name,
+                offset=offset,
+                limit=limit,
+                images_only=images_only,
+            )
+        except CheckpointsServiceError:
+            if job is not None:
+                from .cloudflare_media import fetch_r2_validation_gallery
+
+                r2_page = await fetch_r2_validation_gallery(
+                    job.job_id,
+                    checkpoint_name=checkpoint_name,
+                    offset=offset,
+                    limit=limit,
+                    images_only=images_only,
+                    include_inline_data=images_only,
+                    user_id=job.user_id,
+                )
+                if r2_page is not None:
+                    return r2_page
+            raise
     if not images_only:
         scope = {"environment": environment}
         if job_id:

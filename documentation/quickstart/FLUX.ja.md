@@ -45,11 +45,7 @@ apt -y install python3.13 python3.13-venv
 
 ### コンテナイメージの依存関係
 
-Vast、RunPod、TensorDock(など)の場合、CUDA 12.2-12.8イメージでCUDA拡張のコンパイルを有効にするには以下が機能します:
-
-```bash
-apt -y install nvidia-cuda-toolkit
-```
+CUDA 拡張機能をコンパイルする場合は、[CUDA ツールチェーンの設定](../INSTALL.ja.md#cuda-extensions)を参照してください。
 
 ## インストール
 
@@ -461,15 +457,7 @@ bash simpletuner/train.sh
 
 ## マルチGPU構成
 
-SimpleTunerには、WebUIを介した**自動GPU検出**が含まれています。オンボーディング中に次のように設定します:
-
-- **自動モード**: 最適な設定で検出されたすべてのGPUを自動的に使用
-- **手動モード**: 特定のGPUを選択するか、カスタムプロセス数を設定
-- **無効モード**: シングルGPUトレーニング
-
-WebUIはハードウェアを検出し、`--num_processes`と`CUDA_VISIBLE_DEVICES`を自動的に設定します。
-
-手動設定または高度なセットアップについては、インストールガイドの[マルチGPUトレーニングセクション](../INSTALL.md#multiple-gpu-training)を参照してください。
+ローカルでのトレーニングに使う GPU の起動方法は、WebUI の初回セットアップ時か **Settings → GPU Workers → Local GPU defaults** で選択します。環境ごとに **Hardware → Use global defaults** でその設定を引き継ぐか、個別に指定できます。4 つのモードと CLI での設定は[マルチ GPU の設定](../INSTALL.ja.md#multiple-gpu-training)を参照してください。
 
 ## 推論のヒント
 
@@ -637,7 +625,7 @@ Devモデルはガイダンス蒸留された状態で提供されます。つ�
 ### クラッシュ
 
 - テキストエンコーダがアンロードされた後にSIGKILLが発生する場合、これはFluxを量子化するのに十分なシステムメモリがないことを意味します。
-  - `--base_model_precision=bf16`をロードしてみてください。それでもうまくいかない場合は、より多くのメモリが必要になる可能性があります。
+  - `--base_model_precision=no_change`をロードしてみてください。それでもうまくいかない場合は、より多くのメモリが必要になる可能性があります。
   - GPU代わりに使用するには、`--quantize_via=accelerator`を試してください
 
 ### Schnell
@@ -704,7 +692,7 @@ Hugging Face Hub上の一部のファインチューニングされたFluxモデ
     "pretrained_model_name_or_path": "black-forest-labs/FLUX.1-dev",
     "pretrained_transformer_model_name_or_path": "ashen0209/Flux-Dev2Pro",
     "pretrained_vae_model_name_or_path": "black-forest-labs/FLUX.1-dev",
-    "pretrained_transformer_subfolder": "none",
+    "pretrained_transformer_subfolder": "none"
 }
 ```
 </details>

@@ -1,0 +1,70 @@
+name: Publish release containers
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Vast build number for the selected release tag
+        type: string
+        default: '1'
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency: containers-${{ github.ref }}-${{ inputs.revision || '1' }}
+
+jobs:
+  publish:
+    if: github.repository == 'bghira/SimpleTuner' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: standard
+            package: simpletuner
+          - variant: devel
+            package: simpletuner-devel
+    env:
+      VARIANT: ${{ matrix.variant }}
+      PACKAGE: ${{ matrix.package }}
+      REVISION: ${{ inputs.revision || '1' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select the release image
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$REVISION" =~ ^[1-9][0-9]*$ ]]
+          echo "IMAGE=ghcr.io/bghira/$PACKAGE:${GITHUB_REF_NAME#v}-cu132-vast.$REVISION" >> "$GITHUB_ENV"
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Protect published tags
+        run: |
+          if docker manifest inspect "$IMAGE" > /dev/null 2>manifest-error; then
+            echo "::error::Image $IMAGE already exists. Choose a new build number."
+            exit 1
+          fi
+          grep -Ei 'manifest unknown|no such manifest' manifest-error || { cat manifest-error >&2; exit 1; }
+          rm manifest-error
+      - name: Build the release checkout
+        run: |
+          # The full CUDA toolchain and the PyTorch wheels need extra disk space.
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          docker build --platform linux/amd64 --build-arg IMAGE_VARIANT="$VARIANT" \
+            --label org.opencontainers.image.version="$GITHUB_REF_NAME" \
+            --label org.opencontainers.image.revision="$(git rev-parse HEAD)" \
+            --label org.opencontainers.image.ref.name="$GITHUB_REF_NAME" \
+            -t "$IMAGE" .
+      - name: Verify the image
+        run: IMAGE_VARIANT="$VARIANT" scripts/docker-smoke-test.sh "$IMAGE"
+      - name: Publish to GHCR
+        run: docker push "$IMAGE"

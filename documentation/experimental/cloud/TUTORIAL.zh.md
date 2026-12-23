@@ -25,9 +25,9 @@
 
 1. 打开 `http://localhost:8001`，进入 **Cloud** 选项卡
 2. 打开 **Replicate → Account** 检查 API 密钥。
-3. 在 Model/Training/Dataloader 选项卡配置训练
-4. 点击 **Run → Replicate**
-5. 查看上传摘要后点击 **Submit**
+3. 在 **Model**、**Training** 和 **Dataset** 中配置任务。
+4. 选择 **Run → Replicate**。确认已保存的硬件配置，或为本次运行选择其他配置，然后点击 **Continue**。
+5. 检查预估费用、要上传的数据集和交付设置。在向导的最后一步点击 **Submit Job**，在 Quick 模式下点击 **Submit**。
 
 **上传限制（Replicate）：** 打包后的归档文件需不超过 100 MiB。超过该上限的上传会在提交前被阻止。
 
@@ -65,12 +65,14 @@
 
 ### 提交任务
 
-1. 在 Model/Training/Dataloader 选项卡 **配置训练**
-2. 切换到 **Cloud** 选项卡并选择提供方
-3. 点击 **Run → Replicate** 打开预提交对话框
-4. **查看上传摘要** — 本地数据集会被打包并上传
-5. 可选：设置运行名称用于追踪
-6. 点击 **Submit**
+1. 在 **Model**、**Training** 和 **Dataset** 中配置任务。
+2. 选择 **Run → Replicate**。确认已保存的硬件配置，或为本次运行选择其他配置，然后点击 **Continue**。
+3. 审核时还可以为本次运行设置名称，方便跟踪。
+4. 检查预估费用、要上传的数据集和交付设置。在向导的最后一步点击 **Submit Job**，在 Quick 模式下点击 **Submit**。
+
+选择 **Don’t ask again** 后，以后的运行会使用已保存的默认硬件配置，并照常打开任务审核界面。要恢复确认提示，请在 **Cloud → Replicate → Training defaults** 中开启 **Confirm hardware on Run**。
+
+如需使用 Vast.ai，请[注册 Vast.ai GPU 工作节点](README.md)，然后在 **Run → GPU workers** 中选择它并点击 **Review worker launch**。
 
 ### 监控任务
 

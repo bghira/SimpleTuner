@@ -41,6 +41,8 @@
 ]
 ```
 
+अगर उदाहरण में सिर्फ़ चर्चा वाली सेटिंग हैं, तो उनकी कुंजियाँ कॉन्फ़िगरेशन ऐरे के संबंधित डेटासेट ऑब्जेक्ट में जोड़ें।
+
 Datasets जोड़ने, संपादित करने या हटाने के लिए `simpletuner config [CONFIG_FILE]` में **Dataset Plan** का उपयोग करें। Plan सहेजने के बाद उसका `data_backend_config` संदर्भ मॉडल configuration में लिखने के लिए **Review & Save** का उपयोग करें। Plan के relative paths को working directory से पढ़ा जाता है।
 
 ## Configuration Options
@@ -57,10 +59,49 @@ Datasets जोड़ने, संपादित करने या हटा
 
 ### `dataset_type`
 
-- **Values:** `image` | `video` | `audio` | `caption` | `text_embeds` | `image_embeds` | `conditioning_image_embeds` | `conditioning`
+- **Values:** `image` | `video` | `audio` | `caption` | `text` | `text_embeds` | `image_embeds` | `conditioning_image_embeds` | `conditioning`
 - **Description:** `image`, `video`, और `audio` datasets मुख्य training samples रखते हैं। `text_embeds` में text encoder cache के outputs होते हैं, `image_embeds` में VAE latents (जब मॉडल VAE उपयोग करता है) होते हैं, और `conditioning_image_embeds` cached conditioning image embeddings (जैसे Wan 2.2 I2V के लिए CLIP vision features) स्टोर करते हैं। जब किसी dataset को `conditioning` के रूप में चिन्हित किया जाता है, तो उसे [conditioning_data option](#conditioning_data) के जरिए `image` dataset से जोड़ा जा सकता है।
 - **Note:** Text और image embed datasets की परिभाषा image datasets से अलग होती है। Text embed dataset केवल text embed objects स्टोर करता है। Image dataset training data स्टोर करता है।
 - **Note:** images और video को **एक ही** dataset में न मिलाएं। इन्हें अलग करें।
+
+### `text`
+
+Dataset में **Add text dataset** चुनें, स्थानीय फ़ोल्डर चुनें और **Preview first record** दबाएँ। फ़ोल्डर और उपफ़ोल्डर की .jsonl फ़ाइलों की हर पंक्ति एक उदाहरण है। क्रम बनाए रखने के लिए `shuffle` को `false` करें। प्रशिक्षण फिर शुरू करते समय फ़ाइलें और सैंपलिंग सेटिंग वही रखें।
+
+```json
+[
+  {"id":"chat","type":"local","dataset_type":"text","instance_data_dir":"data/chat","train_batch_size":1,"shuffle":true},
+  {"id":"dev","type":"local","dataset_type":"text","instance_data_dir":"data/dev","train_batch_size":1,"shuffle":false}
+]
+```
+
+प्रशिक्षण और मूल्यांकन के लिए अलग फ़ोल्डर या अलग `record_file` चुनें। **Validation → Held-out text datasets** में मूल्यांकन के ID चुनकर स्टेप या एपॉक का अंतराल तय करें। नीचे दिया गया प्रशिक्षण कॉन्फ़िगरेशन हर 100 स्टेप पर `dev` के अधिकतम 64 रिकॉर्ड जाँचता है।
+
+```json
+{"eval_dataset_id":"dev","evaluation_type":"text","eval_steps_interval":100,"num_eval_images":64}
+```
+
+एक फ़ाइल पढ़ने के लिए `record_file` (Record file) में `train.parquet` जैसा सापेक्ष पथ दें। JSONL, JSON ऐरे, हेडर और टेक्स्ट कॉलम वाला CSV और Parquet समर्थित हैं। तालिकाओं के लिए रैंडम एक्सेस में अस्थायी डिस्क स्थान लगता है। Alpaca (`instruction`, वैकल्पिक `input`, `output`), ShareGPT (`conversations` में `from` और `value`) और `messages` की पहचान अपने आप होती है। जब `prompt` और `completion` संदेश सूचियाँ हैं, तो केवल `completion` में सहायक के उत्तरों पर प्रशिक्षण होता है।
+
+सादे पाठ में सभी अगले टोकन पर प्रशिक्षण होता है। जोड़ों और बातचीत में केवल सहायक के उत्तरों पर लॉस की गणना होती है। वैकल्पिक सिस्टम संदेश के बाद उपयोगकर्ता और सहायक के संदेश बारी-बारी से रखें। सहायक के उत्तर में `reasoning_content` दे सकते हैं। वीडियो के लिए `fps` या `num_frames` चुनें। `--tokenizer_max_length` (मीडिया सहित डिफ़ॉल्ट 16,384) से बड़े रिकॉर्ड अस्वीकार होते हैं।
+
+उपयोगकर्ता के किसी भी संदेश में `text`, `image` और `video` ब्लॉक रख सकते हैं। स्थानीय पथ डेटासेट फ़ोल्डर के सापेक्ष दें। मिलते हुए प्लेसहोल्डर न होने पर शीर्ष स्तर के `images` और `videos` पहले उपयोगकर्ता संदेश में जुड़ते हैं। `tools`, सहायक के `tool_calls` और समान आईडी वाले `tool` उत्तर समर्थित हैं। प्रशिक्षण में कॉल और सहायक के उत्तर शामिल हैं। टूल के नतीजे संदर्भ देते हैं।
+
+```jsonl
+{"text":"A robin is a bird."}
+{"prompt":"What is on the table?","completion":"A pear.","images":["photo.jpg"]}
+{"messages":[{"role":"user","content":"What moves?"},{"role":"assistant","content":"A train."}],"videos":["clip.mp4"],"media_kwargs":{"num_frames":8}}
+{"instruction":"Summarize","input":"A train stops.","output":"The train halted."}
+{"conversations":[{"from":"human","value":"Name a color."},{"from":"gpt","value":"Blue."}]}
+{"messages":[{"role":"user","content":[{"type":"image","image":"photo.jpg"},{"type":"text","text":"What fruit?"}]},{"role":"assistant","content":"A pear."}]}
+```
+
+Hub से एक स्प्लिट आयात करें और प्रशिक्षण से पहले टोकन गिनें। हर `--column TARGET=SOURCE` एक कॉलम चुनता है। सभी कॉलम रखने के लिए मैपिंग छोड़ दें। `--subset`, `--split`, `--revision` या `--limit` से आयात सीमित करें। जाँच मॉडल के भार लोड किए बिना विश्वसनीय Qwen4 प्रोसेसर का कोड चलाती है और सीमा से लंबा रिकॉर्ड मिलने पर शून्य से अलग स्थिति कोड देती है। एक फ़ाइल के लिए `--record-file` दें।
+
+```bash
+simpletuner text import tatsu-lab/alpaca data/chat/train.jsonl --column instruction=instruction --column input=input --column output=output --limit 100
+simpletuner text inspect data/chat --trust-remote-code --context-length 16384
+```
 
 ### `caption_file_extensions`
 
@@ -109,7 +150,9 @@ Datasets जोड़ने, संपादित करने या हटा
 
 ### `train_batch_size`
 
-- **Training behavior:** Independently sampled primary datasets (`image`, `video`, `audio`, `caption`) resolved value को training microbatch size के रूप में उपयोग करते हैं। `conditioning` paired auxiliary data है; उसका resolved value metadata buckets का आकार तय कर सकता है, लेकिन अलग training microbatch नहीं बनाता और optimizer update की sample count में अलग से नहीं जुड़ता।
+इमेज और वीडियो डेटासेट में एक धनात्मक पूर्णांक देने पर वही बैच आकार सभी रिज़ॉल्यूशन पर लागू होता है। ज़्यादा रिज़ॉल्यूशन पर छोटा बैच इस्तेमाल करने के लिए `"resolution": [512, 1024]` के साथ `"train_batch_size": [8, 2]` दें। इससे 512 पर 8 और 1024 पर 2 सैंपल प्रति बैच मिलते हैं। दोनों सूचियों की लंबाई और क्रम समान होने चाहिए। दोहराए गए रिज़ॉल्यूशन भी गिनें और उनके लिए वही बैच आकार दें। WebUI में **Sampling → Batch Size** के तहत `8, 2` दर्ज करें।
+
+- **Training behavior:** Independently sampled primary datasets (`image`, `video`, `audio`, `caption`, `text`) resolved value को training microbatch size के रूप में उपयोग करते हैं। `conditioning` paired auxiliary data है; उसका resolved value metadata buckets का आकार तय कर सकता है, लेकिन अलग training microbatch नहीं बनाता और optimizer update की sample count में अलग से नहीं जुड़ता।
 - **Description:** इस dataset के लिए global `--train_batch_size` को override करता है। Primary datasets के लिए resolved value sampler microbatch size, bucket sizing, और selected होने पर instantaneous sample count नियंत्रित करता है। `conditioning` के लिए यह केवल metadata और bucket preparation को प्रभावित करता है। Global value उपयोग करने के लिए unset छोड़ें।
 - **Gradient accumulation:** एक accumulation window अलग resolved microbatch sizes वाले datasets चुन सकती है। एक optimizer update का global sample total सभी accumulation microsteps और data-parallel ranks के actual local microbatch sizes का योग है; बिना override वाला selected dataset उस rank पर global default उपयोग करता है।
 - **Global reference:** Trainer-level learning-rate scaling और अन्य static configuration या reporting, जहाँ एक fixed batch size चाहिए, global `--train_batch_size` का ही उपयोग करते हैं। इसलिए mixed dataset overrides के साथ सामान्य global/effective batch-size formula configured reference है, हर optimizer update का exact sample count नहीं।
@@ -180,12 +223,14 @@ AWS `text_embeds` बैकएंड पर ऑफ़लाइन तैया�
 Audio backends एक dedicated `audio` block सपोर्ट करते हैं ताकि metadata और bucket गणना duration‑aware रहे। उदाहरण:
 
 ```json
-"audio": {
-  "max_duration_seconds": 90,
-  "channels": 2,
-  "bucket_strategy": "duration",
-  "duration_interval": 15,
-  "truncation_mode": "beginning"
+{
+  "audio": {
+    "max_duration_seconds": 90,
+    "channels": 2,
+    "bucket_strategy": "duration",
+    "duration_interval": 15,
+    "truncation_mode": "beginning"
+  }
 }
 ```
 
@@ -242,9 +287,11 @@ MiniMax-H3 हर latent frame के लिए एक fake spatial video token 
 ### Audio Captions (Hugging Face)
 Hugging Face audio datasets के लिए, आप यह निर्दिष्ट कर सकते हैं कि कौन‑से columns caption (prompt) बनाएँ और कौन‑सा column lyrics रखता है:
 ```json
-"config": {
-    "audio_caption_fields": ["prompt", "tags"],
-    "lyrics_column": "lyrics"
+{
+  "config": {
+      "audio_caption_fields": ["prompt", "tags"],
+      "lyrics_column": "lyrics"
+  }
 }
 ```
 *   `audio_caption_fields`: कई columns को जोड़कर text prompt बनाता है (text encoder द्वारा उपयोग किया जाता है)।
@@ -396,10 +443,14 @@ Data augmentation के लिए tag-based captions के deterministic shuff
 
 ### Cropping Options
 
+दोनों विकल्प डिफ़ॉल्ट रूप से बंद हैं और इनके लिए TrainingSample 0.5 या नया संस्करण चाहिए। विकल्प बदलने पर मौजूदा डिस्कवरी मेटाडेटा फिर बनाएँ। डेटासेट व्यूअर में इमेज खोलकर **Inspect pixels** चुनें। इससे मूल ग्रिड, एक समान रंग और लगभग सफेद या काले पिक्सेल का प्रतिशत दिखता है।
+
+- `align_pixel_grid` पिक्सेल ट्रेनिंग या VAE एन्कोडिंग से पहले मूल स्केल पर पूरे सेल रखता है। सैंपल के मेटाडेटा में `pixel_size` दें या ऐसी इमेज इस्तेमाल करें जिसमें दोनों अक्षों पर रंग की स्पष्ट सीमाएँ बार-बार आती हों। सेंटर या रैंडम क्रॉप चुनें और लक्ष्य की चौड़ाई व ऊँचाई सेल के आकार के गुणज रखें। आकार बदलने, अस्पष्ट ग्रिड या अधूरे सेल की अनुमति नहीं है। रेफ़रेंस का कैनवास मूल इमेज जैसा होना चाहिए।
+- `exclude_uniform_images` फ़ाइल मिटाए बिना उन लक्ष्य इमेज को छोड़ देता है जिनके सभी पिक्सेल का RGB मान एक ही है। डिस्कवरी में डिकोड किए गए पिक्सेल जाँचे जाते हैं। Webshart में `sampling_policy` देना ज़रूरी है। बैच लोड करते समय उसी रैंक से दूसरी पंक्तियाँ ली जाती हैं, इसलिए मान्य सैंपल दोहराए जा सकते हैं। सफेद और काले पिक्सेल की सीमा अलग है।
 - `crop`: image cropping सक्षम/अक्षम करता है।
 - `crop_style`: cropping शैली चुनता है (`random`, `center`, `corner`, `face`)।
 - `crop_aspect`: cropping aspect चुनता है (`closest`, `random`, `square` या `preserve`)।
-- `crop_aspect_buckets`: जब `crop_aspect` `closest` या `random` हो, तो इस सूची से bucket चुना जाएगा। डिफ़ॉल्ट रूप से सभी buckets उपलब्ध हैं (unlimited upscaling अनुमति)। जरूरत हो तो `max_upscale_threshold` से upscaling सीमित करें।
+- `crop_aspect_buckets`: जब `crop_aspect` `closest` या `random` हो, तो इस सूची से bucket चुना जाएगा। डिफ़ॉल्ट रूप से सभी buckets उपलब्ध हैं (unlimited upscaling अनुमति)। केवल फ़्लोटिंग-पॉइंट अनुपातों की सूची से `random` चयन करते समय ही `max_upscale_threshold` उपलब्ध बकेट को फ़िल्टर करता है।
 
 ### `resolution`
 
@@ -620,9 +671,11 @@ Mixed‑resolution video datasets के लिए `resolution_frames` bucketing
 
 ##### Configuration
 ```json
+{
     "minimum_image_size": 1024,
     "resolution": 1024,
     "resolution_type": "pixel"
+}
 ```
 ##### Outcome
 - जिन images का छोटा edge **1024px** से कम है, वे पूरी तरह training से exclude होंगी।
@@ -631,9 +684,11 @@ Mixed‑resolution video datasets के लिए `resolution_frames` bucketing
 
 ##### Configuration
 ```json
+{
     "minimum_image_size": 1024,
     "resolution": 1024,
-    "resolution_type": "pixel_area" # different from the above configuration, which is 'pixel'
+    "resolution_type": "pixel_area"
+}
 ```
 ##### Outcome
 - image का total area (width * height) यदि minimum area (1024 * 1024) से कम है तो उसे training से exclude किया जाएगा।
@@ -642,11 +697,15 @@ Mixed‑resolution video datasets के लिए `resolution_frames` bucketing
 
 ##### Configuration
 ```json
-    "minimum_image_size": 0, # or completely unset, not present in the config
+{
+    "minimum_image_size": 0,
     "resolution": 1024,
     "resolution_type": "pixel",
     "crop": false
+}
 ```
+
+आप `minimum_image_size` को छोड़ भी सकते हैं।
 
 ##### Outcome
 - images का छोटा edge 1024px पर लाते हुए उनका aspect ratio बनाए रखा जाएगा
@@ -665,12 +724,14 @@ Images cropping से पहले resize नहीं होतीं **जब
 
 ##### Configuration
 ```json
+{
     "resolution_type": "pixel_area",
     "resolution": 1024,
     "maximum_image_size": 1536,
     "target_downsample_size": 1280,
     "crop": true,
     "crop_aspect": "square"
+}
 ```
 
 ##### Outcome
@@ -680,45 +741,42 @@ Images cropping से पहले resize नहीं होतीं **जब
 
 ### `max_upscale_threshold`
 
-डिफ़ॉल्ट रूप से SimpleTuner छोटी images को target resolution तक upscale करता है, जिससे गुणवत्ता गिर सकती है। `max_upscale_threshold` विकल्प इस upscaling व्यवहार को सीमित करने देता है।
+जब `crop` चालू हो, `crop_aspect` का मान `random` हो और आस्पेक्ट रेशियो फ़्लोट की सूची में दिए गए हों, तब SimpleTuner उपलब्ध बकेट फ़िल्टर करता है। बकेट तभी चुना जा सकता है जब लक्ष्य की चौड़ाई और ऊँचाई, दोनों अपने-अपने मूल आयाम के `1 + max_upscale_threshold` गुना के भीतर हों। हर अक्ष पर 20% तक बढ़ाने के लिए `0.2` दें। डिफ़ॉल्ट `null` पर सभी बकेट उपलब्ध रहते हैं।
 
-- **Default**: `null` (unlimited upscaling अनुमति)
-- **When set**: उन aspect buckets को फ़िल्टर करता है जिनमें दिए गए threshold से अधिक upscaling चाहिए
-- **Value range**: 0 और 1 के बीच (उदा. `0.2` = अधिकतम 20% upscaling की अनुमति)
-- **Applies to**: जब `crop_aspect` `closest` या `random` हो, तब aspect bucket selection पर लागू
+वेट वाले रैंडम बकेट, `closest` और बाकी क्रॉप मोड इस फ़िल्टर को छोड़ देते हैं। मान्य क्रॉप मेटाडेटा मिलने पर SimpleTuner उसी का दोबारा इस्तेमाल करता है। अगर फ़िल्टर के बाद कोई बकेट न बचे, तो SimpleTuner वर्गाकार क्रॉप इस्तेमाल करता है, जो तय सीमा से बड़ा हो सकता है।
 
 #### Examples
 
 ##### Configuration
 ```json
+{
     "resolution": 1024,
     "resolution_type": "pixel",
     "crop": true,
     "crop_aspect": "random",
     "crop_aspect_buckets": [1.0, 0.5, 2.0],
     "max_upscale_threshold": null
+}
 ```
 
 ##### Outcome
-- सभी aspect buckets चयन के लिए उपलब्ध हैं
-- 256x256 image को 1024x1024 तक upscale किया जा सकता है (4x scaling)
-- बहुत छोटी images के लिए quality degradation हो सकती है
+- कॉन्फ़िगर किए गए तीनों बकेट उपलब्ध हैं। वर्गाकार बकेट चुने जाने पर 256×256 इमेज बढ़कर 1024×1024 हो जाती है।
 
 ##### Configuration
 ```json
+{
     "resolution": 1024,
     "resolution_type": "pixel",
     "crop": true,
     "crop_aspect": "random",
     "crop_aspect_buckets": [1.0, 0.5, 2.0],
     "max_upscale_threshold": 0.2
+}
 ```
 
 ##### Outcome
-- केवल वे aspect buckets उपलब्ध होंगे जिन्हें ≤20% upscaling चाहिए
-- 256x256 image को 1024x1024 तक बढ़ाने के लिए (4x = 300% upscaling) कोई bucket उपलब्ध नहीं होगा
-- 850x850 image सभी buckets उपयोग कर सकती है क्योंकि 1024/850 ≈ 1.2 (20% upscaling)
-- खराब upscaling वाली images को बाहर रखकर training quality बनाए रखने में मदद करता है
+- 850×850 इमेज के लिए हर लक्ष्य भुजा अधिकतम 1020 पिक्सेल हो सकती है। तीनों बकेट को 1024 पिक्सेल की ऊँचाई चाहिए, इसलिए SimpleTuner 1024×1024 का वर्गाकार क्रॉप इस्तेमाल करता है।
+- 854×854 इमेज के लिए हर लक्ष्य भुजा अधिकतम 1024.8 पिक्सेल हो सकती है। `1.0` (1024×1024) और `0.5` (512×1024) बकेट फ़िल्टर पार करते हैं। `2.0` (2048×1024) बकेट चौड़ाई की सीमा पार करता है।
 
 ---
 
@@ -795,8 +853,7 @@ effective_batch_size = dataset train_batch_size × num_gpus × gradient_accumula
 ```json
 {
   "id": "regularization-data",
-  "max_num_samples": 1000,
-  ...
+  "max_num_samples": 1000
 }
 ```
 
@@ -1180,7 +1237,7 @@ s/this/will be found and replaced/
       "id": "vae-embeds-example",
       "type": "local",
       "dataset_type": "image_embeds",
-      "disabled": false,
+      "disabled": false
   },
   {
       "id": "conditioning-embeds-example",
@@ -1243,12 +1300,15 @@ s/this/will be found and replaced/
 - `csv_cache_dir`
 - `caption_strategy: "csv"`
 
+इमेज के URL या स्थानीय फ़ाइल पथ वाले कॉलम का नाम JSON में `csv_url_column` में दें। CSV ब्लूप्रिंट में इसका नाम **asset column** है। डिफ़ॉल्ट `url` है। उदाहरण में CSV का हेडर `image_url` है।
+
 ```json
 [
     {
         "id": "csvtest",
         "type": "csv",
         "csv_caption_column": "caption",
+        "csv_url_column": "image_url",
         "csv_file": "/Volumes/ml/dataset/test_list.csv",
         "csv_cache_dir": "/Volumes/ml/cache/csv/test",
         "cache_dir_vae": "/Volumes/ml/cache/vae/sdxl",
@@ -1426,12 +1486,16 @@ Hugging Face dataset का उपयोग करने का एक बेस
   "id": "my-hf-dataset",
   "type": "huggingface",
   "dataset_name": "username/dataset-name",
+  "dataset_config": "english",
+  "split": "train",
   "caption_strategy": "huggingface",
   "metadata_backend": "huggingface",
   "caption_column": "caption",
   "image_column": "image"
 }
 ```
+
+Hub रिपॉज़िटरी का नामित सबसेट चुनने के लिए **Config** (`dataset_config`) सेट करें। उदाहरण में `dataset_name` वाली रिपॉज़िटरी में `english` सबसेट होना चाहिए। `split` उस सबसेट का डेटा विभाजन चुनता है और `revision` रिपॉज़िटरी की शाखा, टैग या कमिट चुनता है। रिपॉज़िटरी की डिफ़ॉल्ट कॉन्फ़िगरेशन के लिए `dataset_config` छोड़ दें।
 
 ### Webshart Datasets
 

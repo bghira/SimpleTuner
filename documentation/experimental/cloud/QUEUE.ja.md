@@ -17,6 +17,8 @@
 
 **Job Queue** の **Queued** で待機中のジョブを確認し、**Approvals** でリクエストを審査します。管理者は **Scheduler → Limits** で同時実行数を設定し、**Scheduler → Operations** でポーリング、ジョブの実行、クリーンアップを管理できます。 **Job Queue** の実行時間グラフには、選択した実行元、ステータス、期間が反映されます。
 
+承認権限がない場合は **Waiting** と表示されます。
+
 | 指標 | 説明 |
 |--------|-------------|
 | **Queued** | 実行待ちジョブ |
@@ -60,7 +62,7 @@ Lead と Admin は特定状況（例: 緊急実験）で優先度を上書きで
 管理者はキューパネルまたは API で上限を更新できます:
 
 ```bash
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{"max_concurrent": 10, "user_max_concurrent": 3}'
 ```

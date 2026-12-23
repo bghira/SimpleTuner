@@ -27,6 +27,7 @@ from simpletuner.helpers.models.ideogram.pipeline import (
     _build_transformer,
     _load_autoencoder,
     _load_indexed_or_single_state_dict,
+    _load_indexed_or_single_state_dict_subset,
     _load_qwen3_vl,
     _tokenize_prompt,
 )
@@ -45,6 +46,7 @@ from simpletuner.helpers.models.registry import ModelRegistry
 from simpletuner.helpers.training.flow_match import fix_flow_match_euler_schedule_bounds
 
 logger = logging.getLogger(__name__)
+_FLAVOURS_BY_REPO = {repo: flavour for flavour, repo in IDEOGRAM_REPOS.items()}
 
 
 def _resolve_flavour(config) -> str:
@@ -52,10 +54,9 @@ def _resolve_flavour(config) -> str:
     if flavour not in (None, "", "None"):
         return flavour
     for key in ("pretrained_transformer_model_name_or_path", "pretrained_model_name_or_path"):
-        repo = getattr(config, key, None)
-        for known_flavour, known_repo in IDEOGRAM_REPOS.items():
-            if repo == known_repo:
-                return known_flavour
+        flavour = _FLAVOURS_BY_REPO.get(getattr(config, key, None))
+        if flavour is not None:
+            return flavour
     return DEFAULT_IDEOGRAM_FLAVOUR
 
 
@@ -86,6 +87,9 @@ class Ideogram4(ImageModelFoundation):
     DEFAULT_LORA_TARGET = ["qkv", "o", "w1", "w2", "w3"]
     DEFAULT_PROMPT_ENHANCER_HEAD = "diffusers/qwen3-vl-8b-instruct-lm-head"
     TEXT_PROJECTION_COMPONENTS = {
+        "4.6": "SimpleTuner/ideogram4.6-component-text-projection-bf16",
+        "4.6-fp8": "SimpleTuner/ideogram4.6-component-text-projection-fp8",
+        "4.6-nf4": "SimpleTuner/ideogram4.6-component-text-projection-nf4",
         "fp8": "bghira/ideogram4-component-text-projection-fp8",
         "nf4": "bghira/ideogram4-component-text-projection-nf4",
     }
@@ -292,7 +296,11 @@ class Ideogram4(ImageModelFoundation):
     def text_embed_cache_namespace(self) -> str | None:
         namespace = super().text_embed_cache_namespace()
         if self._is_v46():
-            return f"ideogram-4.6:{namespace or 'raw'}"
+            base = f"ideogram-4.6:{namespace or 'raw'}"
+            if not self._should_project_text_cache():
+                return base
+            kind, repo_id, revision = self._text_projection_source()
+            return f"{base}:projected:{kind}:{repo_id}:{revision or 'main'}"
         return namespace
 
     def text_embed_cache_context_key(self, metadata: dict, *, prompt=None) -> str | None:
@@ -499,30 +507,31 @@ class Ideogram4(ImageModelFoundation):
             and self.supports_assistant_lora(self.config)
         )
 
-    def _text_projection_flavour(self) -> str:
-        flavour = getattr(self.config, "model_flavour", None)
-        if flavour not in (None, "", "None"):
-            flavour = str(flavour).lower()
-            if flavour in self.TEXT_PROJECTION_COMPONENTS:
-                return flavour
-        repo_id = self._repo_id()
-        for known_flavour, known_repo in self.HUGGINGFACE_PATHS.items():
-            if repo_id == known_repo:
-                return known_flavour
-        return "fp8"
-
-    def _text_projection_component_id(self) -> str:
+    def _text_projection_component_id(self) -> str | None:
         override = getattr(self.config, "pretrained_text_projection_model_name_or_path", None) or getattr(
             self.config, "ideogram_text_projection_component", None
         )
         if override not in (None, "", "None"):
             return str(override)
-        flavour = self._text_projection_flavour()
+
+        flavour = _resolve_flavour(self.config)
+        if flavour in IDEOGRAM_46_REPOS:
+            # Custom transformers and non-main revisions can have their own projection weights.
+            if getattr(self.config, "revision", None) not in (None, "", "main"):
+                return None
+            flavour = _FLAVOURS_BY_REPO.get(self._repo_id())
+            if flavour is None:
+                return None
         return self.TEXT_PROJECTION_COMPONENTS[flavour]
 
+    def _text_projection_source(self) -> tuple[str, str, str | None]:
+        component_id = self._text_projection_component_id()
+        revision = getattr(self.config, "revision", None)
+        if component_id is None:
+            return "checkpoint", self._repo_id(), revision
+        return "component", component_id, revision
+
     def _should_project_text_cache(self) -> bool:
-        if self._is_v46():
-            return False
         if getattr(self.config, "text_embed_full_cache", False):
             return False
         if getattr(self.config, "train_text_encoder", False):
@@ -535,24 +544,58 @@ class Ideogram4(ImageModelFoundation):
         targets = self.get_lora_target_layers()
         return not any("llm_cond_norm" in target or "llm_cond_proj" in target for target in targets)
 
+    def _load_text_projection_from_checkpoint(
+        self,
+        *,
+        repo_id: str,
+        device: torch.device,
+        dtype: torch.dtype,
+    ) -> Ideogram4TextProjection:
+        pipe_config = Ideogram4PipelineConfig(weights_repo=repo_id, is_v46=True)
+        state_dict = _load_indexed_or_single_state_dict_subset(
+            repo_id,
+            pipe_config.conditional_index_filename,
+            self.TEXT_PROJECTION_MODULE_NAMES,
+            revision=getattr(self.config, "revision", None),
+        )
+        required = {"llm_cond_norm.weight", "llm_cond_proj.weight", "llm_cond_proj.bias"}
+        missing = sorted(required - state_dict.keys())
+        if missing:
+            raise ValueError(f"Ideogram 4.6 text projection weights are missing from {repo_id}: {missing}")
+        config = Ideogram4TextProjectionConfig(
+            llm_features_dim=int(state_dict["llm_cond_norm.weight"].shape[0]),
+            emb_dim=int(state_dict["llm_cond_proj.bias"].shape[0]),
+            source_repo=repo_id,
+            source_revision=getattr(self.config, "revision", None),
+        )
+        projector = Ideogram4TextProjection(config)
+        projector.load_component_state_dict(state_dict, device=device, dtype=dtype)
+        projector.eval()
+        return projector
+
     def _get_text_projection_component(
         self,
         *,
         device: torch.device,
         dtype: torch.dtype,
     ) -> Ideogram4TextProjection:
-        component_id = self._text_projection_component_id()
-        cache_key = (component_id, str(device), dtype)
+        kind, repo_id, revision = self._text_projection_source()
+        cache_key = (kind, repo_id, revision, str(device), dtype)
         if getattr(self, "_text_projection_component_cache_key", None) == cache_key:
             return self._text_projection_component
 
-        logger.info("Loading Ideogram text projection component for text embed cache: %s", component_id)
-        self._text_projection_component = Ideogram4TextProjection.from_pretrained(
-            component_id,
-            device=device,
-            dtype=dtype,
-            revision=getattr(self.config, "revision", None),
-        )
+        if kind == "checkpoint":
+            logger.info("Loading Ideogram 4.6 text projection weights from checkpoint: %s", repo_id)
+            projector = self._load_text_projection_from_checkpoint(repo_id=repo_id, device=device, dtype=dtype)
+        else:
+            logger.info("Loading Ideogram text projection component for text embed cache: %s", repo_id)
+            projector = Ideogram4TextProjection.from_pretrained(
+                repo_id,
+                device=device,
+                dtype=dtype,
+                revision=revision,
+            )
+        self._text_projection_component = projector
         self._text_projection_component_cache_key = cache_key
         return self._text_projection_component
 

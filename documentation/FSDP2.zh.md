@@ -90,7 +90,7 @@ SimpleTuner 内置检测器，可解析所选基础模型并提示最适合 FSDP
 5. 点击 **Apply Selection** 写入 `--fsdp_transformer_layer_cls_to_wrap`。
 6. 除非点击 **Refresh Detection**，否则会复用缓存结果。
 
-检测结果存储在 `~/.simpletuner/fsdp_block_cache.json`，按模型家族、检查点路径与风味为键。切换不同检查点或更新权重后，可在 **Settings → WebUI Preferences → Cache Maintenance → Clear FSDP Detection Cache** 清理。
+检测结果存储在 `~/.simpletuner/fsdp_block_cache.json`，按模型家族、检查点路径与风味为键。切换不同检查点或更新权重后，可在 **Administration → Settings → Configuration → Full Form → Cache maintenance → Clear FSDP Detection Cache** 清理。
 
 ## 检查点处理
 
@@ -103,7 +103,7 @@ SimpleTuner 内置检测器，可解析所选基础模型并提示最适合 FSDP
 
 ## 维护工具
 
-WebUI 在 **WebUI Preferences → Cache Maintenance** 中提供维护功能：
+WebUI 在 **Administration → Settings → Configuration → Full Form → Cache maintenance** 中提供维护功能：
 
 - **Clear FSDP Detection Cache** 清除全部缓存的块扫描（`FSDP_SERVICE.clear_cache()` 的封装）。
 - **Clear DeepSpeed Offload Cache** 仍为 ZeRO 用户提供，且与 FSDP 相互独立。

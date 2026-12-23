@@ -128,20 +128,13 @@ def _clear_linear_forward_residency(weight_cpu) -> None:
         delattr(weight_cpu, "_ramtorch_last_forward_residency")
 
 
-def _dense_weight_for_grad(weight, *, device=None, dtype=None):
-    if hasattr(weight, "dequantize"):
+def _dense_weight_for_linear(weight, *, device=None, dtype=None):
+    # Native floating tensors have a dequantize method too, but MPS has no kernel for it.
+    if type(weight) not in (torch.Tensor, nn.Parameter) or weight.is_quantized:
         weight = weight.dequantize()
-    if device is not None and getattr(weight, "device", None) != device:
+    if device is not None and weight.device != device:
         weight = weight.to(device, non_blocking=True)
-    if dtype is not None and getattr(weight, "dtype", None) != dtype:
-        weight = weight.to(dtype)
-    return weight
-
-
-def _dense_weight_for_linear(weight, *, dtype=None):
-    if hasattr(weight, "dequantize"):
-        weight = weight.dequantize()
-    if dtype is not None and getattr(weight, "dtype", None) != dtype:
+    if dtype is not None and weight.dtype != dtype:
         weight = weight.to(dtype)
     return weight
 
@@ -149,11 +142,14 @@ def _dense_weight_for_linear(weight, *, dtype=None):
 def _record_stream_if_supported(tensor: torch.Tensor | None, stream) -> None:
     if tensor is None:
         return
-    try:
+    # Quantized wrappers can lack record_stream. Their payloads own the CUDA allocations.
+    flatten = getattr(tensor, "__tensor_flatten__", None)
+    if flatten is not None:
+        names, _ = flatten()
+        for name in names:
+            _record_stream_if_supported(getattr(tensor, name), stream)
+    else:
         tensor.record_stream(stream)
-    except (AssertionError, NotImplementedError) as exc:
-        if "record_stream" not in str(exc):
-            raise
 
 
 def _evict_backward_resident_entry(state, key, device):
@@ -494,7 +490,7 @@ class BouncingLinearFn(torch.autograd.Function):
         autocast_dtype = torch.get_autocast_gpu_dtype() if autocast_enabled and device_type == "cuda" else None
 
         if device_type != "cuda":
-            w = weight_cpu.to(device_obj)
+            w = _dense_weight_for_linear(weight_cpu.to(device_obj), dtype=x.dtype)
             b = bias_cpu.to(device_obj) if bias_cpu is not None else None
             x_compute = x
             if autocast_enabled:
@@ -606,11 +602,11 @@ class BouncingLinearFn(torch.autograd.Function):
             if ctx.autocast_enabled and ctx.autocast_dtype is not None:
                 grad_out_compute = grad_out.to(ctx.autocast_dtype)
                 x_compute = x.to(ctx.autocast_dtype)
-                w_compute = _dense_weight_for_grad(w_dev, device=device, dtype=ctx.autocast_dtype)
+                w_compute = _dense_weight_for_linear(w_dev, device=device, dtype=ctx.autocast_dtype)
             else:
                 grad_out_compute = grad_out
                 x_compute = x
-                w_compute = _dense_weight_for_grad(w_dev, device=device, dtype=grad_out.dtype)
+                w_compute = _dense_weight_for_linear(w_dev, device=device, dtype=grad_out.dtype)
 
             grad_input = grad_out_compute @ w_compute
             if compute_weight_grad:
@@ -704,7 +700,7 @@ class BouncingLinearFn(torch.autograd.Function):
                 if ctx.autocast_enabled:
                     grad_out_compute = grad_out.to(ctx.autocast_dtype)
                     x_compute = x.to(ctx.autocast_dtype)
-                    w_compute = _dense_weight_for_grad(weight_for_backward, device=device, dtype=ctx.autocast_dtype)
+                    w_compute = _dense_weight_for_linear(weight_for_backward, device=device, dtype=ctx.autocast_dtype)
 
                     # compute input grad
                     grad_input = grad_out_compute @ w_compute
@@ -716,7 +712,7 @@ class BouncingLinearFn(torch.autograd.Function):
                         )
                 else:
                     # compute input grad
-                    grad_input = grad_out @ _dense_weight_for_grad(
+                    grad_input = grad_out @ _dense_weight_for_linear(
                         weight_for_backward,
                         device=device,
                         dtype=grad_out.dtype,
@@ -799,7 +795,7 @@ class BouncingLinearFn(torch.autograd.Function):
         return grad_input, None, None, None
 
 
-class CPUBouncingLinear(nn.Module):
+class CPUBouncingLinear(nn.Linear):
     """
     Linear layer with CPU-stored parameters that bounce to GPU on demand.
 
@@ -854,7 +850,8 @@ class CPUBouncingLinear(nn.Module):
             Parameters are initialized on CPU with proper weight initialization.
             share_memory_() enables efficient sharing in multiprocessing contexts.
         """
-        super().__init__()
+        # Allocate pinned CPU parameters below, without materializing a second set in Linear.
+        nn.Module.__init__(self)
         self.in_features = in_features
         self.out_features = out_features
         if device is None:

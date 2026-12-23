@@ -90,7 +90,7 @@ SimpleTuner には、選択したベースモデルを解析して FSDP 自動�
 5. **Apply Selection** を押して `--fsdp_transformer_layer_cls_to_wrap` に反映します。
 6. 以降は **Refresh Detection** を押さない限り、キャッシュ結果が再利用されます。
 
-検出結果は `~/.simpletuner/fsdp_block_cache.json` に、モデルファミリー・チェックポイントパス・フレーバーをキーとして保存されます。異なるチェックポイント間を切り替える場合や重みを更新した後は、**Settings → WebUI Preferences → Cache Maintenance → Clear FSDP Detection Cache** を使ってください。
+検出結果は `~/.simpletuner/fsdp_block_cache.json` に、モデルファミリー・チェックポイントパス・フレーバーをキーとして保存されます。異なるチェックポイント間を切り替える場合や重みを更新した後は、**Administration → Settings → Configuration → Full Form → Cache maintenance → Clear FSDP Detection Cache** を使ってください。
 
 ## チェックポイントの扱い
 
@@ -103,7 +103,7 @@ SimpleTuner には、選択したベースモデルを解析して FSDP 自動�
 
 ## 保守ツール
 
-WebUI の **WebUI Preferences → Cache Maintenance** に保守機能があります:
+WebUI の **Administration → Settings → Configuration → Full Form → Cache maintenance** に保守機能があります:
 
 - **Clear FSDP Detection Cache** はキャッシュされたブロックスキャンをすべて削除します（`FSDP_SERVICE.clear_cache()` のラッパ）。
 - **Clear DeepSpeed Offload Cache** は ZeRO ユーザー向けに残っており、FSDP とは独立して動作します。

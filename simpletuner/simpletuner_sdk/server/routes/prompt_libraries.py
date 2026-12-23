@@ -24,6 +24,7 @@ class PromptLibraryEntryModel(BaseModel):
     bbox_entities: Optional[List[Dict[str, Any]]] = None
     bbox_keyframes: Optional[List[Dict[str, Any]]] = None
     image_path: Optional[str] = None
+    pipeline_options: Optional[Dict[str, Any]] = None
 
 
 class PromptLibraryPayload(BaseModel):

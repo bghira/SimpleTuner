@@ -53,15 +53,30 @@ simpletuner configure config/foo/config.json
 
 ### `--model_type`
 
-- **内容**: LoRA またはフルファインチューニングを作成するかを選択します。
-- **選択肢**: lora, full.
-- **既定**: lora
-  - lora の場合、`--lora_type` で PEFT か LyCORIS かが決まります。PixArt など一部モデルは LyCORIS アダプタのみ対応です。
+トレーニング設定またはコマンドラインで、この必須項目を明示的に指定します。アダプターの学習には `lora`、モデルの重み全体の微調整には `full` を使います。WebUI の初期値は `full` です。プリセットや保存済み設定で指定した値が優先され、LoRA プリセットでは `lora` が指定されます。
+
+lora の場合、`--lora_type` で PEFT か LyCORIS かが決まります。PixArt など一部モデルは LyCORIS アダプタのみ対応です。
 
 ### `--model_family`
 
 - **内容**: どのモデルアーキテクチャを学習するかを指定します。
 - `pixart`、`cosmos`、`hdit_plus`、`z_image` などの登録済み ID を指定します。有効な ID はトレーナーのヘルプの `--model_family` 欄で確認できます。
+
+`--model_family=qwen4` — `Qwen/Qwen4-35B-A3B` に `--model_type=lora --lora_type=standard` を指定します。`--trust_remote_code` は信頼できる場合のみ有効にします。[テキストデータセット](DATALOADER.ja.md#text)を使用します。PEFT アダプターが出力され、拡散検証は無効になります。
+
+**Basic → Training Data → Context length** または `--tokenizer_max_length` で指定します（既定値 16,384、範囲 2～1,048,576）。メディアも含み、超過するとエラーになります。インデックス付きアテンションはクエリを 512 位置ずつ処理し、逆伝播時にマスクを再計算します。ピークメモリは減りますが、計算量は長さの二乗で増えるため、まずバッチサイズ 1 で試してください。
+
+LyCORIS LoKr を使うには `--model_type=lora --lora_type=lycoris --lycoris_config=config/lycoris_config.json` を指定し、`{"algo":"lokr","multiplier":1.0,"linear_alpha":1,"full_matrix":true,"factor":16}` を `config/lycoris_config.json` に保存します。デフォルトでは言語モデルのアテンションの射影層を学習します。`apply_preset.target_module` に `Attention` と `FeedForward` を指定すると、共有エキスパートの射影層も学習します。アダプターを読み込むときは `pytorch_lora_weights.safetensors` と `lycoris_config.json` を同じディレクトリに置きます。
+
+Qwen4 の LoRA と LoKr では、`--base_model_precision` (`int8-quanto`, `int8-torchao`, `int8-sdnq`) と `--quantize_via` (`cpu`, `accelerator`, `pipeline`) を組み合わせて使えます。デコーダーの射影とパックされたエキスパートの重みは INT8 で保持します。`--gradient_checkpointing` を有効にすると、エキスパートの重みを展開する際のメモリ使用量を抑えられます。カスタム量子化設定と FSDP には対応していません。
+
+デコーダーブロックをオフロードするには `--musubi_blocks_to_swap` (1–39) を、CUDA/ROCm でデコーダーの線形層を転送するには `--ramtorch` を使います。どちらも n-gram テーブルを CPU に保持し、必要な行だけを転送します。`--quantize_via=cpu` を選ぶと、量子化前のベースモデル全体をアクセラレータに読み込まずに済みます。
+
+Qwen4 では、`--attention_mechanism=kohaku-fa-auto` を指定すると、対応する NVIDIA GPU で学習時の対応演算に KohakuFA-CuTe を使います。KohakuFA を必須にするには `--attention_mechanism=kohaku-fa` と BF16 または FP16 を指定します。CuTe は 2 個のキー・バリューヘッドを 16 個のクエリヘッドで共有し、インデクサーのブールマスクを保持します。視覚エンコーダーのアテンションにも選択したバックエンドを使います。再帰型の線形アテンションは変わりません。どちらの Kohaku モードでも、同じ CuTe 依存関係で B200/B300 上の Qwen4 を使用できます。513～8192 トークンの系列では、CuTe はインデックス付きの全クエリを層ごとに 1 回の呼び出しで処理します。より長い系列ではマスクのメモリ使用量を抑えるため、アテンションをタイルに分割します。
+
+CUDA と Triton を使用し、Qwen4 の BF16 出力層を固定して学習する場合、交差エントロピーをブロック単位で計算し、損失を FP32 で集計します。
+
+`--dynamo_backend=inductor --dynamo_use_regional_compilation --dynamo_wrapper=cpp` で Qwen4 のデコーダー内の繰り返し層をコンパイルします。画像エンコーダーと言語モデルの出力層はコンパイルせずに実行します。バッチごとに系列長が異なる場合は、`--dynamo_dynamic` を有効にすると再コンパイルを減らせます。RamTorch のプリフェッチフックをコンパイル済みグラフの外で実行できるように、`--dynamo_fullgraph` は無効にしてください。
 
 ### `--model_flavour`
 
@@ -89,6 +104,10 @@ simpletuner configure config/foo/config.json
 
 HDiT+ の既定のロジット正規分布で学習するとき、各サンプルのタイムステップを CosMap から選ぶ確率を設定します。1% 混ぜるには `0.01`、元のサンプラーを使うには `0`（既定値）を指定します。データセットのタイムステップオフセットと設定済みのフローシフトは両方の分布に適用されます。検証用のスケジューラは別途設定します。
 
+### `--lora_type`
+
+`lora_type: "standard"` では、`lora_rank` でアダプターの容量（既定値 `16`）、`lora_alpha` でスケール（通常はランクと同じ）、`lora_dropout` で正則化（既定値 `0.1`）を調整します。`lora_type: "lycoris"` では、`lycoris_config` にアダプターの JSON 設定ファイルを指定します。ネットワーク設定と例は [LyCORIS ガイド](LYCORIS.ja.md)を参照してください。
+
 ### `--lora_format`
 
 - **内容**: LoRA チェックポイントの load/save 形式を選択します。
@@ -96,6 +115,10 @@ HDiT+ の既定のロジット正規分布で学習するとき、各サンプ�
 - **注記**:
   - `diffusers` は標準の PEFT/Diffusers 形式です。
   - `comfyui` は ComfyUI 形式（`diffusion_model.*` と `lora_A/lora_B` + `.alpha`）に変換します。Flux、Flux2、Lumina2、Z-Image は `diffusers` のままでも ComfyUI 入力を自動検出しますが、保存時に ComfyUI 出力を強制したい場合は `comfyui` を指定してください。
+
+### `--minimax_h3_reference_mode` {#-minimax_h3_reference_mode}
+
+MiniMax-H3 の参照の扱いを選択します。`vanilla`（既定値）は標準のパックドアテンションを使います。`cached_kv` は勾配のない実験的な推論専用で、テキストと参照条件を固定し、それらのキーと値の射影を再利用します。
 
 ### `--minimax_h3_target_mode`
 
@@ -148,12 +171,16 @@ HDiT+ の既定のロジット正規分布で学習するとき、各サンプ�
   - マルチノード構成では、各ノードの local-rank 0 のみが削除を実行します。共有ストレージでの競合を避けるため、削除失敗は無視されます。
   - 学習チェックポイントには影響せず、事前学習済みベースモデルのキャッシュのみが対象です。
 
+### `--text_encoder_batch_size` {#-text_encoder_batch_size}
+
+テキスト埋め込みの事前計算時に、キャッシュされていないキャプションを 1 回の順伝播で処理する件数です。既定値は `1` です。値を上げると処理が速くなることがありますが、VRAM のピーク使用量が増えます。
+
 ### `--text_embed_full_cache`
 
 - **内容**: text embed cache に text encoder の完全な raw 出力を保存します。
 - **既定値**: `False`
-- **理由**: 既定ではモデル固有の compact cache layout を使えます。たとえば Ideogram 4.0 は、cache file に書き込む前に 13 層の Qwen hidden-state stack を transformer の凍結された `llm_cond_norm` と `llm_cond_proj` で投影します。これらの layer は LoRA と full transformer training の両方で凍結されます。
-- **使用タイミング**: cache 互換性のデバッグ、raw で未投影の text encoder features が必要な場合、または text projection が固定済み pretrained component ではない Ideogram 風 architecture を scratch training に適用する場合に有効化します。
+- **理由**: 公式の Ideogram 4.0 と 4.6 は既定でそれぞれ独立した凍結済みの投影コンポーネントを使い、Qwen の 13 層分の特徴量を圧縮してキャッシュします。カスタムの 4.6 チェックポイントや `main` 以外のリビジョンでは、それぞれの投影重みを使います。
+- **使用タイミング**: キャッシュの互換性を調べる場合や、投影層も含めてゼロから学習する場合に有効にします。テキストエンコーダーを学習する場合や `llm_cond_norm` または `llm_cond_proj` に LoRA を適用する場合は、自動的に投影前の特徴量を保存します。
 
 ### `--text_cache_ondemand`
 
@@ -202,9 +229,9 @@ HDiT+ の既定のロジット正規分布で学習するとき、各サンプ�
 
 ### `--musubi_blocks_to_swap`
 
-- **内容**: LongCat-Video、Wan、LTXVideo、Kandinsky5-Video、Qwen-Image、Flux、Flux.2、zlab i1、Cosmos2Image、HunyuanVideo、Krea 2 の Musubi ブロックスワップ。最後の N 個の Transformer ブロックを CPU に置き、forward 中にブロック単位で重みをストリーミングします。
+- **内容**: LongCat-Video、Wan、LTXVideo、Kandinsky5-Video、Qwen-Image、Qwen4、Flux、Flux.2、zlab i1、Cosmos2Image、HunyuanVideo、Krea 2 の Musubi ブロックスワップ。最後の N 個の Transformer ブロックを CPU に置き、forward 中にブロック単位で重みをストリーミングします。
 - **既定**: `0`（無効）
-- **注記**: Musubi 方式の重みオフロードで、スループット低下と引き換えに VRAM を削減します。勾配が有効な場合はスキップされます。
+- **注記**: ブロックの転送により VRAM を節約できますが、処理速度は低下します。Qwen4 では勾配を有効にしたアダプター学習中も利用できます。
 - **注記**: Musubi 方式の重みオフロードで、スループット低下と引き換えに VRAM を削減します。勾配が有効な場合はスキップされます。
 
 ### `--musubi_block_swap_device`
@@ -326,7 +353,7 @@ HDiT+ の既定のロジット正規分布で学習するとき、各サンプ�
 ### `--gradient_checkpointing_interval`
 
 - **内容**: transformer block checkpointing のモデル依存 interval です。1 は `--gradient_checkpointing` を有効にした状態とほぼ同じです。
-- **注記**: Flux、Flux.2、Flux.3 Image Klein、Krea 2、LTXVideo2、MageFlow、Qwen Image 2.1、Z-Image、Wan は whole-block path で連続した *n* block chunk を使います。このオプションを持つ他の family は、従来の「*n* block ごとに checkpoint」挙動のままの場合があります。連続グループを大きくすると保存する境界状態は減りますが、checkpoint 内の block は再計算します。速度とピークメモリのトレードオフを測定してください。[Segmented Checkpointing](experimental/SEGMENTED_CHECKPOINTING.ja.md#qwen-image-21) を参照。
+- **注記**: Flux、Flux.2、Flux.3 Image Klein、Krea 2、LTXVideo2、MageFlow、Qwen4、Qwen Image 2.1、Z-Image、Wan は whole-block path で連続した *n* block chunk を使います。このオプションを持つ他の family は、従来の「*n* block ごとに checkpoint」挙動のままの場合があります。連続グループを大きくすると保存する境界状態は減りますが、checkpoint 内の block は再計算します。速度とピークメモリのトレードオフを測定してください。[Segmented Checkpointing](experimental/SEGMENTED_CHECKPOINTING.ja.md#qwen-image-21) を参照。
 
 ### `--gradient_checkpointing_segment_stride`
 
@@ -342,7 +369,7 @@ HDiT+ の既定のロジット正規分布で学習するとき、各サンプ�
   - `torch-ffn`: 明確な FFN 境界があるモデルで feed-forward 側だけを checkpoint します。
   - `unsloth`: 対応 block 全体を checkpoint し、保存 tensor を CPU に offload します。
   - `unsloth-ffn`: feed-forward 側だけを checkpoint し、保存 tensor を CPU に offload します。
-- **注記**: `--gradient_checkpointing` が有効な場合のみ機能します。`unsloth` 系は CUDA が必要です。FFN-only 系は現在 Chroma、Flux、Krea 2、Kandinsky 6 Video、LTXVideo2、MageFlow、Wan、Z-Image に対応し、対応していない scope では明示的に失敗します。実測 tradeoff は [Unsloth-style checkpointing](experimental/UNSLOTH_CHECKPOINTING.md) を参照してください。
+- **注記**: `--gradient_checkpointing` が有効な場合のみ機能します。`unsloth` 系は CUDA が必要です。FFN-only 系は現在 Chroma、Flux、Krea 2、Kandinsky 6 Video、LTXVideo2、MageFlow、Qwen4、Wan、Z-Image に対応し、対応していない scope では明示的に失敗します。実測 tradeoff は [Unsloth-style checkpointing](experimental/UNSLOTH_CHECKPOINTING.md) を参照してください。
 
 ### `--gradient_checkpointing_offload_attention`
 
@@ -376,6 +403,7 @@ HDiT+ の既定のロジット正規分布で学習するとき、各サンプ�
   - `accelerator` では若干高速になる可能性がありますが、Flux のように大きなモデルでは 24G カードで OOM するリスクがあります。
   - `cpu` では量子化に約 30 秒かかります。（**既定**）
   - `pipeline` は `--quantization_config` またはパイプライン対応のプリセット（例: `nf4-bnb`、`int8-torchao` `fp8-torchao`、`int8-quanto`、`.gguf` チェックポイント）を使って Diffusers に量子化を委譲します。
+  - Qwen4 は 3 種類の INT8 プリセットの読み込みに Transformers を使います。
 
 ### `--adapter_model_precision`
 
@@ -383,6 +411,10 @@ HDiT+ の既定のロジット正規分布で学習するとき、各サンプ�
 - `no_change` は既存のアダプター精度の動作を維持します。`fp32` は学習可能な LoRA/LyCORIS パラメーターと補助学習モジュールを FP32 で保持し、凍結したベースモデルの重みは設定された精度を維持します。学習対象のテキストエンコーダーアダプターも FP32 に変換されます。
 - FP32 は BF16 の丸めで失われる小さな更新を保持できますが、アダプター、勾配、オプティマイザー状態のメモリ使用量が増えます。順伝播の混合精度は引き続き `--mixed_precision` で制御します。
 - `--model_type=lora` と、`torch-adamw` または `optimi-adamw` など FP32 パラメーターを扱えるオプティマイザーが必要です。`adamw_bf16` とは併用できません。アダプターの量子化は行いません。
+
+### `--text_encoder_1_precision`
+
+モデルが使用する各テキストエンコーダーの精度を `--text_encoder_1_precision`、`--text_encoder_2_precision`、`--text_encoder_3_precision`、`--text_encoder_4_precision` で指定します。既定値はいずれも `no_change` です。対応する量子化精度を使うとメモリ使用量を抑えられます。Z-Image のようにエンコーダーが 1 つのモデルでは、`--text_encoder_1_precision` を指定します。
 
 ### `--base_model_precision`
 
@@ -461,16 +493,16 @@ TorchAO は一般利用可能な 4bit/8bit オプティマイザを提供しま�
 
 ##### SDNQ Native Matmul オプション
 
-- `--sdnq_weights_dtype` - SDNQ の保存 dtype を上書きします。例: `float8_e4m3fn`, `int8`, `uint4`。
-- `--sdnq_quantized_matmul_dtype` - matmul dtype: `auto`, `int8`, `float8_e4m3fn`, `fp8`, `float16`, `fp16`。
-- `--sdnq_group_size` - 量子化 group size。`-1` はテンソル全体の static matmul。`fp8-sdnq` は既定で `-1`。
-- `--sdnq_use_quantized_matmul` - SDNQ quantized matmul を有効/無効にします。未設定の場合、`fp8-sdnq` は SDNQ compile mode と FP8 matmul support の両方が利用可能なときだけ native FP8 matmul を使い、他の preset は SDNQ compile availability に従います。
-- `--sdnq_compile_mode` - `auto`, `compile`, `eager`。SDNQ 内部の `torch.compile` 使用を制御します。現在の SDNQ は quantized matmul に compile mode を要求し、eager mode では dequantized matmul を使います。
-- `--sdnq_use_static_quantization`, `--sdnq_use_stochastic_rounding`, `--sdnq_dequantize_fp32` - SDNQ training quantization の既定値を上書きします。
-- `--sdnq_use_svd`, `--sdnq_svd_rank`, `--sdnq_svd_steps` - 低 bit SDNQ preset の SVDQuant を設定します。
-- `--sdnq_use_hadamard`, `--sdnq_hadamard_group_size` - SDNQ Hadamard rotation を有効化/設定します。
-- `--sdnq_modules_to_not_convert`, `--sdnq_modules_to_not_use_matmul` - JSON 配列、ファイル、またはカンマ区切りの module pattern。
-- `--sdnq_modules_dtype_dict`, `--sdnq_modules_quant_config` - module ごとの dtype/quantization override 用 JSON object またはファイル。
+- `--sdnq_weights_dtype`{#-sdnq_weights_dtype} - SDNQ の保存 dtype を上書きします。例: `float8_e4m3fn`, `int8`, `uint4`。
+- `--sdnq_quantized_matmul_dtype`{#-sdnq_quantized_matmul_dtype} - matmul dtype: `auto`, `int8`, `float8_e4m3fn`, `fp8`, `float16`, `fp16`。
+- `--sdnq_group_size`{#-sdnq_group_size} - 量子化 group size。`-1` はテンソル全体の static matmul。`fp8-sdnq` は既定で `-1`。
+- `--sdnq_use_quantized_matmul`{#-sdnq_use_quantized_matmul} - SDNQ quantized matmul を有効/無効にします。未設定の場合、`fp8-sdnq` は SDNQ compile mode と FP8 matmul support の両方が利用可能なときだけ native FP8 matmul を使い、他の preset は SDNQ compile availability に従います。
+- `--sdnq_compile_mode`{#-sdnq_compile_mode} - `auto`, `compile`, `eager`。SDNQ 内部の `torch.compile` 使用を制御します。現在の SDNQ は quantized matmul に compile mode を要求し、eager mode では dequantized matmul を使います。
+- `--sdnq_use_static_quantization`{#-sdnq_use_static_quantization}, `--sdnq_use_stochastic_rounding`{#-sdnq_use_stochastic_rounding}, `--sdnq_dequantize_fp32`{#-sdnq_dequantize_fp32} - SDNQ training quantization の既定値を上書きします。
+- `--sdnq_use_svd`{#-sdnq_use_svd}, `--sdnq_svd_rank`{#-sdnq_svd_rank}, `--sdnq_svd_steps`{#-sdnq_svd_steps} - 低 bit SDNQ preset の SVDQuant を設定します。
+- `--sdnq_use_hadamard`{#-sdnq_use_hadamard}, `--sdnq_hadamard_group_size`{#-sdnq_hadamard_group_size} - SDNQ Hadamard rotation を有効化/設定します。
+- `--sdnq_modules_to_not_convert`{#-sdnq_modules_to_not_convert}, `--sdnq_modules_to_not_use_matmul`{#-sdnq_modules_to_not_use_matmul} - JSON 配列、ファイル、またはカンマ区切りの module pattern。
+- `--sdnq_modules_dtype_dict`{#-sdnq_modules_dtype_dict}, `--sdnq_modules_quant_config`{#-sdnq_modules_quant_config} - module ごとの dtype/quantization override 用 JSON object またはファイル。
 
 ##### SDNQ オプティマイザ
 
@@ -566,8 +598,8 @@ TorchInductor の host wrapper を選択します。`cpp` が既定で dispatch 
 - `xformers` はモデルが `enable_xformers_memory_efficient_attention` を公開している場合に Meta の [xformers](https://github.com/facebookresearch/xformers) アテンションカーネル（学習+推論）を有効化します。
 - `flash-attn`、`flash-attn-2`、`flash-attn-3`、`flash-attn-3-varlen` は Diffusers の `attention_backend` ヘルパーに接続し、FlashAttention v1/2/3 カーネルへルーティングします。対応する `flash-attn` / `flash-attn-interface` をインストールし、FA3 は Hopper GPU が必要です。
 - `flex` は PyTorch 2.5 の FlexAttention バックエンド（CUDA の FP16/BF16）を選択します。Flex カーネルは別途コンパイル/インストールが必要です。詳細は [documentation/attention/FLEX.md](attention/FLEX.md) を参照。
-- `kohaku-fa` は A100（sm_80）、SM86 Ampere（RTX 30 シリーズ/A40）、Ada（RTX 40 シリーズ/L40S、sm_89）、Hopper（sm_90）、RTX Blackwell（sm_120）、GB10（DGX / RTX Spark、sm_121）で同梱の CuTe カーネルを使用します。B200/B300（sm_100/sm_103）は同梱の [KohakuFA](https://github.com/KohakuBlueleaf/KohakuFA) バックエンドを維持します。`cuda` と `cuda13` には標準 CuTe の依存関係が含まれます。必要条件は PyTorch >= 2.11、CUTLASS DSL >= 4.8、TVM FFI >= 0.1.14、Ninja >= 1.11、C++17 コンパイラで、ネイティブ拡張は初回使用時にビルドされます。B200/B300 には PyTorch >= 2.9 と Triton >= 3.7 が必要です。FP16/BF16 の Q/K/V、ブールマスク、ヘッド次元 1..512、GQA に対応します。CuTe は未スケールのスコア最大値と対数正規化を別々に保持し、P と dS を入力型へそれぞれ一度丸め、積を FP32 で累積してから dQ/dK をスケーリングします。逆伝播の delta は実際に丸められた順伝播出力を使用します。batch/head の積が 65,535 を超える場合は展開した起動グリッドを使用します。選択したスケジュールは PyTorch の現在の決定論ポリシーに従い、順序不定の atomic 逆伝播は厳密モードでエラー、警告のみのモードで警告になります。Linux ARM64 の GB10 には CUDA 対応 ARM64 PyTorch、`python -m pip install 'nvidia-cutlass-dsl[cu13]>=4.8,<4.9'`、`export CUTE_DSL_ARCH=sm_121a` が必要です。対象を限定したオプションの FA4 スケジュールには[上流で検証した正確な環境](https://github.com/SimpleTuner-io/KohakuFA-CuTe#install)が必要です。標準 CuTe は外部の attention パッケージを必要としません。
-- `kohaku-fa-auto` は既定の学習ポリシーです。依存関係がある場合、sm_80/sm_86/sm_89/sm_90/sm_120/sm_121 の対応する呼び出しに CuTe を使用します。CPU/MPS、非対応 GPU、B200/B300、FP32 入力、dropout、加算マスク、非対応形状、コンテキスト並列、MiniMax-H3 の疎 attention にはネイティブ SDPA を使用します。評価もネイティブ attention を使用します。選択されたカーネルのインポート、ビルド、実行エラーはそのまま通知されます。明示的にネイティブ SDPA を選ぶには `diffusers` を使用してください。attention 呼び出しのベンチマークだけでは学習全体の高速化を示せません。
+- `kohaku-fa` は A100（sm_80）、SM86 Ampere（RTX 30 シリーズ/A40）、Ada（RTX 40 シリーズ/L40S、sm_89）、Hopper（sm_90）、RTX Blackwell（sm_120）、GB10（DGX / RTX Spark、sm_121）で同梱の CuTe カーネルを使用します。B200/B300（sm_100/sm_103）では、Qwen4 は CuTe を使い、ほかのモデルは同梱の [KohakuFA](https://github.com/KohakuBlueleaf/KohakuFA) の Gluon バックエンドを使います。`cuda` と `cuda13` には標準 CuTe の依存関係が含まれます。必要条件は PyTorch >= 2.11、CUTLASS DSL >= 4.8、TVM FFI >= 0.1.14、Ninja >= 1.11、C++17 コンパイラで、ネイティブ拡張は初回使用時にビルドされます。Gluon には PyTorch >= 2.9 と Triton >= 3.7 が必要です。FP16/BF16 の Q/K/V、ブールマスク、ヘッド次元 1..512、GQA に対応します。CuTe は未スケールのスコア最大値と対数正規化を別々に保持し、P と dS を入力型へそれぞれ一度丸め、積を FP32 で累積してから dQ/dK をスケーリングします。逆伝播の delta は実際に丸められた順伝播出力を使用します。batch/head の積が 65,535 を超える場合は展開した起動グリッドを使用します。選択したスケジュールは PyTorch の現在の決定論ポリシーに従い、順序不定の atomic 逆伝播は厳密モードでエラー、警告のみのモードで警告になります。Linux ARM64 の GB10 には CUDA 対応 ARM64 PyTorch、`python -m pip install 'nvidia-cutlass-dsl[cu13]>=4.8,<4.9'`、`export CUTE_DSL_ARCH=sm_121a` が必要です。対象を限定したオプションの FA4 スケジュールには[上流で検証した正確な環境](https://github.com/SimpleTuner-io/KohakuFA-CuTe#install)が必要です。標準 CuTe は外部の attention パッケージを必要としません。
+- `kohaku-fa-auto` は既定の学習ポリシーです。依存関係がある場合、sm_80/sm_86/sm_89/sm_90/sm_120/sm_121 の対応する呼び出しに CuTe を使用します。CPU/MPS、非対応 GPU、B200/B300（Qwen4 を除く）、FP32 入力、dropout、加算マスク、非対応形状、コンテキスト並列、MiniMax-H3 の疎 attention にはネイティブ SDPA を使用します。評価もネイティブ attention を使用します。選択されたカーネルのインポート、ビルド、実行エラーはそのまま通知されます。明示的にネイティブ SDPA を選ぶには `diffusers` を使用してください。attention 呼び出しのベンチマークだけでは学習全体の高速化を示せません。
 - `metal-flash-attention` は Apple Silicon 上で Universal Metal Flash Attention の PyTorch custom-op バックエンドを利用します。まず UMFA の `examples/pytorch-custom-op-ffi` パッケージをインストールしてください。SimpleTuner は PyTorch の MPS SDPA dispatcher 経由でアテンションをルーティングし、現行の UMFA build はこの dispatcher を登録します。対象の MPS FP32/FP16/BF16 4D SDPA 呼び出し — single-head を含む任意の head 数、任意の sequence length、transposed な FLUX スタイル layout、最大 4D の bool/additive mask、causal 呼び出し（トレーニング含む — causal backward は厳密な勾配パリティを通過） — は呼び出しごとの同期なしで PyTorch の MPS command stream に直接エンコードされ、FP16/BF16 入力は FP32 への昇格なしにネイティブ低精度カーネルで実行されます。dropout または `enable_gqa` を伴う呼び出しは PyTorch SDPA にフォールバックします。古い `PrivateUse1` build は `torch.device("mps")` テンソルにバイパスされます。SimpleTuner は起動時に FP32/FP16/BF16 の forward・autograd パリティチェックと causal forward パリティを実行し、数値が一致しない、または `get_dispatch_stats()` を公開しない UMFA build を拒否します。`metal-flash-attention-int8` と `metal-flash-attention-int4` は `set_quantization_mode(ext.QUANT_INT8, ext.QUANT_BLOCK_WISE)` または `set_quantization_mode(ext.QUANT_INT4, ext.QUANT_BLOCK_WISE)` で UMFA のグローバル blockwise quantization mode を設定し、バックエンド切替時に解除、さらに autograd 出力の接続・有限な multi-head 勾配・dispatcher レベルの bool/additive mask サポート・PyTorch フォールバックなしを確認する追加の起動チェックを要求します。実行中は `metal_sdpa_extension.get_dispatch_stats()` で `fp32_instream`（量子化エイリアスでは `quantized_autograd`）が増加し `pytorch_fallback` が `0` のままであることを確認してください。all-true の bool mask は `mask_all_true_skipped` も増やします。拡張はさらに `rope_scaled_dot_product_attention` を公開しており、FLUX.1/FLUX.2/Krea2/Z-Image の interleaved-pair rotary 規約に対応した融合 RoPE+SDPA エントリポイントです。トレーニングは融合 autograd（backward で dQ/dK に逆回転を適用）を通ります。勾配が必要な mask 付き・GQA の呼び出しは eager 回転へフォールバックします。
 - `native-efficient`、`native-flash`、`native-math`、`native-npu`、`native-xla` は対応するネイティブ attention backend を選択します。cuDNN 9.27 を含め、有限の入力から NaN 勾配が発生する場合があるため、学習と推論では cuDNN SDPA を無効にします。`cudnn` と `native-cudnn` は選択できません。`kohaku-fa-auto` または `native` を使用してください。
 - `sla` は [Sparse–Linear Attention (SLA)](https://github.com/thu-ml/SLA) を有効化し、学習と検証の双方で使える疎/線形ハイブリッドカーネルを提供します。
@@ -672,16 +704,20 @@ WebUI は GPU ワーカーの起動前に結果の保存先を確認します。
 
 **例（文字列）**:
 ```json
-"modelspec_comment": "カスタムデータセット v2.1 で学習"
+{
+  "modelspec_comment": "カスタムデータセット v2.1 で学習"
+}
 ```
 
 **例（配列、複数行）**:
 ```json
-"modelspec_comment": [
-  "学習ラン: experiment-42",
-  "データセット: custom-portraits-v2",
-  "メモ: {env:TRAINING_NOTES}"
-]
+{
+  "modelspec_comment": [
+    "学習ラン: experiment-42",
+    "データセット: custom-portraits-v2",
+    "メモ: {env:TRAINING_NOTES}"
+  ]
+}
 ```
 
 ### `--disable_benchmark`
@@ -828,6 +864,26 @@ Webshart のネイティブサンプラーで `round-robin` を使うと、短�
 - **内容**: 入力画像解像度（短辺のピクセル長）
 - **既定**: 1024
 - **注記**: データセットに解像度が設定されていない場合のグローバル既定値です。
+
+### 検証のタイミングとプロンプト
+
+`validation_step_interval`（別名 `validation_steps`）で N 学習ステップごとに検証を実行します（既定値 `100`）。完了したエポック数でも実行する場合は `validation_epoch_interval` を指定します。`validation_disable: true` でサンプルの生成を省略します。固定プロンプトは `validation_prompt`、プロンプトあたりの生成数は `num_validation_images`（既定値 `1`）で指定します。
+
+#### プロンプトごとのパイプライン設定
+
+`user_prompt_library` の JSON ファイルで各項目に `pipeline_options` を追加するか、プロンプトエディターで **Pipeline options** を開きます。組み込みの検証やチェックポイントからの推論では、SimpleTuner がこのオブジェクトをキーワード引数として展開し、パイプラインに渡します。次の例では 2 番目のプロンプトに `guidance_scale=4` と `num_inference_steps=30` を使い、最初のプロンプトには学習時の既定値を使います。
+
+```json
+{
+  "fox": "A fox in a pine forest",
+  "fox_cfg4": {
+    "prompt": "A fox in a pine forest",
+    "pipeline_options": {"guidance_scale": 4, "num_inference_steps": 30}
+  }
+}
+```
+
+パイプラインが対応する引数名を使ってください。ネストしたオブジェクトはそのまま渡されます。明示的な引数だけを受け取るパイプラインでは未知のキーは無視されます。`generator`、`callback`、`callback_on_step_end` は SimpleTuner が予約しています。
 
 ### `--validation_resolution`
 
@@ -1062,10 +1118,13 @@ Webshart のネイティブサンプラーで `round-robin` を使うと、短�
 
 ### `--evaluation_type`
 
-- **内容**: 検証時に生成画像の CLIP 評価を有効化します。
-- **理由**: CLIP スコアは生成画像特徴と検証プロンプトの距離を算出します。プロンプトへの一致が改善しているかの指標になりますが、意味のある評価には多数の検証プロンプトが必要です。
-- **選択肢**: "none" または "clip"
+- 画像では `clip` で生成画像とプロンプトの一致度を測定します。比較には複数のプロンプトを使ってください。
+- Qwen4 では `text` を選ぶと次トークンの正解率、教師ありトークン数、パープレキシティ（平均交差エントロピーの指数）を記録します。`none` では損失のみを計算します。マスクしたプロンプトとパディングを除き、対象トークンを等しく重み付けします。既定では各データセットと全体の結果を表示します。`--eval_dataset_pooling` を有効にすると全体の結果のみになります。
 - **スケジューリング**: ステップ単位の `--eval_steps_interval` またはエポック単位の `--eval_epoch_interval` を使用します（`0.5` のような小数はエポック内で複数回実行）。両方設定すると警告を出し、両方のスケジュールで実行します。
+
+別途応答を生成するには `--validation_prompt` と `--validation_step_interval` を設定します。Qwen4 はプロンプトをユーザーメッセージとして扱い、最大 `--validation_num_inference_steps` 個の新しいトークンを生成します。応答は出力先の `validation_text/` に保存されます。プロンプトもライブラリも指定しない場合は定期的な損失評価のみを実行します。
+
+`--validation_preview` で raw Webhook と WebUI への応答の配信を有効にします。`--validation_preview_steps=1` でトークンごとに更新します。SSE チャンネル `callback:validation` の `validation.text` イベントを `data.stream_id` ごとにまとめ、`data.delta` を連結します。各イベントには `data.token_ids` があり、最後のイベントには `data.done=true`、全文の `data.text`、`data.finish_reason`（`stop` または `length`）が含まれます。
 
 ### `--eval_loss_disable`
 
@@ -1097,6 +1156,8 @@ Webshart のネイティブサンプラーで `round-robin` を使うと、短�
   - 設定すると、データセットから検証サンプルを探す代わりに、これらのエントリが検証入力画像として使用されます。
 
 ### `--eval_dataset_id`
+
+Qwen4 は評価を無効にしても、指定したテキストデータセットを学習から除外します。オプションの繰り返し指定や JSON 配列が使えます。学習用に有効なテキストデータセットを 1 つ以上残してください。評価では各データセットの先頭から `--num_eval_images` 件（既定は 4 件）を順番に読み、シャッフルや繰り返しは行いません。
 
 - **内容**: 評価/検証画像ソーシング用の特定のデータセットID。
 - **理由**: `--validation_using_datasets` またはコンディショニングベースの検証を使用する場合、どのデータセットが入力画像を提供するかを制御します：
@@ -1195,25 +1256,37 @@ Flux Kontext の検証もこのコンディショニングベースの経路を�
 
 追加のシステム RAM と前処理時間を確保してください。アップサンプラーとテキストエンコーダーが交互に GPU を使い、生成した埋め込みを学習で再利用します。展開した埋め込みと元の埋め込みは分けて保存され、同じ参照画像を再び選んだ場合はキャッシュを再利用します。
 
+<a id="-moss_image_auto_json"></a>
+
 ### `--moss_image_auto_json` {#--moss_image_auto_json}
 
 正のキャプションを MOSS-Image 固有の `summary`/`items` JSON レイアウト形式でエンコードします。既定値は **false**。通常の文章は物体位置を推測せずに JSON に包み、既存のレイアウトは検証してシリアライズします。空のプロンプトとネガティブプロンプトは保持します。
+
+<a id="-moss_image_prompt_upsample"></a>
 
 ### `--moss_image_prompt_upsample` {#--moss_image_prompt_upsample}
 
 テキスト埋め込みのキャッシュ前に、視覚言語モデルで正のキャプションを詳細なネイティブ JSON レイアウトに拡張します。既定値は **false**。学習画像に基づいて説明とバウンディングボックスを作成し、実際のバケット寸法を使います。検証プロンプトも拡張し、ネイティブ JSON 変換も有効になります。
 
+<a id="-moss_image_prompt_upsampler_model_id"></a>
+
 ### `--moss_image_prompt_upsampler_model_id` {#--moss_image_prompt_upsampler_model_id}
 
 キャプションモデルのリポジトリまたはローカルパス。既定値は **Qwen/Qwen3.5-27B**。`moss_image_prompt_upsample` と併用します。既定モデルには 80 GB GPU と追加のシステム RAM が必要で、テキストエンコーダーと交互に GPU を使います。モデルの変更や JSON の有効化では別の埋め込みキャッシュを使います。
+
+<a id="-moss_image_validation_shift"></a>
 
 ### `--moss_image_validation_shift` {#--moss_image_validation_shift}
 
 MOSS-Image 検証の推論フローシフト。既定値は **5.0** です。ノイズからゼロまで等間隔のグリッドにシフトを一度だけ適用します。シフト 1 の 4 ステップは `[1, 0.75, 0.5, 0.25, 0]` で、AnyFlow の学習ロールアウトと一致します。学習ではシフトなしの 1,000 点グリッドと、[技術報告の付録 A.2](https://github.com/OpenMOSS/MOSS-Image/blob/main/paper/MOSS_Image_Technical_Report.pdf)に記載された切り詰め・再スケール済み logit-normal 分布に 1% の一様分布を混合します。`flow_sigmoid_scale` は標準偏差 0.95 の倍率です。ゼロでは点質量と一様分布の混合になります。一様、beta、3 次密度、カスタム時間ステップも明示的に選択できます。
 
+<a id="-moss_image_uncond_skip_layers"></a>
+
 ### `--moss_image_uncond_skip_layers` {#--moss_image_uncond_skip_layers}
 
 MOSS-Image の負の CFG 分岐でスキップする Transformer レイヤーの JSON リストです。インデックスは 0 始まりで、範囲は 0〜41 です。既定値はプロジェクト推奨の **[22]**。通常の CFG には `[]` を指定します。正の分岐は `validation_guidance_skip_layers` と `validation_guidance_skip_scale` で別途設定します。
+
+<a id="-krea2_reference_latents"></a>
 
 ### `--krea2_reference_latents` {#--krea2_reference_latents}
 
@@ -1224,12 +1297,26 @@ MOSS-Image の負の CFG 分岐でスキップする Transformer レイヤーの
 
 ### LTX-2 validation options
 
-- **`--ltx2_validation_pipeline_mode`**: LTX-2 validation で trained model だけを実行するか（`trained-stage`）、2 段の spatial upscaler validation pipeline を実行するか（`spatial-upscale`）を選びます。
-- **`--ltx2_validation_spatial_upsampler_model`**: LTX-2 spatial latent upsampler の Hugging Face repo、ローカルディレクトリ、またはローカル `.safetensors` ファイル。既定値は `Lightricks/LTX-2.3` です。
-- **`--ltx2_validation_spatial_upsampler_filename`**: model option が repo または directory を指す場合の upsampler filename。既定値は `ltx-2.3-spatial-upscaler-x2-1.1.safetensors` です。
-- **`--ltx2_validation_audio_guidance`**: LTX-2 audio latents の validation 用に任意で指定する個別 CFG guidance scale。未指定なら `--validation_guidance` を再利用します。Comfy 形式の dual CFG で video/audio に別々の scale を使いたい場合に設定します。
+#### `--ltx2_validation_pipeline_mode` {#-ltx2_validation_pipeline_mode}
+
+LTX-2 validation で trained model だけを実行するか（`trained-stage`）、2 段の spatial upscaler validation pipeline を実行するか（`spatial-upscale`）を選びます。
+
 - **spatial-upscale の動作**: Stage 1 は指定 validation resolution の半分で video latents を生成し、spatial upsampler が latents を 2 倍にし、stage 2 が LTX-2 stage-2 sigma schedule で指定 resolution に re-denoise します。
 - **制限**: Spatial-upscale validation は video 用です。`--validation_audio_only` では通常の single-stage validation path を使います。
+
+#### `--ltx2_validation_spatial_upsampler_model` {#-ltx2_validation_spatial_upsampler_model}
+
+LTX-2 spatial latent upsampler の Hugging Face repo、ローカルディレクトリ、またはローカル `.safetensors` ファイル。既定値は `Lightricks/LTX-2.3` です。
+
+#### `--ltx2_validation_spatial_upsampler_filename` {#-ltx2_validation_spatial_upsampler_filename}
+
+model option が repo または directory を指す場合の upsampler filename。既定値は `ltx-2.3-spatial-upscaler-x2-1.1.safetensors` です。
+
+#### `--ltx2_validation_audio_guidance` {#-ltx2_validation_audio_guidance}
+
+LTX-2 audio latents の validation 用に任意で指定する個別 CFG guidance scale。未指定なら `--validation_guidance` を再利用します。Comfy 形式の dual CFG で video/audio に別々の scale を使いたい場合に設定します。
+
+<a id="ltx-2-intrinsic-and-reference-conditioning"></a>
 
 ### LTX-2 conditioning options
 
@@ -1281,6 +1368,12 @@ MOSS-Image の負の CFG 分岐でスキップする Transformer レイヤーの
 > 注記: 一部のオプティマイザは NVIDIA 以外のハードウェアでは利用できない場合があります。
 
 µP のベース形状を設定した BF16 モデルでは、`--optimizer=adamw_bf16 --optimizer_config=mup=true` を指定すると、幅に応じて更新量を調整し、確率的丸めと補償和を使用します。 µP スケーリングを適用した PyTorch の AdamW を使用するには、`--optimizer=mup-adamw` を指定します。
+
+ネイティブ BF16 と Triton が使える NVIDIA GPU では、`mup=true` を指定すると `adamw_bf16` が条件を満たす更新を自動的に融合します。パラメータ、勾配、オプティマイザの状態が同じ GPU 上の連続した BF16 テンソルであることが条件です。それ以外の更新には通常の処理を使います。µP を使わない場合、融合は既定で無効です。
+
+融合を無効にするには `--optimizer_config=mup=true,fused=false` を指定します。`fused=true` にすると、µP の有無にかかわらず、勾配を持つすべてのパラメータで融合が必須になります。オプティマイザのチェックポイントから再開するときにも変更できます。
+
+どのランクも使わなかったエキスパートでは、`--set_grads_to_none` によりモーメント、重み減衰、ステップ数の更新も省略されます。これは融合とは独立に学習動作を変えます。
 
 ### `--optimizer_config`
 
@@ -1542,6 +1635,8 @@ CREPA は動画拡散モデルのファインチューニング向け正則化�
 - **理由**: 整合正則化が学習に与える強さを制御します。論文では CogVideoX に 0.5、Hunyuan Video に 1.0 を使用。
 - **既定**: `0.5`
 
+<a id="-crepa_cumulative_neighbors"></a>
+
 ### `--crepa_adjacent_distance`
 
 - **内容**: 近傍フレーム整合の距離 `d`。
@@ -1553,14 +1648,6 @@ CREPA は動画拡散モデルのファインチューニング向け正則化�
 - **内容**: 距離に対する指数重みの温度係数。
 - **理由**: $e^{-|k-f|/\tau}$ による距離減衰の速さを制御します。小さい値ほど直近の隣接フレームに強く焦点が当たります。
 - **既定**: `1.0`
-
-### `--crepa_cumulative_neighbors`
-
-- **内容**: 隣接モードではなく累積モードを使用します。
-- **理由**:
-  - **隣接モード（既定）**: 距離 `d` のフレームのみ整合（論文の $K = \{f-d, f+d\}$）。
-  - **累積モード**: 距離 1 から `d` まで全フレームと整合し、勾配が滑らかになります。
-- **既定**: `false`
 
 ### `--crepa_normalize_neighbour_sum`
 
@@ -1580,12 +1667,22 @@ CREPA は動画拡散モデルのファインチューニング向け正則化�
 - **理由**: DiT 隠れ状態と DINOv2 特徴の空間解像度が異なる場合があります。有効化するとバイリニア補間で整合し、無効化するとグローバルプーリングにフォールバックします。
 - **既定**: `true`
 
-### `--crepa_model`
+<a id="-crepa_model"></a>
+
+### `--crepa_encoder` {#-crepa_encoder}
 
 - **内容**: 特徴抽出に使う事前学習済みエンコーダ。
 - **理由**: 論文では DINOv2-g（ViT-Giant）を使用。小型 DINO はメモリ消費が少なく、Qwen-VL 教師はより強い意味的な視覚特徴を提供できます。
 - **既定**: `dinov2_vitg14`
 - **選択肢**: `dinov2_vitg14`, `dinov2_vitb14`, `dinov2_vits14`, `qwen3-vl-4b`, `qwen2.5-vl-7b`、または Hugging Face の Qwen-VL モデル ID。
+
+### `--crepa_drop_vae_encoder` {#-crepa_drop_vae_encoder}
+
+CREPA が潜在表現をデコードするだけの場合、VAE エンコーダーを解放してメモリを節約します。必要な潜在表現がすべて用意され、学習中にピクセルをエンコードする必要がない場合に使用します。既定値は `false` です。
+
+### `--crepa_use_tae` {#-crepa_use_tae}
+
+Wan などの対応モデルで Tiny AutoEncoder を使用してフレームをデコードします。再構成の品質と引き換えに、メモリ使用量を減らし、処理を速くできる場合があります。既定値は `false` です。
 
 ### `--crepa_encoder_frames_batch_size`
 
@@ -1631,6 +1728,22 @@ CREPA は動画拡散モデルのファインチューニング向け正則化�
 - **内容**: エンコーダの入力解像度。
 - **理由**: DINOv2 は学習時の解像度で最も良く動作します。巨大モデルは 518x518 を使用します。
 - **既定**: `518`
+
+### `--crepa_sigma_scaling`
+
+学習時に sigma を出力する Transformer で、ノイズの強さに応じて CREPA または iREPA の重みを調整します。0 はクリーンなサンプル、1 は純粋なノイズです。既定では無効です。平均を取る前に各サンプルに倍率を適用します。ウォームアップ、減衰、打ち切りも引き続き適用されます。既定の設定でスケジュール上の重みが `0.05` の場合、sigma が `0.6`、`0.7`、`0.8` のときの重みはそれぞれ `0.005`、`0.0275`、`0.05` です。
+
+### `--crepa_sigma_min`
+
+sigma がこの値以下なら最小倍率を使います。既定値は `0.6` です。両方のしきい値を [0, 1] の範囲で指定し、下限は上限より小さくしてください。
+
+### `--crepa_sigma_max`
+
+重みは下限から上限まで線形に増加します。sigma がこの値以上ならスケジュール上の重みをそのまま使います。既定値は `0.8` です。
+
+### `--crepa_sigma_floor`
+
+クリーンなサンプルに適用する重みの割合です。0 から 1 の範囲で指定し、既定値は `0.1` です。`0` にするとこれらのサンプルの特徴整合の勾配がゼロになります。
 
 ### `--crepa_scheduler`
 
@@ -1696,11 +1809,10 @@ crepa_block_index = 8          # モデルに応じて調整
 crepa_lambda = 0.5
 crepa_adjacent_distance = 1
 crepa_adjacent_tau = 1.0
-crepa_cumulative_neighbors = false
 crepa_normalize_neighbour_sum = false
 crepa_normalize_by_frames = true
 crepa_spatial_align = true
-crepa_model = "dinov2_vitg14"  # Qwen-VL 視覚特徴には "qwen3-vl-4b" も使用可能
+crepa_encoder = "dinov2_vitg14"  # Qwen-VL 視覚特徴には "qwen3-vl-4b" も使用可能
 crepa_encoder_frames_batch_size = -1
 crepa_use_backbone_features = false
 # crepa_teacher_block_index = 16
@@ -1839,10 +1951,24 @@ urepa_use_tae = false
 
 ## 🔄 チェックポイントと再開
 
+<a id="-checkpoint_step_interval"></a>
+
 ### `--checkpoint_step_interval`（別名: `--checkpointing_steps`）
 
 - **内容**: 学習状態のチェックポイント保存間隔（ステップ数）。
 - **理由**: 学習再開や推論に有用です。*n* イテレーションごとに Diffusers のファイルレイアウトで `.safetensors` の部分チェックポイントが保存されます。
+
+---
+
+## TwinFlow
+
+### `--twinflow_enabled` {#-twinflow_enabled}
+
+RCGM（再帰的一貫性勾配マッチング）による実験的な少ステップ生成向けの一貫性学習を有効にします。既定値は `false` です。フローマッチング向けの設定例と拡散モデルの要件は [TwinFlow ガイド](distillation/TWINFLOW.ja.md)を参照してください。
+
+### `--twinflow_target_step_count` {#-twinflow_target_step_count}
+
+検証時の TwinFlow のサンプリングステップ数です。既定値は `1` で、通常は `1`〜`4` を指定します。
 
 ---
 
@@ -2076,9 +2202,10 @@ JPEG XL を使うには `simpletuner[jxl]` の追加インストールと、`ima
 上記オプションは主に `config.json` に適用されますが、一部の項目は `config.env` 内で設定する必要があります。
 
 - `TRAINING_NUM_PROCESSES` はシステム内の GPU 数に設定します。ほとんどの用途で DistributedDataParallel（DDP）を有効化するには十分です。`config.env` を使いたくない場合は、`config.json` の `num_processes` を使用してください。
+- Accelerate の設定ファイルは `accelerate_config` で指定します。`fsdp_enable`、`context_parallel_size`、`context_parallel_comm_strategy` など、シャーディングとコンテキスト並列化の設定は [FSDP2 ガイド](FSDP2.ja.md)を参照してください。
 - WebUI の **Hardware → Training GPUs (process count)** で、単一ホストが使用する GPU 数を設定します。**Use global defaults** を有効にすると **Settings → GPU Workers** のローカル GPU 選択を継承します。無効にすると環境ごとに台数やローカル GPU ID を指定できます。ワーカーグループの構成は参加ノードから決まります。明示した Accelerate 設定ファイルが優先されます。 異なる CUDA GPU モデルを同じグループで使うには、次の設定を有効にします [Allow mixed GPU models](experimental/server/WORKERS.ja.md)。
 - `TRAINING_DYNAMO_BACKEND` は既定で `no` ですが、対応する torch.compile バックエンド（例: `inductor`, `aot_eager`, `cudagraphs`）に設定でき、`--dynamo_mode`、`--dynamo_fullgraph`、`--dynamo_use_regional_compilation` と組み合わせて微調整できます。
-- 各ホストに `SIMPLETUNER_RANK_LOCAL_INDUCTOR_CACHE_ROOT` を設定すると、ローカルランクごとに `rank-<LOCAL_RANK>` 以下に TorchInductor キャッシュを作成します。
+- 各ホストに `SIMPLETUNER_RANK_LOCAL_INDUCTOR_CACHE_ROOT` を設定すると、ローカルランクごとに `rank-<LOCAL_RANK>` 以下に TorchInductor キャッシュを作成します。ワーカーは学習を開始するたびにこのルート直下に一時ディレクトリを作成し、プロセスの終了時に削除します。前回の実行で生成が中断されたライブラリを再利用しないよう、毎回カーネルを再コンパイルします。
 - `SIMPLETUNER_LOG_LEVEL` は既定で `INFO` ですが、`DEBUG` にすると `debug.log` に問題報告向けの詳細情報を追加できます。
 - `SIMPLETUNER_ALLOW_MODIFYING_BSZ=1` を設定すると、チェックポイントから再開する際のサンプラー batch_size 不一致チェックをスキップします。意図的に `train_batch_size` を変更し、サンプラー状態の不整合リスクを許容する場合のみ使用してください。`--i_know_what_i_am_doing` と同等です。
 - `VENV_PATH` は Python 仮想環境の場所を指定できます（標準の `.venv` 以外の場合）。
@@ -2136,3 +2263,13 @@ Assistant LoRA と AnyFlow は、教師・学習・検証のバリアント用�
 ### `simpletuner worker --worker-token-file`
 
 `simpletuner worker` の `--worker-token-file PATH`（または `SIMPLETUNER_WORKER_TOKEN_FILE`）で、書き込み可能な非公開の認証ファイルを指定します。初回にワーカーがチケットを交換し、ファイルを置き換えます。[ワーカー登録](experimental/server/WORKERS.ja.md#chat-enrollment)を参照してください。
+
+### `simpletuner worker --transport`
+
+既定は `direct`（HTTP/SSE）です。`cloudflare` ではワーカーの認証情報に加えて `--relay-url` と `--relay-token` を指定します。任意の `--worker-id` で登録済みの ID を照合できます。検証サンプルをアップロードするには、連携した R2 バケットを保存先に追加し、検証サンプルの公開を有効にします。
+
+`SIMPLETUNER_WORKER_TRANSPORT` · `SIMPLETUNER_CF_RELAY_URL` · `SIMPLETUNER_CF_RELAY_TOKEN` · `SIMPLETUNER_WORKER_ID` · [Cloudflare](experimental/cloud/CLOUDFLARE.md)
+
+### `SIMPLETUNER_CF_VAST_IMAGE`
+
+オーケストレーターで、リレー対応の信頼できる Vast.ai プール用イメージを SHA-256 ダイジェストで固定します。Cloudflare 経由のプール起動にのみ適用されます。 [Cloudflare](experimental/cloud/CLOUDFLARE.md#vastai-image-setup)

@@ -87,10 +87,8 @@
         }
 
         function renderCallbackEvent(category, payload) {
-            // Skip intermediary validation images - these are only for the streaming lightbox
-            // Final validation images (type: 'validation') should still appear in the event list
-            if (payload.type === 'validation.image') {
-                console.log('[EventRenderer] Skipping intermediary validation image for event dock');
+            // Only completed validations belong in the event dock.
+            if (payload.type === 'validation.image' || payload.type === 'validation.text') {
                 return;
             }
 
@@ -138,6 +136,7 @@
             var audios = payload.audios || [];
 
             renderEvent(eventType, {
+                replay: payload.is_replay,
                 message: message,
                 severity: severity,
                 images: images,
@@ -155,7 +154,11 @@
             var eventItem = createEventElement(type, data);
             if (!eventItem) return;
 
-            window.eventHandler.addEventItems([eventItem]);
+            if (data.replay) {
+                window.eventHandler.queueReplayedEvent(eventItem);
+            } else {
+                window.eventHandler.addEventItems([eventItem]);
+            }
         }
 
         function createEventElement(type, data) {
@@ -175,11 +178,11 @@
                     '</div><small class="timestamp">' + timestamp + '</small></div>';
                 eventItem.append(gallery);
                 if (data.audios?.length) {
-                    eventItem.insertAdjacentHTML('beforeend', renderAudios(data.audios, message, type));
+                    eventItem.insertAdjacentHTML('beforeend', renderAudios(data.audios, message, type, data.replay));
                 }
             } else {
                 const media = renderImages(data.images || [], message, type) +
-                    renderVideos(data.videos || [], message) + renderAudios(data.audios || [], message, type);
+                    renderVideos(data.videos || [], message) + renderAudios(data.audios || [], message, type, data.replay);
                 eventItem.innerHTML = '<div class="d-flex align-items-start">' +
                     '<i class="' + getEventIcon(type, severity) + ' me-2 mt-1"></i>' +
                     '<div class="flex-grow-1">' +
@@ -241,8 +244,16 @@
                     } else {
                         media.alt = data.message;
                         media.loading = 'lazy';
+                        media.decoding = 'async';
                     }
-                    media.src = src;
+                    if (data.replay) {
+                        const retained = src.startsWith('/api/events/');
+                        const original = retained ? window.ServerConfig.getEndpointUrl(src) : src;
+                        button.dataset.lightboxSrc = original;
+                        media.dataset.previewSrc = retained && !isVideo ? original + '?thumbnail=true' : original;
+                    } else {
+                        media.src = src;
+                    }
                     thumbnail.append(media);
                     if (isVideo) {
                         const play = document.createElement('i');
@@ -292,7 +303,7 @@
             return imagesHTML;
         }
 
-        function renderAudios(audios, alt, eventType) {
+        function renderAudios(audios, alt, eventType, replay) {
             if (!audios.length) return '';
             var audiosHTML = '<div class="event-audios d-flex flex-column gap-2 mt-2">';
             var group = escapeHtml(eventType || 'event');
@@ -300,6 +311,7 @@
 
             audios.forEach(function(audio, idx) {
                 var src = normalizeAudioSrc(audio);
+                if (src?.startsWith('/api/events/')) src = window.ServerConfig.getEndpointUrl(src);
                 if (!src) return;
 
                 audiosHTML +=
@@ -308,7 +320,7 @@
                     'class="event-audio w-100" ' +
                     'data-audio-group="event-' + group + '" ' +
                     'data-audio-index="' + idx + '" ' +
-                    'controls preload="metadata"></audio>';
+                    'controls preload="' + (replay ? 'none' : 'metadata') + '"></audio>';
             });
 
             audiosHTML += '</div>';

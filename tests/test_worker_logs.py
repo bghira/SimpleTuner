@@ -103,8 +103,8 @@ class WorkerLogsTests(unittest.IsolatedAsyncioTestCase):
         output = missing + "\n"
 
         def handler(request):
-            if request.url.path == "/api/v0/instances/":
-                return httpx.Response(200, json={"instances": [instance]})
+            if request.url.path == "/api/v1/instances/":
+                return httpx.Response(200, json={"success": True, "instances": [instance], "next_token": None})
             if request.url.path == "/api/v0/instances/request_logs/123/":
                 return httpx.Response(200, json={"success": True, "result_url": "https://example.test/log"})
             self.assertEqual(str(request.url), "https://example.test/log")
@@ -143,8 +143,10 @@ class WorkerLogsTests(unittest.IsolatedAsyncioTestCase):
                 return httpx.Response(next(downloads), text="container output")
             self.assertEqual(request.headers["Authorization"], "Bearer test-token")
             if request.method == "GET":
-                self.assertEqual(request.url.path, "/api/v0/instances/")
-                return httpx.Response(200, json={"instances": [{"id": 123, "label": "node"}]})
+                self.assertEqual(request.url.path, "/api/v1/instances/")
+                return httpx.Response(
+                    200, json={"success": True, "instances": [{"id": 123, "label": "node"}], "next_token": None}
+                )
             self.assertEqual(request.url.path, "/api/v0/instances/request_logs/123/")
             self.assertEqual(json.loads(request.content), {"tail": "1000"})
             return httpx.Response(200, json={"success": True, "result_url": url})

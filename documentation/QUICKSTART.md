@@ -7,6 +7,16 @@ In the WebUI environment creator and setup wizard, select the model family first
 
 **Note**: For more advanced configurations, see the [tutorial](TUTORIAL.md) and [options reference](OPTIONS.md).
 
+## Training text models
+
+The [Qwen4 quickstart](quickstart/QWEN4.md) trains a prose continuation LoRA on human-written chapters, compares it with the base on the same opening and shows how to train on a full chapter.
+
+**Choose the objective.** Use `text` records for continued pretraining on all next tokens. For supervised fine-tuning, `prompt` and `completion` pairs or `messages` train on the assistant answers. Both paths use LoRA or LoKr with a frozen base.
+
+**Check the data.** Add a local `dataset_type: "text"` folder and inspect the token budget with `simpletuner text inspect`. Media counts toward the context limit. Reserve a separate folder by selecting its ID under **Validation → Held-out text datasets**.
+
+**Measure progress.** Set `evaluation_type` to `text` and choose a step or epoch interval for loss, perplexity and token accuracy. A validation prompt streams sample replies when preview is enabled.
+
 ## Model Quickstart Guides
 
 | Model | Parameters | Guide |
@@ -44,6 +54,7 @@ In the WebUI environment creator and setup wizard, select the model family first
 | MOSS-Image | 5B | [MOSS_IMAGE.md](quickstart/MOSS_IMAGE.md) |
 | OmniGen | 3.8B | [OMNIGEN.md](quickstart/OMNIGEN.md) |
 | PixArt Sigma | 0.6B-0.9B | [SIGMA.md](quickstart/SIGMA.md) |
+| Qwen4-35B-A3B | 35B + 20.5B PLE | [QWEN4.md](quickstart/QWEN4.md) |
 | Qwen Image 2.1 / Qwen Image | 7B / 20B | [QWEN_IMAGE_2-1.md](quickstart/QWEN_IMAGE_2-1.md)<br>[QWEN_IMAGE.md](quickstart/QWEN_IMAGE.md)<br>[QWEN_EDIT.md](quickstart/QWEN_EDIT.md) |
 | Sana | 0.6B-4.8B | [SANA.md](quickstart/SANA.md) |
 | Sana Video | 2B | [SANAVIDEO.md](quickstart/SANAVIDEO.md) |
@@ -97,6 +108,7 @@ The complete compatibility matrix is split by feature area so each table stays r
 | MOSS-Image | ✓ | ✓ | ✓ | ✗ | ✗ |
 | OmniGen | ✓ | ✓ | ✓ | ✗ | ✗ |
 | PixArt Sigma | ✗ | ✓ | ✓ | ✓ | ✗ |
+| Qwen4 | ✓ | ✓ LoKr | ✗ | ✗ | optional images/video |
 | Qwen Image | ✓ | ✓ | ✓* | ✗ | ✓ req (Edit) |
 | Sana | ✗ | ✓ | ✓ | ✗ | ✗ |
 | Sana Video | ✓ | ✓ | ✓ | ✗ | ✗ |
@@ -148,6 +160,7 @@ The complete compatibility matrix is split by feature area so each table stays r
 | MOSS-Image | int8 / fp8 | bf16 |
 | OmniGen | int8/fp8 optional | bf16 |
 | PixArt Sigma | int8 optional | bf16 |
+| Qwen4 | INT8 (Quanto, TorchAO, SDNQ) | bf16 |
 | Qwen Image 2.1 / Qwen Image | 2.1: optional; v1.0/v2.0: int8/nf4 | bf16 |
 | Sana | int8 optional | bf16 |
 | Sana Video | not recommended for full | bf16 |
@@ -199,6 +212,7 @@ The complete compatibility matrix is split by feature area so each table stays r
 | MOSS-Image | ✓ | ✓ | ✓ | ✓ |
 | OmniGen | ✓ | ✗ | ✗ | ✗ |
 | PixArt Sigma | ✓ | ✓ | ✓ | ✗ |
+| Qwen4 | ✓ | ✓ | ✓ | ✗ |
 | Qwen Image | ✓ | ✓ | ✓ | ✗ |
 | Sana | ✓ | ✓ | ✓ | ✗ |
 | Sana Video | ✓ | ✓ | ✓ | ✗ |
@@ -252,6 +266,7 @@ MixFlow post-training is available for every `flow matching` row below. See the 
 | MOSS-Image | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | OmniGen | flow matching | ✓ | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | PixArt Sigma | epsilon | ✗ | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Qwen4 | next-token prediction | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
 | Qwen Image | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Sana | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Sana Video | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✓ |
@@ -303,6 +318,7 @@ MixFlow post-training is available for every `flow matching` row below. See the 
 | MOSS-Image | Qwen3.5-9B | 9B | FLUX.2 VAE |
 | OmniGen | Integrated OmniGen encoder | not specified | AutoencoderKL |
 | PixArt Sigma | T5 XXL v1.1 | 11B | AutoencoderKL |
+| Qwen4 | No separate encoder | — | — |
 | Qwen Image 2.1 / Qwen Image | Qwen3-VL / Qwen2.5-VL | 8B / 7B | Qwen Image 2.1 VAE / Qwen Image VAE |
 | Sana | Gemma2 2B-IT | 2B | Sana AutoencoderDC |
 | Sana Video | Gemma 2 | 2B | Wan VAE |
@@ -323,7 +339,7 @@ An em dash (—) marks an unverified entry.
 
 *`✓` = supported, `✓*` = supported but usually requires DeepSpeed/FSDP2 for full-rank training, `✗` = not supported. Ref Inputs marks existing reference/edit/I2V conditioning paths; `opt` means optional and `req` means the edit/I2V flavour requires it.*
 
-*TwinFlow support is native when `twinflow_enabled=true`; diffusion models still require `diff2flow_enabled=true` plus `twinflow_allow_diff2flow=true`. Self-Flow refers to CREPA self-flow support. Internal Guidance covers diffusion transformers with an auxiliary denoising head. LayerSync marks backbones that expose hidden states for alignment. NextLat uses captured hidden states for the auxiliary next-latent objective. XM marks Explorative Modeling support: noise-candidate selection for diffusion models and route selection for autoregressive token models.*
+*In SimpleTuner 5.2.0, set `twinflow_enabled=true` on a supported flow-matching model. The TwinFlow bridge for diffusion models is internal. Self-Flow refers to CREPA self-flow support. Internal Guidance covers diffusion transformers with an auxiliary denoising head. LayerSync marks backbones that expose hidden states for alignment. NextLat uses captured hidden states for the auxiliary next-latent objective. XM marks Explorative Modeling support: noise-candidate selection for diffusion models and route selection for autoregressive token models.*
 
 ### Fast paths: Z-Image Turbo & Flux Schnell
 

@@ -3,10 +3,10 @@
 TwinFlow は **recursive consistency gradient matching（RCGM）** を中心にした軽量な少ステップレシピです。**`distillation_method` のメイン選択肢ではありません**。`twinflow_*` フラグで明示的に有効化します。Hub から取得した設定では `twinflow_enabled` は既定で `false` にされ、通常の Transformer 設定を変更しません。
 
 SimpleTuner における TwinFlow:
-* `diff2flow_enabled` + `twinflow_allow_diff2flow` を明示しない限り、flow-matching 専用です。
+* 対応する flow matching モデルを使用します。SimpleTuner 5.2.0 では Diff2Flow ブリッジと敵対学習ブランチは内部機能で、トレーナーの設定からは有効にできません。
 * 既定では EMA 教師。教師/CFG パスの前後で RNG のキャプチャ/復元が **常に有効** で、参照 TwinFlow 実行に合わせます。
 * 負時間の意味を扱う符号埋め込みは Transformer に配線済みですが、`twinflow_enabled` が true のときのみ使用されます。フラグなしの HF 設定は挙動が変わりません。
-* 既定の損失は RCGM + real-velocity。`twinflow_adversarial_enabled: true` で完全な自己敵対訓練（L_adv と L_rectify 損失）を有効化できます。ガイダンス `0.0` で 1–4 ステップ生成を想定しています。
+* トレーナーは RCGM と実速度の損失を使用します。少ステップ生成ではガイダンスを `0.0` にします。
 * W&B ログでは TwinFlow の軌跡散布図（理論は未検証）をデバッグ目的で出力できます。
 
 ---
@@ -27,10 +27,6 @@ SimpleTuner における TwinFlow:
 
   "twinflow_enabled": true,
   "twinflow_target_step_count": 2,
-  "twinflow_estimate_order": 2,
-  "twinflow_enhanced_ratio": 0.5,
-  "twinflow_delta_t": 0.01,
-  "twinflow_target_clamp": 1.0,
 
   "learning_rate": 1e-4,
   "train_batch_size": 1,
@@ -40,18 +36,6 @@ SimpleTuner における TwinFlow:
   "validation_num_inference_steps": 2
 }
 ```
-
-拡散モデル（epsilon/v prediction）の場合は明示的に有効化します:
-
-```json
-{
-  "prediction_type": "epsilon",
-  "diff2flow_enabled": true,
-  "twinflow_allow_diff2flow": true
-}
-```
-
-> 既定では TwinFlow は RCGM + real-velocity 損失を使用します。`twinflow_adversarial_enabled: true` で完全な自己敵対訓練（L_adv と L_rectify 損失）を有効化でき、外部 discriminator は不要です。
 
 ---
 
@@ -71,31 +55,15 @@ arXiv:2512.05150（PDF テキスト）より:
 
 * `twinflow_enabled`: RCGM 補助損失を有効化。`distillation_method` は空にし、scheduled sampling は無効にします。設定にない場合は既定で `false`。
 * `twinflow_target_step_count`（推奨 1〜4）: 学習の指標で、検証/推論にも再利用。CFG は組み込み済みのためガイダンスは `0.0` に固定されます。
-* `twinflow_estimate_order`: RCGM ロールアウトの積分次数（既定 2）。値を上げると教師パスが増えます。
-* `twinflow_enhanced_ratio`: 教師の cond/uncond 予測からの CFG 風ターゲット補正（既定 0.5、0.0 で無効）。RNG をキャプチャして cond/uncond を揃えます。
-* `twinflow_delta_t` / `twinflow_target_clamp`: 再帰ターゲットの形状。既定は論文の安定設定に合わせています。
-* `use_ema` + `twinflow_require_ema`（既定 true）: EMA 重みを教師として使用。学生を教師にする品質低下を許容する場合のみ `twinflow_allow_no_ema_teacher: true` を設定します。
-* `twinflow_allow_diff2flow`: `diff2flow_enabled` と併用時に epsilon/v-prediction をブリッジします。
+* `use_ema: true` を指定すると、TwinFlow は EMA の重みを教師として使用します。
 * RNG キャプチャ/復元: 参照 TwinFlow 実装に合わせるため常時有効。無効化スイッチはありません。
 * 符号埋め込み: `twinflow_enabled` が true のとき、`timestep_sign` をサポートする Transformer に `twinflow_time_sign` を渡します。false の場合は追加埋め込みを使いません。
-
-### 敵対ブランチ（完全 TwinFlow）
-
-オリジナル論文の自己敵対訓練を有効にして品質を向上させます：
-
-* `twinflow_adversarial_enabled`（既定 false）: L_adv と L_rectify 損失を有効化。負時間を使用して「偽」軌道を訓練し、外部 discriminator なしで分布マッチングを実現します。
-* `twinflow_adversarial_weight`（既定 1.0）: 敵対損失（L_adv）の重み係数。
-* `twinflow_rectify_weight`（既定 1.0）: 修正損失（L_rectify）の重み係数。
-
-有効化すると、訓練は 1 ステップ生成で偽サンプルを生成し、以下の損失を訓練します:
-- **L_adv**: 負時間での偽速度損失 — モデルに偽サンプルからノイズへのマッピングを学習させます。
-- **L_rectify**: 分布マッチング損失 — 真偽の軌道予測を揃えてより直線的なパスを得ます。
 
 ---
 
 ## 学習 & 検証フロー
 
-1. 通常の flow-matching 学習として実行（distiller 不要）。EMA は必須（明示的にオプトアウトしない限り）。RNG 揃えは自動。
+1. 通常の flow matching と同じようにトレーニングします。`use_ema` を有効にし、Scheduled Sampling と蒸留は無効にします。
 2. 検証では **TwinFlow/UCGM スケジューラ** に自動で切り替わり、`twinflow_target_step_count` ステップ、`guidance_scale=0.0` を使用します。
 3. エクスポートしたパイプラインでは、スケジューラを手動で付与します:
 
@@ -118,7 +86,5 @@ result = pipe(prompt="A cinematic portrait, 35mm", guidance_scale=0.0, num_infer
 
 ## トラブルシューティング
 
-* **flow-matching に関するエラー**: `prediction_type=flow_matching` が必要です。`diff2flow_enabled` + `twinflow_allow_diff2flow` を有効にしない限り必須です。
-* **EMA 必須**: `use_ema` を有効化するか、学生を教師にすることを許容する場合のみ `twinflow_allow_no_ema_teacher: true` / `twinflow_require_ema: false` を設定します。
-* **1 ステップで品質が頭打ち**: `twinflow_target_step_count: 2`〜`4` を試し、ガイダンスは `0.0` を維持し、過学習なら `twinflow_enhanced_ratio` を下げます。
+* 1 ステップで結果が良くない場合は、`twinflow_target_step_count` を 2〜4 にしてガイダンス `0.0` で試してください。
 * **Teacher/Student の乖離**: RNG は常に揃えているため、乖離は確率差ではなくモデル不一致によるものです。Transformer が `timestep_sign` を持たない場合は `twinflow_enabled` をオフにするか、モデル側の対応を追加してから有効化してください。

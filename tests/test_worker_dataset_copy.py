@@ -89,6 +89,60 @@ class DatasetCopyTest(unittest.IsolatedAsyncioTestCase):
     def lease(self):
         return cache.DatasetCopy(self.config.orchestrator_url, "worker", {**self.plan, "owner": 2})
 
+    async def test_relay_stages_only_reviewed_inputs_and_keeps_tokens_off_storage(self):
+        from unittest.mock import Mock
+
+        from simpletuner.simpletuner_sdk.server.services import cloudflare_media
+        from simpletuner.simpletuner_sdk.server.services.cloudflare_relay_bridge import CloudflareRelayBridge
+
+        self.job.attempt = 1
+        self.worker.session_id = "session"
+        self.config.transport = "cloudflare"
+        self.config.relay_url = "https://relay.test"
+        self.config.relay_token = "relay-secret"
+        self.config.worker_token = "worker"
+        bridge = CloudflareRelayBridge()
+        obj = io.BytesIO()
+        storage = Mock()
+
+        def upload(reader, bucket, key):
+            self.assertEqual(bucket, "bound")
+            self.assertTrue(key.startswith("transfers/job/dataset-copy/"))
+            while data := reader.read(8192):
+                obj.write(data)
+
+        storage.upload_fileobj.side_effect = upload
+        storage.generate_presigned_url.side_effect = ["https://storage.test/input", "https://storage.test/cleanup"]
+        message = {"path": "job/job/dataset-copy", "worker_token": "worker"}
+        with (
+            patch.object(workers, "validate_worker_token", return_value=self.worker),
+            patch.object(cloudflare_media, "relay_bucket", return_value=(storage, "bound")) as bucket,
+        ):
+            self.assertEqual((await bridge._worker_request(message))[0], 202)
+            await asyncio.gather(*bridge._staging.values())
+            code, signed = await bridge._worker_request(message)
+            self.assertEqual(code, 200)
+            bucket.assert_awaited_once_with(2, purpose="datasets")
+        self.assertNotIn(b"private", obj.getvalue())
+        calls = []
+
+        def handler(request):
+            calls.append(request.method)
+            if request.url.host == "relay.test":
+                self.assertEqual(request.headers["X-Relay-Token"], "relay-secret")
+                return httpx.Response(200, json=signed)
+            self.assertNotIn("X-Worker-Token", request.headers)
+            self.assertNotIn("X-Relay-Token", request.headers)
+            return httpx.Response(200, content=obj.getvalue() if request.method == "GET" else b"")
+
+        lease = self.lease()
+        client = httpx.Client(transport=httpx.MockTransport(handler))
+        with patch("httpx.Client", return_value=client):
+            result = lease.prepare(self.config, "job", self.data, lambda: False)
+        self.assertEqual(calls, ["POST", "GET", "DELETE"])
+        self.assertEqual((Path(result[0]["instance_data_dir"]) / "image.jpg").read_bytes(), self.image.read_bytes())
+        lease.release()
+
     def test_budget_deduplicates_paths_and_only_counts_media_and_captions(self):
         estimate = WorkerDiskEstimator({"data_backend_config": self.data}, self.root, self.root).estimate(
             model_gb=20, trainable_millions=1
@@ -134,6 +188,50 @@ class DatasetCopyTest(unittest.IsolatedAsyncioTestCase):
         self.image.symlink_to(self.folder / "image.txt")
         self.assertIsNone(DatasetInventory(self.data, self.root).plan())
         self.assertIsNone(DatasetInventory(self.data, self.root / "different", unrestricted=True).plan())
+
+    def test_text_copy_includes_only_jsonl_and_referenced_media(self):
+        shard = self.folder / "records"
+        shard.mkdir()
+        (self.folder / "unused.jpg").touch()
+        (self.folder / "video.mp4").touch()
+        row = {
+            "prompt": "Describe",
+            "completion": "A train",
+            "images": ["image.jpg"],
+            "videos": ["video.mp4"],
+        }
+        (shard / "cases.jsonl").write_text(json.dumps(row))
+        data = [dict(self.data[0], dataset_type="text")]
+        inventory = DatasetInventory(data, self.root)
+        self.assertEqual(set(inventory.files), {"0/records/cases.jsonl", "0/image.jpg", "0/video.mp4"})
+        self.assertEqual(inventory.plan()["count"], 3)
+        self.assertEqual(inventory.media_counts[0], 1)
+        destination = self.root / "worker"
+        response = httpx.Response(200, content=b"".join(inventory.archive()))
+        cache._unpack(response, destination, inventory.plan(), lambda: False)
+        copied = DatasetInventory([dict(data[0], instance_data_dir=str(destination / "0"))], destination)
+        self.assertEqual(set(copied.files), set(inventory.files))
+        self.assertEqual(copied.size, inventory.size)
+        self.image.unlink()
+        self.assertIsNone(DatasetInventory(data, self.root).plan())
+        (shard / "cases.jsonl").write_text(json.dumps({"text": "plain"}))
+        self.assertEqual(DatasetInventory(data, self.root).plan()["count"], 1)
+
+    def test_named_text_files_share_only_referenced_inputs(self):
+        (self.folder / "other.jsonl").write_text(json.dumps({"text": "private"}))
+        row = {
+            "messages": [
+                {"role": "user", "content": [{"type": "image", "image": "image.jpg"}]},
+                {"role": "assistant", "content": "OK"},
+            ]
+        }
+        (self.folder / "train.json").write_text(json.dumps([row]))
+        (self.folder / "extra.csv").write_text("text\nlocal\n")
+        data = [dict(self.data[0], dataset_type="text", record_file=name) for name in ("train.json", "extra.csv")]
+        inventory = DatasetInventory(data, self.root)
+        self.assertEqual(set(inventory.files), {"0/train.json", "0/image.jpg", "0/extra.csv"})
+        self.assertEqual(inventory.media_counts[0], 2)
+        self.assertIsNone(DatasetInventory([dict(data[0], record_file="../train.json")], self.root).plan())
 
     async def test_agent_downloads_before_start_and_preserves_authored_paths(self):
         event = await WorkerManager._submit_event(self.job, [self.worker])

@@ -23,7 +23,7 @@ LongCat‑Video は、フローマッチング、UMT5-XXL テキストエンコ�
 2. ハードウェアに合った extras で SimpleTuner をインストール:
    ```bash
    pip install "simpletuner[cuda]" --extra-index-url https://download.pytorch.org/whl/cu132   # NVIDIA
-   pip install "simpletuner[mps]"    # Apple Silicon
+   pip install "simpletuner[apple]"    # Apple Silicon
    pip install "simpletuner[cpu]"    # CPU-only
    ```
 3. 量子化は組み込み（`int8-quanto`, `int4-quanto`, `fp8-torchao`）で、通常は追加インストールは不要です。
@@ -40,13 +40,14 @@ http://localhost:8001 を開き、モデルファミリ `longcat_video` を選�
 
 ### CLI 基本設定（config/config.json）
 
-```jsonc
+```json
 {
   "model_type": "lora",
   "model_family": "longcat_video",
   "model_flavour": "final",
-  "pretrained_model_name_or_path": null,      // auto-selected from flavour
-  "base_model_precision": "bf16",             // int8-quanto/fp8-torchao also work for LoRA
+  "pretrained_model_name_or_path": null,
+  "base_model_precision": "no_change",
+  "mixed_precision": "bf16",
   "train_batch_size": 1,
   "gradient_checkpointing": true,
   "lora_rank": 8,
@@ -57,6 +58,8 @@ http://localhost:8001 を開き、モデルファミリ `longcat_video` を選�
   "validation_guidance": 4.0
 }
 ```
+
+事前学習済みチェックポイントはフレーバーが選びます。この設定では `base_model_precision` でベースの重みを量子化せず、対応ハードウェアでは `mixed_precision` で BF16 トレーニングを有効にします。
 
 **保持すべき既定値**
 - shift `12.0` のフローマッチングスケジューラは自動。特別なノイズフラグは不要。

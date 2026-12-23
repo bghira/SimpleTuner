@@ -89,8 +89,7 @@ For separate audio files, disable `audio.auto_split`, create an audio backend, a
 Run the 80 GB profile:
 
 ```bash
-simpletuner train \
-  --config simpletuner/examples/infinitetalk/single-14b-480p/80g/14b-480p.peft-lora/config.json
+simpletuner train --example infinitetalk/single-14b-480p/80g/14b-480p.peft-lora
 ```
 
 The important model settings are:

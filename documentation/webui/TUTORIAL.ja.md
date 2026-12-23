@@ -83,7 +83,7 @@ ssh -L 8080:localhost:8080 user@remote-server
 > simpletuner server --ssl --port 8080 --env my-training-config
 > ```
 >
-> これは、サーバーを起動してから WebUI で手動で「トレーニング開始」をクリックするのと同等ですが、無人起動が可能です。
+> `--env` を指定すると、サーバーの準備が整い次第、学習が始まります。手動で開始するには、WebUI で環境を選択し、**Run** をクリックします。
 
 ## 初回セットアップ: 管理者アカウントの作成
 
@@ -213,6 +213,8 @@ Cosmos2、Sana、PixArt などの一部の小さなモデルは、量子化を�
 
 <img width="508" height="370" alt="image" src="https://github.com/user-attachments/assets/8d2d282b-e66f-48a8-a40e-4e4ecc2d280b" />
 
+既存モデルの履歴をまとめるには、**Publishing → Repository** でリポジトリ ID 全体を確認し、**Super-squash history…** を選択します。確認のために ID 全体を入力すると、現在のファイルを維持したまま、リモートの `main` ブランチの履歴が直ちに 1 つのコミットに置き換わります。**この操作は取り消せません。** 共有環境では管理者のみが実行できます。
+
 #### チェックポイント頻度
 
 この例では 100 ステップごとにチェックポイントを保存し、最新の 5 個を保持します。保存したチェックポイントから学習を再開できます。
@@ -291,7 +293,7 @@ Cosmos2、Sana、PixArt などの一部の小さなモデルは、量子化を�
 
 ##### ワーカーのデータセット設定を編集する
 
-**Datasets** には読み取り専用の設定とワーカー名が表示されます。**Pull locally** で設定をサーバーにコピーします。
+**Dataset** には読み取り専用の設定とワーカー名が表示されます。**Pull locally** で設定をサーバーにコピーします。
 
 [![studio-gpu の読み取り専用設定と Pull locally ボタン](screenshots/worker-dataset-pull.png)](screenshots/worker-dataset-pull.png)
 
@@ -323,7 +325,7 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 #### メモリ最適化プリセット
 
-**Model** を開きます。Easy Mode が表示されている場合は閉じて、すべての設定を表示します。**Memory Optimisation** で **Load Presets** を選びます。
+**Model** で **Full Form** を選択し、**Memory Optimisation** の **Load Presets** をクリックします。
 
 [![Model タブのメモリ設定にある Load Presets ボタン](screenshots/model-memory-section.png)](screenshots/model-memory-section.png)
 
@@ -337,13 +339,13 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 [![Edit と Finish がある設定の確認画面](screenshots/wizard-review.png)](screenshots/wizard-review.png)
 
-**Environments** で保存済みの設定を管理できます。案内を閉じると環境一覧が表示されます。
+保存した設定は **Environment → Configurations** で管理します。**Model**、**Dataloader**、**Webhook**、**LyCORIS** を選ぶと一覧を絞り込めます。編集中の環境には **Active** バッジが付きます。
 
-[![トレーニング環境の案内と設定の種類](screenshots/training-environments.png)](screenshots/training-environments.png)
+[![保存済みの設定一覧で monet-512 に付いた Active バッジ](screenshots/training-environments.png)](screenshots/training-environments.png)
 
-**Basic** タブには最初に **Quick Start — Easy Mode** が表示されます。パネルを閉じるとすべての設定が表示され、**Use environment defaults** で Default 環境の設定を継承できます。
+**Basic → Easy Mode** で **Dataset and checkpoints** を確認します。未設定の項目に Default 環境の値を使うには、**Full Form** に切り替え、**Project Settings** の **Advanced** を開いて **Use environment defaults** を有効にします。
 
-[![Basic タブのクイックスタートパネル](screenshots/basic-easy-mode.png)](screenshots/basic-easy-mode.png)
+[![Easy Mode のデータセットとチェックポイント設定、右上の Full Form ボタン](screenshots/basic-easy-mode.png)](screenshots/basic-easy-mode.png)
 
 ### トレーニングの進捗を確認する
 

@@ -114,22 +114,32 @@ class EventLightbox {
         });
     }
 
+    refreshValidationItems(current) {
+        this.items = window.eventHandler.matchingEventItems.flatMap(item =>
+            Array.from(item.querySelectorAll('.event-validation-preview'))
+        );
+        this.currentIndex = this.items.indexOf(current);
+        // The dock evicts its oldest rows. Keep the displayed sample as the starting point.
+        if (this.currentIndex === -1) {
+            this.currentIndex = this.items.length;
+            this.items.push(current);
+        }
+    }
+
     open(trigger) {
         if (trigger.matches('.event-validation-preview')) {
-            this.items = window.eventHandler.matchingEventItems.flatMap(item =>
-                Array.from(item.querySelectorAll('.event-validation-preview'))
-            );
+            this.refreshValidationItems(trigger);
         } else {
             const gallery = trigger.closest('[data-lightbox-gallery], .event-images');
             this.items = gallery ? Array.from(gallery.querySelectorAll(this.mediaSelector)) : [trigger];
+            this.currentIndex = this.items.indexOf(trigger);
         }
-        this.currentIndex = this.items.indexOf(trigger);
         this.trigger = trigger;
         this.previousOverflow = document.body.style.overflow;
 
         this.lightboxElement.style.display = 'flex';
         document.body.style.overflow = 'hidden';
-        this.showMedia(this.currentIndex);
+        this.showMedia();
         this.lightboxElement.querySelector('.event-lightbox-close').focus();
     }
 
@@ -143,23 +153,27 @@ class EventLightbox {
         this.trigger = null;
     }
 
+    onValidationAdded() {
+        // A single preview has no enabled arrow to trigger a refresh.
+        if (this.items.length === 1 && this.items[0].matches('.event-validation-preview')) {
+            this.refreshValidationItems(this.items[0]);
+            this.updateNavigation();
+        }
+    }
+
     navigate(direction) {
-        if (this.items.length <= 1) return;
-
-        const newIndex = this.currentIndex + direction;
-
-        // Handle wrap-around
-        let targetIndex;
-        if (newIndex < 0) {
-            targetIndex = this.items.length - 1;
-        } else if (newIndex >= this.items.length) {
-            targetIndex = 0;
-        } else {
-            targetIndex = newIndex;
+        const current = this.items[this.currentIndex];
+        const next = this.currentIndex + direction;
+        if ((next <= 0 || next >= this.items.length - 1) && current?.matches('.event-validation-preview')) {
+            this.refreshValidationItems(current);
+        }
+        if (this.items.length <= 1) {
+            this.updateNavigation();
+            return;
         }
 
-        this.currentIndex = targetIndex;
-        this.showMedia(targetIndex);
+        this.currentIndex = (this.currentIndex + direction + this.items.length) % this.items.length;
+        this.showMedia();
     }
 
     releasePreview() {
@@ -173,8 +187,8 @@ class EventLightbox {
         this.preview = null;
     }
 
-    showMedia(index) {
-        const trigger = this.items[index];
+    showMedia() {
+        const trigger = this.items[this.currentIndex];
         const thumbnail = trigger.querySelector('img, video') || trigger;
         const isVideo = thumbnail.tagName === 'VIDEO';
         const container = this.lightboxElement.querySelector('.event-lightbox-image-container');
@@ -182,14 +196,13 @@ class EventLightbox {
         const request = ++this.previewRequest;
 
         this.releasePreview();
-        loading.style.display = 'block';
-        loading.style.color = '';
+        loading.style.display = 'flex';
+        loading.classList.remove('failed');
         loading.textContent = 'Loading...';
 
         const label = trigger.dataset.lightboxLabel || thumbnail.getAttribute('alt') || (isVideo ? 'Video' : 'Image');
         this.lightboxElement.querySelector('.event-lightbox-title').textContent = label;
-        this.lightboxElement.querySelector('.event-lightbox-counter').textContent = `${index + 1} / ${this.items.length}`;
-        this.updateNavigationButtons();
+        this.updateNavigation();
 
         const preview = document.createElement(isVideo ? 'video' : 'img');
         preview.className = isVideo ? 'event-lightbox-video' : 'event-lightbox-image';
@@ -209,27 +222,18 @@ class EventLightbox {
         preview.addEventListener('error', () => {
             if (request !== this.previewRequest) return;
             loading.textContent = isVideo ? 'Failed to load video' : 'Failed to load image';
-            loading.style.color = '#dc3545';
+            loading.classList.add('failed');
         });
         this.preview = preview;
         container.prepend(preview);
         preview.src = trigger.dataset.lightboxSrc || thumbnail.currentSrc || thumbnail.src;
     }
 
-    updateNavigationButtons() {
-        const prevBtn = this.lightboxElement.querySelector('.event-lightbox-prev');
-        const nextBtn = this.lightboxElement.querySelector('.event-lightbox-next');
-
-        // Disable buttons if only one item
-        if (this.items.length <= 1) {
-            prevBtn.disabled = true;
-            nextBtn.disabled = true;
-            return;
-        }
-
-        // Enable buttons
-        prevBtn.disabled = false;
-        nextBtn.disabled = false;
+    updateNavigation() {
+        const counter = this.lightboxElement.querySelector('.event-lightbox-counter');
+        counter.textContent = `${this.currentIndex + 1} / ${this.items.length}`;
+        this.lightboxElement.querySelector('.event-lightbox-prev').disabled = this.items.length <= 1;
+        this.lightboxElement.querySelector('.event-lightbox-next').disabled = this.items.length <= 1;
     }
 
     /**

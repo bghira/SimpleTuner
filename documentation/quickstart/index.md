@@ -7,6 +7,10 @@ In the WebUI environment creator and setup wizard, select the model family first
 
 Step-by-step guides for training each supported model architecture.
 
+## Language models
+
+- **[Qwen4-35B-A3B](QWEN4.md)** — Fine-tune a LoRA, evaluate held-out text and run inference with the exported PEFT adapter · [Tune performance](QWEN4.md#performance-tuning)
+
 ## Image Models
 
 ### Flow Matching
@@ -66,7 +70,7 @@ Step-by-step guides for training each supported model architecture.
 
 | Model | Parameters | License | Allows commercial use | Guide |
 | ------- | ------------ | --- | :---: | ------- |
-| **Wan Video** | 1.3-14B | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) | Yes | [Wan Guide](WAN.md) |
+| **Wan Video** | 1.3-14B | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) | Yes | [Wan Guide](WAN.md) · [Wan 2.2 S2V](WAN_S2V.md) |
 | **InfiniteTalk** | 14B | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) | Yes | [InfiniteTalk Guide](INFINITETALK.md) |
 | **LTX Video** | 5B | [LTX Video OpenRAIL-M](https://huggingface.co/Lightricks/LTX-Video-0.9.5/blob/main/ltx-video-2b-v0.9.5.license.txt) | Conditions apply<sup>10</sup> | [LTX Guide](LTXVIDEO.md) |
 | **LTX Video 2** | 19B | [LTX-2 Community](https://ltx.io/model/license) | Conditions apply<sup>10</sup> | [LTX Video 2 Guide](LTXVIDEO2.md) |

@@ -285,6 +285,350 @@ class ApiKeysModalTestCase(WebUITestCase):
         self.for_each_browser("clear_revoked_keys", scenario)
 
 
+class CloudflareWebUITestCase(WebUITestCase):
+    SERVER_MODE = ServerMode.UNIFIED
+
+    def test_gallery_selects_media_by_type_and_key(self):
+        import io
+        import wave
+
+        sample = io.BytesIO()
+        with wave.open(sample, "wb") as wav:
+            wav.setparams((1, 1, 8000, 0, "NONE", ""))
+            wav.writeframes(bytes([128]) * 8000)
+        audio_url = "data:audio/wav;base64," + base64.b64encode(sample.getvalue()).decode()
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 15)
+            driver.get(self.base_url + "/web/trainer#checkpoints")
+            self.dismiss_onboarding(driver)
+            heading = wait.until(EC.presence_of_element_located((By.ID, "checkpoint-details")))
+            wait.until(
+                lambda d: d.execute_script(
+                    "const s = Alpine.$data(arguments[0]);"
+                    "return !s.loading?.checkpoints && Boolean(s.checkpointSource || s.checkpointsError)",
+                    heading,
+                )
+            )
+            driver.execute_script(
+                """
+                const state = Alpine.$data(arguments[0]);
+                const fetch = ApiClient.fetch.bind(ApiClient);
+                ApiClient.fetch = (url, opts) => {
+                    if (url.startsWith('/api/checkpoints?')) {
+                        return Promise.resolve(Response.json({
+                            source:'cloudflare_r2', job_id:'offline',
+                            checkpoints:[{name:'checkpoint-4', step:4, validation_only:true, size_bytes:4096}]
+                        }));
+                    }
+                    if (url.startsWith('/api/checkpoints/checkpoint-4/assets?')) {
+                        return Promise.resolve(Response.json({assets:[
+                            {key:'one',name:'sample',mime:'video/mp4',url:'data:video/mp4;base64,AA=='},
+                            {key:'two',name:'sample',mime:'audio/wav',url:arguments[1]}
+                        ],next_offset:null}));
+                    }
+                    return fetch(url, opts);
+                };
+                return state.loadCheckpoints();
+            """,
+                heading,
+                audio_url,
+            )
+            self.dismiss_onboarding(driver)
+            card = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".checkpoint-card")))
+            self.assertIn("R2 validation media", card.text)
+            self.assertNotIn("No validation images", card.text)
+            card.click()
+            wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, ".gallery-media video")))
+            self.assertIn("cannot resume training", heading.text)
+            audio = wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, ".gallery-media .fa-headphones")))
+            self.dismiss_onboarding(driver)
+            button = audio.find_element(By.XPATH, "..")
+            driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", button)
+            button.click()
+            player = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "audio[controls]")))
+            wait.until(lambda d: d.execute_script("return arguments[0].duration === 1", player))
+            size = driver.get_window_size()
+            self.addCleanup(driver.set_window_size, size["width"], size["height"])
+            driver.set_window_size(390, 800)
+            wait.until(
+                lambda d: d.execute_script(
+                    """
+                    const player = arguments[0].getBoundingClientRect();
+                    return [...document.querySelectorAll('#checkpoint-lightbox .lightbox-nav')]
+                        .every(arrow => arrow.getBoundingClientRect().top > player.bottom);
+                    """,
+                    player,
+                )
+            )
+
+        self.for_each_browser("relay_gallery", scenario)
+
+    def test_relay_health_replaces_previous_result_on_failure(self):
+        def scenario(driver, _):
+            driver.get(self.base_url + "/web/trainer#cloud")
+            wait = WebDriverWait(driver, 15)
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
+            self.dismiss_onboarding(driver)
+
+            def click(element_id):
+                el = wait.until(EC.element_to_be_clickable((By.ID, element_id)))
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", el)
+                el.click()
+
+            click("cloud-provider-tab-cloudflare")
+            wait.until(
+                lambda d: d.execute_script("return Alpine.$data(document.querySelector('#cf-tab-relay')).cfSettings != null")
+            )
+            driver.execute_script(
+                """
+                const state = Alpine.$data(document.querySelector('#cf-tab-relay'));
+                state.cfSettings = {...state.cfSettings, can_manage_transport:true, relay:{
+                    configured:true, bucket:'training', url:'https://outbound-training-relay.example.workers.dev'
+                }};
+                const original = window.fetch.bind(window);
+                let attempts = 0;
+                window.fetch = async (url, options) => {
+                    if (url !== '/api/cloud/providers/cloudflare/relay/health' || options.method !== 'POST')
+                        return original(url, options);
+                    if (++attempts === 1)
+                        return Response.json({healthy:true, workers_connected:1, workers_total:2});
+                    if (attempts === 2)
+                        return Response.json({healthy:false, reachable:true, detail:'R2 bucket mismatch.'});
+                    return Response.json({detail:'Relay disconnected.'}, {status:409});
+                };
+                """
+            )
+            click("cf-tab-relay")
+            result = (By.ID, "cf-relay-result")
+            click("cf-relay-health")
+            wait.until(EC.text_to_be_present_in_element(result, "R2 verified"))
+            self.assertIn("1 / 2", driver.find_element(*result).text)
+            click("cf-relay-health")
+            wait.until(EC.text_to_be_present_in_element(result, "R2 bucket mismatch"))
+            self.assertNotIn("Healthy", driver.find_element(*result).text)
+            self.assertFalse(driver.find_element(By.CSS_SELECTOR, "#cloud-cloudflare-panel .alert-success").is_displayed())
+            click("cf-relay-health")
+            wait.until(EC.invisibility_of_element_located(result))
+            wait.until(EC.text_to_be_present_in_element((By.ID, "cloud-cloudflare-panel"), "Relay disconnected."))
+
+        self.for_each_browser("relay_health", scenario)
+
+    def test_manual_relay_bucket_without_an_account(self):
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 15)
+            driver.get(self.base_url + "/web/trainer#cloud")
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
+            self.dismiss_onboarding(driver)
+
+            def field(name):
+                el = wait.until(EC.element_to_be_clickable((By.ID, name)))
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", el)
+                return el
+
+            field("cloud-provider-tab-cloudflare").click()
+            wait.until(
+                lambda d: d.execute_script("return Alpine.$data(document.querySelector('#cf-tab-relay')).cfSettings != null")
+            )
+            driver.execute_async_script(
+                """
+                const state = Alpine.$data(document.querySelector('#cf-tab-relay'));
+                const original = window.fetch.bind(window);
+                const settings = {...state.cfSettings, can_manage_transport:true, configured:false,
+                    relay:{configured:false, url:null, bucket:null}};
+                window.fetch = async (url, options) => {
+                    if (url === '/api/cloud/providers/cloudflare/settings') return Response.json(settings);
+                    if (url !== '/api/cloud/providers/cloudflare/relay') return original(url, options);
+                    if (options.method === 'PUT') {
+                        const {url, bucket} = JSON.parse(options.body);
+                        settings.relay = {url, bucket, configured:true};
+                    } else if (options.method === 'DELETE') {
+                        settings.relay = {configured:false, url:null, bucket:null};
+                    }
+                    return Response.json({success:true, relay:settings.relay});
+                };
+                state.loadCloudflareSettings().then(arguments[0]);
+                """
+            )
+            field("cf-tab-relay").click()
+            self.assertFalse(driver.find_element(By.ID, "cf-relay-deploy").is_displayed())
+            field("cf-relay-manual").send_keys(Keys.ENTER)
+            field("cf-relay-custom-url").send_keys("https://my-worker.example.org")
+            field("cf-relay-manual-bucket").send_keys("manual-samples")
+            field("cf-relay-orch-token").send_keys("fixture-operator")
+            field("cf-relay-worker-secret").send_keys("fixture-worker")
+            field("cf-relay-save-manual").click()
+            wait.until(EC.text_to_be_present_in_element((By.ID, "cloud-cf-relay"), "manual-samples"))
+            self.assertFalse(driver.find_element(By.ID, "cf-relay-rotate").is_displayed())
+            for name in ("cf-relay-orch-token", "cf-relay-worker-secret"):
+                self.assertEqual(field(name).get_property("value"), "")
+            field("cf-relay-disconnect").click()
+            wait.until(EC.invisibility_of_element_located((By.ID, "cf-relay-health")))
+            self.assertEqual(field("cf-relay-custom-url").get_property("value"), "")
+            self.assertEqual(field("cf-relay-manual-bucket").get_property("value"), "")
+
+        self.for_each_browser("manual_relay", scenario)
+
+    def test_storage_revision_and_bound_bucket(self):
+        def scenario(d, _):
+            wait = WebDriverWait(d, 15)
+            d.get(self.base_url + "/web/trainer#cloud")
+            time.sleep(2)
+            self.dismiss_onboarding(d)
+
+            def click(id):
+                el = wait.until(EC.element_to_be_clickable((By.ID, id)))
+                d.execute_script('arguments[0].scrollIntoView({block:"center"})', el)
+                time.sleep(0.35)
+                el.click()
+
+            click("cloud-provider-tab-cloudflare")
+            wait.until(
+                lambda d: d.execute_script(
+                    "return Alpine.$data(document.querySelector('#cf-tab-storage')).cfSettings !== null"
+                )
+            )
+            click("cf-tab-storage")
+            self.assertFalse(d.find_element(By.ID, "cf-r2-new-bucket").is_displayed())
+            click("cf-tab-overview")
+            d.execute_script(
+                """
+            const state=Alpine.$data(document.querySelector('#cf-tab-storage'));
+            const fetch0=window.fetch.bind(window);
+            const respond=(json,status=200)=>Promise.resolve(new Response(JSON.stringify(json),{status,headers:{'Content-Type':'application/json'}}));
+            const demo={...state.cfSettings,configured:true,account_id:'a'.repeat(32),relay:{bucket:'relay-data',url:'https://relay.example.invalid'}};
+            window.requests=[];
+            window.fetch=(url,init={})=>{
+              if(url==='/api/cloud/providers/cloudflare/settings')return respond(demo);
+              if(url==='/api/storage')return respond({settings:{revision:1,destinations:[]},workers:[],local_cache:true});
+              if(typeof url==='string' && url.startsWith('/api/storage/r2/buckets?'))return respond({account:demo.account_id,buckets:['aaa-training','relay-data']});
+              if(url==='/api/storage/r2/targets'||url==='/api/cloud/providers/cloudflare/storage/lifecycle'){
+                window.requests.push({url,body:JSON.parse(init.body)});
+                return respond({detail:'Fixture intercepted.'},409);
+              }
+              return fetch0(url,init);
+            };
+            state.loadCloudflareSettings();
+            """
+            )
+            wait.until(
+                lambda d: d.execute_script(
+                    "return Alpine.$data(document.querySelector('#cf-tab-storage')).relayBucket==='relay-data'"
+                )
+            )
+            click("cf-tab-storage")
+            wait.until(
+                lambda d: d.execute_script("return Alpine.$data(document.querySelector('#cf-tab-storage')).r2BucketsLoaded")
+            )
+            d.find_element(By.ID, "cf-r2-target-name").send_keys("Second Target")
+            bucket = Select(d.find_element(By.ID, "cf-r2-bucket"))
+            self.assertEqual(bucket.first_selected_option.get_attribute("value"), "relay-data")
+            bucket.select_by_value("aaa-training")
+            dataset = d.find_element(By.CSS_SELECTOR, '[x-model="r2TargetDatasets"]')
+            self.assertFalse(dataset.is_selected())
+            d.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", dataset)
+            dataset.click()
+            click("cf-r2-save-target")
+            wait.until(lambda d: d.execute_script("return window.requests.length===1"))
+            click("cf-r2-apply-lifecycle")
+            wait.until(lambda d: d.execute_script("return window.requests.length===2"))
+            requests = d.execute_script("return window.requests")
+            self.assertEqual(requests[0]["body"]["revision"], 1)
+            self.assertTrue(requests[0]["body"]["datasets"])
+            self.assertEqual(requests[0]["body"]["bucket"], "aaa-training")
+            self.assertEqual(requests[1]["body"]["bucket"], "relay-data")
+
+        self.for_each_browser("cloudflare_storage", scenario)
+
+    def test_cloudflare_settings_stay_out_of_the_training_configuration(self):
+        def scenario(driver, _):
+            driver.get(self.base_url + "/web/trainer#cloud")
+            wait = WebDriverWait(driver, 15)
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
+            self.dismiss_onboarding(driver)
+
+            def click(element_id):
+                el = wait.until(EC.element_to_be_clickable((By.ID, element_id)))
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", el)
+                el.click()
+
+            click("cloud-provider-tab-cloudflare")
+            wait.until(EC.element_to_be_clickable((By.ID, "cf-transport-cloudflare")))
+            wait.until(lambda d: d.execute_script("return !Alpine.store('trainer')._suppressDirtyTracking"))
+            save = driver.find_element(By.CSS_SELECTOR, 'button[aria-label="Save configuration"]')
+            self.assertFalse(save.is_enabled())
+            click("cf-transport-cloudflare")
+            self.assertTrue(driver.find_element(By.ID, "cf-transport-save").is_enabled())
+            self.assertFalse(save.is_enabled())
+            click("cf-tab-relay")
+            driver.find_element(By.CSS_SELECTOR, "#cloud-cf-relay summary").click()
+            field = wait.until(EC.visibility_of_element_located((By.ID, "cf-relay-custom-url")))
+            field.send_keys("https://relay.example.org", Keys.TAB)
+            self.assertFalse(save.is_enabled())
+            self.assertFalse(
+                driver.execute_script(
+                    """
+                    const trainer = Alpine.store('trainer');
+                    trainer.captureFormValues();
+                    return new FormData(document.getElementById('trainer-form')).has('cf-transport-default')
+                        || Object.keys(trainer.formValueStore).some(key => key.endsWith('cf-transport-default'));
+                    """
+                )
+            )
+            driver.execute_script("Alpine.store('trainer').markFormDirty(true)")
+            field.send_keys("/relay", Keys.TAB)
+            self.assertTrue(save.is_enabled())
+
+        self.for_each_browser("cloudflare_trainer_state", scenario)
+
+    def test_save_transport_before_reconnecting(self):
+        def scenario(d, _):
+            d.get(self.base_url + "/web/trainer#workers")
+            wait = WebDriverWait(d, 12)
+            table = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#workers-tab-content table")))
+            time.sleep(1.5)
+            self.dismiss_onboarding(d)
+            d.execute_script(
+                """
+            const orig=window.fetch.bind(window);
+            const worker={worker_id:'gpu-test',name:'Review GPU',worker_type:'persistent',status:'idle',connected:true,active_transport:'direct',effective_transport:'direct',transport:'direct',provider:'worker'};
+            window.writes=[];
+            window.fetch=async(url,params={})=>{
+              if(url==='/api/admin/workers') return Response.json({workers:[worker]});
+              if(typeof url==='string' && url.startsWith('/api/admin/workers/gpu-test') && params.method){
+                 window.writes.push([params.method,url,params.body||null]);
+                 if(params.method==='PATCH') worker.effective_transport=JSON.parse(params.body).transport;
+                 return Response.json({effective_transport:worker.effective_transport,pushed:true});
+              }
+              return orig(url,params)
+            }
+            """
+            )
+
+            def click(sel):
+                e = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, sel)))
+                d.execute_script('arguments[0].scrollIntoView({block:"center"})', e)
+                time.sleep(0.25)
+                e.click()
+
+            click('#workers-tab-content button[title="Refresh workers"]')
+            wait.until(lambda _: "Review GPU" in table.text)
+            click('#workers-tab-content button[title="Configure Worker"]')
+            selector = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, 'dialog[open] select[name="transport"]')))
+            self.assertEqual(selector.get_attribute("value"), "direct")
+            button = 'dialog[open] section[data-tab="Network"] button.btn-outline-info'
+            self.assertFalse(d.find_element(By.CSS_SELECTOR, button).is_displayed())
+            Select(selector).select_by_value("cloudflare")
+            click(button)
+            wait.until(lambda _: d.execute_script("return window.writes.length===2"))
+            saved, reconnect = d.execute_script("return window.writes")
+            self.assertEqual(saved[:2], ["PATCH", "/api/admin/workers/gpu-test"])
+            self.assertEqual(json.loads(saved[2]), {"transport": "cloudflare"})
+            self.assertEqual(reconnect[:2], ["POST", "/api/admin/workers/gpu-test/migrate-transport"])
+
+        self.for_each_browser("migration", scenario)
+
+
 class ConfigureWorkerTestCase(WebUITestCase):
     SERVER_MODE = ServerMode.UNIFIED
 
@@ -816,6 +1160,9 @@ class ConfigureWorkerTestCase(WebUITestCase):
                 window.imageLoads = 0;
                 window.fetch = async (url, options) => {
                     if (url === '/api/admin/workers') return Response.json({workers: [worker]});
+                    if (url === '/api/cloud/providers/vast/images/devel') {
+                        return Response.json({tags: ['5.2.0-cu132-vast.1']});
+                    }
                     if (url === '/api/cloud/providers/vast/workers/vast-7-test/image') {
                         if (options.method === 'PUT') {
                             window.imageUpdates.push(JSON.parse(options.body));
@@ -829,9 +1176,10 @@ class ConfigureWorkerTestCase(WebUITestCase):
                             }
                             return Response.json({instance_id:42, missing:true,
                                 current:window.savedImage?.tag || '5.1.1-cu132-vast.1',
+                                current_variant:window.savedImage?.variant || 'standard',
                                 tags:['5.2.0-cu132-vast.1', '5.1.1-cu132-vast.1', '5.1.0-cu132-vast.1']});
                         }
-                        return Response.json({instance_id: 42, current: '5.1.0-cu132-vast.1', connection_error: window.connectionIssue, blocked: window.blocked,
+                        return Response.json({instance_id: 42, current: '5.1.0-cu132-vast.1', current_variant: 'standard', connection_error: window.connectionIssue, blocked: window.blocked,
                                               tags: window.connectionIssue ? [] : ['5.1.1-cu132-vast.1']});
                     }
                     return fetch(url, options);
@@ -950,6 +1298,26 @@ class ConfigureWorkerTestCase(WebUITestCase):
             versions = Select(wait.until(EC.element_to_be_clickable((By.NAME, "vast_image_tag"))))
             self.assertEqual(versions.first_selected_option.text, "5.2.0-cu132-vast.1 (configured)")
             self.assertEqual(versions.options[0].text, versions.first_selected_option.text)
+
+            # A queued close from the previous dialog can arrive after reopening.
+            driver.execute_script("document.querySelector('dialog.worker-settings[open]').dispatchEvent(new Event('close'))")
+            profile = Select(driver.find_element(By.CSS_SELECTOR, 'dialog[open] [aria-label="Image profile"]'))
+            self.assertEqual(profile.first_selected_option.text, "Standard")
+            profile.select_by_value("devel")
+            wait.until(lambda _: len(versions.options) == 1 and versions.first_selected_option.text == "5.2.0-cu132-vast.1")
+            self.assertIn("Nsight", driver.find_element(By.CSS_SELECTOR, "dialog[open]").text)
+            wait.until(EC.element_to_be_clickable((By.XPATH, "//dialog//button[normalize-space()='Save image']"))).click()
+            wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, "dialog[open]"), "Saved Development"))
+            self.assertEqual(
+                driver.execute_script("return window.savedImage"),
+                {
+                    "current": "5.2.0-cu132-vast.1",
+                    "tag": "5.2.0-cu132-vast.1",
+                    "previous_instance_id": 42,
+                    "current_variant": "standard",
+                    "variant": "devel",
+                },
+            )
 
         self.for_each_browser("configure_vast_image", scenario)
 
@@ -2159,7 +2527,15 @@ class TrainingEventsClearTestCase(WebUITestCase):
             self.assertNotIn("Old worker info", event_text(visible_only=True))
             self.assertIn("Old local event 0", event_text())
 
-            wait.until(EC.element_to_be_clickable(clear)).click()
+            driver.execute_script(
+                """
+                EventRenderer.renderEvent('validation', {
+                    replay: true, message: 'Old queued result', timestamp: new Date().toISOString(),
+                });
+                arguments[0].click();
+                """,
+                wait.until(EC.element_to_be_clickable(clear)),
+            )
             self.assertEqual(event_text(), "")
             driver.find_element(*toggle).click()
             wait.until(EC.invisibility_of_element_located(dock))
@@ -4631,7 +5007,8 @@ class ValidationEventReplayFlowTestCase(
             wait.until(EC.presence_of_element_located(result))
             self.assertEqual(len(driver.find_elements(*result)), 1)
             driver.refresh()
-            wait.until(EC.presence_of_element_located(result))
+            restored = wait.until(EC.presence_of_element_located(result))
+            wait.until(lambda _: restored.get_property("naturalWidth") == 8)
             self.assertEqual(len(driver.find_elements(*result)), 1)
             self.assertEqual(
                 driver.find_elements(By.CSS_SELECTOR, '#eventList img[alt*="Sampling preview for replay check"]'), []
@@ -4644,10 +5021,60 @@ class TrainingEventsValidationGalleryTestCase(_ImagesEnabledBrowserMixin, WebUIT
     SERVER_MODE = ServerMode.UNIFIED
     MAX_BROWSERS = 1
 
+    @staticmethod
+    def _sample_image(size):
+        image = BytesIO()
+        Image.new("RGB", size, "orange").save(image, format="PNG")
+        return base64.b64encode(image.getvalue()).decode("ascii")
+
+    def test_refresh_loads_only_visible_thumbnails_and_opens_the_original(self):
+        encoded = self._sample_image((1024, 768))
+        for index in range(30):
+            requests.post(
+                f"{self.base_url}/callback",
+                json={
+                    "type": "training.validation",
+                    "reset_history": index == 0,
+                    "message": f"Replay sample {index}",
+                    "images": [encoded],
+                },
+                timeout=10,
+            ).raise_for_status()
+
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer")
+            wait = WebDriverWait(driver, 15)
+            samples = '#eventList img[alt^="Replay sample "]'
+            wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, samples)) == 30)
+            driver.execute_script("localStorage.setItem('eventDockCollapsed', 'true')")
+            driver.refresh()
+            wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, samples)) == 30)
+            self.dismiss_onboarding(driver)
+            images = driver.find_elements(By.CSS_SELECTOR, samples)
+            self.assertTrue(driver.execute_script("return arguments[0].every(img => !img.hasAttribute('src'))", images))
+            self.assertEqual(images[0].get_attribute("alt"), "Replay sample 29")
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, '[aria-label="Toggle events panel"]'))).click()
+            wait.until(lambda _: images[0].get_property("naturalWidth") == 256)
+            self.assertIsNone(images[15].get_dom_attribute("src"))
+            self.assertIsNone(images[-1].get_dom_attribute("src"))
+            images[0].click()
+            preview = (By.CSS_SELECTOR, "#event-lightbox img.loaded")
+            self.assertEqual(wait.until(EC.visibility_of_element_located(preview)).get_property("naturalWidth"), 1024)
+            close = driver.find_element(By.CSS_SELECTOR, ".event-lightbox-close")
+            close.send_keys(Keys.ARROW_LEFT)
+            wait.until(lambda d: d.find_element(By.ID, "event-lightbox-title").text == "Replay sample 0")
+            self.assertEqual(wait.until(EC.visibility_of_element_located(preview)).get_property("naturalWidth"), 1024)
+            self.assertIsNone(images[-1].get_dom_attribute("src"))
+            close.send_keys(Keys.ESCAPE)
+            driver.execute_script("const list = document.getElementById('eventList'); list.scrollTop = list.scrollHeight")
+            wait.until(lambda _: images[-1].is_displayed())
+            driver.execute_script("arguments[0].scrollIntoView({block: 'nearest'})", images[-1])
+            wait.until(lambda _: images[-1].get_property("naturalWidth") == 256)
+
+        self.for_each_browser("validation_replay_lazy_loading", scenario)
+
     def test_validation_gallery_wraps_and_opens_mixed_media_in_lightbox(self):
-        buffer = BytesIO()
-        Image.new("RGB", (768, 1024), "orange").save(buffer, format="PNG")
-        image = base64.b64encode(buffer.getvalue()).decode("ascii")
+        image = self._sample_image((768, 1024))
         clip = Path(__file__).with_name("fixtures") / "validation-preview.webm"
         video = "data:video/webm;base64," + base64.b64encode(clip.read_bytes()).decode("ascii")
         mixed_label = 'Validation "mixed" prompt'
@@ -4784,10 +5211,45 @@ class TrainingEventsValidationGalleryTestCase(_ImagesEnabledBrowserMixin, WebUIT
 
         self.for_each_browser("validation_media_gallery", scenario)
 
+    def test_single_validation_preview_enables_navigation_when_another_arrives(self):
+        image = self._sample_image((64, 64))
+
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer")
+            wait = WebDriverWait(driver, 15)
+            wait.until(lambda d: d.execute_script("return window.sseManager?.getState().connectionState === 'connected'"))
+            self.dismiss_onboarding(driver)
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, '[aria-label="Clear events"]'))).click()
+
+            def send_sample(label):
+                requests.post(
+                    f"{self.base_url}/callback",
+                    json={"type": "training.validation", "message": label, "images": [image]},
+                    timeout=10,
+                ).raise_for_status()
+                tile = (By.CSS_SELECTOR, f'#eventList [data-lightbox-label="{label}"]')
+                return wait.until(EC.presence_of_element_located(tile))
+
+            send_sample("First sample").click()
+            previous = driver.find_element(By.CSS_SELECTOR, ".event-lightbox-prev")
+            next_button = driver.find_element(By.CSS_SELECTOR, ".event-lightbox-next")
+            counter = driver.find_element(By.CSS_SELECTOR, ".event-lightbox-counter")
+            self.assertFalse(previous.is_enabled())
+            self.assertFalse(next_button.is_enabled())
+            send_sample("Second sample")
+            wait.until(EC.element_to_be_clickable(previous))
+            self.assertTrue(next_button.is_enabled())
+            self.assertEqual(counter.text, "2 / 2")
+            self.assertEqual(driver.find_element(By.ID, "event-lightbox-title").text, "First sample")
+            previous.click()
+            self.assertEqual(driver.find_element(By.ID, "event-lightbox-title").text, "Second sample")
+            self.assertEqual(counter.text, "1 / 2")
+            driver.find_element(By.CSS_SELECTOR, ".event-lightbox-close").click()
+
+        self.for_each_browser("validation_gallery_single_preview", scenario)
+
     def test_navigation_includes_previews_beyond_the_first_page_for_the_selected_worker(self):
-        buffer = BytesIO()
-        Image.new("RGB", (32, 32), "orange").save(buffer, format="PNG")
-        image = base64.b64encode(buffer.getvalue()).decode("ascii")
+        image = self._sample_image((32, 32))
 
         def scenario(driver, _):
             driver.get(f"{self.base_url}/web/trainer")
@@ -4801,18 +5263,23 @@ class TrainingEventsValidationGalleryTestCase(_ImagesEnabledBrowserMixin, WebUIT
             self.dismiss_onboarding(driver)
             wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
             wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, '[aria-label="Clear events"]'))).click()
-            driver.execute_script(
-                """
-                const render = (message, workerId, workerName) => EventRenderer.renderEvent('validation', {
-                    message, workerId, workerName, images: [arguments[0]], timestamp: new Date().toISOString(),
-                });
-                for (let index = 0; index < 27; index++) {
-                    render('Gallery preview ' + index, 'gallery-worker', 'Gallery worker');
-                }
-                render('Other worker preview', 'other-gallery-worker', 'Other gallery worker');
-                """,
-                image,
-            )
+
+            def add_previews(*indices):
+                driver.execute_script(
+                    """
+                    const render = (message, workerId, workerName) => EventRenderer.renderEvent('validation', {
+                        message, workerId, workerName, images: [arguments[0]], timestamp: new Date().toISOString(),
+                    });
+                    for (const index of arguments[1]) {
+                        render('Gallery preview ' + index, 'gallery-worker', 'Gallery worker');
+                    }
+                    render('Other worker preview', 'other-gallery-worker', 'Other gallery worker');
+                    """,
+                    image,
+                    indices,
+                )
+
+            add_previews(*range(27))
             worker = Select(driver.find_element(By.ID, "eventWorkerFilter"))
             worker.select_by_visible_text("Gallery worker")
             oldest = driver.find_element(By.CSS_SELECTOR, '#eventList button[data-lightbox-label="Gallery preview 0"]')
@@ -4825,9 +5292,22 @@ class TrainingEventsValidationGalleryTestCase(_ImagesEnabledBrowserMixin, WebUIT
             close.send_keys(Keys.ARROW_LEFT)
             self.assertEqual(counter.text, "27 / 27")
             self.assertEqual(driver.find_element(By.ID, "event-lightbox-title").text, "Gallery preview 0")
+
+            add_previews(27)
             driver.find_element(By.CSS_SELECTOR, ".event-lightbox-next").click()
-            self.assertEqual(counter.text, "1 / 27")
-            self.assertEqual(driver.find_element(By.ID, "event-lightbox-title").text, "Gallery preview 26")
+            self.assertEqual(counter.text, "1 / 28")
+            self.assertEqual(driver.find_element(By.ID, "event-lightbox-title").text, "Gallery preview 27")
+            add_previews(28, 29)
+            close.send_keys(Keys.ARROW_LEFT)
+            self.assertEqual(counter.text, "2 / 30")
+            self.assertEqual(driver.find_element(By.ID, "event-lightbox-title").text, "Gallery preview 28")
+            add_previews(30)
+            close.send_keys(Keys.ARROW_LEFT)
+            self.assertEqual(counter.text, "2 / 31")
+            self.assertEqual(driver.find_element(By.ID, "event-lightbox-title").text, "Gallery preview 29")
+            close.send_keys(Keys.ARROW_LEFT)
+            self.assertEqual(counter.text, "1 / 31")
+            self.assertEqual(driver.find_element(By.ID, "event-lightbox-title").text, "Gallery preview 30")
             close.click()
             worker.select_by_visible_text("All")
 
@@ -4935,10 +5415,263 @@ class EventLightboxFlowTestCase(_ImagesEnabledBrowserMixin, _TrainerPageMixin, W
         self.for_each_browser("test_event_images_open_navigate_and_close", scenario)
 
 
+class TextValidationTestCase(_TrainerPageMixin, WebUITestCase):
+    SERVER_MODE = ServerMode.UNIFIED
+
+    def test_qwen4_held_out_text_and_streaming(self) -> None:
+        self.with_sample_environment()
+        path = self.config_dir / "test-config" / "config.json"
+        plan = path.with_name("multidatabackend.json")
+        plan.write_text(
+            json.dumps(
+                [
+                    {"id": "train", "type": "local", "dataset_type": "text", "instance_data_dir": "data/train"},
+                    {"id": "dev", "type": "local", "dataset_type": "text", "instance_data_dir": "data/dev"},
+                    {"id": "hold", "type": "local", "dataset_type": "text", "instance_data_dir": "data/hold"},
+                    {"id": "old", "type": "local", "dataset_type": "text", "disabled": True},
+                ]
+            )
+        )
+        path.write_text(
+            json.dumps(
+                {
+                    **json.loads(path.read_text()),
+                    "--model_family": "qwen4",
+                    "--model_flavour": "35b-a3b",
+                    "--pretrained_model_name_or_path": "Qwen/Qwen4-35B-A3B",
+                    "--data_backend_config": str(plan),
+                }
+            )
+        )
+
+        def scenario(driver, _browser):
+            wait = WebDriverWait(driver, 12)
+
+            def open_fields(mode):
+                self._trainer_page(driver).wait_for_tab("validation")
+                self.dismiss_onboarding(driver)
+                button = driver.find_element(By.CSS_SELECTOR, f'#validation-tab-content [data-mode="{mode}"]')
+                if button.get_attribute("aria-pressed") != "true":
+                    button.send_keys(Keys.ENTER)
+                return wait.until(EC.visibility_of_element_located((By.ID, "eval_dataset_id")))
+
+            driver.get(f"{self.base_url}/web/trainer#validation")
+            dataset = Select(open_fields("easy"))
+            self.assertEqual({item.get_attribute("value") for item in dataset.options}, {"train", "dev", "hold"})
+            dataset.select_by_value("dev")
+            dataset.select_by_value("hold")
+            Select(driver.find_element(By.ID, "evaluation_type")).select_by_value("text")
+            driver.find_element(By.ID, "eval_steps_interval").send_keys("10", Keys.TAB)
+            limit = driver.find_element(By.ID, "num_eval_images")
+            limit.clear()
+            limit.send_keys("64", Keys.TAB)
+            preview = driver.find_element(By.ID, "validation_preview")
+            if not preview.is_selected():
+                driver.execute_script("arguments[0].scrollIntoView({block:'center', behavior:'instant'})", preview)
+                preview.click()
+            save = (By.CSS_SELECTOR, "button[aria-label='Save configuration']")
+            wait.until(EC.element_to_be_clickable(save)).click()
+            wait.until(EC.element_to_be_clickable((By.ID, "confirmSaveConfigButton"))).click()
+            wait.until(lambda d: not d.find_element(*save).is_enabled())
+            driver.refresh()
+            selected = Select(open_fields("full")).all_selected_options
+            self.assertEqual([item.get_attribute("value") for item in selected], ["dev", "hold"])
+            self.assertEqual(driver.find_element(By.ID, "evaluation_type").get_property("value"), "text")
+            self.assertEqual(driver.find_element(By.ID, "eval_steps_interval").get_property("value"), "10")
+            self.assertTrue(driver.find_element(By.ID, "validation_preview").is_selected())
+            self.assertEqual(driver.find_element(By.ID, "num_eval_images").get_property("value"), "64")
+            self.assertFalse(driver.find_element(By.ID, "field-feedback-num_eval_images").is_displayed())
+            wait.until(lambda d: d.execute_script("return window.sseManager?.getState().connectionState === 'connected'"))
+
+            def send(step, delta, **extra):
+                data = dict(stream_id="test", prompt="Explain gravity", step=step, total_steps=10, delta=delta, **extra)
+                requests.post(
+                    f"{self.base_url}/callback", json={"type": "validation.text", "data": data}, timeout=5
+                ).raise_for_status()
+
+            send(1, "Gravity ")
+            output = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".streaming-validation-text")))
+            wait.until(lambda _: output.get_property("textContent") == "Gravity ")
+            send(2, "pulls <b>objects</b> together.")
+            reply = "Gravity pulls <b>objects</b> together."
+            wait.until(lambda _: output.get_property("textContent") == reply)
+            self.assertFalse(output.find_elements(By.TAG_NAME, "b"))
+            send(3, "", done=True, text=reply, finish_reason="stop")
+            wait.until(lambda d: "Complete" in d.find_element(By.CSS_SELECTOR, ".streaming-validation-progress-label").text)
+            self.assertEqual(output.get_property("textContent"), reply)
+            driver.find_element(By.CSS_SELECTOR, ".streaming-validation-close").click()
+            Select(driver.find_element(By.ID, "eval_dataset_id")).deselect_all()
+            driver.find_element(By.ID, "eval_steps_interval").clear()
+            wait.until(EC.element_to_be_clickable(save)).click()
+            wait.until(EC.element_to_be_clickable((By.ID, "confirmSaveConfigButton"))).click()
+            wait.until(lambda d: not d.find_element(*save).is_enabled())
+            driver.refresh()
+            self.assertEqual(Select(open_fields("easy")).all_selected_options, [])
+
+        self.for_each_browser("qwen_text_validation", scenario)
+
+
 class BasicConfigurationFlowTestCase(_TrainerPageMixin, WebUITestCase):
     """Test basic configuration and save flow."""
 
     MAX_BROWSERS = 1
+
+    def test_qwen4_precision_and_decoder_offload(self) -> None:
+        self.with_sample_environment()
+        path = self.config_dir / "test-config" / "config.json"
+        config = {
+            **json.loads(path.read_text()),
+            "--model_family": "qwen4",
+            "--model_flavour": "35b-a3b",
+            "--pretrained_model_name_or_path": "Qwen/Qwen4-35B-A3B",
+            "--base_model_precision": "int8-sdnq",
+            "--quantize_via": "pipeline",
+            "--musubi_blocks_to_swap": 8,
+        }
+        path.write_text(json.dumps(config), encoding="utf-8")
+
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#model")
+            self._trainer_page(driver).wait_for_tab("model")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 10)
+            tab = driver.find_element(By.ID, "model-tab-content")
+
+            def click(element):
+                driver.execute_script("arguments[0].scrollIntoView({block: 'center', behavior: 'instant'})", element)
+                element.click()
+
+            click(tab.find_element(By.CSS_SELECTOR, '[data-mode="easy"]'))
+            summary = wait.until(EC.visibility_of_element_located((By.XPATH, "//summary[contains(.,'Manual offloading')]")))
+            click(summary)
+            wait.until(EC.visibility_of_element_located((By.ID, "ez_block_swap")))
+            self.assertEqual(driver.find_element(By.ID, "ez_block_swap").get_property("value"), "20")
+            wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, "#ez_ramtorch option[value=decoder]")))
+            Select(driver.find_element(By.ID, "ez_ramtorch")).select_by_value("decoder")
+            wait.until(lambda d: d.find_element(By.ID, "ramtorch").is_selected())
+            self.assertEqual(driver.find_element(By.ID, "musubi_blocks_to_swap").get_property("value"), "0")
+            click(tab.find_element(By.XPATH, ".//button[normalize-space()='50%']"))
+            wait.until(lambda d: not d.find_element(By.ID, "ramtorch").is_selected())
+            click(tab.find_element(By.CSS_SELECTOR, '[data-mode="full"]'))
+            blocks = wait.until(EC.visibility_of_element_located((By.ID, "musubi_blocks_to_swap")))
+            self.assertEqual(blocks.get_property("value"), "20")
+            precision = Select(driver.find_element(By.ID, "base_model_precision"))
+            self.assertEqual(
+                {o.get_attribute("value") for o in precision.options} - {""},
+                {"no_change", "int8-quanto", "int8-torchao", "int8-sdnq"},
+            )
+            self.assertEqual(precision.first_selected_option.get_attribute("value"), "int8-sdnq")
+            self.assertEqual(driver.find_element(By.ID, "quantize_via").get_property("value"), "pipeline")
+            self.assertFalse(tab.find_elements(By.ID, "quantization_config"))
+
+        self.for_each_browser("test_qwen4_precision_and_decoder_offload", scenario)
+
+    def test_qwen4_context_length_round_trip(self) -> None:
+        self.with_sample_environment()
+        path = self.config_dir / "test-config" / "config.json"
+        config = {
+            **json.loads(path.read_text()),
+            "--model_family": "qwen4",
+            "--model_flavour": "35b-a3b",
+            "--pretrained_model_name_or_path": "Qwen/Qwen4-35B-A3B",
+        }
+        path.write_text(json.dumps(config), encoding="utf-8")
+
+        def scenario(driver, _browser):
+            wait = WebDriverWait(driver, 10)
+
+            def context_field():
+                self._trainer_page(driver).wait_for_tab("basic")
+                self.dismiss_onboarding(driver)
+                full = driver.find_element(By.CSS_SELECTOR, '#basic-tab-content [data-mode="full"]')
+                if full.is_enabled():
+                    full.click()
+                return wait.until(EC.visibility_of_element_located((By.ID, "tokenizer_max_length")))
+
+            driver.get(f"{self.base_url}/web/trainer#basic")
+            field = context_field()
+            self.assertEqual(field.get_attribute("max"), "1048576")
+            field.clear()
+            field.send_keys("65536", Keys.TAB)
+            save = (By.CSS_SELECTOR, "button[aria-label='Save configuration']")
+            wait.until(EC.element_to_be_clickable(save)).click()
+            wait.until(EC.element_to_be_clickable((By.ID, "confirmSaveConfigButton"))).click()
+            wait.until(lambda d: not d.find_element(*save).is_enabled())
+            driver.refresh()
+            self.assertEqual(context_field().get_property("value"), "65536")
+            self.assertFalse(driver.find_element(By.ID, "field-feedback-tokenizer_max_length").is_displayed())
+
+        self.for_each_browser("qwen_context", scenario)
+
+    def test_qwen4_checkpointing_and_attention_round_trip(self) -> None:
+        self.with_sample_environment()
+        path = self.config_dir / "test-config" / "config.json"
+        config = {
+            **json.loads(path.read_text()),
+            "--model_family": "qwen4",
+            "--model_flavour": "35b-a3b",
+            "--pretrained_model_name_or_path": "Qwen/Qwen4-35B-A3B",
+            "--gradient_checkpointing": True,
+            "--gradient_checkpointing_backend": "torch",
+            "--attention_mechanism": "native",
+        }
+        path.write_text(json.dumps(config), encoding="utf-8")
+
+        def scenario(driver, _browser):
+            wait = WebDriverWait(driver, 10)
+            save = (By.CSS_SELECTOR, "button[aria-label='Save configuration']")
+
+            def click(element):
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", element)
+                element.click()
+
+            def fields():
+                self._trainer_page(driver).wait_for_tab("model")
+                self.dismiss_onboarding(driver)
+                full = driver.find_element(By.CSS_SELECTOR, '#model-tab-content [data-mode="full"]')
+                if full.is_enabled():
+                    click(full)
+                attention = driver.find_element(By.ID, "attention_mechanism")
+                if not attention.is_displayed():
+                    click(
+                        driver.find_element(
+                            By.CSS_SELECTOR, '[data-bs-target="#advanced-content-memory_optimization_advanced"]'
+                        )
+                    )
+                return [
+                    wait.until(EC.visibility_of_element_located((By.ID, name)))
+                    for name in (
+                        "gradient_checkpointing_backend",
+                        "gradient_checkpointing_interval",
+                        "gradient_checkpointing_segment_stride",
+                        "attention_mechanism",
+                    )
+                ]
+
+            driver.get(f"{self.base_url}/web/trainer#model")
+            backend, interval, stride, attention = fields()
+            self.assertFalse(driver.find_elements(By.ID, "gradient_checkpointing_offload_attention"))
+            selection = Select(attention)
+            self.assertIn("kohaku-fa", [option.get_attribute("value") for option in selection.options])
+            sage_usage = (By.ID, "sageattention_usage")
+            selection.select_by_value("sageattention")
+            wait.until(EC.visibility_of_element_located(sage_usage))
+            selection.select_by_value("kohaku-fa-auto")
+            wait.until(EC.invisibility_of_element_located(sage_usage))
+            Select(backend).select_by_value("unsloth-ffn")
+            for element, value in ((interval, "2"), (stride, "4")):
+                click(element)
+                element.clear()
+                element.send_keys(value, Keys.TAB)
+            click(wait.until(EC.element_to_be_clickable(save)))
+            click(wait.until(EC.element_to_be_clickable((By.ID, "confirmSaveConfigButton"))))
+            wait.until(lambda d: not d.find_element(*save).is_enabled())
+            driver.refresh()
+            self.assertEqual(
+                [field.get_property("value") for field in fields()], ["unsloth-ffn", "2", "4", "kohaku-fa-auto"]
+            )
+
+        self.for_each_browser("qwen_checkpointing", scenario)
 
     def test_z_image_environment_model_selection(self) -> None:
         env_dir = self.config_dir / "z-image-turbo"
@@ -5613,6 +6346,7 @@ class LocalCheckpointGalleryTestCase(WebUITestCase):
                 EC.element_to_be_clickable((By.CSS_SELECTOR, '[aria-label="Open validation gallery for step 10"]'))
             )
             driver.execute_script("arguments[0].scrollIntoView({ block: 'center' });", preview)
+            self.dismiss_onboarding(driver)
             preview.click()
             wait.until(lambda d: d.execute_script("return !!window.releaseGalleryResponse"))
             gallery = (By.CSS_SELECTOR, '[aria-labelledby="checkpoint-gallery-heading"]')
@@ -6993,6 +7727,88 @@ class PublishingCheckpointFlowTestCase(_TrainerPageMixin, WebUITestCase):
         )
         self.dismiss_onboarding(driver)
 
+    def test_super_squash_requires_exact_repository_and_preserves_draft(self):
+        self.with_sample_environment()
+        path = self.config_dir / "test-config" / "config.json"
+        saved = path.read_text()
+
+        def scenario(driver, _browser):
+            wait = WebDriverWait(driver, 15)
+            driver.get(f"{self.base_url}/web/trainer#publishing")
+            self.wait_for_publishing(driver, self._trainer_page(driver))
+            wait.until(EC.element_to_be_clickable((By.ID, "push_to_hub"))).click()
+            refresh = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "button[title='Refresh namespaces']")))
+            driver.execute_script(
+                """
+                const fetch = ApiClient.fetch.bind(ApiClient);
+                window.squashes = [];
+                ApiClient.fetch = (url, options) => {
+                    if (url === '/api/publishing/namespaces') {
+                        return Promise.resolve(Response.json({namespaces: ['team']}));
+                    }
+                    if (url === '/api/publishing/repository/super-squash') {
+                        window.squashes.push([options.method, JSON.parse(options.body)]);
+                        return new Promise(resolve => { window.finishSquash = resolve; });
+                    }
+                    return fetch(url, options);
+                };
+                arguments[0].scrollIntoView({block: 'center'});
+                """,
+                refresh,
+            )
+            refresh.click()
+            launch = driver.find_element(By.CSS_SELECTOR, "[aria-controls=hf-squash-dialog]")
+            self.assertFalse(launch.is_enabled())
+            repo = driver.find_element(By.ID, "repo-name-input")
+            repo.send_keys("team/model")
+            wait.until(EC.element_to_be_clickable(launch))
+            dialog = driver.find_element(By.ID, "hf-squash-dialog")
+            field = dialog.find_element(By.ID, "hf-squash-confirmation")
+            confirm = dialog.find_element(By.CSS_SELECTOR, ".btn-danger")
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center'})", launch)
+            launch.click()
+            wait.until(EC.visibility_of(field))
+            self.assertEqual(driver.switch_to.active_element, field)
+            self.assertIn("team/model", dialog.text)
+            self.assertIn("main", dialog.text)
+            field.send_keys("other/model", Keys.ENTER)
+            self.assertFalse(confirm.is_enabled())
+            field.send_keys(Keys.ESCAPE)
+            wait.until(EC.invisibility_of_element(dialog))
+            self.assertEqual(driver.switch_to.active_element, launch)
+            launch.click()
+            wait.until(EC.visibility_of(field)).send_keys("team/model")
+            wait.until(EC.element_to_be_clickable(confirm))
+            dialog.find_element(By.CSS_SELECTOR, ".btn-outline-secondary").click()
+            wait.until(EC.invisibility_of_element(dialog))
+            self.assertEqual(driver.execute_script("return window.squashes"), [])
+
+            for code, message in [(403, "Permission denied"), (200, "Replaced the history of team/model")]:
+                launch.click()
+                self.assertEqual(wait.until(EC.visibility_of(field)).get_property("value"), "")
+                field.send_keys("team/model")
+                wait.until(EC.element_to_be_clickable(confirm)).click()
+                wait.until(EC.invisibility_of_element(dialog))
+                self.assertFalse(launch.is_enabled())
+                self.assertTrue(repo.get_property("readOnly"))
+                driver.execute_script(
+                    "window.finishSquash(Response.json(arguments[0], {status: arguments[1]}))",
+                    {"message" if code == 200 else "detail": message},
+                    code,
+                )
+                wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, "#section-repository [role=status]"), message))
+                self.assertTrue(launch.is_enabled())
+
+            self.assertEqual(
+                driver.execute_script("return window.squashes"),
+                [["POST", {"repo_id": "team/model", "confirm_repo_id": "team/model"}]] * 2,
+            )
+            self.assertTrue(driver.execute_script("return Alpine.store('trainer').formDirty"))
+            self.assertEqual(driver.find_element(By.ID, "hub_model_id").get_property("value"), "team/model")
+            self.assertEqual(path.read_text(), saved)
+
+        self.for_each_browser("super_squash", scenario)
+
     def test_return_worker_outputs_saves_and_reloads(self):
         self.with_sample_environment()
         config_path = self.config_dir / "test-config" / "config.json"
@@ -7084,8 +7900,68 @@ class PublishingCheckpointFlowTestCase(_TrainerPageMixin, WebUITestCase):
             self.assertFalse(wait.until(EC.visibility_of_element_located(root_only)).is_selected())
             click(checkbox("push_to_hub"))
             wait.until(EC.invisibility_of_element_located(root_only))
+            save()
+            wait.until(lambda d: not d.find_element(*save_button).is_enabled())
 
         self.for_each_browser("test_root_only_checkpoint_setting_survives_save_and_reload", scenario)
+
+
+class CrepaSigmaScalingTestCase(_TrainerPageMixin, WebUITestCase):
+    MAX_BROWSERS = 1
+
+    def test_sigma_ramp_survives_save_and_reload(self) -> None:
+        self.with_sample_environment()
+        config_path = self.config_dir / "test-config" / "config.json"
+
+        def scenario(driver, _browser):
+            wait = WebDriverWait(driver, 10)
+            page = self._trainer_page(driver)
+
+            def field(name):
+                return (By.CSS_SELECTOR, f'#training-tab-content input[name="{name}"]')
+
+            def click(locator):
+                element = wait.until(EC.element_to_be_clickable(locator))
+                driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", element)
+                element.click()
+
+            def ready():
+                page.wait_for_tab("training")
+                wait.until(
+                    lambda d: d.execute_script(
+                        "const t = Alpine.store('trainer');"
+                        "return t.activeEnvironment === 'test-config' && t.activeEnvironmentConfig && !t._suppressDirtyTracking"
+                    )
+                )
+                self.dismiss_onboarding(driver)
+                wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
+
+            driver.get(f"{self.base_url}/web/trainer#training")
+            ready()
+            click((By.CSS_SELECTOR, "#training-tab-content [data-mode='full']"))
+            click(field("crepa_enabled"))
+            toggle = field("crepa_sigma_scaling")
+            floor = field("crepa_sigma_floor")
+            wait.until(EC.invisibility_of_element_located(floor))
+            click(toggle)
+            for name, value in (("crepa_sigma_min", "0.6"), ("crepa_sigma_max", "0.8"), ("crepa_sigma_floor", "0.1")):
+                self.assertEqual(wait.until(EC.visibility_of_element_located(field(name))).get_attribute("value"), value)
+            control = driver.find_element(*floor)
+            control.clear()
+            control.send_keys("0.15")
+            save = (By.CSS_SELECTOR, "button[aria-label='Save configuration']")
+            click(save)
+            click((By.ID, "confirmSaveConfigButton"))
+            wait.until(lambda _: float(json.loads(config_path.read_text()).get("crepa_sigma_floor", 0)) == 0.15)
+            wait.until(lambda d: not d.find_element(*save).is_enabled())
+            driver.refresh()
+            ready()
+            self.assertTrue(wait.until(EC.visibility_of_element_located(toggle)).is_selected())
+            self.assertEqual(wait.until(EC.visibility_of_element_located(floor)).get_attribute("value"), "0.15")
+            click(toggle)
+            wait.until(EC.invisibility_of_element_located(floor))
+
+        self.for_each_browser("crepa_sigma_scaling", scenario)
 
 
 class FormDirtyStateFlowTestCase(_TrainerPageMixin, WebUITestCase):
@@ -7242,6 +8118,52 @@ class ValidationPromptLibraryLayoutTestCase(_TrainerPageMixin, WebUITestCase):
     """Test full-mode Validation prompt library modal layout."""
 
     MAX_BROWSERS = 1
+
+    def test_prompt_pipeline_options_edit_save_and_clear(self):
+        self.with_sample_environment()
+        library = self.config_dir / "validation_prompt_libraries" / "user_prompt_library-grids.json"
+        library.parent.mkdir(exist_ok=True)
+        entry = {"prompt": "A fox", "adapter_strength": 0.5, "pipeline_options": {"pixel_size": 2}}
+        library.write_text(json.dumps({"fox": entry, "plain": "A tree"}), encoding="utf-8")
+
+        def scenario(driver, _browser):
+            page = self._trainer_page(driver)
+            page.navigate_to_trainer()
+            self.dismiss_onboarding(driver)
+            page.wait_for_tab("validation")
+            page.wait_for_htmx()
+            wait = WebDriverWait(driver, 10)
+            modal = (By.ID, "promptLibraryModal")
+
+            def edit_options():
+                driver.execute_script("window.promptLibraryManager.openModal({filename: arguments[0]})", library.name)
+                wait.until(EC.visibility_of_element_located(modal))
+                row = driver.find_element(By.CSS_SELECTOR, "#prompt-library-rows .prompt-library-row")
+                row.find_element(By.TAG_NAME, "summary").click()
+                return row.find_element(By.CLASS_NAME, "prompt-library-options")
+
+            def save():
+                driver.find_element(By.ID, "prompt-library-save").click()
+                wait.until(EC.invisibility_of_element_located(modal))
+                return json.loads(library.read_text(encoding="utf-8"))
+
+            field = edit_options()
+            self.assertEqual(json.loads(field.get_property("value")), {"pixel_size": 2})
+            field.clear()
+            field.send_keys("[]")
+            driver.find_element(By.ID, "prompt-library-save").click()
+            self.assertIn("JSON object", driver.find_element(By.ID, "prompt-library-modal-error").text)
+            self.assertEqual(driver.switch_to.active_element, field)
+            field.clear()
+            options = {"pixel_size": 8, "guidance_scale": 0, "custom": {"enabled": False}}
+            field.send_keys(json.dumps(options))
+            self.assertEqual(save(), {"fox": dict(entry, pipeline_options=options), "plain": "A tree"})
+            field = edit_options()
+            self.assertEqual(json.loads(field.get_property("value")), options)
+            field.clear()
+            self.assertEqual(save()["fox"], {"prompt": "A fox", "adapter_strength": 0.5})
+
+        self.for_each_browser("test_prompt_pipeline_options_edit_save_and_clear", scenario)
 
     def test_full_mode_prompt_library_modal_contains_prompt_row(self) -> None:
         self.with_sample_environment()
@@ -8124,6 +9046,95 @@ class DatasetViewerSourceShardsTestCase(_ImagesEnabledBrowserMixin, _TrainerPage
     SERVER_MODE = ServerMode.UNIFIED
     MAX_BROWSERS = 1
 
+    def test_source_grid_inspection_and_dataset_options(self):
+        self.seed_defaults()
+        source = self.home_path / "grid-images"
+        source.mkdir()
+        art = Image.new("RGB", (32, 32))
+        art.putdata([(18 * (x % 12), 18 * (y % 12), 180) for y in range(32) for x in range(32)])
+        art.resize((256, 256), Image.Resampling.NEAREST).crop((2, 1, 256, 256)).save(source / "grid.png")
+        Image.new("RGB", (256, 256), "teal").save(source / "solid.png")
+        plan = [
+            {
+                "id": "pixel-art",
+                "type": "local",
+                "dataset_type": "image",
+                "resolution": 128,
+                "instance_data_dir": str(source),
+                "crop": True,
+            }
+        ]
+        config_path = self.config_dir / "default" / "multidatabackend.json"
+        config_path.write_text(json.dumps(plan))
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 20)
+
+            def open_options():
+                driver.get(f"{self.base_url}/web/trainer#datasets")
+                wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, '[data-dataset-id="pixel-art"]')))
+                self.dismiss_onboarding(driver)
+                driver.execute_script(
+                    """
+                    const row = document.querySelector('[data-dataset-id="pixel-art"]');
+                    const toggle = row.querySelector('.list-item-toggle');
+                    if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
+                """
+                )
+                tab = wait.until(
+                    EC.element_to_be_clickable((By.CSS_SELECTOR, ".dataset-list-item-expanded [data-editor-tab=basic]"))
+                )
+                tab.click()
+                return [
+                    wait.until(
+                        EC.visibility_of_element_located(
+                            (By.CSS_SELECTOR, f'.dataset-list-item-expanded input[id^="{key}-"]')
+                        )
+                    )
+                    for key in ("grid-align", "uniform-skip")
+                ]
+
+            for control in open_options():
+                self.assertFalse(control.is_selected())
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", control)
+                control.click()
+            DatasetsTab(driver, base_url=self.base_url).save_datasets()
+            saved = json.loads(config_path.read_text())[0]
+            self.assertTrue(saved["align_pixel_grid"] and saved["exclude_uniform_images"])
+            driver.refresh()
+            controls = open_options()
+            self.assertTrue(all(control.is_selected() for control in controls))
+            tab = wait.until(EC.element_to_be_clickable((By.ID, "dataset-tab-viewer")))
+            driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", tab)
+            tab.click()
+            for name, expected in (("grid.png", "Detected 8 px grid"), ("solid.png", "#008080")):
+                driver.execute_script(
+                    """
+                    const view = Alpine.$data(document.querySelector('[x-data="datasetViewerComponent()"]'));
+                    view.showFileDetail("pixel-art", arguments[0]);
+                """,
+                    name,
+                )
+                inspect = (By.CSS_SELECTOR, '[data-testid="inspect-pixels"]')
+                wait.until(EC.element_to_be_clickable(inspect)).click()
+                summary = (By.CSS_SELECTOR, '[data-testid="pixel-summary"]')
+                wait.until(EC.text_to_be_present_in_element(summary, expected))
+                panel = driver.find_element(*summary)
+                if name == "grid.png":
+                    self.assertIn("Top 7 px · Left 6 px", panel.text)
+                    self.assertEqual(len(panel.find_elements(By.CSS_SELECTOR, ".viewer-grid-visible")), 1)
+                    panel.find_element(By.CSS_SELECTOR, "input").click()
+                    wait.until_not(EC.presence_of_element_located((By.CSS_SELECTOR, ".viewer-grid-visible")))
+                else:
+                    self.assertFalse(panel.find_elements(By.CSS_SELECTOR, ".viewer-grid-visible"))
+                driver.find_element(*inspect).click()
+                wait.until_not(EC.presence_of_element_located(summary))
+                dialog = (By.CSS_SELECTOR, '[aria-label="Dataset image details"]')
+                driver.find_element(*dialog).find_element(By.CSS_SELECTOR, ".btn-close").click()
+                wait.until(EC.invisibility_of_element_located(dialog))
+
+        self.for_each_browser("source_grid_inspection", scenario)
+
     def test_viewer_filters_shards_and_pages_selected_samples_without_preparation(self):
         self.seed_defaults()
         source = self.home_path / "viewer-shard-source"
@@ -8752,6 +9763,7 @@ class DatasetViewerRevisionTestCase(_TrainerPageMixin, WebUITestCase):
                 };
                 """
             )
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center', behavior: 'instant'})", thumbnail)
             thumbnail.click()
             wait.until(lambda d: "portrait" in d.find_element(By.CSS_SELECTOR, ".viewer-bucket-list").text)
             self.assertFalse(driver.find_elements(By.CSS_SELECTOR, ".viewer-bucket-btn.active"))
@@ -9501,6 +10513,14 @@ class ResponsiveDesignTestCase(_TrainerPageMixin, WebUITestCase):
                 selector = f"#{tab}-tab-content .ez-mode-footer button"
                 reset, switch = wait.until(EC.visibility_of_all_elements_located((By.CSS_SELECTOR, selector)))
                 self.dismiss_onboarding(driver)
+                if tab == "basic":
+                    dataset = wait.until(
+                        EC.visibility_of_element_located((By.CSS_SELECTOR, "#basic-tab-content .dataset-toggle"))
+                    )
+                    env = dataset.find_element(By.CLASS_NAME, "dataset-env")
+                    path = dataset.find_element(By.CLASS_NAME, "dataset-path")
+                    self.assertLess(env.rect["x"] + env.rect["width"], path.rect["x"])
+                    self.assertLessEqual(dataset.get_property("scrollWidth"), dataset.get_property("clientWidth"))
                 for button in (reset, switch):
                     self.assertLessEqual(
                         button.get_property("scrollWidth"), button.get_property("clientWidth"), (tab, button.text)
@@ -10320,10 +11340,11 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             tab = DatasetsTab(driver, base_url=self.base_url)
             wait = WebDriverWait(driver, 12)
             trainer.navigate_to_trainer()
+            self.dismiss_onboarding(driver)
+            trainer.switch_to_datasets_tab()
             for before, after, expected in (("768", "512, 1024", [512, 1024]), ("512, 1024", "896", 896)):
-                self.dismiss_onboarding(driver)
-                trainer.switch_to_datasets_tab()
                 trainer.wait_for_tab("datasets")
+                self.dismiss_onboarding(driver)
                 toggle = wait.until(
                     EC.presence_of_element_located((By.CSS_SELECTOR, '[data-dataset-id="sizes"] .list-item-toggle'))
                 )
@@ -10339,12 +11360,35 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
                 self.assertEqual(field.get_attribute("value"), before)
                 field.clear()
                 field.send_keys(after, Keys.TAB)
+                search = driver.find_element(By.CSS_SELECTOR, '.dataset-editor input[aria-label="Find a setting"]')
+                search.send_keys("train_batch_size", Keys.ENTER)
+                batch = wait.until(
+                    EC.visibility_of_element_located((By.CSS_SELECTOR, 'input[data-setting="train_batch_size"]'))
+                )
+                wait.until(lambda d: d.switch_to.active_element == batch)
+                if isinstance(expected, list):
+                    batch.send_keys("8, 4, 2", Keys.TAB)
+                    tab.save_datasets()
+                    self.assertEqual(batch.get_attribute("aria-invalid"), "true")
+                    self.assertEqual(json.loads(path.read_text()), [dataset])
+                    batch.clear()
+                    batch.send_keys("8, 2", Keys.TAB)
+                    wait.until(lambda d: not d.find_elements(By.CSS_SELECTOR, ".dataset-editor .alert-danger"))
+                else:
+                    self.assertEqual(batch.get_attribute("value"), "8, 2")
+                    self.assertEqual(batch.get_attribute("aria-invalid"), "true")
+                    batch.clear()
+                    batch.send_keys(Keys.TAB)
                 wait.until(lambda d: d.execute_script("return Alpine.store('trainer').hasUnsavedChanges"))
                 tab.save_datasets()
                 wait.until(lambda d: d.execute_script("return !Alpine.store('trainer').hasUnsavedChanges"))
                 saved = [entry for entry in json.loads(path.read_text()) if entry.get("dataset_type") == "image"]
                 self.assertEqual([(item["id"], item["resolution"]) for item in saved], [("sizes", expected)])
                 self.assertEqual(saved[0]["cache_dir_vae"], "cache/{resolution}")
+                if isinstance(expected, list):
+                    self.assertEqual(saved[0]["train_batch_size"], [8, 2])
+                else:
+                    self.assertNotIn("train_batch_size", saved[0])
                 summaries = driver.execute_script(
                     "return fetch('/api/datasets/viewer/summaries').then(response => response.json())"
                 )
@@ -10353,6 +11397,95 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
                 driver.refresh()
 
         self.for_each_browser("dataset_resolution_list", scenario)
+
+    def test_text_dataset_preview_and_save(self) -> None:
+        root = self.config_dir / "texts"
+        root.mkdir()
+        self.seed_defaults(datasets_dir=root)
+        row = {
+            "prompt": "Describe what happened.",
+            "completion": "A training job failed.",
+            "images": ["screenshot.png"],
+            "videos": ["video.mp4"],
+        }
+        (root / "screenshot.png").touch()
+        (root / "video.mp4").touch()
+        (root / "tickets.jsonl").write_text(json.dumps(row) + "\n")
+        (root / "alpaca.json").write_text(json.dumps([{"instruction": "Summarize", "input": "Steps", "output": "OK"}]))
+        config_path = self.config_dir / "default" / "config.json"
+        config = json.loads(config_path.read_text())
+        config.update(
+            {
+                "--model_family": "qwen4",
+                "--model_flavour": "35b-a3b",
+                "--model_type": "lora",
+                "--pretrained_model_name_or_path": "Qwen/Qwen4-35B-A3B",
+                "--trust_remote_code": True,
+            }
+        )
+        config_path.write_text(json.dumps(config))
+
+        def scenario(driver, _browser):
+            page = self._trainer_page(driver)
+            datasets_tab = DatasetsTab(driver, base_url=self.base_url)
+            wait = WebDriverWait(driver, 12)
+
+            def visible(selector):
+                element = wait.until(
+                    lambda d: next((e for e in d.find_elements(By.CSS_SELECTOR, selector) if e.is_displayed()), False)
+                )
+                driver.execute_script("arguments[0].scrollIntoView({block:'center', behavior:'instant'})", element)
+                return element
+
+            def open_editor():
+                toggle = visible(".list-item-toggle")
+                if toggle.get_attribute("aria-expanded") != "true":
+                    toggle.click()
+                visible(".dataset-list-item-expanded [data-editor-tab=storage]").click()
+                return visible(".dataset-list-item-expanded textarea[placeholder='/path/to/data']")
+
+            page.navigate_to_trainer()
+            self.dismiss_onboarding(driver)
+            page.switch_to_datasets_tab()
+            page.wait_for_tab("datasets")
+            add = visible(".dataset-setup-actions .btn-primary")
+            self.assertIn("Add text dataset", add.text)
+            add.click()
+            directory = open_editor()
+            directory.send_keys(str(root), Keys.TAB)
+            visible("[data-preview-record]:enabled").click()
+            self.assertIn("Conversation 1 response", visible(".dataset-list-item-expanded table tbody tr").text)
+            self.assertEqual(visible("[data-record-inputs]").text, "1 image · 1 video")
+            record_file = visible(".dataset-list-item-expanded [data-setting=record_file]")
+            record_file.send_keys("alpaca.json", Keys.TAB)
+            visible("[data-preview-record]:enabled").click()
+            self.assertIn("Alpaca 1 response", visible(".dataset-list-item-expanded table tbody tr").text)
+            visible(".dataset-list-item-expanded [data-editor-tab=sampling]").click()
+            self.assertFalse(driver.find_elements(By.CSS_SELECTOR, ".dataset-list-item-expanded [id^=regularisation-]"))
+            visible(".dataset-list-item-expanded input[data-setting=shuffle]").click()
+            visible(".dataset-list-item-expanded input[data-setting=train_batch_size]").send_keys("3", Keys.TAB)
+            datasets_tab.save_datasets()
+            (persisted,) = json.loads(config_path.with_name("multidatabackend.json").read_text())
+            self.assertEqual(persisted["dataset_type"], "text")
+            self.assertEqual(persisted["record_file"], "alpaca.json")
+            self.assertEqual(persisted["train_batch_size"], 3)
+            self.assertFalse(persisted["shuffle"])
+            self.assertNotIn("resolution", persisted)
+            self.assertNotIn("cache_dir_vae", persisted)
+            page.navigate_to_trainer()
+            self.dismiss_onboarding(driver)
+            page.switch_to_datasets_tab()
+            page.wait_for_tab("datasets")
+            self.assertEqual(open_editor().get_attribute("value"), str(root))
+            self.assertEqual(
+                visible(".dataset-list-item-expanded [data-setting=record_file]").get_property("value"), "alpaca.json"
+            )
+            visible("[data-preview-record]:enabled").click()
+            self.assertIn("Alpaca 1 response", visible(".dataset-list-item-expanded table tbody tr").text)
+            visible(".dataset-list-item-expanded [data-editor-tab=sampling]").click()
+            self.assertFalse(visible(".dataset-list-item-expanded input[data-setting=shuffle]").is_selected())
+
+        self.for_each_browser("test_text_dataset_preview_and_save", scenario)
 
     def test_dataset_train_batch_size_marks_unsaved_and_saves_clean_json(self) -> None:
         """Dataset train_batch_size should only render and serialize for supported dataset types."""
@@ -10378,12 +11511,12 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             datasets_tab.switch_modal_tab("sampling")
             WebDriverWait(driver, 10).until(
                 lambda d: d.execute_script(
-                    "return !!document.querySelector('.dataset-modal input[x-model\\\\.number\\\\.lazy=\"editingDataset.train_batch_size\"]');"
+                    "return !!document.querySelector('.dataset-modal input[data-setting=train_batch_size]');"
                 )
             )
             driver.execute_script(
                 """
-                const input = document.querySelector('.dataset-modal input[x-model\\\\.number\\\\.lazy="editingDataset.train_batch_size"]');
+                const input = document.querySelector('.dataset-modal input[data-setting=train_batch_size]');
                 input.scrollIntoView({ block: 'center' });
                 input.value = '3';
                 input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -10444,7 +11577,7 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             hidden_for_conditioning = WebDriverWait(driver, 5).until(
                 lambda d: d.execute_script(
                     """
-                    const input = document.querySelector('.dataset-modal input[x-model\\\\.number\\\\.lazy="editingDataset.train_batch_size"]');
+                    const input = document.querySelector('.dataset-modal input[data-setting=train_batch_size]');
                     const field = input ? input.closest('.col-md-4') : null;
                     return field ? window.getComputedStyle(field).display === 'none' : false;
                     """
@@ -10959,7 +12092,13 @@ class DatasetLayoutTestCase(WebUITestCase):
             self.assertEqual(editor.get_attribute("value"), "[")
             self.assertEqual(self.plan.read_text(), original)
             rows = json.loads(original)
-            rows[0].update(repeats=7, compress_cache=False, custom={"_tag": "preserved"})
+            rows[0].update(resolution_type="area", resolution=[0.5, 1.0], train_batch_size=[4])
+            editor.clear()
+            editor.send_keys(json.dumps(rows))
+            save.click()
+            wait.until(EC.text_to_be_present_in_element((By.ID, "dataset-json-error"), "same length"))
+            self.assertEqual(self.plan.read_text(), original)
+            rows[0].update(train_batch_size=[4, 2], repeats=7, compress_cache=False, custom={"_tag": "preserved"})
             editor.clear()
             editor.send_keys(json.dumps(rows))
             save.click()
@@ -10970,6 +12109,11 @@ class DatasetLayoutTestCase(WebUITestCase):
             self.assertEqual(saved["custom"], {"_tag": "preserved"})
             driver.find_element(By.CSS_SELECTOR, ".mode-switcher button:first-child").click()
             self.assertEqual(driver.execute_script("return Alpine.store('trainer').datasets[0].repeats"), 7)
+            save.click()
+            wait.until(lambda d: d.execute_script("return !Alpine.store('trainer').datasetSaving"))
+            saved = json.loads(self.plan.read_text())[0]
+            self.assertEqual(saved["resolution_type"], "area")
+            self.assertEqual(saved["train_batch_size"], [4, 2])
 
         self.for_each_browser("dataset-json-draft", scenario)
 
@@ -11924,6 +13068,74 @@ class CloudWorkerPoolsTestCase(_CloudProviderPageMixin, WebUITestCase):
             self.assertEqual(driver.switch_to.active_element.get_attribute("id"), "cloud-open-pools")
 
         self.for_each_browser("pool_history_navigation", scenario)
+
+    def test_cloudflare_pool_quotes_follow_transport_and_clear_stale_approval(self):
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#cloud")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 15)
+
+            def field(element_id):
+                element = wait.until(EC.element_to_be_clickable((By.ID, element_id)))
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", element)
+                return element
+
+            driver.execute_script(
+                """
+                const original = window.fetch.bind(window);
+                const base = '/api/cloud/worker-pools';
+                const member = {provider:'replicate', target:'h100:relay-trainer'};
+                window.fetch = async (url, options={}) => {
+                    if (!url.startsWith?.(base)) return original(url, options);
+                    const path = url.slice(base.length);
+                    if (!path) return Response.json({pools:{Training:[member]}, pricing_policies:{},
+                        default_transport:'cloudflare', profiles:[{id:'h100', label:'H100', num_gpus:1}]});
+                    if (path.startsWith('/replicate/versions?')) {
+                        window.versionTransport = new URL(url, location.href).searchParams.get('transport');
+                        return Response.json(['relay-trainer']);
+                    }
+                    if (path === '/quotes') {
+                        const transport = JSON.parse(options.body).transport;
+                        window.lastTransport = transport;
+                        return Response.json({transport:transport === 'inherit' ? 'cloudflare' : transport,
+                            pricing_policy:'lowest_total', unavailable:[], notes:[], offers:[
+                                {member, offer_id:'relay-trainer', hardware:'H100', usd_per_hour:1,
+                                base_usd_per_hour:1, transfer_usd_per_hour:0}
+                            ]});
+                    }
+                    if (path === '/deployments' && options.method === 'POST') {
+                        window.approval = JSON.parse(options.body);
+                        return Response.json({});
+                    }
+                    if (path === '/deployments') return Response.json([{request_id:'abc',pool:'Training',
+                        pricing_policy:'lowest_total', transport:window.approval.quoted_transport,
+                        phase:'connecting', attempts:1}]);
+                    throw new Error('Unexpected request');
+                };
+                """
+            )
+            field("cloud-provider-tab-cloudflare").click()
+            field("cloud-open-pools").click()
+            self.assertIn("Cloudflare", Select(field("pool-transport")).first_selected_option.text)
+            field("pool-compare").click()
+            field("pool-start")
+            self.assertEqual(driver.execute_script("return window.lastTransport"), "inherit")
+            Select(field("pool-transport")).select_by_value("direct")
+            wait.until(EC.invisibility_of_element_located((By.ID, "pool-start")))
+            self.assertIn("Remote Access", field("pool-transport-help").text)
+            Select(field("pool-transport")).select_by_value("cloudflare")
+            field("pool-members").click()
+            self.assertEqual(field("pool-provider").get_property("value"), "replicate")
+            wait.until(lambda d: d.execute_script("return window.versionTransport === 'cloudflare'"))
+            field("pool-deploy").click()
+            field("pool-compare").click()
+            field("pool-start").click()
+            wait.until(EC.text_to_be_present_in_element((By.ID, "pool-panel-history"), "Cloudflare"))
+            body = driver.execute_script("return window.approval")
+            self.assertEqual((body["transport"], body["quoted_transport"]), ("cloudflare", "cloudflare"))
+            self.assertFalse(driver.execute_script("return Alpine.store('trainer').formDirty"))
+
+        self.for_each_browser("cloudflare_pool", scenario)
 
     def test_mixed_pool_approval_and_cancel_from_either_provider(self):
         def scenario(driver, _browser):
@@ -13337,6 +14549,11 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             click(".vast-offer button")
             click(".vast-offer-details .btn-primary")
             check_dialog_theme(".vast-worker-dialog")
+            profile_selector = '.vast-worker-dialog [aria-label="Image profile"]'
+            profile = Select(wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, profile_selector))))
+            self.assertEqual(profile.first_selected_option.text, "Standard")
+            profile.select_by_value("devel")
+            wait.until(EC.text_to_be_present_in_element((By.CLASS_NAME, "vast-worker-dialog"), "simpletuner-devel:"))
             select = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".vast-worker-dialog .worker-storage")))
             Select(select).select_by_value("@return")
             self.assertIsNone(driver.execute_script("return window.vastWorker"))
@@ -13349,6 +14566,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             click(".vast-worker-dialog fieldset button")
             wait.until(EC.text_to_be_present_in_element((By.CLASS_NAME, "vast-worker-dialog"), "Vast instance #99"))
             body = driver.execute_script("return window.vastWorker")
+            self.assertEqual(body["image_variant"], "devel")
             self.assertEqual(body["disk_gb"], 258)
             self.assertFalse(body["delete_stopped"])
             self.assertEqual(body["output_destination"], "@return")
@@ -13358,6 +14576,8 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             wait.until(EC.text_to_be_present_in_element(connection, "Worker offline"))
             click(".vast-worker-dialog button")
             click(".vast-offer-details .btn-primary")
+            profile = Select(wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, profile_selector))))
+            self.assertEqual(profile.first_selected_option.text, "Standard")
             click(".vast-worker-dialog fieldset button")
             wait.until(EC.text_to_be_present_in_element(connection, "Waiting for the worker"))
             self.assertEqual(driver.execute_script("return window.vastWorker.deployment"), "running")
@@ -18866,7 +20086,16 @@ class StorageTestCase(WebUITestCase):
             driver.find_element(By.CSS_SELECTOR, "[aria-label='New bucket name']").send_keys("new-bucket")
             click("Create bucket")
             wait.until(lambda _: bucket.first_selected_option.text == "new-bucket")
+            staging = driver.find_element(By.CSS_SELECTOR, "#storage-panel-targets [x-model='draft.datasets']")
+            self.assertFalse(staging.is_selected())
+            driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", staging)
+            staging.click()
             click("Save target")
+            wait.until(
+                lambda d: d.execute_script(
+                    "return window.providerCalls.some(c=>c.url.endsWith('/r2/targets') && c.body.datasets)"
+                )
+            )
             row = wait.until(EC.visibility_of_element_located((By.XPATH, "//table//tr[th='R2 test']")))
             self.assertIn("Cloudflare R2", row.text)
             self.assertIn("s3://new-bucket/", row.text)

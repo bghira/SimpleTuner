@@ -7,6 +7,10 @@ WebUI के एनवायरनमेंट क्रिएटर और स�
 
 प्रत्येक समर्थित मॉडल आर्किटेक्चर के प्रशिक्षण के लिए चरण‑दर‑चरण गाइड।
 
+## भाषा मॉडल
+
+- **[Qwen4-35B-A3B](QWEN4.hi.md)** — LoRA को प्रशिक्षित करें, अलग रखे टेक्स्ट पर मूल्यांकन करें और निर्यात किए गए PEFT अडैप्टर से इन्फ़रेंस चलाएँ · [प्रदर्शन सुधारें](QWEN4.hi.md#performance-tuning)
+
 ## छवि मॉडल
 
 ### फ्लो मैचिंग
@@ -66,7 +70,7 @@ WebUI के एनवायरनमेंट क्रिएटर और स�
 
 | मॉडल | पैरामीटर | लाइसेंस | व्यावसायिक उपयोग की अनुमति | गाइड |
 | ------- | ------------ | --- | :---: | ------- |
-| **Wan Video** | 1.3-14B | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) | हाँ | [Wan गाइड](WAN.md) |
+| **Wan Video** | 1.3-14B | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) | हाँ | [Wan गाइड](WAN.hi.md) · [Wan 2.2 S2V](WAN_S2V.hi.md) |
 | **InfiniteTalk** | 14B | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) | हाँ | [InfiniteTalk गाइड](INFINITETALK.hi.md) |
 | **LTX Video** | 5B | [LTX Video OpenRAIL-M](https://huggingface.co/Lightricks/LTX-Video-0.9.5/blob/main/ltx-video-2b-v0.9.5.license.txt) | शर्तें लागू<sup>10</sup> | [LTX गाइड](LTXVIDEO.md) |
 | **LTX Video 2** | 19B | [LTX-2 Community](https://ltx.io/model/license) | शर्तें लागू<sup>10</sup> | [LTX Video 2 गाइड](LTXVIDEO2.md) |

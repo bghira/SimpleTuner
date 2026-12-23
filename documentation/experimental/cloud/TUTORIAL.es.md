@@ -25,9 +25,9 @@ Con tu proveedor configurado:
 
 1. Abre `http://localhost:8001` y ve a la pestaña **Cloud**
 2. Abre **Replicate → Account** para comprobar la clave de API.
-3. Configura tu entrenamiento en las pestañas Model/Training/Dataloader
-4. Haz clic en **Run → Replicate**
-5. Revisa el resumen de carga y haz clic en **Submit**
+3. Configura el trabajo en **Model**, **Training** y **Dataset**.
+4. Elige **Run → Replicate**. Confirma el perfil de hardware guardado o elige otro para esta ejecución y pulsa **Continue**.
+5. Revisa el coste estimado, los datos que se subirán y el destino del modelo. Elige **Submit Job** en el último paso del asistente o **Submit** en el modo Quick.
 
 ## Recepción de modelos entrenados
 
@@ -63,12 +63,14 @@ Sube a cualquier endpoint compatible con S3 (AWS S3, MinIO, Backblaze B2, Cloudf
 
 ### Enviar trabajos
 
-1. **Configura tu entrenamiento** en las pestañas Model/Training/Dataloader
-2. **Ve a la pestaña Cloud** y selecciona tu proveedor
-3. **Haz clic en Run → Replicate** para abrir el diálogo previo al envío
-4. **Revisa el resumen de carga**—los datasets locales se empaquetarán y cargarán
-5. **Opcionalmente define un nombre de ejecución** para seguimiento
-6. **Haz clic en Submit**
+1. Configura el trabajo en **Model**, **Training** y **Dataset**.
+2. Elige **Run → Replicate**. Confirma el perfil de hardware guardado o elige otro para esta ejecución y pulsa **Continue**.
+3. Durante la revisión puedes asignar un nombre a la ejecución para identificarla.
+4. Revisa el coste estimado, los datos que se subirán y el destino del modelo. Elige **Submit Job** en el último paso del asistente o **Submit** en el modo Quick.
+
+**Don’t ask again** usa el perfil predeterminado guardado en próximas ejecuciones y mantiene la revisión del trabajo. Para volver a confirmar el hardware, activa **Confirm hardware on Run** en **Cloud → Replicate → Training defaults**.
+
+Para usar Vast.ai, [registra un worker de GPU de Vast.ai](README.md). Luego selecciónalo en **Run → GPU workers** y elige **Review worker launch**.
 
 ### Monitorear trabajos
 

@@ -14,7 +14,6 @@ from functools import partial
 from math import prod
 from typing import Callable, List, Tuple
 
-import librosa
 import numpy as np
 import torch
 import torch.nn.functional as F
@@ -559,6 +558,7 @@ class ADaMoSHiFiGANV1(ModelMixin, ConfigMixin, FromOriginalModelMixin):
 
 
 if __name__ == "__main__":
+    import librosa
     import soundfile as sf
 
     x = "test_audio.wav"

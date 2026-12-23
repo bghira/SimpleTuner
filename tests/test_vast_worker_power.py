@@ -44,6 +44,7 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         )
         self.jobs = AsyncJobStore(root)
         await self.jobs._ensure_initialized()
+        self.enterContext(patch.object(AsyncJobStore, "_instance", self.jobs))
         self.addAsyncCleanup(self.jobs.close)
         self.user = SimpleNamespace(id=7, is_active=True, is_admin=False, has_permission=lambda scope: True)
         self.worker = Worker(
@@ -95,8 +96,8 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
     def vast(self, request):
         if request.url.path.endswith("/users/current/"):
             return httpx.Response(200, json={"id": 9})
-        if request.url.path == "/api/v0/instances/" and request.method == "GET":
-            return httpx.Response(200, json={"instances": [self.instance]})
+        if request.url.path == "/api/v1/instances/" and request.method == "GET":
+            return httpx.Response(200, json={"success": True, "instances": [self.instance], "next_token": None})
         self.assertEqual(request.url.path, "/api/v0/instances/42/")
         if request.method == "GET":
             return httpx.Response(200, json={"instances": self.instance})
@@ -167,6 +168,20 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         worker = await self.repo.get_worker(self.worker.worker_id)
         self.assertFalse(worker.drain_requested)
         self.assertEqual(worker.token_hash, self.worker.token_hash)
+
+    async def test_rebuild_requires_ssh_opt_out_before_recycling(self):
+        self.instance["extra_env"].remove(("SIMPLETUNER_DISABLE_SSH", "1"))
+
+        async def update(data):
+            self.assertEqual(data["env"]["SIMPLETUNER_DISABLE_SSH"], "1")
+            self.instance["extra_env"].remove(("SIMPLETUNER_DISABLE_SSH", "1"))
+            return httpx.Response(200, json={"success": True})
+
+        client, path = self.image_api(update)
+        tag = (await client.get(path)).json()["current"]
+        response = await client.put(path, json={"current": tag, "tag": tag, "recycle_instance_id": 42})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.actions, [])
 
     async def test_declined_rebuild_keeps_repaired_token_and_releases_scheduling(self):
         self.instance["extra_env"] = []
@@ -282,6 +297,7 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         async def update(data):
             self.assertEqual(data["env"]["SIMPLETUNER_WORKER_NAME"], self.worker.worker_id)
             self.assertEqual(data["env"]["SIMPLETUNER_ORCHESTRATOR_URL"], "https://example.test")
+            self.assertEqual(data["env"]["SIMPLETUNER_DISABLE_SSH"], "1")
             return httpx.Response(200, json={"success": True})
 
         client, path = self.image_api(update)
@@ -982,8 +998,8 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
                 return httpx.Response(200, json=self.detail)
             if path == "/api/v0/users/current/":
                 return httpx.Response(200, json={"id": self.account})
-            if path == "/api/v0/instances/":
-                return httpx.Response(200, json={"instances": self.inventory})
+            if path == "/api/v1/instances/":
+                return httpx.Response(200, json={"success": True, "instances": self.inventory, "next_token": None})
             if path == "/api/v0/bundles/":
                 query = json.loads(request.content)
                 self.assertEqual(query["machine_id"], {"eq": 55})
@@ -1040,6 +1056,25 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         result = await self.submit()
         self.assertEqual(result.status, "queued", result.error)
         self.assertEqual([c["image"] for c in self.contracts], [VAST_IMAGE_PREFIX + target])
+
+    async def test_replacement_keeps_development_profile_with_volume_data(self):
+        client, path = self.image_api(AsyncMock())
+        await self.deleted_rental()
+        self.terms.update(volume_data=True, volume_id=52, image=vast.VAST_WORKER_IMAGE)
+        await self.repo.update_worker(self.worker.worker_id, {"vast_rental": self.terms})
+        vast._worker_tags.return_value = [vast.VAST_WORKER_TAG]
+        body = {"current": vast.VAST_WORKER_TAG, "tag": vast.VAST_WORKER_TAG, "previous_instance_id": 42, "variant": "devel"}
+        self.assertEqual((await client.patch(path, json=body)).status_code, 200)
+        self.assertEqual((await client.get(path)).json()["current_variant"], "devel")
+        self.assertEqual((await client.patch(path, json=body)).status_code, 409)
+        worker = await self.repo.get_worker(self.worker.worker_id)
+        self.assertEqual(worker.vast_rental["image"], vast.VAST_DEVEL_IMAGE)
+        self.assertEqual(worker.vast_rental["volume_id"], 52)
+        self.assertFalse(self.contracts)
+        volume = SimpleNamespace(id=52, machine_id=55, attached=False)
+        with patch.object(VastClient, "list", return_value=SimpleNamespace(volumes=[volume])):
+            self.assertTrue((await self.submit()).success)
+        self.assertEqual(self.contracts[0]["image"], vast.VAST_DEVEL_IMAGE)
 
     async def test_deleted_rental_save_never_rebuilds_a_live_instance(self):
         client, path = self.image_api(AsyncMock())
@@ -1131,7 +1166,7 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         await self.repo.update_worker(ident, {"vast_rental": old})
         result = await self.submit(config={"lycoris_config": {"algo": "lokr"}})
         self.assertTrue(result.vast_quote_id)
-        self.assertEqual(result.vast_quote_details["Docker image"], self.terms["image"])
+        self.assertEqual(result.vast_quote_details["Docker image"], vast.VAST_WORKER_IMAGE)
         self.assertFalse(self.contracts)
         self.assertEqual((await self.repo.get_worker(ident)).vast_rental, old)
         job = await self.jobs.get_job(result.job_id)
@@ -1139,8 +1174,8 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
             job.job_id, {"status": "pending", "metadata": {"approved_vast_rental": job.metadata["vast_quote"]}}
         )
         await self.manager.dispatch_pending_jobs()
-        self.assertEqual([contract["image"] for contract in self.contracts], [self.terms["image"]])
-        self.assertEqual((await self.repo.get_worker(ident)).vast_rental["image"], self.terms["image"])
+        self.assertEqual([contract["image"] for contract in self.contracts], [vast.VAST_WORKER_IMAGE])
+        self.assertEqual((await self.repo.get_worker(ident)).vast_rental["image"], vast.VAST_WORKER_IMAGE)
 
     async def test_replacement_quote_formats_rates_without_changing_approval_limits(self):
         await self.deleted_rental(legacy=True)

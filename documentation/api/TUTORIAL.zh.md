@@ -43,8 +43,9 @@ API 位于 `http://localhost:8001`。在另一个终端中执行以下命令时�
 
 | 选项 | 环境变量 | 默认值 | 描述 |
 |--------|---------------------|---------|-------------|
-| `--host` | `SIMPLETUNER_HOST` | `0.0.0.0` | 服务器绑定的地址（在反向代理后使用 `127.0.0.1`） |
+| `--host` | `SIMPLETUNER_HOST` | `127.0.0.1` | 服务器绑定的地址（仅在需要远程访问时使用 `0.0.0.0`） |
 | `--port` | `SIMPLETUNER_PORT` | `8001` | 服务器绑定的端口 |
+| `--allow-remote-single-user` | `SIMPLETUNER_ALLOW_REMOTE_SINGLE_USER` | 禁用 | 允许来自非回环客户端的未经身份验证的单用户管理员访问。在反向代理后保持禁用：代理请求永远不会被信任用于单用户访问，请改为创建真实的管理员帐户 |
 
 <details>
 <summary><b>生产部署选项（TLS、反向代理、Systemd、Docker）</b></summary>
@@ -132,7 +133,7 @@ WantedBy=multi-user.target
 version: '3.8'
 services:
   simpletuner:
-    image: ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
+    image: ghcr.io/bghira/simpletuner:5.2.0-cu132-vast.1
     command: simpletuner server --host 0.0.0.0 --port 8001
     deploy:
       resources:
@@ -535,7 +536,8 @@ curl -s http://localhost:8001/api/configs/pixart-api-demo \
       "--cache_dir_vae": "/data/cache/vae/pixart",
       "--seed": 1337,
       "--resume_from_checkpoint": "latest",
-      "--base_model_precision": "bf16",
+      "--base_model_precision": "no_change",
+      "--mixed_precision": "bf16",
       "--dataloader_prefetch": true,
       "--report_to": "none",
       "--checkpoints_total_limit": 4,
@@ -696,7 +698,6 @@ curl -s http://localhost:8001/api/configs/kontext-api-demo \
       "--lora_rank": 16,
       "--lora_dropout": 0.05,
       "--conditioning_multidataset_sampling": "combined",
-      "--clip_skip": 2,
       "--data_backend_config": "kontext-api-demo/multidatabackend.json"
     }' > /tmp/kontext-config.json
 
@@ -845,8 +846,11 @@ simpletuner jobs submit my-config --dry-run
 
 ### 检查可用的 worker
 
+使用同一账号列出工作节点并提交任务。在这些示例中，将 `SIMPLETUNER_API_KEY` 设置为该账号拥有 `job.submit` 权限的 API 密钥。
+
 ```bash
-curl -s http://localhost:8001/api/admin/workers | jq '.workers[] | {name, status, gpu_name: .gpu_info.name, gpu_count: .gpu_info.count}'
+curl --fail-with-body -sS http://localhost:8001/api/training/launch-workers \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" | jq '.[] | {id, name, gpu, status}'
 ```
 
 ### 提交到特定目标
@@ -877,23 +881,34 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
   }'
 ```
 
-### 按标签选择 worker
+### 按 ID 选择工作节点 {#select-workers-by-id}
 
-Worker 可以有用于过滤的标签（例如 GPU 类型、位置、团队）：
+在客户端筛选可用于启动任务的节点。例如，选择 `gpu` 字段包含 `A100` 的条目。如果没有匹配项，请停止操作或重新选择节点。
 
 ```bash
-curl -s -X POST http://localhost:8001/api/queue/submit \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "config_name": "my-training-config",
-    "target": "worker",
-    "worker_labels": {"gpu_type": "a100*", "team": "nlp"}
-  }'
+curl --fail-with-body -sS http://localhost:8001/api/training/launch-workers \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" | jq '.[] | select((.gpu // "") | contains("A100")) | {id, name, gpu, status}'
 ```
 
-标签支持 glob 模式（`*` 匹配任意字符）。
+将 `WORKER_ID` 替换为匹配条目的 ID。启动多节点任务时，按从第 0 个节点开始的 rank 顺序填写 ID，每个 ID 只填一次。提交前先预览这组节点：
 
-### 请求 worker 保存持久检查点
+```bash
+curl --fail-with-body -sS -X POST http://localhost:8001/api/queue/submit \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"config_name": "my-training-config", "target": "worker", "worker_ids": ["WORKER_ID"], "preview_workers": true}' | jq
+```
+
+确认响应返回 `success: true`，核对 `reason` 中的节点名称和 rank，并查看 `disk_warnings` 中的警告。预览会检查节点分配，不会将任务加入队列或启动已停止的实例。若显示 `on_demand`，提交可能启动付费 GPU。继续前请查看提供商的费率。确定要启动时，使用相同的节点列表提交，并省略 `preview_workers`。选定的节点组繁忙时会一起等待。更改 ID 后请重新预览。
+
+```bash
+curl --fail-with-body -sS -X POST http://localhost:8001/api/queue/submit \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"config_name": "my-training-config", "target": "worker", "worker_ids": ["WORKER_ID"]}' | jq
+```
+
+### 请求 worker 保存持久检查点 {#request-a-durable-worker-checkpoint}
 
 要在 worker 之外保存可恢复的检查点，请在任务的 `publishing_config` 中配置且仅配置一个外部 S3 兼容存储。当前 worker 和替代 worker 都需要能够访问该存储。请使用最新的 worker agent。
 
@@ -915,7 +930,7 @@ curl -s -X POST 'http://localhost:8001/api/training/checkpoint/run?job_id=JOB_ID
 - `GET /api/queue/stats` – 包括本地 GPU 分配的队列统计数据
 - `POST /api/queue/submit` – 使用 GPU 感知队列提交本地或 worker 任务
 - `POST /api/queue/concurrency` – 更新云端和本地并发限制
-- `GET /api/admin/workers` – 列出注册的 worker 及其状态
+- `GET /api/training/launch-workers` – 账号可用的工作节点列表
 
 ## 下一步
 

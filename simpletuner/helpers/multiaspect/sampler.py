@@ -263,7 +263,12 @@ class MultiAspectSampler(torch.utils.data.Sampler):
                 bucket, refs, images, reference_images = self.epoch_provider.read_paired_batch(
                     cursor, bucket, refs, reference
                 )
-            elif partition is not None and self.epoch_provider.delete_problematic_images:
+            elif partition is None and getattr(self.epoch_provider, "exclude_uniform_images", False) is True:
+                bucket, refs, images, _ = self.epoch_provider.read_paired_batch(cursor, bucket, refs)
+            elif partition is not None and (
+                self.epoch_provider.delete_problematic_images
+                or getattr(self.epoch_provider, "exclude_uniform_images", False) is True
+            ):
                 partition, bucket, refs, images = self.epoch_provider.resolve_window_batch(cursor, bucket, refs)
                 if not refs:
                     continue

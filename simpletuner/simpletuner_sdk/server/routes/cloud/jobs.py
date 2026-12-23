@@ -6,8 +6,6 @@ Thin route handlers that delegate to service modules.
 from __future__ import annotations
 
 import asyncio
-import base64
-import binascii
 import logging
 import os
 import signal
@@ -21,7 +19,6 @@ from pydantic import BaseModel, Field
 
 from simpletuner.helpers.utils.log_text import new_log_lines
 
-from ...services.callback_presenter import CallbackPresenter
 from ...services.cloud import CloudJobStatus, JobType, UnifiedJob
 from ...services.cloud.auth import get_current_user, get_optional_user, require_permission
 from ...services.cloud.auth.models import User
@@ -34,6 +31,14 @@ from ...services.cloud.job_logs import fetch_job_log_streams
 from ...services.cloud.job_logs import get_inline_progress as get_job_inline_progress
 from ...services.cloud.job_logs import render_log_streams
 from ...services.cloud.job_sync import sync_active_job_statuses, sync_replicate_jobs
+from ...services.validation_media import (
+    VALIDATION_MEDIA,
+    VALIDATION_SOURCES,
+    decode_validation_output,
+    validation_media_type,
+    validation_source,
+    validation_url,
+)
 from ...services.worker_artifact_store import received_archive
 from ._shared import (
     JobListResponse,
@@ -269,6 +274,8 @@ async def monitor_job(job_id: str, user: User = Depends(get_current_user)) -> Di
     stages = {event.stage.key: event.stage.to_dict() for event in events if event.stage}
     validation_events = [event for event in events if event.type == EventType.VALIDATION][-5:]
     validations = [_validation_references(event) for event in validation_events]
+    if not validations and job.provider == "worker":
+        validations = (await _durable_validations(job))[:5][::-1]
 
     metadata = job.metadata or {}
     worker_ids = metadata.get("worker_ids") or ([metadata["worker_id"]] if metadata.get("worker_id") else [])
@@ -303,59 +310,61 @@ async def monitor_job(job_id: str, user: User = Depends(get_current_user)) -> Di
     }
 
 
-_VALIDATION_MEDIA = {
-    "image": {
-        "image/png": "png",
-        "image/jpeg": "jpg",
-        "image/webp": "webp",
-        "image/jxl": "jxl",
-    },
-    "video": {"video/mp4": "mp4", "video/webm": "webm"},
-    "audio": {"audio/wav": "wav", "audio/mpeg": "mp3", "audio/ogg": "ogg", "audio/flac": "flac"},
-}
-_VALIDATION_SOURCES = {
-    "image": ("images", CallbackPresenter._normalise_image_src),
-    "video": ("videos", CallbackPresenter._normalise_video_src),
-    "audio": ("audios", CallbackPresenter._normalise_audio_src),
-}
+async def _durable_validations(job):
+    from hashlib import blake2b
 
+    from ...services.cloudflare_media import fetch_job_validation_manifests, flatten_validation_assets
 
-def _validation_source(item, normalize, *, preview=False):
-    source = (item.get("src") or item.get("url")) if isinstance(item, dict) else item
-    if isinstance(source, str):
-        if source.startswith(("https://", "http://", "/api/")):
-            return source
-        if preview:
-            # A short prefix is enough to determine the format. Decode the complete payload on download.
-            item = {**item, "src": source[:64]} if isinstance(item, dict) else source[:64]
-    return normalize(item) or ""
-
-
-def _validation_media_type(source: str, kind: str) -> str:
-    # Inspect only the data URI header. Attachment bodies are decoded on demand.
-    header, separator, _ = source[:64].partition(",")
-    if separator and header.startswith("data:") and header.endswith(";base64"):
-        media_type = header[5:-7]
-        if media_type in _VALIDATION_MEDIA[kind]:
-            return media_type
-    return ""
+    manifests = await fetch_job_validation_manifests(job.job_id, user_id=job.user_id)
+    events = []
+    for record in manifests:
+        delivery = record.get("delivery_id")
+        if not delivery:
+            continue
+        # A stable, JS-safe ID in a separate range from callback sequence numbers.
+        event_id = (1 << 48) | int.from_bytes(blake2b(delivery.encode(), digest_size=6).digest())
+        outputs = []
+        indices = {}
+        for asset in flatten_validation_assets([record]):
+            kind = asset["kind"]
+            if not asset["key"].startswith(f"validations/{job.job_id}/"):
+                continue
+            indices[kind] = indices.get(kind, 0) + 1
+            outputs.append(
+                {
+                    "kind": kind,
+                    "index": indices[kind],
+                    "reference": asset["url"],
+                    "downloadable": asset["content_type"] in VALIDATION_MEDIA[kind],
+                    "key": asset["key"],
+                    "content_type": asset["content_type"],
+                }
+            )
+        if outputs:
+            events.append(
+                {
+                    "id": event_id,
+                    "timestamp": record.get("timestamp"),
+                    "message": record.get("message", ""),
+                    "outputs": outputs,
+                }
+            )
+    return events
 
 
 def _validation_references(event) -> dict:
     """Describe validation output without embedding media bytes."""
     outputs = []
-    for kind, (attribute, normalize) in _VALIDATION_SOURCES.items():
+    for kind, (attribute, normalize) in VALIDATION_SOURCES.items():
         for index, item in enumerate(getattr(event, attribute), 1):
-            source = _validation_source(item, normalize, preview=True)
-            reference = (
-                source if source.startswith(("https://", "http://", "/api/")) else f"Event {event.id}, {kind} {index}"
-            )
+            source = validation_source(item, normalize, preview=True)
+            reference = validation_url(item) or f"Event {event.id}, {kind} {index}"
             outputs.append(
                 {
                     "kind": kind,
                     "index": index,
                     "reference": reference,
-                    "downloadable": bool(_validation_media_type(source, kind)),
+                    "downloadable": bool(validation_media_type(source, kind)),
                 }
             )
     return {"id": event.id, "timestamp": event.timestamp.isoformat(), "message": event.message, "outputs": outputs}
@@ -377,24 +386,32 @@ async def download_validation_output(
     def missing():
         return HTTPException(status_code=404, detail="Validation output is unavailable")
 
-    if event_id < 0 or output_index < 1 or kind not in _VALIDATION_SOURCES:
+    if event_id < 0 or output_index < 1 or kind not in VALIDATION_SOURCES:
         raise missing()
-    event = next(iter(get_default_callback_service().stream_since(event_id - 1)), None)
-    if event is None or event.index != event_id or event.job_id != job_id or event.type != EventType.VALIDATION:
-        raise missing()
-    attribute, normalize = _VALIDATION_SOURCES[kind]
-    items = getattr(event, attribute)
-    if output_index > len(items):
-        raise missing()
-    source = _validation_source(items[output_index - 1], normalize)
-    if not (media_type := _validation_media_type(source, kind)):
-        raise missing()
+    if event_id >= (1 << 48) and job.provider == "worker":
+        from fastapi.responses import RedirectResponse
 
-    try:
-        content = await asyncio.to_thread(base64.b64decode, source.partition(",")[2], validate=True)
-    except binascii.Error as exc:
-        raise missing() from exc
-    extension = _VALIDATION_MEDIA[kind][media_type]
+        from ...services.cloudflare_media import sign_validation_object
+
+        for record in await _durable_validations(job):
+            if record["id"] != event_id:
+                continue
+            for output in record["outputs"]:
+                if output["kind"] == kind and output["index"] == output_index and output["downloadable"]:
+                    extension = VALIDATION_MEDIA[kind][output["content_type"]]
+                    url = await sign_validation_object(
+                        output["key"], job.user_id, filename=f"validation-{event_id}-{kind}-{output_index}.{extension}"
+                    )
+                    return RedirectResponse(url, headers={"Cache-Control": "private, no-store"})
+        raise missing()
+    event = get_default_callback_service().get_by_index(event_id)
+    if event is None or event.job_id != job_id or event.type != EventType.VALIDATION:
+        raise missing()
+    output = await asyncio.to_thread(decode_validation_output, event, kind, output_index)
+    if output is None:
+        raise missing()
+    content, media_type = output
+    extension = VALIDATION_MEDIA[kind][media_type]
     return Response(
         content=content,
         media_type=media_type,

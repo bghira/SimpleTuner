@@ -437,6 +437,15 @@ async def lifespan(app: FastAPI):
 
             pool_dispatch = app.state.pool_dispatch = asyncio.create_task(dispatch_pool_workers(app))
 
+    # Start the optional outbound Cloudflare Relay bridge if a relay is configured.
+    try:
+        from .services.cloudflare_relay_bridge import start_cloudflare_relay_bridge, stop_cloudflare_relay_bridge
+
+        await start_cloudflare_relay_bridge()
+    except Exception as e:
+        logger.warning("Failed to start Cloudflare relay bridge: %s", e)
+        stop_cloudflare_relay_bridge = None
+
     try:
         yield
     except asyncio.CancelledError:
@@ -444,6 +453,12 @@ async def lifespan(app: FastAPI):
     finally:
         # Shutdown
         logger.info("SimpleTuner server shutting down...")
+
+        if stop_cloudflare_relay_bridge is not None:
+            try:
+                await stop_cloudflare_relay_bridge()
+            except Exception as e:
+                logger.warning("Error stopping Cloudflare relay bridge: %s", e)
 
         if pool_dispatch:
             pool_dispatch.cancel()

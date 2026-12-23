@@ -10,9 +10,7 @@ import shutil
 import tarfile
 import time
 from pathlib import Path
-from urllib.parse import quote
 
-import httpx
 from filelock import FileLock, Timeout
 
 logger = logging.getLogger(__name__)
@@ -135,9 +133,9 @@ class DatasetCopy:
                 if shutil.disk_usage(directory.parent).free < self.plan["bytes"]:
                     raise ValueError("Insufficient free space for the local dataset copy.")
                 directory.mkdir(mode=0o700)
-                url = f"{config.orchestrator_url}/api/workers/job/{quote(job_id, safe='')}/dataset-copy"
-                headers = {"X-Worker-Token": config.worker_token}
-                with httpx.stream("GET", url, headers=headers, timeout=60) as response:
+                from simpletuner.worker_transport import worker_input
+
+                with worker_input(config, job_id, "dataset-copy", cancelled) as response:
                     if response.status_code == 409:
                         raise ValueError("Dataset unavailable or changed. Review the worker launch again.")
                     response.raise_for_status()

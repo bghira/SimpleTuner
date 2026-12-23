@@ -161,25 +161,6 @@ _BLUEPRINTS: List[BackendBlueprint] = [
                     ],
                 },
                 {
-                    "id": "resolution",
-                    "label": "base resolution",
-                    "description": "one pixel or megapixel target, or a list of targets with separate VAE caches",
-                    "type": "text",
-                    "defaultValue": 1024,
-                    "placeholder": "768, 1024",
-                },
-                {
-                    "id": "resolution_type",
-                    "label": "resolution type",
-                    "type": "select",
-                    "defaultValue": "pixel",
-                    "options": [
-                        {"value": "pixel", "label": "pixel edge"},
-                        {"value": "pixel_area", "label": "pixel area"},
-                        {"value": "area", "label": "megapixels"},
-                    ],
-                },
-                {
                     "id": "probability",
                     "label": "sampling probability",
                     "description": "relative weight applied when mixing datasets",
@@ -203,15 +184,6 @@ _BLUEPRINTS: List[BackendBlueprint] = [
                     "type": "number",
                     "defaultValue": 0,
                     "min": 0,
-                    "step": 1,
-                    "advanced": True,
-                },
-                {
-                    "id": "train_batch_size",
-                    "label": "train batch size",
-                    "description": "optional per-dataset override for the global training batch size",
-                    "type": "number",
-                    "min": 1,
                     "step": 1,
                     "advanced": True,
                 },
@@ -249,6 +221,24 @@ _BLUEPRINTS: List[BackendBlueprint] = [
                     "advanced": True,
                     "min": 0,
                     "step": 1,
+                },
+                {
+                    "id": "align_pixel_grid",
+                    "label": "align crops to pixel grid",
+                    "description": "keep whole pixel cells at native scale",
+                    "type": "toggle",
+                    "defaultValue": False,
+                    "datasetTypes": ["image"],
+                    "advanced": True,
+                },
+                {
+                    "id": "exclude_uniform_images",
+                    "label": "skip solid-color images",
+                    "description": "skip exact RGB solids during discovery or native Webshart sampling",
+                    "type": "toggle",
+                    "defaultValue": False,
+                    "datasetTypes": ["image"],
+                    "advanced": True,
                 },
                 {
                     "id": "crop",
@@ -547,15 +537,6 @@ _BLUEPRINTS: List[BackendBlueprint] = [
                     "advanced": True,
                 },
                 {
-                    "id": "train_batch_size",
-                    "label": "train batch size",
-                    "description": "optional per-dataset override for the global training batch size",
-                    "type": "number",
-                    "min": 1,
-                    "step": 1,
-                    "advanced": True,
-                },
-                {
                     "id": "audio_min_duration_seconds",
                     "label": "min duration (s)",
                     "description": "minimum audio duration in seconds",
@@ -793,15 +774,6 @@ _BLUEPRINTS: List[BackendBlueprint] = [
                     "type": "text",
                     "required": True,
                     "placeholder": "owner/dataset",
-                },
-                {
-                    "id": "train_batch_size",
-                    "label": "train batch size",
-                    "description": "optional per-dataset override for the global training batch size",
-                    "type": "number",
-                    "min": 1,
-                    "step": 1,
-                    "advanced": True,
                 },
                 {
                     "id": "split",
@@ -1134,15 +1106,6 @@ _BLUEPRINTS: List[BackendBlueprint] = [
                     "advanced": True,
                 },
                 {
-                    "id": "train_batch_size",
-                    "label": "train batch size",
-                    "description": "optional per-dataset override for the global training batch size",
-                    "type": "number",
-                    "min": 1,
-                    "step": 1,
-                    "advanced": True,
-                },
-                {
                     "id": "metadata",
                     "label": "metadata source",
                     "description": "optional separate metadata directory, repository, or URL prefix; Webshart follows shard subfolders such as data/",
@@ -1295,15 +1258,6 @@ _BLUEPRINTS: List[BackendBlueprint] = [
                     "placeholder": "config/dataset.csv",
                 },
                 {
-                    "id": "train_batch_size",
-                    "label": "train batch size",
-                    "description": "optional per-dataset override for the global training batch size",
-                    "type": "number",
-                    "min": 1,
-                    "step": 1,
-                    "advanced": True,
-                },
-                {
                     "id": "csv_caption_column",
                     "label": "caption column",
                     "type": "text",
@@ -1399,15 +1353,6 @@ _BLUEPRINTS: List[BackendBlueprint] = [
                     "placeholder": "us-east-1",
                 },
                 {
-                    "id": "train_batch_size",
-                    "label": "train batch size",
-                    "description": "optional per-dataset override for the global training batch size",
-                    "type": "number",
-                    "min": 1,
-                    "step": 1,
-                    "advanced": True,
-                },
-                {
                     "id": "aws_endpoint_url",
                     "label": "endpoint url",
                     "type": "text",
@@ -1459,7 +1404,6 @@ def _create_local_auxiliary_blueprint() -> BackendBlueprint:
     blueprint.datasetTypes = ["conditioning", "eval"]
     blueprint.label = "local auxiliary media backend"
     blueprint.description = "use filesystem folders or network mounts for paired conditioning or evaluation data"
-    blueprint.fields = [field for field in blueprint.fields if field.id != "train_batch_size"]
     blueprint.metadata = BlueprintMetadata(
         tags=["conditioning", "eval", "local"],
         docsUrl=docs_url("DATALOADER.md"),
@@ -1599,6 +1543,36 @@ _BLUEPRINTS.extend(
 
 _MEDIA_DATASET_FIELDS = (
     DatasetField(
+        id="resolution",
+        label="base resolution",
+        description="one pixel or megapixel target, or comma-separated targets with separate VAE caches",
+        type="text",
+        defaultValue=1024,
+        placeholder="768, 1024",
+        datasetTypes=["image", "video", "conditioning", "eval"],
+    ),
+    DatasetField(
+        id="resolution_type",
+        label="resolution type",
+        type="select",
+        defaultValue="pixel",
+        options=[
+            DatasetFieldOption(value="pixel", label="pixel edge"),
+            DatasetFieldOption(value="pixel_area", label="pixel area"),
+            DatasetFieldOption(value="area", label="megapixels"),
+        ],
+        datasetTypes=["image", "video", "conditioning", "eval"],
+    ),
+    DatasetField(
+        id="train_batch_size",
+        label="train batch size",
+        description="one positive integer, or comma-separated sizes in resolution order for image and video datasets",
+        type="text",
+        placeholder="Use global",
+        datasetTypes=["image", "video", "audio", "caption", "text"],
+        advanced=True,
+    ),
+    DatasetField(
         id="disable_validation",
         label="exclude from validation samples",
         description="keep training with this dataset without sampling inputs from it for validation",
@@ -1623,6 +1597,34 @@ for _blueprint in _BLUEPRINTS:
             for field in _MEDIA_DATASET_FIELDS
             if not field.datasetTypes or set(field.datasetTypes).intersection(_blueprint.datasetTypes)
         )
+
+
+_BLUEPRINTS.append(
+    BackendBlueprint(
+        id="local-text",
+        backendType="local",
+        datasetTypes=["text"],
+        label="local text",
+        description="read text, chats, tool calls and local media from JSONL, JSON, CSV or Parquet",
+        defaults={"type": "local", "shuffle": True, "repeats": 0},
+        fields=[
+            DatasetField(id="id", label="dataset ID", type="text", required=True),
+            DatasetField(id="instance_data_dir", label="Dataset folder", type="text", required=True),
+            DatasetField(
+                id="record_file",
+                label="Record file",
+                type="text",
+                description="One JSONL, JSON, CSV or Parquet file relative to the folder. Leave empty to read all JSONL files.",
+            ),
+            DatasetField(id="shuffle", label="shuffle each epoch", type="toggle", defaultValue=True),
+            *[
+                field.model_copy(deep=True)
+                for field in _BLUEPRINTS[0].fields
+                if field.id in {"repeats", "probability", "train_batch_size"}
+            ],
+        ],
+    )
+)
 
 
 def get_dataset_blueprints() -> List[BackendBlueprint]:

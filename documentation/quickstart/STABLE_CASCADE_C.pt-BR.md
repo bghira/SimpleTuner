@@ -14,7 +14,7 @@ Este guia mostra como configurar o SimpleTuner para fazer fine-tuning do **prior
 ## Pré-requisitos
 
 1. Python 3.13 (compatível com a `.venv` do projeto).
-2. CUDA 12.1+ ou ROCm 5.7+ para aceleração em GPU (ou Apple Metal para Macs M-series, embora o Stage C seja majoritariamente testado em CUDA).
+2. Para usar aceleração por GPU, selecione os pacotes para o seu hardware no [guia de instalação](../INSTALL.pt-BR.md). O Stage C é testado principalmente em CUDA.
 3. `torchvision` (obrigatório para o autoencoder do Stable Cascade) e `accelerate` para iniciar o treinamento.
 
 Verifique sua versão do Python:
@@ -64,11 +64,6 @@ Defina as seguintes chaves (valores mostrados são um bom ponto de partida para 
 | `gradient_checkpointing` | `true` | Economiza 3-4 GB de VRAM |
 | `vae_batch_size` | `1` | O autoencoder do Stage C é pesado; mantenha baixo |
 | `validation_resolution` | `"1024x1024"` | Corresponde às expectativas do decodificador downstream |
-| `stable_cascade_use_decoder_for_validation` | `true` | Garante que a validação use o pipeline combinado prior+decodificador |
-| `stable_cascade_decoder_model_name_or_path` | `"stabilityai/stable-cascade"` | Mude para um caminho local se você tiver um decodificador Stage B/C customizado |
-| `stable_cascade_validation_prior_num_inference_steps` | `20` | Steps de denoising do prior |
-| `stable_cascade_validation_prior_guidance_scale` | `3.0–4.0` | CFG no prior |
-| `stable_cascade_validation_decoder_guidance_scale` | `0.0–0.5` | CFG do decodificador (0.0 é fotorealista, >0.0 aumenta aderência ao prompt) |
 
 #### Exemplo de `config/config.json`
 
@@ -77,7 +72,7 @@ Defina as seguintes chaves (valores mostrados são um bom ponto de partida para 
 
 ```json
 {
-  "base_model_precision": "int8-torchao",
+  "base_model_precision": "no_change",
   "checkpoint_step_interval": 100,
   "data_backend_config": "config/stable_cascade/multidatabackend.json",
   "gradient_accumulation_steps": 2,
@@ -89,24 +84,19 @@ Defina as seguintes chaves (valores mostrados são um bom ponto de partida para 
   "lora_type": "standard",
   "lr_scheduler": "cosine",
   "max_train_steps": 30000,
+  "num_train_epochs": 0,
   "mixed_precision": "no",
   "model_family": "stable_cascade",
   "model_flavour": "stage-c",
   "model_type": "lora",
-  "optimizer": "adamw_bf16",
+  "optimizer": "torch-adamw",
   "output_dir": "output/stable_cascade_stage_c",
   "report_to": "wandb",
   "seed": 42,
-  "stable_cascade_decoder_model_name_or_path": "stabilityai/stable-cascade",
-  "stable_cascade_decoder_subfolder": "decoder_lite",
-  "stable_cascade_use_decoder_for_validation": true,
-  "stable_cascade_validation_decoder_guidance_scale": 0.0,
-  "stable_cascade_validation_prior_guidance_scale": 3.5,
-  "stable_cascade_validation_prior_num_inference_steps": 20,
   "train_batch_size": 4,
   "use_ema": true,
   "vae_batch_size": 1,
-  "validation_guidance": 4.0,
+  "validation_guidance": 3.5,
   "validation_negative_prompt": "ugly, blurry, low-res",
   "validation_num_inference_steps": 30,
   "validation_prompt": "a cinematic photo of a shiba inu astronaut",
@@ -119,7 +109,6 @@ Principais pontos:
 
 - `model_flavour` aceita `stage-c` e `stage-c-lite`. Use lite se estiver curto de VRAM ou preferir o prior destilado.
 - Mantenha `mixed_precision` em `"no"`. Se você sobrescrever, defina `i_know_what_i_am_doing=true` e esteja pronto para NaNs.
-- Ativar `stable_cascade_use_decoder_for_validation` conecta a saída do prior ao decodificador Stage B/C para que a galeria de validação mostre imagens reais em vez de latentes do prior.
 
 ### 2. Configure o backend de dados
 
@@ -133,10 +122,12 @@ Crie `config/stable_cascade/multidatabackend.json`:
   {
     "id": "primary",
     "type": "local",
-    "dataset_type": "images",
+    "dataset_type": "image",
     "instance_data_dir": "/data/stable-cascade",
-    "resolution": "1024x1024",
-    "bucket_resolutions": ["1024x1024", "896x1152", "1152x896"],
+    "resolution": 1024,
+    "resolution_type": "pixel_area",
+    "crop_aspect": "closest",
+    "crop_aspect_buckets": [0.78, 1.0, 1.29],
     "crop": true,
     "crop_style": "random",
     "minimum_image_size": 768,
@@ -159,10 +150,10 @@ Crie `config/stable_cascade/multidatabackend.json`:
 
 > Veja opções e requisitos de caption_strategy em [DATALOADER.md](../DATALOADER.md#caption_strategy).
 
+O modo `pixel_area` tem como alvo a área de uma imagem de 1024×1024. Com `crop_aspect: "closest"`, as três proporções permitem recortes quadrados, verticais e horizontais com área semelhante.
+
 Dicas:
 
-- Os latentes do Stage C são derivados de um autoencoder, então mantenha 1024x1024 (ou um intervalo pequeno de buckets retrato/paisagem). O decodificador espera grades latentes ~24x24 de uma entrada de 1024px.
-- Mantenha `target_downsample_size` em 1024 para que recortes estreitos não explodam proporções além de ~2:1.
 - Sempre configure um cache dedicado de text-embeds. Sem isso, cada execução vai gastar 30-60 minutos re-embeddando captions com CLIP-G.
 
 ### 3. Biblioteca de prompts (opcional)
@@ -182,7 +173,7 @@ Crie `config/stable_cascade/prompt_library.json`:
 ```
 </details>
 
-Habilite no seu config adicionando `"validation_prompt_library": "config/stable_cascade/prompt_library.json"`.
+Habilite no seu config adicionando `"user_prompt_library": "config/stable_cascade/prompt_library.json"`.
 
 ## Treinamento
 
@@ -196,9 +187,7 @@ accelerate config
 2. Inicie o treinamento:
 
 ```bash
-accelerate launch simpletuner/train.py \
-  --config_file config/config.json \
-  --data_backend_config config/stable_cascade/multidatabackend.json
+simpletuner train
 ```
 
 Durante a primeira época, monitore:
@@ -209,9 +198,9 @@ Durante a primeira época, monitore:
 
 ## Notas de validação e inferência
 
-- O prior do Stage C sozinho produz apenas embeddings de imagem. O wrapper de validação do SimpleTuner alimenta automaticamente o decodificador quando `stable_cascade_use_decoder_for_validation=true`.
-- Para trocar a versão do decodificador, defina `stable_cascade_decoder_subfolder` como `"decoder"`, `"decoder_lite"` ou uma pasta customizada contendo os pesos do Stage B ou Stage C.
-- Para prévias mais rápidas, reduza `stable_cascade_validation_prior_num_inference_steps` para ~12 e `validation_num_inference_steps` para 20. Depois de satisfeito, aumente novamente para maior qualidade.
+O prior do Stage C produz embeddings de imagem. O SimpleTuner 5.2.0 os encaminha ao decodificador padrão do Stable Cascade durante a validação. O prior usa 20 passos e `validation_num_inference_steps` controla o decodificador. Ambos usam `validation_guidance`. Nesta versão, a configuração do treinador não permite valores de guidance separados nem pesos de decodificador personalizados.
+
+Para prévias mais rápidas, reduza `validation_num_inference_steps` de 30 para 20.
 
 ## Recursos experimentais avançados
 
@@ -233,14 +222,13 @@ O SimpleTuner inclui recursos experimentais que podem melhorar significativament
 | Sintoma | Correção |
 | --- | --- |
 | "Stable Cascade Stage C requires --mixed_precision=no" | Defina `"mixed_precision": "no"` ou adicione `"i_know_what_i_am_doing": true` (não recomendado) |
-| A validação só mostra priors (ruído verde) | Garanta que `stable_cascade_use_decoder_for_validation` esteja `true` e que os pesos do decodificador foram baixados |
 | Cache de text-embeds leva horas | Use SSD/NVMe para o diretório de cache e evite mounts de rede. Considere podar prompts ou pré-computar com a CLI `simpletuner-text-cache` |
-| Erro de importação do autoencoder | Instale torchvision na sua `.venv` (`pip install torchvision --extra-index-url https://download.pytorch.org/whl/cu124`). O Stage C precisa dos pesos do EfficientNet |
+| Erro de importação do autoencoder | O Stage C depende do torchvision para o autoencoder EfficientNet. Use o [guia de instalação](../INSTALL.pt-BR.md) para instalar builds compatíveis de PyTorch e torchvision. |
 
 ## Próximos passos
 
 - Experimente `lora_rank` (8-32) e `learning_rate` (5e-5 a 2e-4) dependendo da complexidade do assunto.
 - Anexe ControlNet/adapters de condicionamento ao Stage B após treinar o prior.
-- Se precisar de iteração mais rápida, treine o flavour `stage-c-lite` e mantenha os pesos `decoder_lite` para validação.
+- Para iterar mais rápido, treine a variante `stage-c-lite`.
 
 Bom treino!

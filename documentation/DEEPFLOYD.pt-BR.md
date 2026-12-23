@@ -78,27 +78,17 @@ No entanto, se voce realmente deseja treinar DeepFloyd, e necessario usar a opca
 
 ### config.json
 
-```bash
-"model_family": "deepfloyd",
+Adicione estas opções ao `config.json` para treinar um LoRA do Stage I. Outros valores de `model_flavour` incluem `i-large-900m`, `i-xlarge-4.3b`, `ii-medium-450m` e `ii-large-1.2b`. Nos agendadores que reduzem ou oscilam a taxa de aprendizado, `lr_end` define o valor final ou mínimo.
 
-# Valores possiveis:
-# - i-medium-400m
-# - i-large-900m
-# - i-xlarge-4.3b
-# - ii-medium-450m
-# - ii-large-1.2b
-"model_flavour": "i-medium-400m",
-
-# DoRA ainda nao foi muito testado. E novo e experimental.
-"use_dora": false,
-# Bitfit nao foi testado quanto a eficacia no DeepFloyd.
-# Provavelmente funciona, mas nao ha ideia do resultado.
-"use_bitfit": false,
-
-# Maior learning rate a usar.
-"learning_rate": 4e-5,
-# Para cronogramas que decaem ou oscilam, este sera o LR final ou o fundo do vale.
-"lr_end": 4e-6,
+```json
+{
+  "model_type": "lora",
+  "model_family": "deepfloyd",
+  "model_flavour": "i-medium-400m",
+  "use_dora": false,
+  "learning_rate": 4e-5,
+  "lr_end": 4e-6
+}
 ```
 
 - O `model_family` e deepfloyd

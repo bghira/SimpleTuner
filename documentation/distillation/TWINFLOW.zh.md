@@ -3,10 +3,10 @@
 TwinFlow 是围绕 **递归一致性梯度匹配（RCGM）** 的轻量少步方案。它 **不在 `distillation_method` 主选项内**——需要通过 `twinflow_*` 标志直接启用。加载器会将从 Hub 获取的配置默认设置为 `twinflow_enabled=false`，确保普通 Transformer 配置不受影响。
 
 SimpleTuner 中的 TwinFlow：
-* 默认仅支持 flow-matching，除非明确启用 `diff2flow_enabled` + `twinflow_allow_diff2flow` 来桥接扩散模型。
+* 请使用受支持的流匹配模型。在 SimpleTuner 5.2.0 中，Diff2Flow 桥接和对抗分支属于内部功能，无法通过训练器配置启用。
 * 默认使用 EMA 教师；围绕教师/CFG 路径的 RNG 捕获/恢复 **始终开启**，以匹配参考 TwinFlow 行为。
 * 负时间语义的符号嵌入已经接入 Transformer，但仅在 `twinflow_enabled=true` 时启用；HF 配置未启用不会改变行为。
-* 默认损失使用 RCGM + real-velocity；可通过 `twinflow_adversarial_enabled: true` 启用完整的自对抗训练（L_adv 与 L_rectify 损失）。期望在 guidance `0.0` 下进行 1–4 步生成。
+* 训练器使用 RCGM 和真实速度损失。少步生成时使用 `0.0` 的引导值。
 * W&B 日志可输出实验性的 TwinFlow 轨迹散点图（理论未验证）用于调试。
 
 ---
@@ -27,10 +27,6 @@ SimpleTuner 中的 TwinFlow：
 
   "twinflow_enabled": true,
   "twinflow_target_step_count": 2,
-  "twinflow_estimate_order": 2,
-  "twinflow_enhanced_ratio": 0.5,
-  "twinflow_delta_t": 0.01,
-  "twinflow_target_clamp": 1.0,
 
   "learning_rate": 1e-4,
   "train_batch_size": 1,
@@ -40,18 +36,6 @@ SimpleTuner 中的 TwinFlow：
   "validation_num_inference_steps": 2
 }
 ```
-
-对于扩散模型（epsilon/v prediction），需要明确启用：
-
-```json
-{
-  "prediction_type": "epsilon",
-  "diff2flow_enabled": true,
-  "twinflow_allow_diff2flow": true
-}
-```
-
-> 默认情况下，TwinFlow 使用 RCGM + real-velocity 损失。启用 `twinflow_adversarial_enabled: true` 可获得完整的自对抗训练（L_adv 与 L_rectify 损失），无需外部判别器。
 
 ---
 
@@ -71,31 +55,15 @@ SimpleTuner 中的 TwinFlow：
 
 * `twinflow_enabled`: 开启 RCGM 辅助损失；保持 `distillation_method` 为空并禁用 scheduled sampling。配置缺失时默认 `false`。
 * `twinflow_target_step_count`（推荐 1–4）：用于训练并复用于验证/推理。由于 CFG 已内置，guidance 被强制为 `0.0`。
-* `twinflow_estimate_order`: RCGM rollout 的积分阶数（默认 2）。更高值会增加教师 passes。
-* `twinflow_enhanced_ratio`: 使用教师 cond/uncond 预测进行 CFG 风格目标细化（默认 0.5；设为 0.0 禁用）。使用捕获的 RNG 保证 cond/uncond 对齐。
-* `twinflow_delta_t` / `twinflow_target_clamp`: 控制递归目标的形状；默认值与论文稳定设置一致。
-* `use_ema` + `twinflow_require_ema`（默认 true）：使用 EMA 权重作为教师。仅在接受学生当教师时设置 `twinflow_allow_no_ema_teacher: true`。
-* `twinflow_allow_diff2flow`: 当 `diff2flow_enabled` 为 true 时启用 epsilon/v-prediction 桥接。
+* 设置 `use_ema: true`，让 TwinFlow 使用 EMA 权重作为教师。
 * RNG 捕获/恢复：始终开启以匹配参考 TwinFlow 实现，没有关闭开关。
 * 符号嵌入：`twinflow_enabled` 为 true 时，向支持 `timestep_sign` 的 Transformer 传递 `twinflow_time_sign`；否则不使用额外嵌入。
-
-### 对抗分支（完整 TwinFlow）
-
-启用原始论文中的自对抗训练以提升质量：
-
-* `twinflow_adversarial_enabled`（默认 false）：启用 L_adv 与 L_rectify 损失。使用负时间训练"假"轨迹，实现无需外部判别器的分布匹配。
-* `twinflow_adversarial_weight`（默认 1.0）：对抗损失（L_adv）的权重乘数。
-* `twinflow_rectify_weight`（默认 1.0）：校正损失（L_rectify）的权重乘数。
-
-启用后，训练会通过单步生成创建假样本，然后训练两个损失：
-- **L_adv**：带负时间的假速度损失——教模型将假样本映射回噪声。
-- **L_rectify**：分布匹配损失——对齐真假轨迹预测以获得更直的路径。
 
 ---
 
 ## 训练与验证流程
 
-1. 以正常的 flow-matching 训练方式运行（无需 distiller）。除非明确关闭，EMA 必须存在；RNG 对齐自动处理。
+1. 按照常规流匹配流程训练。启用 `use_ema`，并关闭计划采样和蒸馏。
 2. 验证自动切换到 **TwinFlow/UCGM 调度器**，使用 `twinflow_target_step_count` 步并设置 `guidance_scale=0.0`。
 3. 导出管线需手动设置调度器：
 
@@ -118,7 +86,5 @@ result = pipe(prompt="A cinematic portrait, 35mm", guidance_scale=0.0, num_infer
 
 ## 排障
 
-* **flow-matching 错误**：TwinFlow 需要 `prediction_type=flow_matching`，除非启用 `diff2flow_enabled` + `twinflow_allow_diff2flow`。
-* **需要 EMA**：启用 `use_ema`，或在接受学生当教师时设置 `twinflow_allow_no_ema_teacher: true` / `twinflow_require_ema: false`。
-* **1 步质量停滞**：尝试 `twinflow_target_step_count: 2`–`4`，保持 guidance `0.0`，若过拟合则降低 `twinflow_enhanced_ratio`。
+* 如果单步生成效果不佳，请将 `twinflow_target_step_count` 设为 2 到 4，并使用 `0.0` 的引导值。
 * **Teacher/Student 漂移**：RNG 对齐始终开启，漂移应来自模型不匹配而非随机差异。如果 Transformer 不支持 `timestep_sign`，请关闭 `twinflow_enabled`，或先让模型消费该信号再启用 TwinFlow。

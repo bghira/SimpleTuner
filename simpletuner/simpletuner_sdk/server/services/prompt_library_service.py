@@ -46,6 +46,7 @@ class PromptLibraryEntry:
     bbox_keyframes: Optional[List[Dict[str, Any]]] = None
     lyrics: Optional[str] = None
     image_path: Optional[str] = None
+    pipeline_options: Optional[Dict[str, Any]] = None
 
     @classmethod
     def from_payload(cls, payload: Union[str, Dict[str, Any]]) -> "PromptLibraryEntry":
@@ -76,7 +77,19 @@ class PromptLibraryEntry:
             bbox_keyframes=bbox_keyframes,
             lyrics=lyrics_value,
             image_path=image_path,
+            pipeline_options=cls.parse_pipeline_options(payload.get("pipeline_options")),
         )
+
+    @staticmethod
+    def parse_pipeline_options(value: Any) -> Optional[Dict[str, Any]]:
+        if value is None:
+            return None
+        if not isinstance(value, dict) or any(not isinstance(key, str) or not key.strip() for key in value):
+            raise PromptLibraryError("pipeline_options must be a JSON object with nonempty string keys.")
+        for key in ("generator", "callback", "callback_on_step_end"):
+            if key in value:
+                raise PromptLibraryError(f"pipeline_options cannot replace the trainer-managed {key}.")
+        return value
 
     @staticmethod
     def _parse_bbox_entities(raw: Any) -> Optional[List[Dict[str, Any]]]:
@@ -141,6 +154,8 @@ class PromptLibraryEntry:
             data["lyrics"] = self.lyrics
         if self.image_path is not None:
             data["image_path"] = self.image_path
+        if self.pipeline_options is not None:
+            data["pipeline_options"] = self.pipeline_options
         return data
 
 
@@ -208,16 +223,8 @@ class PromptLibraryService:
     def serialise_entries(entries: Dict[str, PromptLibraryEntry]) -> Dict[str, Any]:
         serialised: Dict[str, Any] = {}
         for key, entry in entries.items():
-            if (
-                entry.adapter_strength is None
-                and entry.bbox_entities is None
-                and entry.bbox_keyframes is None
-                and entry.image_path is None
-                and entry.lyrics is None
-            ):
-                serialised[key] = entry.prompt
-            else:
-                serialised[key] = entry.serialise()
+            payload = entry.serialise()
+            serialised[key] = entry.prompt if len(payload) == 1 else payload
         return serialised
 
     def _load_entries(self, path: Path) -> Dict[str, PromptLibraryEntry]:

@@ -18,16 +18,12 @@ LongCat‑Image एक 6B द्विभाषी (zh/en) टेक्स्ट
    ```bash
    python --version
    ```
-2. (Linux/CUDA) नए इमेज पर सामान्य build/toolchain पैकेज इंस्टॉल करें:
-   ```bash
-   apt -y update
-   apt -y install build-essential nvidia-cuda-toolkit
-   ```
+2. (Linux/CUDA) अगर आपको CUDA एक्सटेंशन कम्पाइल करने हैं, तो [CUDA टूलकिट सेटअप](../INSTALL.hi.md#cuda-extensions) देखें।
 3. अपने बैकएंड के अनुसार SimpleTuner इंस्टॉल करें:
    ```bash
    pip install "simpletuner[cuda]" --extra-index-url https://download.pytorch.org/whl/cu132   # CUDA
    pip install "simpletuner[cuda13]" --extra-index-url https://download.pytorch.org/whl/cu132 # CUDA 13 / Blackwell (NVIDIA B-series GPUs)
-   pip install "simpletuner[mps]"    # Apple Silicon
+   pip install "simpletuner[apple]"    # Apple Silicon
    pip install "simpletuner[cpu]"    # CPU-only
    ```
 4. क्वांटाइज़ेशन बिल्ट‑इन है (`int8-quanto`, `int4-quanto`, `fp8-torchao`) और सामान्य सेटअप में अतिरिक्त मैनुअल इंस्टॉल की आवश्यकता नहीं होती।

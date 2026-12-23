@@ -11,17 +11,25 @@
     <!-- Sampling -->
     <div class="section-group" x-show="!['text_embeds','image_embeds'].includes(editingDataset.dataset_type)">
         <h6 class="modal-section-title">Sampling</h6>
-        <div class="form-check mb-2">
-            <input class="form-check-input"
-                   type="checkbox"
-                   :id="'regularisation-' + editingDataset._uiKey"
-                   x-model="editingDataset.is_regularisation_data"
-                   @change="markAsUnsaved()">
-            <label class="form-check-label small" :for="'regularisation-' + editingDataset._uiKey">
-                Regularisation data <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#is_regularisation_data') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a>
-            </label>
+        <div class="editor-toggle mb-2" x-show="editingDataset.dataset_type === 'text'">
+            <label class="form-label" :for="'shuffle-' + editingDataset._uiKey">Shuffle records each epoch</label>
+            <input type="checkbox" class="form-check-input" :id="'shuffle-' + editingDataset._uiKey"
+                   data-setting="shuffle" :checked="editingDataset.shuffle !== false"
+                   @change="editingDataset.shuffle = $el.checked; markAsUnsaved()">
         </div>
-        <div class="form-text small text-muted ps-4 mb-2">
+        <template x-if="editingDataset.dataset_type !== 'text'">
+            <div class="form-check mb-2">
+                <input class="form-check-input"
+                       type="checkbox"
+                       :id="'regularisation-' + editingDataset._uiKey"
+                       x-model="editingDataset.is_regularisation_data"
+                       @change="markAsUnsaved()">
+                <label class="form-check-label small" :for="'regularisation-' + editingDataset._uiKey">
+                    Regularisation data <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#is_regularisation_data') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a>
+                </label>
+            </div>
+        </template>
+        <div class="form-text small text-muted ps-4 mb-2" x-show="editingDataset.dataset_type !== 'text'">
             Use for prior preservation to prevent model drift
         </div>
         <div class="row g-2">
@@ -36,18 +44,29 @@
                        placeholder="0">
                 <div class="form-text small">0 = single pass, 1+ = extra sweeps</div>
             </div>
-            <div class="col-md-4" x-show="supportsTrainBatchSize(editingDataset)">
+            <div class="col-md-4" x-show="supportsTrainBatchSize(editingDataset)"
+                 x-data="{ get issue() { return batchSize.error(editingDataset) } }">
                 <label class="form-label small">Batch Size <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#train_batch_size') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a></label>
-                <input type="number"
+                <input data-setting="train_batch_size"
+                       :type="batchSize.perResolution(editingDataset) || Array.isArray(editingDataset.train_batch_size) ? 'text' : 'number'"
                        class="form-control form-control-sm"
+                       :class="{ 'is-invalid': issue }"
+                       :aria-invalid="!!issue"
+                       :aria-describedby="editingDataset._uiKey + '-batch-hint'"
                        min="1"
                        step="1"
-                       x-model.number.lazy="editingDataset.train_batch_size"
+                       :value="Array.isArray(editingDataset.train_batch_size) ? editingDataset.train_batch_size.join(', ') : editingDataset.train_batch_size ?? ''"
+                       @change="batchSize.edit(editingDataset, $el.value)"
                        @input="markAsUnsaved()"
                        placeholder="Use global">
-                <div class="form-text small">Overrides global batch size for this dataset</div>
+                <div class="form-text small" :id="editingDataset._uiKey + '-batch-hint'" aria-live="polite">
+                    <strong class="text-danger" x-show="issue">
+                        <i class="fas fa-exclamation-circle me-1" aria-hidden="true"></i><span x-text="issue"></span>
+                    </strong>
+                    <span x-show="!issue" x-text="batchSize.hint(editingDataset)"></span>
+                </div>
             </div>
-            <div class="col-md-4">
+            <div class="col-md-4" x-show="editingDataset.dataset_type !== 'text'">
                 <label class="form-label small">Max Samples <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#max_num_samples') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a></label>
                 <input type="number"
                        class="form-control form-control-sm"
@@ -72,7 +91,7 @@
                 <div class="form-text small" x-show="dangerModeEnabled()">Mixing weight</div>
                 <div class="form-text small text-warning" x-show="!dangerModeEnabled()">Danger mode</div>
             </div>
-            <div class="col-md-4" x-show="!['audio'].includes(editingDataset.dataset_type)">
+            <div class="col-md-4" x-show="!['audio', 'text'].includes(editingDataset.dataset_type)">
                 <label class="form-label small">Slider Strength <a x-show="showDocLinks" href="{{ docs_url('SLIDER_LORA.md') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a></label>
                 <input type="number"
                        class="form-control form-control-sm"

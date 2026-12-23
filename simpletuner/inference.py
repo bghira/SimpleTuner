@@ -364,14 +364,18 @@ class CheckpointInferenceRuntime:
                 cache_shortname=shortname,
                 bbox_entities=entry.get("bbox_entities"),
                 bbox_keyframes=entry.get("bbox_keyframes"),
+                pipeline_options=entry.get("pipeline_options"),
             )
             prompt_media = checkpoint_media.get(shortname, [])
             if not prompt_media:
                 raise RuntimeError(f"Inference produced no image or video for prompt '{shortname}'.")
+            options = entry.get("pipeline_options") or {}
             effective_settings = {
                 "seed": seed,
-                "num_inference_steps": self.trainer.config.validation_num_inference_steps,
-                "guidance_scale": self.trainer.config.validation_guidance,
+                "num_inference_steps": options.get(
+                    "num_inference_steps", self.trainer.config.validation_num_inference_steps
+                ),
+                "guidance_scale": options.get("guidance_scale", self.trainer.config.validation_guidance),
                 "validation_resolution": self.trainer.config.validation_resolution,
             }
             for media_index, media in enumerate(prompt_media):

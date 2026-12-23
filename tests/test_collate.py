@@ -210,6 +210,64 @@ class CollateFunctionTests(unittest.TestCase):
         backend_mock = active_mocks[5]
         backend_mock.assert_called()
 
+    def test_pixel_grid_collation_infers_only_missing_sizes_and_keeps_rows_local(self):
+        from torchvision.transforms import ToTensor
+
+        model = _StubModel(uses_text_embeddings_cache=False)
+        model.AUTOENCODER_CLASS = None
+        model.get_transforms = ToTensor
+        model.requires_pixel_size = True
+        self.base_args.aspect_bucket_alignment = 8
+        self.base_args.aspect_bucket_rounding = 2
+        config = dict(dataset_type="image", resolution_type="pixel", resolution=32, crop=False)
+        dataset = DatasetRuntime("backend-1", None, None, config)
+        geometry = dict(
+            original_size=(32, 32),
+            target_size=(32, 32),
+            intermediary_size=(32, 32),
+            crop_coordinates=(0, 0),
+            aspect_ratio=1,
+            prepared_geometry=True,
+        )
+        cells = np.random.default_rng(42).integers(0, 256, size=(4, 4, 3), dtype=np.uint8)
+        image = Image.fromarray(cells.repeat(8, axis=0).repeat(8, axis=1))
+        records = [dict(geometry, image_path=name) for name in ("first.png", "second.png")]
+        examples = [
+            dict(self.base_batch[0]["training_samples"][0], **record, decoded_training_image=image) for record in records
+        ]
+        examples[0]["json_metadata"] = {"pixel_size": 4}
+        patchers, _ = self._patch_state_tracker(model=model, data_backend={}, text_outputs={})
+        with ExitStack() as stack:
+            for patcher in patchers:
+                stack.enter_context(patcher)
+            stack.enter_context(patch("simpletuner.helpers.training.collate.compute_latents", wraps=compute_latents))
+            stack.enter_context(patch.object(dataset, "read_samples", return_value=records))
+            result = collate_fn([dict(training_samples=examples, conditioning_samples=[])], dataset=dataset)
+        self.assertEqual(result["pixel_size"].tolist(), [4, 8])
+        self.assertNotIn("json_metadata", examples[1])
+        torch.testing.assert_close(result["latent_batch"], torch.stack([ToTensor()(image)] * 2))
+
+    def test_only_grid_checkpoints_require_a_resolved_pixel_size(self):
+        model = _StubModel(uses_text_embeddings_cache=False)
+        model.AUTOENCODER_CLASS = None
+        dataset = DatasetRuntime("backend-1", None, None, {"dataset_type": "image"})
+        patchers, _ = self._patch_state_tracker(model=model, data_backend={}, text_outputs={})
+        with ExitStack() as stack:
+            for patcher in patchers:
+                stack.enter_context(patcher)
+            stack.enter_context(
+                patch("simpletuner.helpers.training.collate.compute_latents", return_value=torch.zeros(1, 3, 8, 8))
+            )
+            self.base_batch[0]["training_samples"][0]["json_metadata"] = {"pixel_size": 4}
+            self.assertNotIn("pixel_size", collate_fn(copy.deepcopy(self.base_batch), dataset=dataset))
+            model.requires_pixel_size = True
+            self.assertEqual(collate_fn(copy.deepcopy(self.base_batch), dataset=dataset)["pixel_size"].tolist(), [4])
+            for invalid in ({}, {"pixel_size": True}, {"pixel_size": 0}, {"pixel_size": 2.5}):
+                batch = copy.deepcopy(self.base_batch)
+                batch[0]["training_samples"][0]["json_metadata"] = invalid
+                with self.assertRaisesRegex(ValueError, "pixel_size"):
+                    collate_fn(batch, dataset=dataset)
+
     def test_encode_only_pixel_overlap_preserves_caption_requests_and_views(self):
         from simpletuner.helpers.models.hdit_plus.model import HDiTPlus
 
@@ -693,6 +751,68 @@ class CollateFunctionTests(unittest.TestCase):
         self.assertEqual(pixels.shape, (3, 3, 8, 8))
         dataset.read_samples.assert_called_once_with(["b.png", "a.png", "b.png"], fields=("image", "metadata"), view=view)
         self.assertEqual([call.kwargs["image_path"] for call in constructor.call_args_list], ["b.png", "a.png", "b.png"])
+
+    def test_pixel_reference_geometry_respects_alignment_mode(self):
+        from torchvision.transforms import ToTensor
+
+        from simpletuner.helpers.data_backend.factory import FactoryRegistry, init_backend_config
+        from simpletuner.helpers.metadata.preparation import DatasetReadView
+
+        self.base_args.model_family = "hdit_plus"
+        registry = FactoryRegistry.__new__(FactoryRegistry)
+        model = _StubModel(requires_conditioning_latents=True, uses_text_embeddings_cache=False)
+        model.AUTOENCODER_CLASS = None
+        model.get_transforms = ToTensor
+        config = {"resolution_type": "pixel", "resolution": 48, "crop": False}
+        stored = {
+            "original_size": (64, 48),
+            "target_size": (64, 48),
+            "intermediary_size": (64, 48),
+            "crop_coordinates": (0, 0),
+            "aspect_ratio": 4 / 3,
+            "prepared_geometry": True,
+        }
+        source = DatasetRuntime("images", None, MagicMock(), config)
+        resized = dict(stored, target_size=(32, 24), intermediary_size=(32, 24))
+        source.metadata_backend.get_view_metadata.return_value = [resized]
+        view = DatasetReadView("images", epoch=2)
+        for kind, shape in (("reference_strict", (24, 32)), ("reference_loose", (48, 64)), (None, (48, 64))):
+            with (
+                self.subTest(kind=kind),
+                patch.object(StateTracker, "get_args", return_value=self.base_args),
+                patch.object(StateTracker, "get_model", return_value=model),
+                patch.object(StateTracker, "get_model_family", return_value="hdit_plus"),
+                patch.object(StateTracker, "get_accelerator", return_value=SimpleNamespace(device="cpu")),
+            ):
+                backend = dict(
+                    config, id="refs", type="webshart", source="paired", dataset_type="conditioning", conditioning_type=kind
+                )
+                initialized = init_backend_config(backend, self.base_args, StateTracker.get_accelerator())
+                initialized.update(data_backend=None, metadata_backend=MagicMock(view_revision="refs"))
+                registry._bind_dataset_runtime(initialized, backend["conditioning_type"])
+                reference = initialized["dataset_runtime"]
+                reference.metadata_backend.caption_cache_entry.return_value = "edit"
+                reference.metadata_backend.conditioning_ref.return_value = "ref.png"
+                reference.metadata_backend.get_view_metadata.return_value = [stored]
+                source.conditioning_datasets = (reference,)
+                (target,) = source.read_samples(["target.png"], view=view)
+                target.update(
+                    dataset_read_view=view, instance_prompt_text="edit", decoded_training_image=Image.new("RGB", (64, 48))
+                )
+                sample = reference.read_conditioning_sample(
+                    "target.png",
+                    source=source,
+                    source_ref=target["image_path"],
+                    source_view=view,
+                    model=model,
+                    decoded_image=Image.new("RGB", (64, 48), "red"),
+                )
+                result = collate_fn([{"training_samples": [target], "conditioning_samples": [sample]}], dataset=source)
+                (pixels,) = result["conditioning_latents"]
+                self.assertEqual(result["latent_batch"].shape, (1, 3, 24, 32))
+                torch.testing.assert_close(pixels, ToTensor()(Image.new("RGB", shape[::-1], "red")).unsqueeze(0))
+                self.assertEqual(result["conditioning_latents_type"], [kind])
+                self.assertEqual(sample.image_metadata["target_size"], (64, 48))
 
     def test_invalid_latent_is_deleted_through_the_bound_cache(self):
         from simpletuner.helpers.metadata.preparation import DatasetReadView

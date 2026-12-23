@@ -78,27 +78,17 @@
 
 ### config.json
 
-```bash
-"model_family": "deepfloyd",
+将这些设置合并到 `config.json` 中即可训练 Stage I LoRA。`model_flavour` 还可选 `i-large-900m`、`i-xlarge-4.3b`、`ii-medium-450m` 和 `ii-large-1.2b`。对于衰减或周期变化的调度器，`lr_end` 指定最终或最低学习率。
 
-# Possible values:
-# - i-medium-400m
-# - i-large-900m
-# - i-xlarge-4.3b
-# - ii-medium-450m
-# - ii-large-1.2b
-"model_flavour": "i-medium-400m",
-
-# DoRA isn't tested a whole lot yet. It's still new and experimental.
-"use_dora": false,
-# Bitfit hasn't been tested for efficacy on DeepFloyd.
-# It will probably work, but no idea what the outcome is.
-"use_bitfit": false,
-
-# Highest learning rate to use.
-"learning_rate": 4e-5,
-# For schedules that decay or oscillate, this will be the end LR or the bottom of the valley.
-"lr_end": 4e-6,
+```json
+{
+  "model_type": "lora",
+  "model_family": "deepfloyd",
+  "model_flavour": "i-medium-400m",
+  "use_dora": false,
+  "learning_rate": 4e-5,
+  "lr_end": 4e-6
+}
 ```
 
 - `model_family` 为 deepfloyd

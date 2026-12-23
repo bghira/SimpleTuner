@@ -47,6 +47,7 @@ class TestCheckpointInferenceService(unittest.TestCase):
             "entries": {
                 "portrait": {
                     "prompt": "library prompt",
+                    "pipeline_options": {"pixel_size": 2},
                     "adapter_strength": 0.7,
                 }
             }
@@ -62,6 +63,7 @@ class TestCheckpointInferenceService(unittest.TestCase):
 
         self.assertEqual([entry["source"] for entry in result], ["configured", "builtin", "user-library", "custom"])
         self.assertEqual(result[2]["adapter_strength"], 0.7)
+        self.assertEqual(result[2]["pipeline_options"], {"pixel_size": 2})
         prompt_library_service.return_value.read_library.assert_called_once_with("user_prompt_library-portraits.json")
 
     def test_start_rejects_keep_loaded_for_multiple_checkpoints(self) -> None:

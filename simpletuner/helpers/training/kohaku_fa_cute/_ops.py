@@ -105,3 +105,18 @@ def attention(q, k, v, *, mask=None, causal=False, scale=None):
         mask = mask.expand(q.shape[0], q.shape[1], q.shape[2], k.shape[2])
     arguments = (q, k, v, mask, q.shape[-1] ** -0.5 if scale is None else float(scale), causal)
     return forward(*arguments)[0]
+
+
+@torch.library.custom_op("simpletuner_cute_attention::pack_groups", mutates_args=())
+def pack_groups(
+    groups: torch.Tensor, counts: torch.Tensor, positions: torch.Tensor, group_size: int, keys: int
+) -> torch.Tensor:
+    from .indexed_mask import pack
+
+    with torch.cuda.device(groups.device):
+        return pack(groups, counts, positions, group_size, keys)
+
+
+@pack_groups.register_fake
+def pack_groups_fake(groups, counts, positions, group_size, keys):
+    return groups.new_empty((groups.shape[0], 1, groups.shape[1], (keys + 31) // 32), dtype=torch.int32)

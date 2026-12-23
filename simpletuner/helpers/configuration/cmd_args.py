@@ -35,7 +35,7 @@ from simpletuner.helpers.training.attention_backend import (
 )
 from simpletuner.helpers.training.multi_process import should_log
 from simpletuner.helpers.training.optimizer_param import is_optimizer_deprecated, is_optimizer_grad_fp32
-from simpletuner.helpers.training.quantisation import MANUAL_QUANTIZATION_PRESETS, PIPELINE_QUANTIZATION_PRESETS
+from simpletuner.helpers.training.quantisation import MANUAL_QUANTIZATION_PRESETS, pipeline_quantization_presets
 from simpletuner.helpers.training.reporting import REPORT_TO_CHOICES, normalize_report_to
 from simpletuner.helpers.training.sdnq_compile import configure_sdnq_compile_mode
 from simpletuner.helpers.training.state_tracker import StateTracker
@@ -546,6 +546,8 @@ def _add_argument_from_field(parser: argparse.ArgumentParser, field: ConfigField
         parser.add_argument(*option_strings, **kwargs)
         return
 
+    if field.name == "eval_dataset_id":
+        kwargs["action"] = "append"
     if cli_choices and not field.dynamic_choices:
         kwargs["choices"] = cli_choices
     default = field.default_value
@@ -668,6 +670,8 @@ def parse_cmdline_args(input_args=None, exit_on_error: bool = False):
     try:
         normalized_args = _normalize_input_args(input_args)
         args = parser.parse_args(normalized_args, namespace=argparse.Namespace(validation_num_inference_steps=None))
+        if args.eval_dataset_id and len(args.eval_dataset_id) == 1:
+            args.eval_dataset_id = args.eval_dataset_id[0]
         if args.validation_num_inference_steps is None:
             if args.model_family == "minimaxh3" and args.model_flavour == "h3_image":
                 args.validation_num_inference_steps = 6
@@ -848,7 +852,7 @@ def parse_cmdline_args(input_args=None, exit_on_error: bool = False):
     configure_sdnq_compile_mode(getattr(args, "sdnq_compile_mode", "auto"))
 
     manual_quant_precisions = set(MANUAL_QUANTIZATION_PRESETS)
-    pipeline_quant_precisions = set(PIPELINE_QUANTIZATION_PRESETS)
+    pipeline_quant_precisions = pipeline_quantization_presets(args.model_family)
     manual_only_precisions = manual_quant_precisions - pipeline_quant_precisions
     quantization_precisions = manual_quant_precisions | pipeline_quant_precisions
     if (
@@ -1010,7 +1014,7 @@ def parse_cmdline_args(input_args=None, exit_on_error: bool = False):
             warning_log("MPS may benefit from the use of --unet_attention_slice for memory savings at the cost of speed.")
         validate_mps_train_batch_size(args.train_batch_size)
 
-        if args.quantize_via == "accelerator":
+        if args.quantize_via == "accelerator" and args.model_family != "qwen4":
             args.quantize_via = "cpu"
 
     if args.max_train_steps is not None and args.max_train_steps > 0 and args.num_train_epochs > 0:
@@ -1485,7 +1489,7 @@ def parse_cmdline_args(input_args=None, exit_on_error: bool = False):
         args.sageattention_usage = AttentionBackendMode.from_raw(args.sageattention_usage)
 
     if normalized_attention_mech == "kohaku-fa":
-        reason = get_kohaku_fa_unavailable_reason()
+        reason = get_kohaku_fa_unavailable_reason(args.model_family)
         if reason:
             raise ValueError(reason)
 

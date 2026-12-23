@@ -2770,7 +2770,8 @@ class SimpleTunerNCurses:
             secret = field.id in _DATASET_SECRET_FIELDS
             if secret:
                 default = None
-            if field.type == "textarea" and default is not None:
+            list_field = field.id in {"resolution", "train_batch_size"}
+            if default is not None and (field.type == "textarea" or (list_field and isinstance(default, list))):
                 default = json.dumps(default)
             raw = self.get_input(
                 stdscr,
@@ -2781,7 +2782,13 @@ class SimpleTunerNCurses:
             ).strip()
             if not raw:
                 return
-            if field.type == "number":
+            if list_field and (raw.startswith("[") or "," in raw):
+                value = json.loads(raw if raw.startswith("[") else f"[{raw}]")
+            elif field.id == "train_batch_size":
+                from simpletuner.helpers.data_backend.dataset_types import parse_positive_train_batch_size
+
+                value = parse_positive_train_batch_size(raw, dataset.get("id"))
+            elif field.type == "number":
                 value = float(raw)
                 if (
                     not isfinite(value)

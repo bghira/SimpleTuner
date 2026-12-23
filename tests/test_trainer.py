@@ -916,6 +916,30 @@ class TestTrainer(unittest.TestCase):
         self.assertFalse(trainer.config.flow_matching)
         self.assertIsNone(trainer.noise_scheduler)
 
+    def test_quanto_converts_each_component_once(self):
+        trainer = object.__new__(Trainer)
+        trainer.config = SimpleNamespace(
+            weight_dtype=torch.float32,
+            base_model_precision="int8-quanto",
+            disable_accelerator=True,
+            is_quanto=True,
+            is_sdnq=False,
+            quantize_via="cpu",
+        )
+        trainer.accelerator = MagicMock()
+        trainer.ema_model = None
+        base = torch.nn.Linear(4, 4)
+        trainer.model = Mock(model=base, text_encoders=[torch.nn.Linear(4, 4)])
+        trainer.model.unwrap_model.return_value = base
+        for component in (base, torch.nn.Linear(4, 4)):
+            with self.subTest(shared=component is base):
+                trainer.model.get_trained_component.return_value = component
+                trainer.quantise_model = Mock()
+                trainer.init_precision()
+                calls = trainer.quantise_model.call_args_list
+                self.assertEqual([c.kwargs["model"] for c in calls], [base] if component is base else [base, component])
+                self.assertIs(calls[0].kwargs["text_encoders"], trainer.model.text_encoders)
+
     def test_musubi_placement_supports_wan_blocks_and_root_parameters(self):
         class ToyWan(torch.nn.Module):
             def __init__(self):
@@ -1833,6 +1857,27 @@ class TestTrainer(unittest.TestCase):
         trainer.iteration_tracker = IterationTracker()
         trainer.iteration_tracker.mark_start()
         return trainer
+
+    def test_model_loss_metrics_reach_progress_without_changing_total(self):
+        trainer = self._build_trainer_for_progress_metrics("norm", False, None)
+        trainer.model = SimpleNamespace(PROGRESS_LOSS_KEYS=("hdit_grid_loss",))
+        trainer.accelerator = SimpleNamespace(num_processes=1)
+        trainer.config.gradient_accumulation_steps = 2
+        trainer.train_loss = trainer.train_diffusion_loss = 0.0
+        loss = torch.tensor(0.5, requires_grad=True)
+        window = []
+        for value in (0.0, 0.25):
+            row = trainer._loss_metrics(loss, None, {"hdit_grid_loss": loss * value, "unrelated": loss})
+            self.assertFalse(row["hdit_grid_loss"].requires_grad)
+            window.append((2, row))
+        trainer._record_accumulated_losses(window)
+        payload, _ = trainer._prepare_training_progress_payload()
+        self.assertEqual(payload["metrics"]["loss"], 0.5)
+        self.assertEqual(payload["metrics"]["hdit_grid_loss"], 0.0625)
+        self.assertNotIn("unrelated", payload["metrics"])
+        self.assertEqual(window, [])
+        trainer._record_accumulated_losses([(2, trainer._loss_metrics(loss, None, None))])
+        self.assertNotIn("hdit_grid_loss", trainer._compose_training_progress_metrics())
 
     def test_compose_training_progress_metrics_includes_grad_norm(self):
         """Test that _compose_training_progress_metrics includes grad_norm when using norm clipping."""
@@ -4122,7 +4167,7 @@ class TestTrainer(unittest.TestCase):
         mock_trained_model.set_requires_gradient_sync = Mock()
         mock_trained_model.train = Mock()
 
-        trainer.model = Mock()
+        trainer.model = Mock(PROGRESS_LOSS_KEYS=())
         trainer.model.get_trained_component = Mock(return_value=mock_trained_model)
         trainer.model.loss = Mock(return_value=torch.tensor(0.5))
         trainer.model.auxiliary_loss = Mock(return_value=(torch.tensor(0.5), {}))
@@ -4266,7 +4311,7 @@ class TestTrainer(unittest.TestCase):
         )
         param = torch.nn.Parameter(torch.zeros(4))
         param.grad = torch.tensor([-2.0, -0.25, 0.25, 2.0])
-        trainer.model = Mock()
+        trainer.model = Mock(training_step_context=nullcontext, PROGRESS_LOSS_KEYS=())
         trainer.text_encoders = []
         trainer._compute_model_prediction_loss = Mock(return_value=(torch.tensor(0.5), {}, torch.tensor(0.5), None, None))
         trainer._max_grad_value = Mock(return_value=torch.tensor(2.0))

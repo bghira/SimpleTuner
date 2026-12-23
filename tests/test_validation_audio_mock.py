@@ -201,7 +201,19 @@ class TestAudioValidation(unittest.TestCase):
 
         # Run validation
         validation.global_resume_step = 0
-        validation.run_validations(step=1, validation_type="intermediary", force_evaluation=True)
+        pipeline = mock_model.pipeline
+        with patch.object(validation_audio.StateTracker, "get_webhook_handler") as webhook:
+            validation.run_validations(step=1, validation_type="intermediary", force_evaluation=True)
+            event = webhook.return_value.send_raw.call_args.kwargs["structured_data"]
+            self.assertEqual(event["seed"], pipeline.call_args.kwargs["generator"].initial_seed())
+            self.assertEqual(event["prompt"], "test prompt")
+
+            mock_config.validation_randomize = True
+            mock_model.pipeline = pipeline
+            webhook.return_value.send_raw.reset_mock()
+            validation.run_validations(step=2, validation_type="intermediary", force_evaluation=True)
+            self.assertNotIn("generator", pipeline.call_args.kwargs)
+            self.assertNotIn("seed", webhook.return_value.send_raw.call_args.kwargs["structured_data"])
 
         # Verify save_audio was called
         self.assertTrue(mock_save_audio.called)

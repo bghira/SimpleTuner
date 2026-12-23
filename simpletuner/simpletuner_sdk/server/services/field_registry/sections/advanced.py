@@ -765,8 +765,9 @@ def register_advanced_fields(registry: "FieldRegistry") -> None:
             subsection="advanced",
             default_value="kohaku-fa-auto",
             choices=[{"value": a, "label": a} for a in attention_mechanisms],
-            help_text="Attention computation backend",
-            tooltip="kohaku-fa-auto is the default. kohaku-fa uses experimental local CuTe kernels on SM86 Ampere/RTX 40/L40S/H100/RTX Blackwell (PyTorch >= 2.11, CUTLASS DSL >= 4.8, TVM FFI >= 0.1.14), and vendored kernels on B200/B300 (PyTorch >= 2.9, Triton >= 3.7). kohaku-fa-auto selects centered Kohaku kernels on SM86 Ampere/RTX 40/L40S/H100/RTX Blackwell for compatible training calls and native SDPA otherwise.",
+            help_text="kohaku-fa-auto uses CuTe for supported training calls, including Qwen4 on B200/B300. Other calls use native SDPA.",
+            tooltip="Select kohaku-fa to require KohakuFA. It uses CuTe on supported Ampere, Ada, Hopper, RTX Blackwell, and GB10 GPUs. On B200/B300, Qwen4 uses CuTe and other models use Gluon. Use FP16 or BF16 with zero attention dropout. Automatic mode uses native SDPA for evaluation.",
+            documentation="OPTIONS.md#--attention_mechanism",
             importance=ImportanceLevel.ADVANCED,
             order=10,
         )
@@ -805,6 +806,14 @@ def register_advanced_fields(registry: "FieldRegistry") -> None:
                 {"value": "training", "label": "Training"},
                 {"value": "inference", "label": "Inference"},
                 {"value": "training+inference", "label": "Training + Inference"},
+            ],
+            dependencies=[
+                FieldDependency(
+                    field="attention_mechanism",
+                    operator="in",
+                    values=[name for name in attention_mechanisms if name.startswith("sageattention")],
+                    action="show",
+                )
             ],
             help_text="When to use SageAttention",
             tooltip="SageAttention breaks gradient tracking. Use only for inference unless you understand the implications.",

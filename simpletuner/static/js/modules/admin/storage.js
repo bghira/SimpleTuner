@@ -91,7 +91,7 @@ const storageEditor = {
         this.repos = [];
         this.buckets = [];
         this.draft = existing ? {...existing} : {kind: kind === 'r2' ? 's3' : kind, name: '', path: '', repo: '', endpoint: '', region: '', bucket: '',
-            access_key: null, secret_key: null, hub_token: null, checkpoints: false, full_training_state: false, validations: false};
+            access_key: null, secret_key: null, hub_token: null, checkpoints: false, full_training_state: false, validations: false, datasets: false};
         this.error = this.notice = '';
         if (!existing && kind === 'r2') return this.discover();
         if (!existing && kind === 'hub') return this.hub('namespaces');
@@ -142,8 +142,8 @@ const storageEditor = {
     },
     persistDraft() {
         if (this.setupKind === 'r2' && !this.editing) {
-            const {name, path, bucket, checkpoints, validations} = this.draft;
-            return providerRequest('r2/targets', {name, path, bucket, checkpoints, validations,
+            const {name, path, bucket, checkpoints, validations, datasets} = this.draft;
+            return providerRequest('r2/targets', {name, path, bucket, checkpoints, validations, datasets,
                 revision: this.settings.revision, account: this.connectedAccount, jurisdiction: this.jurisdiction});
         }
         const destinations = this.editing ? this.settings.destinations.map(target =>

@@ -7,7 +7,7 @@
 Linux x86-64 मशीन पर, जहाँ Docker को NVIDIA GPU के लिए कॉन्फ़िगर किया गया है और ड्राइवर CUDA 13.2 का समर्थन करता है, [SimpleTuner की तैयार इमेज](https://ghcr.io/bghira/simpletuner) डाउनलोड करें।
 
 ```bash
-docker pull ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
+docker pull ghcr.io/bghira/simpletuner:5.2.0-cu132-vast.1
 ```
 
 WebUI शुरू करने के लिए [Docker गाइड](DOCKER.hi.md) देखें। Windows पर Docker को WSL2 के साथ चलाएँ।
@@ -39,6 +39,10 @@ pip install 'simpletuner[dev]'
 ROCm extra, ROCm 10.0 के लिए PyTorch 2.15.0 और केवल Python वाला TorchAO 0.17.0 wheel (`+cpu`) चुनता है। TorchAO के PyTorch/Triton ऑपरेशन अब भी AMD GPU पर चलते हैं। PyTorch उपयुक्त `triton-rocm` पैकेज इंस्टॉल करता है; इसके साथ सामान्य `triton` पैकेज इंस्टॉल न करें।
 
 `cuda` और `cuda13` extras में KohakuFA-CuTe के लिए CUTLASS DSL, TVM FFI और Ninja शामिल हैं। C++20 कंपाइलर उपलब्ध होना चाहिए; एक्सटेंशन पहली बार उपयोग करने पर संकलित होता है।
+
+#### CUDA एक्सटेंशन {#cuda-extensions}
+
+CUDA एक्सटेंशन कम्पाइल करने के लिए CUDA डेवलपमेंट इमेज इस्तेमाल करें या `torch.version.cuda` से मेल खाने वाला टूलकिट इंस्टॉल करें। SimpleTuner 5.2.0 के `cuda` और `cuda13` एक्स्ट्रा CUDA 13.2 व्हील इंस्टॉल करते हैं, इसलिए CUDA 13.2 टूलकिट इस्तेमाल करें। `nvcc` को `PATH` में रखें और अगर बिल्ड को टूलकिट का पथ चाहिए, तो `CUDA_HOME` सेट करें।
 
 #### Transformer Engine FP8
 
@@ -122,26 +126,14 @@ popd
 
 #### मल्टी‑GPU प्रशिक्षण {#multiple-gpu-training}
 
-SimpleTuner अब WebUI के जरिए **स्वचालित GPU पहचान और कॉन्फ़िगरेशन** शामिल करता है। पहली बार लोड होने पर, आपको एक onboarding चरण के माध्यम से गाइड किया जाएगा जो आपके GPUs पहचानता है और Accelerate को स्वतः कॉन्फ़िगर करता है।
+पहली बार खोलने पर WebUI के **GPU Configuration** में पहचाने गए डिवाइस दिखते हैं। लोकल ट्रेनिंग के लिए **GPU Launch Strategy** में एक मोड चुनें।
 
-##### WebUI ऑटो‑डिटेक्शन (अनुशंसित)
+- **Single GPU only**. एक ट्रेनिंग प्रोसेस चलाएँ।
+- **Auto-detect available GPUs**. पहचाने गए GPU इस्तेमाल करें।
+- **Choose GPUs manually**. GPU आईडी चुनें या अगर कोई डिवाइस नहीं मिला है, तो प्रोसेस की संख्या सेट करें।
+- **Use the GPU count specified in each environment**. ट्रेनिंग एनवायरनमेंट में सेव की गई GPU संख्या इस्तेमाल करें।
 
-जब आप पहली बार WebUI लॉन्च करते हैं या `simpletuner configure` का उपयोग करते हैं, तो आपको "Accelerate GPU Defaults" onboarding चरण मिलेगा जो:
-
-1. सिस्टम पर उपलब्ध सभी GPUs को **स्वचालित रूप से पहचानता** है
-2. नाम, मेमोरी, और डिवाइस IDs सहित **GPU विवरण दिखाता** है
-3. मल्टी‑GPU प्रशिक्षण के लिए **उत्तम सेटिंग्स की सिफ़ारिश करता** है
-4. **तीन कॉन्फ़िगरेशन मोड प्रदान करता है:**
-
-   - **ऑटो मोड** (अनुशंसित): सभी detected GPUs को optimal process count के साथ उपयोग करता है
-   - **मैन्युअल मोड**: विशिष्ट GPUs चुनें या कस्टम process count सेट करें
-   - **Disabled मोड**: केवल single GPU प्रशिक्षण
-
-**यह कैसे काम करता है:**
-- सिस्टम CUDA/ROCm के जरिए आपके GPU हार्डवेयर का पता लगाता है
-- उपलब्ध डिवाइसों के आधार पर optimal `--num_processes` गणना करता है
-- विशिष्ट GPUs चुने जाने पर `CUDA_VISIBLE_DEVICES` स्वतः सेट करता है
-- भविष्य के प्रशिक्षण रन के लिए आपकी प्राथमिकताएँ सेव करता है
+बाद में डिफ़ॉल्ट बदलने के लिए **Settings → GPU Workers → Local GPU defaults** खोलें। एनवायरनमेंट के **Hardware** टैब में इस सेटिंग को अपनाने के लिए **Use global defaults** चुना रहने दें। उस एनवायरनमेंट के लिए GPU की संख्या या आईडी चुनने के लिए इसे बंद करें। Settings में हर एनवायरनमेंट की GPU संख्या वाला विकल्प **Use the GPU count from each environment** है।
 
 ##### मैन्युअल कॉन्फ़िगरेशन
 
@@ -156,7 +148,7 @@ SimpleTuner अब WebUI के जरिए **स्वचालित GPU प�
 
 यह प्रशिक्षण को GPUs 0, 1, और 2 तक सीमित करेगा और 3 प्रक्रियाएँ लॉन्च करेगा।
 
-3. यदि आप `--report_to='wandb'` (डिफ़ॉल्ट) का उपयोग कर रहे हैं, तो निम्न चरण आपकी सांख्यिकी रिपोर्ट करने में मदद करेंगे:
+3. बाहरी ट्रैकिंग का डिफ़ॉल्ट `report_to: "none"` है। Weights & Biases के लिए `config.json` में `"report_to": "wandb"` सेट करें या `--report_to=wandb` दें, फिर लॉग इन करें:
 
 ```bash
 wandb login
@@ -166,7 +158,7 @@ wandb login
 
 इसके बाद, आपके प्रशिक्षण सत्र और validation डेटा Weights & Biases पर उपलब्ध होंगे।
 
-> ℹ️ यदि आप Weights & Biases या Tensorboard रिपोर्टिंग पूरी तरह बंद करना चाहते हैं, तो `--report-to=none` का उपयोग करें।
+> ℹ️ यदि आप Weights & Biases या Tensorboard रिपोर्टिंग पूरी तरह बंद करना चाहते हैं, तो `--report_to=none` का उपयोग करें।
 
 
 4. simpletuner के साथ प्रशिक्षण शुरू करें; logs `debug.log` में लिखे जाएंगे

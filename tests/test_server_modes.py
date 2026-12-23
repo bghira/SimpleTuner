@@ -33,7 +33,7 @@ class ServerCreationTestCase(unittest.TestCase):
         self.assertIsNotNone(app)
         self.assertIn("Trainer", app.title)
         # Verify models actually loaded
-        with TestClient(app) as client:
+        with TestClient(app, client=("127.0.0.1", 50000)) as client:
             response = client.get("/models")
             self.assertEqual(response.status_code, 200)
             data = response.json()
@@ -54,7 +54,7 @@ class ServerCreationTestCase(unittest.TestCase):
         self.assertIsNotNone(app)
         self.assertIn("Unified", app.title)
         # Verify models actually loaded
-        with TestClient(app) as client:
+        with TestClient(app, client=("127.0.0.1", 50000)) as client:
             response = client.get("/models")
             self.assertEqual(response.status_code, 200)
             data = response.json()
@@ -98,7 +98,7 @@ class RouteInclusionTestCase(unittest.TestCase):
         ):
             with self.subTest(name=name):
                 self.assertEqual(app.url_path_for(name), path)
-        with TestClient(app) as client:
+        with TestClient(app, client=("127.0.0.1", 50000)) as client:
             metrics = client.get("/api/cloud/metrics/config")
             self.assertEqual(metrics.status_code, 200)
             self.assertEqual(metrics.json()["endpoint_url"], "/api/metrics/prometheus")
@@ -112,7 +112,7 @@ class RouteInclusionTestCase(unittest.TestCase):
         if not SSE_AVAILABLE:
             self.skipTest("sse-starlette not installed")
         app = create_app(mode=ServerMode.CALLBACK)
-        with TestClient(app) as client:
+        with TestClient(app, client=("127.0.0.1", 50000)) as client:
             response = client.get("/health")
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.json()["mode"], "callback")
@@ -121,7 +121,7 @@ class RouteInclusionTestCase(unittest.TestCase):
         if not SSE_AVAILABLE:
             self.skipTest("sse-starlette not installed")
         app = create_app(mode=ServerMode.UNIFIED)
-        with TestClient(app) as client:
+        with TestClient(app, client=("127.0.0.1", 50000)) as client:
             response = client.get("/health")
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.json()["mode"], "unified")
@@ -144,7 +144,7 @@ class UnifiedModeTestCase(unittest.TestCase):
         if not SSE_AVAILABLE:
             self.skipTest("sse-starlette not installed")
         app = create_unified_app()
-        with TestClient(app) as client:
+        with TestClient(app, client=("127.0.0.1", 50000)) as client:
             payload = {"type": "test", "message": "test_event"}
             response = client.post("/callback", json=payload)
             self.assertIn(response.status_code, (200, 404))
@@ -178,7 +178,7 @@ class ModelRoutesTestCase(unittest.TestCase):
 
     def test_get_model_families_endpoint(self) -> None:
         app = create_app(mode=ServerMode.TRAINER)
-        with TestClient(app) as client:
+        with TestClient(app, client=("127.0.0.1", 50000)) as client:
             response = client.get("/models")
             self.assertEqual(response.status_code, 200)
             data = response.json()
@@ -193,7 +193,7 @@ class ModelRoutesTestCase(unittest.TestCase):
 
     def test_get_model_flavours_endpoint(self) -> None:
         app = create_app(mode=ServerMode.TRAINER)
-        with TestClient(app) as client:
+        with TestClient(app, client=("127.0.0.1", 50000)) as client:
             # Test with a real model that should be available
             response = client.get("/models/sdxl/flavours")
             self.assertEqual(response.status_code, 200)
@@ -204,7 +204,7 @@ class ModelRoutesTestCase(unittest.TestCase):
 
     def test_invalid_model_family(self) -> None:
         app = create_app(mode=ServerMode.TRAINER)
-        with TestClient(app) as client:
+        with TestClient(app, client=("127.0.0.1", 50000)) as client:
             response = client.get("/models/invalid_model/flavours")
             self.assertEqual(response.status_code, 404)
 
@@ -232,7 +232,7 @@ class CORSTestCase(unittest.TestCase):
 
     def test_cors_headers(self) -> None:
         app = create_app(mode=ServerMode.TRAINER, enable_cors=True)
-        with TestClient(app) as client:
+        with TestClient(app, client=("127.0.0.1", 50000)) as client:
             response = client.options("/health", headers={"Origin": "http://localhost:8000"})
             # Some configurations may return 200/204/405 depending on router defaults.
             self.assertIn(response.status_code, (200, 204, 404, 405))
@@ -243,14 +243,14 @@ class RootRedirectTestCase(unittest.TestCase):
 
     def test_trainer_mode_root_redirect(self) -> None:
         app = create_app(mode=ServerMode.TRAINER)
-        with TestClient(app) as client:
+        with TestClient(app, client=("127.0.0.1", 50000)) as client:
             response = client.get("/", follow_redirects=False)
             self.assertEqual(response.status_code, 307)
             self.assertEqual(response.headers["location"], "/web/trainer")
 
     def test_callback_mode_no_root_redirect(self) -> None:
         app = create_app(mode=ServerMode.CALLBACK)
-        with TestClient(app) as client:
+        with TestClient(app, client=("127.0.0.1", 50000)) as client:
             response = client.get("/", follow_redirects=False)
             self.assertEqual(response.status_code, 404)
 
@@ -260,20 +260,20 @@ class EventRoutesTestCase(unittest.TestCase):
 
     def test_callback_endpoint_receives_events(self) -> None:
         app = create_app(mode=ServerMode.CALLBACK)
-        with TestClient(app) as client:
+        with TestClient(app, client=("127.0.0.1", 50000)) as client:
             event = {"message_type": "training_progress", "data": {"step": 100}}
             response = client.post("/callback", json=event)
             self.assertEqual(response.status_code, 200)
 
     def test_broadcast_long_polling(self) -> None:
         app = create_app(mode=ServerMode.CALLBACK)
-        with TestClient(app) as client:
+        with TestClient(app, client=("127.0.0.1", 50000)) as client:
             response = client.get("/broadcast?last_event_index=0")
             self.assertIn(response.status_code, (200, 204, 408, 504))
 
     def test_webhook_clear_on_configure(self) -> None:
         app = create_app(mode=ServerMode.CALLBACK)
-        with TestClient(app) as client:
+        with TestClient(app, client=("127.0.0.1", 50000)) as client:
             client.post("/callback", json={"data": "event1"})
             client.post("/callback", json={"data": "event2"})
             response = client.post(

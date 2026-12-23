@@ -19,7 +19,7 @@ import torch.nn.functional as F
 from torch.profiler import record_function
 
 from simpletuner.helpers.ramtorch import profiling as ramtorch_profile
-from simpletuner.helpers.ramtorch.modules.linear import CPUBouncingLinear
+from simpletuner.helpers.ramtorch.modules.linear import CPUBouncingLinear, _record_stream_if_supported
 
 # Per-device state for async transfers (shared with ramtorch)
 _DEVICE_STATE = {}
@@ -51,16 +51,6 @@ def _tensor_version(tensor: torch.Tensor | None):
 
 def _tensor_versions(tensors):
     return tuple(_tensor_version(tensor) for tensor in tensors)
-
-
-def _record_stream_if_supported(tensor: torch.Tensor | None, stream) -> None:
-    if tensor is None:
-        return
-    try:
-        tensor.record_stream(stream)
-    except (AssertionError, NotImplementedError) as exc:
-        if "record_stream" not in str(exc):
-            raise
 
 
 def _prefetch_forward_tensors(module: nn.Module, *tensors: torch.Tensor | None) -> bool:

@@ -1,3 +1,5 @@
+import shutil
+import sys
 from collections import OrderedDict
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -357,6 +359,26 @@ def _ramtorch_shared_targets(
     return targets
 
 
+def _ramtorch_shared_memory_error(targets) -> Optional[str]:
+    if sys.platform != "linux":
+        return None
+
+    # Check before rank zero begins allocating while peers wait for shared handles.
+    storages = (tensor.untyped_storage() for _, tensor, _ in targets if tensor.device.type == "cpu")
+    sizes = {storage.data_ptr(): storage.nbytes() for storage in storages if not storage.is_shared()}
+    required = sum(sizes.values())
+    try:
+        free = shutil.disk_usage("/dev/shm").free
+    except FileNotFoundError:
+        free = 0
+    if free < required:
+        return (
+            f"RamTorch needs at least {required:,} bytes in /dev/shm for shared weights, but only {free:,} bytes are free. "
+            "Increase shared memory or set SIMPLETUNER_RAMTORCH_SHARED_PARAMETERS=0 to keep a CPU copy on each rank."
+        )
+    return None
+
+
 def _ramtorch_shared_metadata(
     tensor: torch.Tensor,
 ) -> Tuple[Tuple[bytes, bytes, int], int, Tuple[int, ...], Tuple[int, ...], torch.dtype]:
@@ -406,30 +428,19 @@ def attach_shared_ramtorch_parameters(module: nn.Module, process_group: Optional
     if not ramtorch_targets:
         return 0
 
-    metadata: List[
-        Optional[
-            Tuple[
-                str,
-                Tuple[bytes, bytes, int],
-                int,
-                Tuple[int, ...],
-                Tuple[int, ...],
-                torch.dtype,
-            ]
-        ]
-    ] = [None for _ in ramtorch_targets]
-
+    payload = [None, None]
     if rank == 0:
-        for idx, (name, tensor, _assign) in enumerate(ramtorch_targets):
-            handle, storage_offset, shape, stride, dtype = _ramtorch_shared_metadata(tensor)
-            metadata[idx] = (name, handle, storage_offset, shape, stride, dtype)
+        payload[0] = _ramtorch_shared_memory_error(ramtorch_targets)
+        if payload[0] is None:
+            payload[1] = [(name, *_ramtorch_shared_metadata(tensor)) for name, tensor, _ in ramtorch_targets]
 
-    dist.broadcast_object_list(metadata, src=0, group=group)
+    dist.broadcast_object_list(payload, src=0, group=group)
+    error, metadata = payload
+    if error:
+        raise RuntimeError(error)
 
     attached = 0
-    for (target_name, tensor, assign), entry in zip(ramtorch_targets, metadata):
-        if entry is None:
-            continue
+    for (target_name, tensor, assign), entry in zip(ramtorch_targets, metadata, strict=True):
         source_name, handle, storage_offset, shape, stride, dtype = entry
         if source_name != target_name:
             raise RuntimeError(f"RamTorch shared tensor topology differs across ranks: {source_name} != {target_name}")

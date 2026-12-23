@@ -1,0 +1,18 @@
+name = "simpletuner-relay"
+main = "src/index.js"
+compatibility_date = "2026-10-01"
+
+[durable_objects]
+bindings = [
+  { name = "WORKER_POOL", class_name = "WorkerPoolDO" },
+  { name = "JOB_STATE", class_name = "JobDO" },
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["WorkerPoolDO", "JobDO"]
+
+# Bind the same bucket as the R2 storage target on the orchestrator.
+# [[r2_buckets]]
+# binding = "ARTIFACTS"
+# bucket_name = "simpletuner-artifacts"

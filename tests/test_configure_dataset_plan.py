@@ -103,6 +103,29 @@ class ConfigureDatasetPlanTestCase(unittest.TestCase):
         self.assertEqual(dataset["custom_backend_option"], {"enabled": True})
         self.assertFalse(Path("run/plans/media.json").exists())
 
+    def test_resolution_and_batch_size_lists_are_edited_and_saved_together(self):
+        from simpletuner.simpletuner_sdk.server.data.dataset_blueprints import find_blueprint
+
+        wizard = SimpleTunerNCurses("run/model.json")
+        store = DatasetPlanStore("plans/media.json")
+        dataset = {"id": "images", "type": "webshart", "dataset_type": "image", "source": "owner/data"}
+        fields = {field.id: field for field in find_blueprint("webshart", "image").fields}
+        with (
+            patch.object(wizard, "show_options", return_value=0),
+            patch.object(wizard, "get_input", side_effect=["512, 1024", "[8, 2]", "[8]", "4"]),
+        ):
+            wizard._edit_dataset_field(self.screen, dataset, fields["resolution"])
+            wizard._edit_dataset_field(self.screen, dataset, fields["train_batch_size"])
+            wizard._save_dataset_plan(store, [dataset])
+            wizard._edit_dataset_field(self.screen, dataset, fields["train_batch_size"])
+            with self.assertRaisesRegex(ValueError, "same length"):
+                wizard._save_dataset_plan(store, [dataset])
+            (saved,), _, _ = store.load()
+            self.assertEqual(saved["resolution"], [512, 1024])
+            self.assertEqual(saved["train_batch_size"], [8, 2])
+            wizard._edit_dataset_field(self.screen, dataset, fields["train_batch_size"])
+            self.assertEqual(dataset["train_batch_size"], 4)
+
     def test_failed_validation_preserves_saved_plan(self):
         store = DatasetPlanStore("plans/media.json")
         saved = [{"id": "images", "type": "local", "dataset_type": "image", "instance_data_dir": "./images"}]

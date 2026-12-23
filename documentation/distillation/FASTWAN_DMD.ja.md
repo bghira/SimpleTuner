@@ -93,7 +93,8 @@ pip install -e .
     "lora_alpha": 128,
     "lora_rank": 128,
     "lora_type": "standard",
-    "lr_scheduler": "cosine_with_min_lr",
+    "lr_scheduler": "cosine",
+    "lr_end": 4e-7,
     "lr_warmup_steps": 100,
     "max_grad_norm": 1.0,
     "max_train_steps": 4000,
@@ -125,13 +126,15 @@ pip install -e .
     "validation_num_inference_steps": 3,
     "validation_num_video_frames": 121,
     "validation_prompt": "A black and white animated scene unfolds featuring a distressed upright cow with prominent horns and expressive eyes, suspended by its legs from a hook on a static background wall. A smaller Mickey Mouse-like character enters, standing near a wooden bench, initiating interaction between the two. The cow's posture changes as it leans, stretches, and falls, while the mouse watches with a concerned expression, its face a mixture of curiosity and worry, in a world devoid of color.",
-    "validation_prompt_library": "config/wan/validation_prompts_dmd.json",
     "validation_resolution": "1280x704",
     "validation_seed": 42,
-    "validation_step_interval": 200,
-    "webhook_config": "config/wan/webhook.json"
+    "validation_step_interval": 200
 }
 ```
+
+SimpleTuner 5.2.0 のコサインスケジュールは `cosine_with_min_lr` と動作が異なります。このレシピでは `cosine` を選択し、学習率の下限を `lr_end` で指定します。スケジューラの間隔には `lr_warmup_steps` の値を使います。
+
+独自の検証プロンプトや Webhook 通知を使う場合は、作成した JSON ファイルのパスを `user_prompt_library` または `webhook_config` に指定します。
 
 ### 主要な DMD 設定:
 
@@ -149,18 +152,35 @@ pip install -e .
 
 DMD を効果的に動かすには、**多様で高品質なデータ**が必要です:
 
+`config/wan/multidatabackend.json` に保存し、`instance_data_dir` に動画のディレクトリを指定します。各動画の隣に同名の `.txt` キャプションファイルを置きます。
+
 ```json
-{
-  "dataset_type": "video",
-  "cache_dir": "cache/wan-dmd",
-  "resolution_type": "pixel_area",
-  "crop": false,
-  "num_frames": 121,
-  "frame_interval": 1,
-  "resolution": 480,
-  "minimum_image_size": 0,
-  "repeats": 0
-}
+[
+  {
+    "id": "wan-dmd-videos",
+    "type": "local",
+    "dataset_type": "video",
+    "instance_data_dir": "/path/to/videos",
+    "caption_strategy": "textfile",
+    "cache_dir_vae": "cache/wan-dmd/vae",
+    "resolution_type": "pixel_area",
+    "crop": false,
+    "resolution": 480,
+    "minimum_image_size": 0,
+    "repeats": 0,
+    "video": {
+      "num_frames": 121,
+      "frame_interval": 1
+    }
+  },
+  {
+    "id": "wan-dmd-text-embeds",
+    "type": "local",
+    "dataset_type": "text_embeds",
+    "cache_dir": "cache/wan-dmd/text",
+    "default": true
+  }
+]
 ```
 
 > **注記**: Disney データセットは DMD に **不適** です。**使わないでください！** あくまで例示用です。

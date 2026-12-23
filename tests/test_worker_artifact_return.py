@@ -140,6 +140,55 @@ class WorkerOutputArchiveTests(unittest.IsolatedAsyncioTestCase):
                     install_worker_output(archive, output, self.job.job_id)
                 self.assertFalse(list(output.iterdir()))
 
+    async def test_cloudflare_archive_uses_signed_parts_and_the_same_receipt(self):
+        from simpletuner.simpletuner_sdk.server.services import cloudflare_media
+        from simpletuner.simpletuner_sdk.server.services.cloudflare_relay_bridge import CloudflareRelayBridge
+
+        bridge = CloudflareRelayBridge()
+        source = self.root / "model"
+        source.mkdir()
+        (source / "weights.bin").write_bytes(b"learned" * 700000)
+        storage = Mock()
+        storage.generate_presigned_url.return_value = "https://objects.test/blob"
+
+        async def handle(request):
+            if request.url.host == "objects.test":
+                self.assertNotIn("X-Worker-Token", request.headers)
+                self.assertNotIn("X-Relay-Token", request.headers)
+                storage.get_object.return_value = {"Body": io.BytesIO(request.content)}
+                return httpx.Response(200)
+            self.assertEqual(request.headers["X-Relay-Token"], "relay")
+            self.assertLess(len(request.content), 256)
+            import json
+
+            status, reply = await bridge._worker_request(
+                {
+                    "path": request.url.path.removeprefix("/api/workers/"),
+                    "body": json.loads(request.content),
+                    "worker_token": request.headers["X-Worker-Token"],
+                }
+            )
+            return httpx.Response(status, json=reply)
+
+        client = httpx.AsyncClient
+        with (
+            patch.object(cloudflare_media, "relay_bucket", return_value=(storage, "bound")),
+            patch("httpx.AsyncClient", side_effect=lambda **kwargs: client(transport=httpx.MockTransport(handle), **kwargs)),
+        ):
+            await return_worker_outputs(
+                source,
+                orchestrator="https://relay.test",
+                worker_token="lead",
+                relay_headers={"X-Relay-Token": "relay"},
+                job_id=self.job.job_id,
+                still_assigned=lambda: True,
+            )
+        result = await self.repository.get(self.job.job_id)
+        self.assertEqual(
+            (Path(result.metadata["output_directory"]) / "weights.bin").read_bytes(), (source / "weights.bin").read_bytes()
+        )
+        self.assertEqual(storage.delete_object.call_count, 2)
+
     async def test_private_incomplete_archive_cannot_finish_or_publish(self):
         lead = {"X-Worker-Token": "lead"}
         peer = {"X-Worker-Token": "rank-1"}

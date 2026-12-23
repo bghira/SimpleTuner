@@ -110,7 +110,7 @@ Admins queue panel या API से limits अपडेट कर सकते 
 <summary>Example</summary>
 
 ```bash
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{"max_concurrent": 10, "user_max_concurrent": 3}'
 ```
@@ -292,11 +292,11 @@ Active jobs (pending, running, blocked) कभी नहीं हटाई ज�
 
 ```bash
 # 7 दिनों से पुराने entries साफ़ करें
-curl -X POST "http://localhost:8000/api/queue/cleanup?days=7" \
+curl -X POST "http://localhost:8001/api/queue/cleanup?days=7" \
   -H "Authorization: Bearer $ADMIN_TOKEN"
 
 # 90 दिनों से पुराने entries साफ़ करें (quarterly cleanup)
-curl -X POST "http://localhost:8000/api/queue/cleanup?days=90" \
+curl -X POST "http://localhost:8001/api/queue/cleanup?days=90" \
   -H "Authorization: Bearer $ADMIN_TOKEN"
 ```
 
@@ -352,43 +352,9 @@ curl -X POST "http://localhost:8000/api/queue/cleanup?days=90" \
 
 ### Database Schema
 
-Queue और job entries unified SQLite database (`~/.simpletuner/cloud/jobs.db`) में स्टोर होती हैं।
+कतार, जॉब का इतिहास और प्रदाता की सेटिंग `<state root>/cloud/jobs.db` में रखी जाती हैं। सर्वर की स्टेट डायरेक्टरी जानने के लिए [डेटाबेस का स्थान](experimental/cloud/OPERATIONS_TUTORIAL.md#database-location) देखें।
 
-<details>
-<summary>Schema definition</summary>
-
-```sql
-CREATE TABLE queue (
-    id INTEGER PRIMARY KEY,
-    job_id TEXT UNIQUE NOT NULL,
-    user_id INTEGER,
-    team_id TEXT,
-    provider TEXT DEFAULT 'replicate',
-    config_name TEXT,
-    priority INTEGER DEFAULT 10,
-    priority_override INTEGER,
-    status TEXT DEFAULT 'pending',
-    position INTEGER DEFAULT 0,
-    queued_at TEXT NOT NULL,
-    started_at TEXT,
-    completed_at TEXT,
-    estimated_cost REAL DEFAULT 0.0,
-    requires_approval INTEGER DEFAULT 0,
-    approval_id INTEGER,
-    attempt INTEGER DEFAULT 1,
-    max_attempts INTEGER DEFAULT 3,
-    error_message TEXT,
-    metadata TEXT,
-    -- GPU allocation (schema v3)
-    allocated_gpus TEXT,          -- JSON array of device indices, e.g., "[0,1]"
-    job_type TEXT DEFAULT 'cloud', -- "local" or "cloud"
-    num_processes INTEGER DEFAULT 1 -- Number of GPUs required
-);
-```
-
-Migrations startup पर स्वचालित रूप से चलते हैं।
-
-</details>
+`jobs` तालिका में हर जॉब के साथ उसके कतार फ़ील्ड रहते हैं। प्रदाता की सेटिंग `provider_config` में रहती हैं। सर्वर शुरू होने पर स्कीमा माइग्रेशन लागू करता है।
 
 ## Local GPU Concurrency
 
@@ -547,7 +513,7 @@ POST /api/queue/concurrency
 
 ```bash
 # कुल 6 GPUs तक उपयोग करते हुए 2 local jobs की अनुमति दें
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{"local_gpu_max_concurrent": 6, "local_job_max_concurrent": 2}'
 ```
@@ -643,24 +609,7 @@ simpletuner jobs retry wjob-123 --idempotency-key retry-wjob-123 --format json
 
 ### Worker Selection
 
-Jobs worker matching के लिए label requirements specify कर सकते हैं:
-
-```bash
-curl -s -X POST http://localhost:8001/api/queue/submit \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "config_name": "my-config",
-    "target": "worker",
-    "worker_labels": {"gpu_type": "a100*", "location": "us-*"}
-  }'
-```
-
-Labels glob patterns सपोर्ट करते हैं। Scheduler jobs को workers से निम्न आधार पर मैच करता है:
-
-1. Label requirements (सभी match होने चाहिए)
-2. GPU count requirements
-3. Worker availability (IDLE status)
-4. Matching workers में FIFO order
+सबमिट करने वाले खाते के लिए उपलब्ध वर्कर की सूची से ID चुनें। A100 जैसे उम्मीदवारों को क्लाइंट में फ़िल्टर करें। `target: "worker"` के साथ रैंक क्रम में कम से कम एक ID वाली `worker_ids` सूची भेजें। दोनों अनुरोधों में उसी सूची से [पूर्वावलोकन और सबमिशन](api/TUTORIAL.md#select-workers-by-id) करें।
 
 ### Startup Behavior
 
@@ -684,7 +633,7 @@ Queue concurrency limits API के जरिए कॉन्फ़िगर क
 <summary>API configuration example</summary>
 
 ```bash
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{
     "max_concurrent": 5,
@@ -734,7 +683,7 @@ Fair‑share concurrency control की तीसरी परत जोड़�
 <summary>API example</summary>
 
 ```bash
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{
     "max_concurrent": 10,
@@ -794,7 +743,7 @@ Approval rule कॉन्फ़िगरेशन के लिए [Enterprise 
 
 Concurrency limits जाँचें:
 ```bash
-curl http://localhost:8000/api/queue/stats
+curl http://localhost:8001/api/queue/stats
 ```
 
 यदि `running` = `max_concurrent` है, jobs slots के लिए प्रतीक्षा कर रही हैं।
@@ -822,7 +771,7 @@ Queue scheduler started with 5s processing interval
 
 जाँचें कि job complete या fail तो नहीं हुई:
 ```bash
-curl "http://localhost:8000/api/queue?include_completed=true"
+curl "http://localhost:8001/api/queue?include_completed=true"
 ```
 
 </details>

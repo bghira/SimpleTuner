@@ -11,8 +11,10 @@ from transformers import GemmaTokenizer, SiglipTextModel, T5Tokenizer, UMT5Encod
 
 from simpletuner.helpers.configuration.registry import ConfigRegistry, make_default_rule, make_override_rule
 from simpletuner.helpers.data_backend.runtime.context_parallel_sync import get_model_replica_data_info
+from simpletuner.helpers.image_manipulation.pixel_grid import PixelAnalysis
 from simpletuner.helpers.models.common import ImageModelFoundation, ModelTypes, PipelineTypes, PredictionTypes
 from simpletuner.helpers.models.hdit_plus.pipeline import HDiTPlusPipeline
+from simpletuner.helpers.models.hdit_plus.pixel_grid import pixel_grid_variance
 from simpletuner.helpers.models.hdit_plus.router import sample_expert_sigmas
 from simpletuner.helpers.models.hdit_plus.text import (
     SIGLIP_LENGTH,
@@ -33,6 +35,7 @@ PIPELINE_FIELDS = ("prompt_embeds", "prompt_attention_mask", "prompt_embeds_2", 
 
 class HDiTPlus(ImageModelFoundation):
     NAME = "HDiT+"
+    PROGRESS_LOSS_KEYS = ("hdit_grid_loss",)
     MODEL_DESCRIPTION = "Pixel-space hourglass flow transformer"
     PREDICTION_TYPE = PredictionTypes.FLOW_MATCHING
     MODEL_TYPE = ModelTypes.TRANSFORMER
@@ -193,6 +196,12 @@ class HDiTPlus(ImageModelFoundation):
         self.noise_schedule = FlowMatchEulerDiscreteScheduler(shift=self.config.flow_schedule_shift or 1.0)
         return self.config, self.noise_schedule
 
+    analyze_pixel_grid = staticmethod(PixelAnalysis.grid)
+
+    @property
+    def requires_pixel_size(self):
+        return self._checkpoint_config.get("pixel_size") is not None
+
     def supports_conditioning_dataset(self):
         return self.config.model_flavour in {"128px-edit", "128px-edit-dca"} or self._checkpoint_config.get(
             "reference_conditioning", False
@@ -310,7 +319,7 @@ class HDiTPlus(ImageModelFoundation):
 
     def text_embed_cache_context_key(self, metadata, *, prompt=None):
         if prompt and siglip_prompt(prompt) != prompt:
-            return "siglip-high-level-description"
+            return "siglip-high-level-description-umt5-json-v2"
         return super().text_embed_cache_context_key(metadata, prompt=prompt)
 
     def _encode_prompts(self, prompts, is_negative_prompt=False):
@@ -324,7 +333,12 @@ class HDiTPlus(ImageModelFoundation):
             penultimate=self._penultimate_text,
         )
         umt5, umt5_mask = encode_stream(
-            self.tokenizers[1], self.text_encoders[1], prompts, UMT5_LENGTH, penultimate=self._penultimate_text
+            self.tokenizers[1],
+            self.text_encoders[1],
+            prompts,
+            UMT5_LENGTH,
+            penultimate=self._penultimate_text,
+            fit_json=True,
         )
         return dict(zip(TEXT_FIELDS, (siglip, siglip_mask, umt5, umt5_mask), strict=True))
 
@@ -361,6 +375,8 @@ class HDiTPlus(ImageModelFoundation):
                 keep_siglip, keep_umt5 = draw < 0.8, (draw < 0.7) | ((draw >= 0.8) & (draw < 0.9))
             siglip_mask = siglip_mask.to(draw.device) & keep_siglip
             umt5_mask = umt5_mask.to(draw.device) & keep_umt5
+        if self.requires_pixel_size:
+            batch["pixel_size"] = batch["pixel_size"].to(self.accelerator.device)
         batch["hdit_conditioning"] = siglip, siglip_mask, umt5, umt5_mask
         return batch
 
@@ -393,12 +409,16 @@ class HDiTPlus(ImageModelFoundation):
             and getattr(model_cfg, "expert_routing", "learned") == "learned"
         ):
             router_kwargs["routing_target"] = prepared_batch["latents"]
+        pixel_size = prepared_batch.get("pixel_size")
+        if pixel_size is None:
+            pixel_size = getattr(model_cfg, "pixel_size", None)
         clean = self.model(
             image,
             sigma,
             *prepared_batch["hdit_conditioning"],
             hidden_states_buffer=states,
             reference=prepared_batch.get("conditioning_latents"),
+            pixel_size=pixel_size,
             return_loop_predictions=supervise,
             **router_kwargs,
         )
@@ -408,6 +428,9 @@ class HDiTPlus(ImageModelFoundation):
             "model_prediction": self.MODEL_CLASS.velocity(image, clean[-1] if supervise else clean, sigma),
             "hidden_states_buffer": states,
         }
+        if supervise and pixel_size is not None:
+            # Keep one value per noise draw so XM gathers only the winning penalty.
+            output["hdit_grid_variance"] = pixel_grid_variance(clean, pixel_size)
         if router_kwargs:
             output["hdit_router_loss"] = router_loss
         if supervise and len(clean) > 1:
@@ -418,6 +441,11 @@ class HDiTPlus(ImageModelFoundation):
 
     def loss_with_logs(self, prepared_batch, model_output, apply_conditioning_mask=True):
         loss, logs = super().loss_with_logs(prepared_batch, model_output, apply_conditioning_mask)
+        if "hdit_grid_variance" in model_output:
+            scale = self.MODEL_CLASS.velocity_scale(prepared_batch["sigmas"]).flatten()
+            grid_loss = (model_output["hdit_grid_variance"] / scale.square()).mean()
+            loss = loss + grid_loss
+            logs = {**(logs or {}), "hdit_grid_loss": grid_loss.detach()}
         if "hdit_router_loss" in model_output:
             router_loss = model_output["hdit_router_loss"]
             loss = loss + 0.01 * router_loss

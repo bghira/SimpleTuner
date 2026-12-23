@@ -48,7 +48,6 @@ Cross-frame Representation Alignment（CREPA）は動画モデル向けの軽量
 - `crepa_normalize_by_frames`: クリップ長に対して損失スケールを安定化（既定）。長いクリップにより大きく寄与させたい場合は無効化。
 - `crepa_drop_vae_encoder`: 潜在の**デコードのみ**を行う場合のメモリ削減（ピクセルをエンコードする場合は危険）。
 - `crepa_adjacent_distance=0`: フレームごとの REPA* のように動作（隣接補助なし）。距離減衰には `crepa_adjacent_tau` を併用。
-- `crepa_cumulative_neighbors=true`（設定のみ）: 近傍だけでなく `1..d` の全オフセットを使用。
 - `crepa_use_backbone_features=true`: 外部エンコーダを使わず、より深い Transformer ブロックへの整合に切り替え。教師は `crepa_teacher_block_index` で指定。
 - エンコーダサイズ: VRAM が厳しければ `dinov2_vits14` + `224` にダウン。品質重視なら `dinov2_vitg14` + `518`。
 

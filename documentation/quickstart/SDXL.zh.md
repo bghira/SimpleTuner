@@ -22,11 +22,7 @@ apt -y install python3.13 python3.13-venv
 
 #### 容器镜像依赖
 
-对于 Vast、RunPod 和 TensorDock（以及其他平台），在 CUDA 12.2-12.8 镜像上可以使用以下命令启用 CUDA 扩展编译：
-
-```bash
-apt -y install nvidia-cuda-toolkit
-```
+如果需要编译 CUDA 扩展，请参阅 [CUDA 工具链配置](../INSTALL.zh.md#cuda-extensions)。
 
 ### 安装
 
@@ -91,7 +87,7 @@ popd
   "output_dir": "output/models",
   "validation_resolution": "1024x1024,1280x768",
   "validation_guidance": 3.4,
-  "use_gradient_checkpointing": true,
+  "gradient_checkpointing": true,
   "learning_rate": 1e-4
 }
 ```
@@ -107,7 +103,7 @@ popd
 - `validation_guidance` - 使用您在推理时习惯使用的值。设置在 `4.2` 到 `6.4` 之间。
 - `sdxl_validation_pipeline_mode` - 常规验证保持 `trained-stage`。使用 `full-pipeline` 可通过 SDXL base/refiner split 进行验证：stage 1 以 latent 输出运行到 `1 - refiner_training_strength`，然后 stage 2 从同一边界继续。
   - 只训练一个 stage 时，`sdxl_validation_stage1_model` 和 `sdxl_validation_stage2_model` 可覆盖验证中作为 peer stage 使用的固定 base/refiner checkpoint。
-- `use_gradient_checkpointing` - 除非您有大量 VRAM 并想牺牲一些来加快速度，否则这应该是 `true`。
+- `gradient_checkpointing` - 除非您有大量 VRAM 并想牺牲一些来加快速度，否则这应该是 `true`。
 - `learning_rate` - `1e-4` 对于低秩网络来说相当常见，但如果您注意到任何"烧焦"或早期过度训练，`1e-5` 可能是更保守的选择。
 
 如果使用 Mac M 系列机器，还有一些额外设置：

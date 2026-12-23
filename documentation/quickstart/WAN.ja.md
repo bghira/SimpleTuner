@@ -87,11 +87,7 @@ apt -y install python3.13 python3.13-venv
 
 #### コンテナイメージの依存関係
 
-Vast、RunPod、TensorDock(など)の場合、以下はCUDA 12.2-12.8イメージでCUDA拡張のコンパイルを有効にするために動作します:
-
-```bash
-apt -y install nvidia-cuda-toolkit
-```
+CUDA 拡張機能をコンパイルする場合は、[CUDA ツールチェーンの設定](../INSTALL.ja.md#cuda-extensions)を参照してください。
 
 ### インストール
 
@@ -735,7 +731,7 @@ Hugging Face Hub上の一部のファインチューンされたモデルには�
     "pretrained_model_name_or_path": "Wan-AI/Wan2.1-T2V-1.3B-Diffusers",
     "pretrained_transformer_model_name_or_path": "path/to-the-other-model",
     "pretrained_vae_model_name_or_path": "Wan-AI/Wan2.1-T2V-1.3B-Diffusers",
-    "pretrained_transformer_subfolder": "none",
+    "pretrained_transformer_subfolder": "none"
 }
 ```
 </details>

@@ -952,6 +952,7 @@
                value="{{ field_value }}"
                {% if field.min is defined %}min="{{ field.min }}"{% endif %}
                {% if field.max is defined %}max="{{ field.max }}"{% endif %}
+               {% if field.validation_context %}hx-vals='{{ field.validation_context | tojson }}'{% endif %}
                {% if field.step is defined %}step="{{ field.step }}"{% endif %}
                {% if field.placeholder %}placeholder="{{ field.placeholder }}"{% endif %}
                {% if field.disabled %}disabled{% endif %}
@@ -1084,18 +1085,10 @@ select[multiple] {
     border: 1px solid rgba(148, 163, 184, 0.4);
     display: flex;
     align-items: center;
-    padding-right: 2.5rem;
-    position: relative;
+    gap: 0.5rem;
     text-align: left;
     font-family: var(--bs-font-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace);
     font-size: 0.9rem;
-}
-
-.dataset-dropdown .dataset-toggle::after {
-    position: absolute;
-    right: 1rem;
-    top: 50%;
-    transform: translateY(-50%);
 }
 
 .dataset-dropdown .dataset-toggle:hover,
@@ -1108,6 +1101,7 @@ select[multiple] {
 
 .dataset-dropdown .dataset-toggle-label {
     display: flex;
+    gap: 0.5rem;
     justify-content: space-between;
     align-items: center;
     width: 100%;
@@ -1118,6 +1112,9 @@ select[multiple] {
 .dataset-dropdown .dataset-env {
     font-weight: 600;
     flex: 0 0 auto;
+    max-width: 50%;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
 }
 

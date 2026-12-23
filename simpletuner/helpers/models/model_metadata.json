@@ -382,6 +382,15 @@
         "name": "PixArt Sigma",
         "prediction_type": "epsilon"
     },
+    "qwen4": {
+        "class_name": "Qwen4",
+        "flavour_choices": [
+            "35b-a3b"
+        ],
+        "module_path": "simpletuner.helpers.models.qwen4.model",
+        "name": "Qwen4",
+        "prediction_type": "autoregressive_next_token"
+    },
     "qwen_image": {
         "class_name": "QwenImage",
         "flavour_choices": [

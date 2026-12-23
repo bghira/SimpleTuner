@@ -3,11 +3,27 @@ import unittest
 import torch
 
 from simpletuner.helpers.models.heartmula import modeling_heartmula
+from simpletuner.helpers.models.heartmula.codec.sq_codec import Snake1d
 from simpletuner.helpers.models.heartmula.configuration_heartmula import HeartMuLaConfig
 from simpletuner.helpers.models.heartmula.model import HeartMuLa
 from simpletuner.helpers.models.heartmula.modeling_heartmula import HeartMuLaModel
 from simpletuner.helpers.training.explorative_modeling import ExplorativeModelingConfig
 from simpletuner.helpers.utils.hidden_state_buffer import HiddenStateBuffer
+
+
+class HeartCodecTests(unittest.TestCase):
+    def test_snake_preserves_channel_geometry_and_gradients(self):
+        layer = Snake1d(2).double()
+        with torch.no_grad():
+            layer.alpha[0, 1] = 0.5
+        x = torch.linspace(-1, 1, 24, dtype=torch.float64).reshape(1, 2, 3, 4).requires_grad_()
+        alpha = layer.alpha.unsqueeze(-1)
+        expected = x + torch.sin(alpha * x).square() / (alpha + 1e-9)
+        result = layer(x)
+        torch.testing.assert_close(result, expected)
+        actual_grad = torch.autograd.grad(result.sum(), (x, layer.alpha))
+        expected_grad = torch.autograd.grad(expected.sum(), (x, layer.alpha))
+        torch.testing.assert_close(actual_grad, expected_grad)
 
 
 class HeartMuLaNextLatXmTests(unittest.TestCase):
@@ -35,6 +51,19 @@ class HeartMuLaNextLatXmTests(unittest.TestCase):
             audio_num_codebooks=2,
         )
         return HeartMuLaModel(config)
+
+    def test_validation_weights_loss_by_supervised_audio_frames(self):
+        heartmula = HeartMuLa.__new__(HeartMuLa)
+        heartmula.xm_config = ExplorativeModelingConfig.from_config({})
+        tokens = torch.zeros(1, 4, 3, dtype=torch.long)
+        mask = torch.ones_like(tokens, dtype=torch.bool)
+        batch = {"tokens": tokens, "audio_frame_mask": torch.tensor([[True, False, True, True]])}
+        output = self._tiny_model().eval()(tokens=tokens, tokens_mask=mask)
+        heartmula.model_predict = lambda prepared: output
+        loss, count, correct = heartmula.evaluate_tokens(batch, None)
+        self.assertEqual(count, 2)
+        self.assertAlmostEqual(loss / count, heartmula.loss(batch, output).item())
+        self.assertIsNone(correct)
 
     def test_forward_captures_backbone_layer_hidden_states(self):
         model = self._tiny_model()

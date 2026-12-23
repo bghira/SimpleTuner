@@ -15,7 +15,8 @@ Replicate is a cloud platform for running ML models. SimpleTuner uses Replicate'
    simpletuner server
    ```
 3. In **Cloud → Replicate**, click the plug icon to test the API connection. Finish setup and choose a default GPU model and count under **Training defaults**.
-4. Choose **Run → Replicate**. Confirm your default or select different hardware for this job. Review costs and uploads before submitting. SimpleTuner checks the selected training configuration before uploading data. Fix any errors and submit again. Warnings allow the job to proceed.
+4. Choose **Run → Replicate**. Confirm the saved hardware profile or pick a different profile for this run, then select **Continue**.
+5. Review the estimated cost, dataset uploads and delivery settings. Choose **Submit Job** on the last wizard step or **Submit** in Quick mode. SimpleTuner validates the selected training configuration before uploading data. Fix errors before resubmitting. Warnings allow the job to proceed.
 
 To use a personal key instead, save it under **Cloud → Replicate → Account → My API Credentials** with the **Replicate** provider. A single active key is picked up automatically, whatever its name. If you have several Replicate keys, name the one you want to use `api_token`. Without a selected personal key, SimpleTuner can still use the shared server token.
 
@@ -50,7 +51,7 @@ See [Replicate Security Docs](https://replicate.com/docs/reference/security) for
 | H100 | 80GB | See Replicate pricing | Large models, full fine-tuning |
 | L40S | 48GB | See Replicate pricing | Smaller LoRA training |
 
-**Don’t ask again** skips the hardware prompt and uses your default on future runs. You still review each job before submission. To restore the prompt, enable **Confirm hardware on Run** under **Cloud → Replicate → Training defaults**.
+**Don’t ask again** uses your saved default for future runs and still opens job review. To restore the prompt, turn on **Confirm hardware on Run** in **Cloud → Replicate → Training defaults**.
 
 You can also select a profile from the CLI.
 

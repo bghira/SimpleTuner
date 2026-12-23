@@ -362,6 +362,7 @@ def delete_all_model_caches(accelerator) -> int:
 
 
 class PipelineTypes(Enum):
+    LANGUAGE = "language"
     IMG2IMG = "img2img"
     TEXT2IMG = "text2img"
     TEXT2AUDIO = "text2audio"
@@ -431,6 +432,8 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
     """
 
     MODEL_LICENSE = "other"
+    # Keep the loss reduction columns identical across ranks, even when a metric is absent locally.
+    PROGRESS_LOSS_KEYS: tuple[str, ...] = ()
     CONTROLNET_LORA_STATE_DICT_PREFIX = "controlnet"
     MAXIMUM_CANVAS_SIZE = None
     SUPPORTS_LORA = None
@@ -968,6 +971,10 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
                 normalized.append(candidate)
 
         return normalized or None
+
+    @staticmethod
+    def lycoris_preset(settings):
+        return settings.get("apply_preset")
 
     def get_lora_target_layers(self):
         manual_targets = self._get_peft_lora_target_modules()
@@ -3746,6 +3753,9 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
     def before_accelerator_prepare(self):
         pass
 
+    def training_step_context(self):
+        return contextlib.nullcontext()
+
     @contextlib.contextmanager
     def regional_compilation_context(self):
         """Select declared repeated blocks instead of Accelerate's auxiliary regions."""
@@ -4196,6 +4206,7 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
         full_ramtorch: bool = False,
         percent: Optional[float] = None,
         force: bool = False,
+        prefetch_root: Optional[torch.nn.Module] = None,
     ) -> int:
         """
         Apply RamTorch to a module's layers.
@@ -4203,6 +4214,7 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
         Args:
             module: The module to apply RamTorch to.
             component_label: Label for logging.
+            prefetch_root: Module whose forward executes the layers if module is a passive container.
             target_patterns: Optional patterns to filter which Linear layers to convert.
             full_ramtorch: If True, convert all supported layer types (Linear, Embedding,
                           Conv, LayerNorm) to bouncing versions. If False, only Linear.
@@ -4217,6 +4229,8 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
         use_full_ramtorch = full_ramtorch and self._ramtorch_extensions_enabled()
         # Check if sync hooks are enabled (default True, disabled via --ramtorch_disable_sync_hooks)
         use_sync_hooks = self._ramtorch_sync_hooks_enabled()
+        if prefetch_root is None:
+            prefetch_root = module
 
         try:
             if use_full_ramtorch:
@@ -4237,7 +4251,7 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
                 if use_sync_hooks:
                     from simpletuner.helpers.ramtorch_extensions import add_ramtorch_prefetch_hooks, add_ramtorch_sync_hooks
 
-                    prefetch_hooks = add_ramtorch_prefetch_hooks(module, component_label=component_label)
+                    prefetch_hooks = add_ramtorch_prefetch_hooks(prefetch_root, component_label=component_label)
                     if not prefetch_hooks:
                         sync_hooks = add_ramtorch_sync_hooks(module)
                 if total:
@@ -4305,7 +4319,7 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
                             add_ramtorch_sync_hooks,
                         )
 
-                        prefetch_hooks = add_ramtorch_prefetch_hooks(module, component_label=component_label)
+                        prefetch_hooks = add_ramtorch_prefetch_hooks(prefetch_root, component_label=component_label)
                         if prefetch_hooks:
                             logger.info(
                                 "Applied RamTorch to %s Linear layers on %s, %d prefetch hooks.",
@@ -6889,6 +6903,7 @@ class ImageModelFoundation(ImagePromptUpsamplingMixin, PipelineSupportMixin, Vae
                 latents=prepared_batch.get("latents"),
                 vae=self.get_vae(),
                 frame_features=crepa_frame_features,
+                sigmas=prepared_batch.get("mixflow_interpolation_sigmas", prepared_batch.get("sigmas")),
                 step=StateTracker.get_global_step(),
             )
             if crepa_loss is not None:

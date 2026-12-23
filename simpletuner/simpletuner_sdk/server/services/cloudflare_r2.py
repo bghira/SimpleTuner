@@ -55,3 +55,53 @@ async def provision_bucket_key(client, account, jurisdiction, bucket, name):
         )
     )["result"]
     return token["id"], hashlib.sha256(token["value"].encode()).hexdigest()
+
+
+VALIDATION_LIFECYCLE_RULE_ID = "simpletuner-validation-retention"
+
+
+async def set_validation_lifecycle_rule(
+    client,
+    account: str,
+    jurisdiction: Jurisdiction,
+    bucket: str,
+    retention_days: int,
+    *,
+    prefix: str = "validations/",
+) -> dict:
+    """Configure or remove the R2 object expiration lifecycle rule for validation media."""
+    if not isinstance(retention_days, int) or isinstance(retention_days, bool) or not 0 <= retention_days <= 3650:
+        raise ValueError("Validation retention must be between 0 (disabled) and 3650 days.")
+
+    headers = {"cf-r2-jurisdiction": jurisdiction}
+    path = f"accounts/{account}/r2/buckets/{bucket}/lifecycle"
+    current = await api_request(client, "GET", path, headers=headers)
+    result = current.get("result")
+    rules = result.get("rules") if isinstance(result, dict) else None
+    if not isinstance(rules, list) or not all(isinstance(rule, dict) and isinstance(rule.get("id"), str) for rule in rules):
+        raise TunnelError("Could not read the existing R2 lifecycle rules.")
+    existing_rules = [rule for rule in rules if rule["id"] != VALIDATION_LIFECYCLE_RULE_ID]
+
+    if retention_days > 0:
+        existing_rules.append(
+            {
+                "id": VALIDATION_LIFECYCLE_RULE_ID,
+                "enabled": True,
+                "conditions": {"prefix": prefix},
+                "deleteObjectsTransition": {
+                    "condition": {
+                        "type": "Age",
+                        "maxAge": retention_days * 86400,
+                    }
+                },
+            }
+        )
+
+    await api_request(client, "PUT", path, headers=headers, json={"rules": existing_rules})
+    return {
+        "bucket": bucket,
+        "jurisdiction": jurisdiction,
+        "prefix": prefix,
+        "retention_days": retention_days,
+        "enabled": retention_days > 0,
+    }

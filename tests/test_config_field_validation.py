@@ -210,6 +210,25 @@ class TestValidationStartFields(unittest.TestCase):
 
 
 class TestIrepaFields(unittest.TestCase):
+    def test_sigma_scaling_is_opt_in_with_fractional_cli_values(self):
+        import argparse
+
+        from simpletuner.helpers.configuration.cmd_args import _add_argument_from_field
+        from simpletuner.simpletuner_sdk.server.services.field_registry.registry import FieldRegistry
+
+        parser = argparse.ArgumentParser()
+        registry = FieldRegistry()
+        for field in ("crepa_sigma_scaling", "crepa_sigma_min", "crepa_sigma_max", "crepa_sigma_floor"):
+            _add_argument_from_field(parser, registry.get_field(field))
+        defaults = parser.parse_args([])
+        self.assertFalse(defaults.crepa_sigma_scaling)
+        self.assertEqual((defaults.crepa_sigma_min, defaults.crepa_sigma_max, defaults.crepa_sigma_floor), (0.6, 0.8, 0.1))
+        args = parser.parse_args(
+            ["--crepa_sigma_scaling", "--crepa_sigma_min", "0.35", "--crepa_sigma_max", "0.9", "--crepa_sigma_floor", "0"]
+        )
+        self.assertTrue(args.crepa_sigma_scaling)
+        self.assertEqual((args.crepa_sigma_min, args.crepa_sigma_max, args.crepa_sigma_floor), (0.35, 0.9, 0.0))
+
     def test_irepa_fields_are_model_neutral(self):
         from simpletuner.simpletuner_sdk.server.services.field_registry.registry import FieldRegistry
         from simpletuner.simpletuner_sdk.server.services.field_registry.types import FieldType

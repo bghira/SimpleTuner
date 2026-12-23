@@ -66,13 +66,14 @@ push_image=1
 include_legacy="${INCLUDE_LEGACY_ADVANCED_TRAINER:-0}"
 image_tag="${COG_IMAGE_TAG:-$(default_tag)}"
 copy_method="${COG_COPY_METHOD:-cog}"
-declare -a cog_build_args=()
+declare -a cog_build_args=(--use-cuda-base-image=false)
 declare -a targets=()
 
 if [[ -n "${COG_BUILD_ARGS:-}" ]]; then
   # Intentional shell-style splitting for simple flags such as "--no-cache".
   # Use repeated --cog-arg when values contain spaces.
-  read -r -a cog_build_args <<< "${COG_BUILD_ARGS}"
+  read -r -a extra_args <<< "${COG_BUILD_ARGS}"
+  cog_build_args+=("${extra_args[@]}")
 fi
 
 while [[ $# -gt 0 ]]; do

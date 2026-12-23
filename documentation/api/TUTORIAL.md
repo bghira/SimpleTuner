@@ -43,8 +43,9 @@ For production usage, you can configure the bind address and port:
 
 | Option | Environment Variable | Default | Description |
 |--------|---------------------|---------|-------------|
-| `--host` | `SIMPLETUNER_HOST` | `0.0.0.0` | Address to bind the server to (use `127.0.0.1` behind reverse proxy) |
+| `--host` | `SIMPLETUNER_HOST` | `127.0.0.1` | Address to bind the server to (use `0.0.0.0` only when remote access is intended) |
 | `--port` | `SIMPLETUNER_PORT` | `8001` | Port to bind the server to |
+| `--allow-remote-single-user` | `SIMPLETUNER_ALLOW_REMOTE_SINGLE_USER` | disabled | Allow unauthenticated single-user admin access from non-loopback clients. Leave disabled behind a reverse proxy: proxied requests are never trusted for single-user access, so create a real admin account instead |
 
 <details>
 <summary><b>Production Deployment Options (TLS, Reverse Proxy, Systemd, Docker)</b></summary>
@@ -132,7 +133,7 @@ WantedBy=multi-user.target
 version: '3.8'
 services:
   simpletuner:
-    image: ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
+    image: ghcr.io/bghira/simpletuner:5.2.0-cu132-vast.1
     command: simpletuner server --host 0.0.0.0 --port 8001
     deploy:
       resources:
@@ -535,7 +536,8 @@ curl -s http://localhost:8001/api/configs/pixart-api-demo \
       "--cache_dir_vae": "/data/cache/vae/pixart",
       "--seed": 1337,
       "--resume_from_checkpoint": "latest",
-      "--base_model_precision": "bf16",
+      "--base_model_precision": "no_change",
+      "--mixed_precision": "bf16",
       "--dataloader_prefetch": true,
       "--report_to": "none",
       "--checkpoints_total_limit": 4,
@@ -696,7 +698,6 @@ curl -s http://localhost:8001/api/configs/kontext-api-demo \
       "--lora_rank": 16,
       "--lora_dropout": 0.05,
       "--conditioning_multidataset_sampling": "combined",
-      "--clip_skip": 2,
       "--data_backend_config": "kontext-api-demo/multidatabackend.json"
     }' > /tmp/kontext-config.json
 
@@ -845,8 +846,11 @@ If you have remote GPU machines registered as workers (see [Worker Orchestration
 
 ### Check available workers
 
+Use the same authenticated account to list workers and submit the job. In these examples, set `SIMPLETUNER_API_KEY` to an API key for that account with `job.submit` permission.
+
 ```bash
-curl -s http://localhost:8001/api/admin/workers | jq '.workers[] | {name, status, gpu_name: .gpu_info.name, gpu_count: .gpu_info.count}'
+curl --fail-with-body -sS http://localhost:8001/api/training/launch-workers \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" | jq '.[] | {id, name, gpu, status}'
 ```
 
 ### Submit to a specific target
@@ -877,23 +881,34 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
   }'
 ```
 
-### Select workers by label
+### Select workers by ID {#select-workers-by-id}
 
-Workers can have labels for filtering (e.g., GPU type, location, team):
+Filter the launch inventory in your client. For example, select entries whose `gpu` contains `A100`. If there are no matches, stop or review a different selection.
 
 ```bash
-curl -s -X POST http://localhost:8001/api/queue/submit \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "config_name": "my-training-config",
-    "target": "worker",
-    "worker_labels": {"gpu_type": "a100*", "team": "nlp"}
-  }'
+curl --fail-with-body -sS http://localhost:8001/api/training/launch-workers \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" | jq '.[] | select((.gpu // "") | contains("A100")) | {id, name, gpu, status}'
 ```
 
-Labels support glob patterns (`*` matches any characters).
+Replace `WORKER_ID` with an ID from the matching entries. For a multi-node launch, include each selected ID once, in machine-rank order starting at rank 0. Preview the exact group before submitting:
 
-### Request a durable worker checkpoint
+```bash
+curl --fail-with-body -sS -X POST http://localhost:8001/api/queue/submit \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"config_name": "my-training-config", "target": "worker", "worker_ids": ["WORKER_ID"], "preview_workers": true}' | jq
+```
+
+Check the response for `success: true`, confirm the worker names and ranks in `reason`, and review any `disk_warnings`. A preview checks placement without queuing a job or starting a stopped instance. `on_demand` means submission can start a paid GPU. Review the provider's rate before proceeding. Submit the same selection with `preview_workers` omitted only when you intend to launch. A busy selected group waits together. Preview again if you change the IDs.
+
+```bash
+curl --fail-with-body -sS -X POST http://localhost:8001/api/queue/submit \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"config_name": "my-training-config", "target": "worker", "worker_ids": ["WORKER_ID"]}' | jq
+```
+
+### Request a durable worker checkpoint {#request-a-durable-worker-checkpoint}
 
 To save a resumable checkpoint outside the worker, configure exactly one external S3-compatible destination in the job's `publishing_config`. The worker and its replacement need access to that destination. Use an up-to-date worker agent.
 
@@ -915,7 +930,7 @@ The response includes `checkpoint_request_id`. Poll `GET /api/cloud/jobs/<job_id
 - `GET /api/queue/stats` – queue statistics including local GPU allocation
 - `POST /api/queue/submit` – submit a local or worker job with GPU-aware queuing
 - `POST /api/queue/concurrency` – update cloud and local concurrency limits
-- `GET /api/admin/workers` – list registered workers and their status
+- `GET /api/training/launch-workers` – Authorized worker inventory
 
 ## Where to go next
 

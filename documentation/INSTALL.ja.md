@@ -7,7 +7,7 @@
 CUDA 13.2 対応のドライバーを備え、Docker から NVIDIA GPU を利用できる Linux x86-64 ホストで、[ビルド済みの SimpleTuner イメージ](https://ghcr.io/bghira/simpletuner)を取得します。
 
 ```bash
-docker pull ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
+docker pull ghcr.io/bghira/simpletuner:5.2.0-cu132-vast.1
 ```
 
 WebUI の起動方法は [Docker ガイド](DOCKER.ja.md)を参照してください。Windows では WSL2 で Docker を使用します。
@@ -39,6 +39,10 @@ pip install 'simpletuner[dev]'
 ROCm extra は ROCm 10.0 向けの PyTorch 2.15.0 と Python のみの TorchAO 0.17.0 wheel（`+cpu`）を選択します。TorchAO の PyTorch/Triton 演算は引き続き AMD GPU 上で動作します。PyTorch が対応する `triton-rocm` パッケージをインストールするため、通常の `triton` を併せてインストールしないでください。
 
 `cuda` と `cuda13` の extras には、KohakuFA-CuTe に必要な CUTLASS DSL、TVM FFI、Ninja が含まれています。C++20 コンパイラを用意してください。拡張機能は初回使用時にビルドされます。
+
+#### CUDA 拡張機能 {#cuda-extensions}
+
+CUDA 拡張機能をコンパイルする場合は、CUDA 開発用イメージを使うか、`torch.version.cuda` と一致する CUDA Toolkit をインストールします。SimpleTuner 5.2.0 の `cuda` と `cuda13` は CUDA 13.2 用の wheel をインストールするため、CUDA 13.2 のツールキットを使ってください。`nvcc` を `PATH` に追加し、ビルドにツールキットの場所が必要なら `CUDA_HOME` を設定します。
 
 #### Transformer Engine FP8
 
@@ -122,26 +126,14 @@ popd
 
 #### マルチ GPU トレーニング {#multiple-gpu-training}
 
-SimpleTuner には、WebUI を通じた**自動 GPU 検出と設定**が含まれるようになりました。初回ロード時に、GPU を検出して Accelerate を自動的に設定するオンボーディング手順がガイドされます。
+初回起動時に、WebUI の **GPU Configuration** に検出したデバイスが表示されます。ローカルでのトレーニングに使うモードを **GPU Launch Strategy** で選択します。
 
-##### WebUI 自動検出(推奨)
+- **Single GPU only**. トレーニングプロセスを 1 つ起動します。
+- **Auto-detect available GPUs**. 検出した GPU を使用します。
+- **Choose GPUs manually**. GPU の ID を選択します。デバイスが検出されない場合はプロセス数を指定できます。
+- **Use the GPU count specified in each environment**. トレーニング環境に保存した GPU 数を使用します。
 
-WebUI を初めて起動するか、`simpletuner configure` を使用すると、「Accelerate GPU Defaults」オンボーディング手順が表示されます:
-
-1. **自動検出**: システム上の利用可能な全 GPU を検出
-2. **GPU 詳細の表示**: 名前、メモリ、デバイス ID を含む
-3. **最適設定の推奨**: マルチ GPU トレーニング用の最適設定を推奨
-4. **3つの設定モードを提供:**
-
-   - **オートモード**(推奨): 検出された全 GPU を最適なプロセス数で使用
-   - **マニュアルモード**: 特定の GPU を選択するか、カスタムプロセス数を設定
-   - **無効モード**: シングル GPU トレーニングのみ
-
-**仕組み:**
-- システムは CUDA/ROCm 経由で GPU ハードウェアを検出
-- 利用可能なデバイスに基づいて最適な `--num_processes` を計算
-- 特定の GPU が選択されている場合、自動的に `CUDA_VISIBLE_DEVICES` を設定
-- 将来のトレーニング実行のために設定を保存
+既定値は **Settings → GPU Workers → Local GPU defaults** で変更できます。環境の **Hardware** タブで **Use global defaults** を有効にしておくと、その設定が適用されます。環境ごとに GPU 数や GPU ID を指定するには、チェックを外してください。Settings では、環境ごとの GPU 数を使うモードは **Use the GPU count from each environment** と表示されます。
 
 ##### 手動設定
 
@@ -156,7 +148,7 @@ WebUI を使用しない場合、`config.json` で GPU の可視性を直接制�
 
 これにより、トレーニングは GPU 0、1、2 に制限され、3 つのプロセスが起動されます。
 
-3. `--report_to='wandb'`(デフォルト)を使用している場合、以下は統計情報のレポートに役立ちます:
+3. 外部トラッキングの既定値は `report_to: "none"` です。Weights & Biases を使うには、`config.json` に `"report_to": "wandb"` を設定するか、`--report_to=wandb` を指定してログインします。
 
 ```bash
 wandb login
@@ -166,7 +158,7 @@ API キーを見つけて設定するために、表示される指示に従っ�
 
 完了すると、すべてのトレーニングセッションと検証データが Weights & Biases で利用可能になります。
 
-> ℹ️ Weights & Biases または Tensorboard のレポートを完全に無効にしたい場合は、`--report-to=none` を使用してください
+> ℹ️ Weights & Biases または Tensorboard のレポートを完全に無効にしたい場合は、`--report_to=none` を使用してください
 
 
 4. simpletuner でトレーニングを開始します。ログは `debug.log` に書き込まれます

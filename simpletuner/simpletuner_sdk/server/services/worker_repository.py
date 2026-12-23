@@ -24,7 +24,7 @@ from .cloud.storage.base import BaseSQLiteStore, get_default_db_path
 logger = logging.getLogger(__name__)
 
 # Schema version for this repository
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 
 class WorkerRepository(BaseSQLiteStore):
@@ -73,7 +73,8 @@ class WorkerRepository(BaseSQLiteStore):
                     power_session TEXT,
                     vast_rental TEXT,
                     gpu_circuit_breaker_enabled INTEGER NOT NULL DEFAULT 1,
-                    gpu_slowdown_polls INTEGER NOT NULL DEFAULT 1
+                    gpu_slowdown_polls INTEGER NOT NULL DEFAULT 1,
+                    transport TEXT NOT NULL DEFAULT 'inherit'
                 )
             """
             )
@@ -193,6 +194,11 @@ class WorkerRepository(BaseSQLiteStore):
                 "AND bound_job_id IS NULL"
             )
 
+        if from_version < 13 <= to_version:
+            columns = {row["name"] for row in cursor.execute("PRAGMA table_info(workers)")}
+            if "transport" not in columns:
+                cursor.execute("ALTER TABLE workers ADD COLUMN transport TEXT NOT NULL DEFAULT 'inherit'")
+
     def issue_enrollment(self, name: str, user_id: int) -> tuple[str, str]:
         """Issue a ten-minute ticket. Unused tickets never appear in the worker inventory."""
         ticket = "st_enroll_" + secrets.token_urlsafe(32)
@@ -264,8 +270,8 @@ class WorkerRepository(BaseSQLiteStore):
                         worker_id, name, worker_type, status, token_hash, user_id,
                         gpu_info, provider, labels, current_job_id, last_heartbeat, connected_at, created_at,
                         distributed_address_override, gpu_ids, drain_requested, revision, session_id, update_enabled,
-                        source_update, gpu_circuit_breaker_enabled, gpu_slowdown_polls, package_version, code_revision, vast_rental, bound_job_id
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        source_update, gpu_circuit_breaker_enabled, gpu_slowdown_polls, package_version, code_revision, vast_rental, bound_job_id, transport
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                     (
                         worker.worker_id,
@@ -294,6 +300,7 @@ class WorkerRepository(BaseSQLiteStore):
                         worker.code_revision,
                         json.dumps(worker.vast_rental) if worker.vast_rental else None,
                         worker.bound_job_id,
+                        worker.transport or "inherit",
                     ),
                 )
                 conn.commit()
@@ -772,6 +779,7 @@ class WorkerRepository(BaseSQLiteStore):
             labels=labels,
             current_job_id=row["current_job_id"],
             bound_job_id=row["bound_job_id"],
+            transport=(row["transport"] if "transport" in row.keys() and row["transport"] else "inherit"),
             last_heartbeat=last_heartbeat,
             connected_at=connected_at,
             created_at=created_at,

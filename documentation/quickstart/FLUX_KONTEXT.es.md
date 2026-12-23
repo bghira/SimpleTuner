@@ -138,7 +138,7 @@ En tu `config.json` deberías agregar:
 
 ```json
 {
-  "eval_dataset_id": "edited-images",
+  "eval_dataset_id": "edited-images"
 }
 ```
 </details>

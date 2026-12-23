@@ -260,9 +260,10 @@ simpletuner train env=acestep-training-demo
 
 - 启用：`lyrics_embedder_train: true`
 - 可选覆盖项（否则复用主优化器/调度器）：
-  - `lyrics_embedder_lr`
   - `lyrics_embedder_optimizer`
   - `lyrics_embedder_lr_scheduler`
+
+在 SimpleTuner 5.2.0 中，请省略 `lyrics_embedder_lr`，让嵌入器使用 `learning_rate` 作为初始学习率。下方的可选优化器和调度器仍然可用。在支持为 `lyrics_embedder_lr` 设置小数的版本中，可将其设为 `5e-5`，为嵌入器单独指定初始学习率。
 
 示例片段：
 
@@ -272,7 +273,6 @@ simpletuner train env=acestep-training-demo
 ```json
 {
   "lyrics_embedder_train": true,
-  "lyrics_embedder_lr": 5e-5,
   "lyrics_embedder_optimizer": "torch-adamw",
   "lyrics_embedder_lr_scheduler": "cosine_with_restarts"
 }

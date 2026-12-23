@@ -25,9 +25,9 @@ Provider कॉन्फ़िगर होने के बाद:
 
 1. `http://localhost:8001` खोलें और **Cloud** tab पर जाएँ
 2. API कुंजी जाँचने के लिए **Replicate → Account** खोलें।
-3. Model/Training/Dataloader tabs में training कॉन्फ़िगर करें
-4. **Run → Replicate** क्लिक करें
-5. Upload summary समीक्षा करें और **Submit** क्लिक करें
+3. **Model**, **Training** और **Dataset** में जॉब कॉन्फ़िगर करें।
+4. **Run → Replicate** चुनें। सेव किए गए हार्डवेयर प्रोफ़ाइल की पुष्टि करें या इस रन के लिए दूसरा प्रोफ़ाइल चुनें, फिर **Continue** दबाएँ।
+5. अनुमानित लागत, अपलोड होने वाले डेटासेट और मॉडल की डिलीवरी सेटिंग जाँचें। विज़ार्ड के अंतिम चरण में **Submit Job** या Quick मोड में **Submit** चुनें।
 
 **Upload limit (Replicate):** Packaged archive 100 MiB या उससे कम होना चाहिए। इससे बड़े uploads submission से पहले block हो जाते हैं।
 
@@ -65,12 +65,14 @@ Models `~/.simpletuner/cloud_outputs/` में आएँगे
 
 ### Jobs सबमिट करना
 
-1. Model/Training/Dataloader tabs में **अपनी training कॉन्फ़िगर करें**
-2. **Cloud tab** पर जाएँ और provider चुनें
-3. **Run → Replicate** क्लिक करें ताकि pre-submit dialog खुले
-4. **Upload summary** समीक्षा करें—local datasets पैक होकर अपलोड होंगे
-5. **Optional run name** सेट करें (tracking के लिए)
-6. **Submit** क्लिक करें
+1. **Model**, **Training** और **Dataset** में जॉब कॉन्फ़िगर करें।
+2. **Run → Replicate** चुनें। सेव किए गए हार्डवेयर प्रोफ़ाइल की पुष्टि करें या इस रन के लिए दूसरा प्रोफ़ाइल चुनें, फिर **Continue** दबाएँ।
+3. समीक्षा के दौरान रन को पहचानने के लिए उसका नाम भी दे सकते हैं।
+4. अनुमानित लागत, अपलोड होने वाले डेटासेट और मॉडल की डिलीवरी सेटिंग जाँचें। विज़ार्ड के अंतिम चरण में **Submit Job** या Quick मोड में **Submit** चुनें।
+
+**Don’t ask again** आगे के रन में सेव किया गया डिफ़ॉल्ट इस्तेमाल करता है और जॉब की समीक्षा फिर भी खुलती है। पुष्टि वापस चालू करने के लिए **Cloud → Replicate → Training defaults** में **Confirm hardware on Run** चालू करें।
+
+Vast.ai पर चलाने के लिए [Vast.ai GPU वर्कर रजिस्टर करें](README.md)। फिर **Run → GPU workers** में उसे चुनें और **Review worker launch** दबाएँ।
 
 ### Jobs मॉनिटर करना
 

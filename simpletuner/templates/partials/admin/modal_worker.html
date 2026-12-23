@@ -20,6 +20,15 @@
                 </select>
             </div>
             <div class="mb-3">
+                <label class="form-label small" for="worker-transport">Worker Transport</label>
+                <select id="worker-transport" x-model="workerForm.transport" class="form-select form-select-sm bg-dark text-light border-secondary">
+                    <option value="inherit">Inherit platform default</option>
+                    <option value="direct">Direct (HTTP / SSE)</option>
+                    <option value="cloudflare">Cloudflare Relay</option>
+                </select>
+                <div class="form-text small text-muted">Direct and Cloudflare-relay workers can run concurrently.</div>
+            </div>
+            <div class="mb-3">
                 <label class="form-label small" for="worker-labels">Labels (optional)</label>
                 <input type="text" class="form-control form-control-sm bg-dark text-light border-secondary"
                        id="worker-labels" x-model="workerForm.labels_str" placeholder="e.g., region=us-east,tier=premium">
@@ -47,7 +56,7 @@
 {%- endmacro %}
 
 <dialog x-ref="workerConfigDialog" aria-label="Configure Worker" class="worker-settings"
-        @cancel="if (workerConfig?.saving) $event.preventDefault()" @close="workerConfig = null">
+        @cancel="if (workerConfig?.saving) $event.preventDefault()" @close="if (!$el.open) workerConfig = null">
     <template x-if="workerConfig">
         <form @submit.prevent="saveWorkerConfiguration($el)" novalidate
               x-id="['worker-tab', 'worker-panel', 'worker-address-help']">
@@ -78,6 +87,30 @@
                     <span>Agent-reported address</span>
                     <strong x-text="workerConfig.worker.gpu_info?.distributed_address || 'Unavailable'"></strong>
                 </div>
+                <hr class="my-3 border-secondary">
+                <label class="w-100">
+                    Control-plane transport
+                    <select name="transport" x-model="workerConfig.transport" class="form-select mt-2">
+                        <option value="inherit">Inherit platform default</option>
+                        <option value="direct">Direct (HTTP / SSE)</option>
+                        <option value="cloudflare">Cloudflare Relay</option>
+                    </select>
+                </label>
+                <p class="worker-hint">
+                    Effective: <strong x-text="workerConfig.worker.effective_transport || 'direct'"></strong>
+                    <span x-show="workerConfig.worker.active_transport">
+                        · Active: <strong x-text="workerConfig.worker.active_transport"></strong>
+                    </span>
+                    <br>The worker reconnects when idle.
+                </p>
+                <div class="mt-2" x-show="workerConfig.worker.connected && (workerConfig.transport !== (workerConfig.worker.transport || 'inherit') || workerConfig.worker.active_transport !== workerConfig.worker.effective_transport)">
+                    <button type="button" class="btn btn-outline-info btn-sm text-wrap"
+                            @click="migrateWorkerTransport()" :disabled="workerConfig.saving">
+                        Save transport and reconnect
+                    </button>
+                </div>
+                <p class="small text-muted mt-2 mb-0" role="status" x-show="workerConfig.transportMessage"
+                   x-text="workerConfig.transportMessage"></p>
             {% endcall %}
             {% call worker_panel('GPUs') %}
                 <fieldset x-data="{

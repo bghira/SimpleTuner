@@ -53,15 +53,30 @@ Donde `foo` es tu entorno de configuración; o simplemente usa `config/config.js
 
 ### `--model_type`
 
-- **Qué**: Selecciona si se crea una LoRA o un fine-tune completo.
-- **Opciones**: lora, full.
-- **Predeterminado**: lora
-  - Si se usa lora, `--lora_type` dicta si se usa PEFT o LyCORIS. Algunos modelos (PixArt) funcionan solo con adaptadores LyCORIS.
+Indica esta opción obligatoria en la configuración de entrenamiento o en la línea de comandos. Usa `lora` para entrenar un adaptador o `full` para ajustar los pesos del modelo. El campo de la interfaz web parte de `full`, salvo que el preset o la configuración guardada indiquen otro valor. Los presets de LoRA seleccionan `lora`.
+
+Si se usa lora, `--lora_type` dicta si se usa PEFT o LyCORIS. Algunos modelos (PixArt) funcionan solo con adaptadores LyCORIS.
 
 ### `--model_family`
 
 - **Qué**: Determina qué arquitectura de modelo se está entrenando.
 - Usa un identificador registrado como `pixart`, `cosmos`, `hdit_plus` o `z_image`. La ayuda del entrenador enumera los identificadores válidos en `--model_family`.
+
+`--model_family=qwen4` — Usa `--model_type=lora --lora_type=standard` con `Qwen/Qwen4-35B-A3B`. Activa `--trust_remote_code` solo con fuentes de confianza. Usa [datos de texto](DATALOADER.es.md#text). El entrenamiento exporta un adaptador PEFT y desactiva la validación de difusión.
+
+Ajusta **Basic → Training Data → Context length** o `--tokenizer_max_length` (16 384 por defecto, entre 2 y 1 048 576). El límite incluye los medios y superarlo provoca un error. La atención indexada procesa 512 posiciones de consulta a la vez y vuelve a calcular las máscaras durante la retropropagación. Reduce el pico de memoria, pero el coste de cálculo sigue siendo cuadrático. Prueba primero un lote de un ejemplo.
+
+Para usar LyCORIS LoKr, selecciona `--model_type=lora --lora_type=lycoris --lycoris_config=config/lycoris_config.json`. Guarda `{"algo":"lokr","multiplier":1.0,"linear_alpha":1,"full_matrix":true,"factor":16}` en `config/lycoris_config.json`. Por defecto, LoKr ajusta las proyecciones de atención del modelo de lenguaje. Añade `FeedForward` junto a `Attention` en `apply_preset.target_module` para ajustar también las proyecciones del experto compartido. Mantén juntos `pytorch_lora_weights.safetensors` y `lycoris_config.json` al cargar el adaptador.
+
+LoRA y LoKr en Qwen4 admiten `--base_model_precision` (`int8-quanto`, `int8-torchao`, `int8-sdnq`) con `--quantize_via` (`cpu`, `accelerator`, `pipeline`). Las proyecciones del decodificador y los expertos empaquetados se almacenan en INT8. Activa `--gradient_checkpointing` para limitar la memoria al descomprimir los pesos de los expertos. No se admiten configuraciones de cuantización personalizadas ni FSDP.
+
+Usa `--musubi_blocks_to_swap` (1–39) para descargar bloques del decodificador o `--ramtorch` en CUDA/ROCm para transferir sus capas lineales. Ambas opciones mantienen la tabla de n-gramas en la CPU y transfieren solo las filas solicitadas. Elige `--quantize_via=cpu` para evitar cargar primero el modelo base completo en el acelerador.
+
+En Qwen4, `--attention_mechanism=kohaku-fa-auto` usa KohakuFA-CuTe para las operaciones de entrenamiento compatibles en las GPU NVIDIA admitidas. Para exigir KohakuFA, usa `--attention_mechanism=kohaku-fa` con BF16 o FP16. CuTe comparte las dos cabezas de clave y valor entre las 16 cabezas de consulta y conserva la máscara booleana del indexador. La atención visual también usa el backend elegido. La atención lineal recurrente no cambia. Ambos modos de Kohaku admiten Qwen4 en B200/B300 con las mismas dependencias de CuTe. Para secuencias de 513 a 8192 tokens, CuTe procesa todas las consultas indexadas en una llamada por capa. Para secuencias más largas, divide la atención en bloques para limitar la memoria de la máscara.
+
+En CUDA con Triton, el entrenamiento de Qwen4 con la capa de salida BF16 congelada calcula la entropía cruzada por bloques y acumula la pérdida en FP32.
+
+Usa `--dynamo_backend=inductor --dynamo_use_regional_compilation --dynamo_wrapper=cpp` para compilar las capas repetidas del decodificador de Qwen4. El codificador visual y la capa de salida del modelo de lenguaje se ejecutan sin compilar. Si la longitud de las secuencias varía entre lotes, activa `--dynamo_dynamic` para reducir las recompilaciones. Con RamTorch, deja desactivado `--dynamo_fullgraph` para que las funciones de precarga se ejecuten fuera de los grafos compilados.
 
 ### `--model_flavour`
 
@@ -89,6 +104,10 @@ En un checkpoint MoE de denoisers completos, `fixed` selecciona el experto segú
 
 Define la probabilidad por ejemplo de muestrear un paso temporal con CosMap cuando HDiT+ usa su distribución logit-normal de entrenamiento predeterminada. Usa `0.01` para una mezcla del 1 % o `0` (valor predeterminado) para el muestreo original. Ambos componentes aplican el desplazamiento temporal del conjunto de datos y el desplazamiento de flujo configurado. El planificador de validación se configura por separado.
 
+### `--lora_type`
+
+Con `lora_type: "standard"`, usa `lora_rank` para controlar la capacidad del adaptador (valor predeterminado: `16`), `lora_alpha` para ajustar su escala (por lo general, igual al rango) y `lora_dropout` para regularizar el entrenamiento (valor predeterminado: `0.1`). Con `lora_type: "lycoris"`, indica la ruta del JSON del adaptador en `lycoris_config`. Consulta la [guía de LyCORIS](LYCORIS.es.md) para ver las opciones de red y ejemplos.
+
 ### `--lora_format`
 
 - **Qué**: Selecciona el formato de claves del checkpoint LoRA para cargar/guardar.
@@ -96,6 +115,10 @@ Define la probabilidad por ejemplo de muestrear un paso temporal con CosMap cuan
 - **Notas**:
   - `diffusers` es el esquema estándar de PEFT/Diffusers.
   - `comfyui` convierte hacia/desde claves estilo ComfyUI (`diffusion_model.*` con tensores `lora_A/lora_B` y `.alpha`). Flux, Flux2, Lumina2 y Z-Image detectarán automáticamente entradas ComfyUI incluso si esto se deja en `diffusers`, pero cámbialo a `comfyui` para forzar salida ComfyUI al guardar.
+
+### `--minimax_h3_reference_mode` {#-minimax_h3_reference_mode}
+
+Controla el tratamiento de las referencias de MiniMax-H3. Usa `vanilla` (valor predeterminado) para la atención empaquetada estándar. Usa `cached_kv` solo para inferencia experimental sin gradientes, con texto y referencias fijos y reutilización de sus proyecciones de claves y valores.
 
 ### `--minimax_h3_target_mode`
 
@@ -149,12 +172,16 @@ Define la probabilidad por ejemplo de muestrear un paso temporal con CosMap cuan
   - En configuraciones multinodo, solo el rank local 0 en cada nodo realiza la eliminación. Los fallos de eliminación se ignoran silenciosamente para manejar condiciones de carrera en almacenamiento de red compartido.
   - Esto **no** afecta a los checkpoints de entrenamiento guardados; solo al caché del modelo base preentrenado.
 
+### `--text_encoder_batch_size` {#-text_encoder_batch_size}
+
+Número de captions sin caché que se codifican en cada pasada durante el precálculo de embeddings de texto. El valor predeterminado es `1`. Los lotes más grandes pueden acelerar el proceso y aumentar el pico de uso de VRAM.
+
 ### `--text_embed_full_cache`
 
 - **Qué**: Guarda la salida raw completa del text encoder en el cache de text embeds.
 - **Predeterminado**: `False`
-- **Por qué**: El valor predeterminado permite layouts de cache compactos específicos del modelo. Por ejemplo, Ideogram 4.0 proyecta su pila Qwen de 13 capas mediante las capas congeladas `llm_cond_norm` y `llm_cond_proj` del transformer antes de escribir los archivos de cache; esas capas permanecen congeladas tanto en LoRA como en entrenamiento full del transformer.
-- **Cuándo usarlo**: Actívalo para depurar compatibilidad de cache, cuando necesites explícitamente features raw y sin proyección del text encoder, o al adaptar una arquitectura estilo Ideogram para entrenamiento desde cero donde la proyección de texto no sea un componente preentrenado fijo.
+- **Por qué**: De forma predeterminada, los modelos oficiales Ideogram 4.0 y 4.6 usan componentes de proyección independientes y congelados para compactar las 13 capas de Qwen antes de guardarlas en caché. Los checkpoints personalizados de 4.6 y las revisiones distintas de `main` usan sus propios pesos de proyección.
+- **Cuándo usarlo**: Actívalo para depurar la compatibilidad de la caché o entrenar desde cero con una proyección entrenable. SimpleTuner conserva las características originales al entrenar el codificador de texto o aplicar LoRA a `llm_cond_norm` o `llm_cond_proj`.
 
 ### `--text_cache_ondemand`
 
@@ -203,9 +230,9 @@ Define la probabilidad por ejemplo de muestrear un paso temporal con CosMap cuan
 
 ### `--musubi_blocks_to_swap`
 
-- **Qué**: Intercambio de bloques Musubi para LongCat-Video, Wan, LTXVideo, Kandinsky5-Video, Qwen-Image, Flux, Flux.2, zlab i1, Cosmos2Image, HunyuanVideo y Krea 2: mantiene los últimos N bloques del transformer en CPU y transmite pesos por bloque durante el forward.
+- **Qué**: Intercambio de bloques Musubi para LongCat-Video, Wan, LTXVideo, Kandinsky5-Video, Qwen-Image, Qwen4, Flux, Flux.2, zlab i1, Cosmos2Image, HunyuanVideo y Krea 2: mantiene los últimos N bloques del transformer en CPU y transmite pesos por bloque durante el forward.
 - **Predeterminado**: `0` (desactivado)
-- **Notas**: Offload de pesos estilo Musubi; reduce VRAM con coste en rendimiento y se omite cuando los gradientes están habilitados.
+- **Notas**: La descarga ahorra VRAM a costa del rendimiento. Qwen4 permite intercambiar bloques al entrenar adaptadores con gradientes activos.
 
 ### `--musubi_block_swap_device`
 
@@ -326,7 +353,7 @@ Define la probabilidad por ejemplo de muestrear un paso temporal con CosMap cuan
 ### `--gradient_checkpointing_interval`
 
 - **Qué**: Intervalo dependiente del modelo para checkpointing de bloques transformer. Un valor de 1 equivale básicamente a dejar `--gradient_checkpointing` habilitado.
-- **Nota**: Flux, Flux.2, Flux.3 Image Klein, Krea 2, LTXVideo2, MageFlow, Qwen Image 2.1, Z-Image y Wan usan chunks contiguos de *n* bloques en rutas whole-block. Otras familias que exponen esta opción pueden seguir usando el comportamiento anterior de "checkpoint cada *n* bloques". Los grupos contiguos mayores guardan menos estados de frontera, pero siguen recalculando los bloques con checkpoint. Mide el equilibrio entre velocidad y pico de memoria; consulta [Segmented Checkpointing](experimental/SEGMENTED_CHECKPOINTING.es.md#qwen-image-21).
+- **Nota**: Flux, Flux.2, Flux.3 Image Klein, Krea 2, LTXVideo2, MageFlow, Qwen4, Qwen Image 2.1, Z-Image y Wan usan chunks contiguos de *n* bloques en rutas whole-block. Otras familias que exponen esta opción pueden seguir usando el comportamiento anterior de "checkpoint cada *n* bloques". Los grupos contiguos mayores guardan menos estados de frontera, pero siguen recalculando los bloques con checkpoint. Mide el equilibrio entre velocidad y pico de memoria; consulta [Segmented Checkpointing](experimental/SEGMENTED_CHECKPOINTING.es.md#qwen-image-21).
 
 ### `--gradient_checkpointing_segment_stride`
 
@@ -342,7 +369,7 @@ Define la probabilidad por ejemplo de muestrear un paso temporal con CosMap cuan
   - `torch-ffn`: checkpoint solo del lado feed-forward en modelos con un límite FFN limpio.
   - `unsloth`: checkpoint del bloque completo compatible y offload de tensores guardados a CPU.
   - `unsloth-ffn`: checkpoint solo del lado feed-forward y offload de sus tensores guardados a CPU.
-- **Nota**: Solo efectivo cuando `--gradient_checkpointing` está habilitado. Las variantes `unsloth` requieren CUDA. Las variantes FFN-only soportan actualmente Chroma, Flux, Krea 2, Kandinsky 6 Video, LTXVideo2, MageFlow, Wan y Z-Image, y fallan de forma explícita si no existe ese scope. Consulta [Unsloth-style checkpointing](experimental/UNSLOTH_CHECKPOINTING.md) para tradeoffs medidos.
+- **Nota**: Solo efectivo cuando `--gradient_checkpointing` está habilitado. Las variantes `unsloth` requieren CUDA. Las variantes FFN-only soportan actualmente Chroma, Flux, Krea 2, Kandinsky 6 Video, LTXVideo2, MageFlow, Qwen4, Wan y Z-Image, y fallan de forma explícita si no existe ese scope. Consulta [Unsloth-style checkpointing](experimental/UNSLOTH_CHECKPOINTING.md) para tradeoffs medidos.
 
 ### `--gradient_checkpointing_offload_attention`
 
@@ -376,6 +403,7 @@ Define la probabilidad por ejemplo de muestrear un paso temporal con CosMap cuan
   - En `accelerator`, puede funcionar moderadamente más rápido con el riesgo de posibles OOM en tarjetas de 24G para un modelo tan grande como Flux.
   - En `cpu`, la cuantización tarda unos 30 segundos. (**Predeterminado**)
   - `pipeline` delega la cuantización a Diffusers usando `--quantization_config` o presets compatibles con pipeline (p. ej., `nf4-bnb`, `int8-torchao`, `fp8-torchao`, `int8-quanto`, o checkpoints `.gguf`).
+  - Qwen4 usa Transformers para cargar cualquiera de los tres ajustes de INT8.
 
 ### `--adapter_model_precision`
 
@@ -383,6 +411,10 @@ Define la probabilidad por ejemplo de muestrear un paso temporal con CosMap cuan
 - `no_change` conserva el comportamiento actual de precisión de los adaptadores. `fp32` almacena los parámetros entrenables de LoRA/LyCORIS y los módulos auxiliares entrenables en FP32, mientras que los pesos congelados del modelo base mantienen la precisión configurada. También se convierten los adaptadores de los codificadores de texto habilitados para entrenamiento.
 - FP32 puede conservar pequeñas actualizaciones que se perderían por redondeo en BF16. Aumenta la memoria de los adaptadores, gradientes y estados del optimizador; la precisión mixta del cálculo directo sigue controlada por `--mixed_precision`.
 - Requiere `--model_type=lora` y un optimizador compatible con parámetros FP32, como `torch-adamw` u `optimi-adamw`. No es compatible con `adamw_bf16`. Esta opción no cuantiza adaptadores.
+
+### `--text_encoder_1_precision`
+
+Usa `--text_encoder_1_precision`, `--text_encoder_2_precision`, `--text_encoder_3_precision` o `--text_encoder_4_precision` para cada codificador de texto que use el modelo seleccionado. El valor predeterminado es `no_change` para todos. Una precisión cuantizada compatible reduce el uso de memoria. En modelos con un solo codificador, como Z-Image, usa `--text_encoder_1_precision`.
 
 ### `--base_model_precision`
 
@@ -461,16 +493,16 @@ También proporciona dos optimizadores dirigidos a usuarios de Hopper (H100 o me
 
 ##### Opciones SDNQ Native Matmul
 
-- `--sdnq_weights_dtype` - Sobrescribe el dtype de almacenamiento SDNQ, por ejemplo `float8_e4m3fn`, `int8` o `uint4`.
-- `--sdnq_quantized_matmul_dtype` - Dtype de matmul: `auto`, `int8`, `float8_e4m3fn`, `fp8`, `float16` o `fp16`.
-- `--sdnq_group_size` - Tamano de grupo de cuantizacion. Usa `-1` para matmul estatico de tensor completo; `fp8-sdnq` usa `-1` por defecto.
-- `--sdnq_use_quantized_matmul` - Activa o desactiva el matmul cuantizado de SDNQ. Si no se define, `fp8-sdnq` usa matmul FP8 nativo solo cuando el modo compile de SDNQ y el soporte de matmul FP8 estan disponibles; otros presets siguen la disponibilidad de compile de SDNQ.
-- `--sdnq_compile_mode` - `auto`, `compile` o `eager`. Controla el uso interno de `torch.compile` de SDNQ. Actualmente SDNQ requiere modo compile para matmul cuantizado; el modo eager usa matmul dequantizado.
-- `--sdnq_use_static_quantization`, `--sdnq_use_stochastic_rounding`, `--sdnq_dequantize_fp32` - Sobrescriben los defaults de cuantizacion de entrenamiento SDNQ.
-- `--sdnq_use_svd`, `--sdnq_svd_rank`, `--sdnq_svd_steps` - Configuran SVDQuant para presets SDNQ de bajo bit.
-- `--sdnq_use_hadamard`, `--sdnq_hadamard_group_size` - Activan y configuran la rotacion Hadamard de SDNQ.
-- `--sdnq_modules_to_not_convert`, `--sdnq_modules_to_not_use_matmul` - Patrones de modulos como array JSON, archivo o lista separada por comas.
-- `--sdnq_modules_dtype_dict`, `--sdnq_modules_quant_config` - Objetos JSON o archivos para overrides por modulo.
+- `--sdnq_weights_dtype`{#-sdnq_weights_dtype} - Sobrescribe el dtype de almacenamiento SDNQ, por ejemplo `float8_e4m3fn`, `int8` o `uint4`.
+- `--sdnq_quantized_matmul_dtype`{#-sdnq_quantized_matmul_dtype} - Dtype de matmul: `auto`, `int8`, `float8_e4m3fn`, `fp8`, `float16` o `fp16`.
+- `--sdnq_group_size`{#-sdnq_group_size} - Tamano de grupo de cuantizacion. Usa `-1` para matmul estatico de tensor completo; `fp8-sdnq` usa `-1` por defecto.
+- `--sdnq_use_quantized_matmul`{#-sdnq_use_quantized_matmul} - Activa o desactiva el matmul cuantizado de SDNQ. Si no se define, `fp8-sdnq` usa matmul FP8 nativo solo cuando el modo compile de SDNQ y el soporte de matmul FP8 estan disponibles; otros presets siguen la disponibilidad de compile de SDNQ.
+- `--sdnq_compile_mode`{#-sdnq_compile_mode} - `auto`, `compile` o `eager`. Controla el uso interno de `torch.compile` de SDNQ. Actualmente SDNQ requiere modo compile para matmul cuantizado; el modo eager usa matmul dequantizado.
+- `--sdnq_use_static_quantization`{#-sdnq_use_static_quantization}, `--sdnq_use_stochastic_rounding`{#-sdnq_use_stochastic_rounding}, `--sdnq_dequantize_fp32`{#-sdnq_dequantize_fp32} - Sobrescriben los defaults de cuantizacion de entrenamiento SDNQ.
+- `--sdnq_use_svd`{#-sdnq_use_svd}, `--sdnq_svd_rank`{#-sdnq_svd_rank}, `--sdnq_svd_steps`{#-sdnq_svd_steps} - Configuran SVDQuant para presets SDNQ de bajo bit.
+- `--sdnq_use_hadamard`{#-sdnq_use_hadamard}, `--sdnq_hadamard_group_size`{#-sdnq_hadamard_group_size} - Activan y configuran la rotacion Hadamard de SDNQ.
+- `--sdnq_modules_to_not_convert`{#-sdnq_modules_to_not_convert}, `--sdnq_modules_to_not_use_matmul`{#-sdnq_modules_to_not_use_matmul} - Patrones de modulos como array JSON, archivo o lista separada por comas.
+- `--sdnq_modules_dtype_dict`{#-sdnq_modules_dtype_dict}, `--sdnq_modules_quant_config`{#-sdnq_modules_quant_config} - Objetos JSON o archivos para overrides por modulo.
 
 ##### Optimizadores SDNQ
 
@@ -566,8 +598,8 @@ Se soportan mecanismos de atención alternativos, con distintos niveles de compa
 - `xformers` habilita el kernel de atención [xformers](https://github.com/facebookresearch/xformers) de Meta (entrenamiento + inferencia) cuando el modelo subyacente expone `enable_xformers_memory_efficient_attention`.
 - `flash-attn`, `flash-attn-2`, `flash-attn-3` y `flash-attn-3-varlen` se enganchan al helper `attention_backend` de Diffusers para enrutar la atención a través de los kernels FlashAttention v1/2/3. Instala las wheels correspondientes de `flash-attn` / `flash-attn-interface` y ten en cuenta que FA3 actualmente requiere GPUs Hopper.
 - `flex` selecciona el backend FlexAttention de PyTorch 2.5 (FP16/BF16 en CUDA). Debes compilar/instalar los kernels Flex por separado; consulta [documentation/attention/FLEX.md](attention/FLEX.md).
-- `kohaku-fa` usa kernels CuTe incluidos en A100 (sm_80), Ampere SM86 (serie RTX 30/A40), Ada (serie RTX 40/L40S, sm_89), Hopper (sm_90), RTX Blackwell (sm_120) y GB10 (DGX / RTX Spark, sm_121). B200/B300 (sm_100/sm_103) conservan el backend [KohakuFA](https://github.com/KohakuBlueleaf/KohakuFA) incluido. Los extras `cuda` y `cuda13` incluyen las dependencias CuTe estándar: PyTorch >= 2.11, CUTLASS DSL >= 4.8, TVM FFI >= 0.1.14, Ninja >= 1.11 y compilador C++17; la extensión nativa se compila al primer uso. B200/B300 requieren PyTorch >= 2.9 y Triton >= 3.7. Admite Q/K/V FP16/BF16, máscaras booleanas, dimensiones de cabeza 1..512 y GQA. CuTe conserva por separado los máximos de puntuación sin escalar y la normalización logarítmica, redondea P y dS una vez al tipo de entrada, acumula productos en FP32 y aplica la escala de dQ/dK tras acumular. El delta del backward usa la salida forward realmente redondeada. Los productos batch/head mayores de 65.535 usan rejillas de lanzamiento aplanadas. Las planificaciones respetan la política determinista actual de PyTorch: el backward con operaciones atómicas sin orden definido produce un error en modo estricto y una advertencia en modo de solo avisos. GB10 en Linux ARM64 necesita PyTorch ARM64 con CUDA, `python -m pip install 'nvidia-cutlass-dsl[cu13]>=4.8,<4.9'` y `export CUTE_DSL_ARCH=sm_121a`. Las planificaciones FA4 opcionales y acotadas requieren la [instalación exacta validada upstream](https://github.com/SimpleTuner-io/KohakuFA-CuTe#install); la ruta CuTe estándar no requiere un paquete externo de atención.
-- `kohaku-fa-auto` es la política de entrenamiento predeterminada. Las llamadas compatibles en sm_80/sm_86/sm_89/sm_90/sm_120/sm_121 usan CuTe cuando están instaladas sus dependencias. CPU/MPS, GPU no compatibles, B200/B300, entradas FP32, dropout, máscaras aditivas, formas no compatibles, paralelismo de contexto y atención dispersa MiniMax-H3 usan SDPA nativo. La evaluación también usa atención nativa. Los errores de importación, compilación y ejecución del kernel seleccionado se propagan. Use `diffusers` para seleccionar SDPA nativo explícitamente. Los benchmarks de llamadas de atención no demuestran una aceleración del entrenamiento completo.
+- `kohaku-fa` usa kernels CuTe incluidos en A100 (sm_80), Ampere SM86 (serie RTX 30/A40), Ada (serie RTX 40/L40S, sm_89), Hopper (sm_90), RTX Blackwell (sm_120) y GB10 (DGX / RTX Spark, sm_121). En B200/B300 (sm_100/sm_103), Qwen4 usa CuTe. Los demás modelos usan el backend Gluon de [KohakuFA](https://github.com/KohakuBlueleaf/KohakuFA) incluido. `cuda` y `cuda13` incluyen las dependencias CuTe estándar: PyTorch >= 2.11, CUTLASS DSL >= 4.8, TVM FFI >= 0.1.14, Ninja >= 1.11 y compilador C++17; la extensión nativa se compila al primer uso. Gluon requiere PyTorch >= 2.9 y Triton >= 3.7. Admite Q/K/V FP16/BF16, máscaras booleanas, dimensiones de cabeza 1..512 y GQA. CuTe conserva por separado los máximos de puntuación sin escalar y la normalización logarítmica, redondea P y dS una vez al tipo de entrada, acumula productos en FP32 y aplica la escala de dQ/dK tras acumular. El delta del backward usa la salida forward realmente redondeada. Los productos batch/head mayores de 65.535 usan rejillas de lanzamiento aplanadas. Las planificaciones respetan la política determinista actual de PyTorch: el backward con operaciones atómicas sin orden definido produce un error en modo estricto y una advertencia en modo de solo avisos. GB10 en Linux ARM64 necesita PyTorch ARM64 con CUDA, `python -m pip install 'nvidia-cutlass-dsl[cu13]>=4.8,<4.9'` y `export CUTE_DSL_ARCH=sm_121a`. Las planificaciones FA4 opcionales y acotadas requieren la [instalación exacta validada upstream](https://github.com/SimpleTuner-io/KohakuFA-CuTe#install); la ruta CuTe estándar no requiere un paquete externo de atención.
+- `kohaku-fa-auto` es la política de entrenamiento predeterminada. Las llamadas compatibles en sm_80/sm_86/sm_89/sm_90/sm_120/sm_121 usan CuTe cuando están instaladas sus dependencias. CPU/MPS, GPU no compatibles, B200/B300 (salvo Qwen4), entradas FP32, dropout, máscaras aditivas, formas no compatibles, paralelismo de contexto y atención dispersa MiniMax-H3 usan SDPA nativo. La evaluación también usa atención nativa. Los errores de importación, compilación y ejecución del kernel seleccionado se propagan. Use `diffusers` para seleccionar SDPA nativo explícitamente. Los benchmarks de llamadas de atención no demuestran una aceleración del entrenamiento completo.
 - `metal-flash-attention` usa el backend PyTorch custom-op de Universal Metal Flash Attention en Apple Silicon. Instala primero el paquete UMFA `examples/pytorch-custom-op-ffi`; SimpleTuner enruta la atencion por el dispatcher MPS SDPA de PyTorch, que los builds UMFA actuales registran. Las llamadas SDPA MPS FP32/FP16/BF16 4D elegibles — cualquier cantidad de heads incluida single-head, cualquier sequence length, layouts transposed estilo FLUX, masks bool/additive de hasta 4D y llamadas causales (entrenamiento incluido — el backward causal pasa paridad exacta de gradientes) — se codifican directamente en el command stream MPS de PyTorch sin sincronizacion por llamada, y las entradas FP16/BF16 usan kernels nativos de baja precision sin promocion a FP32. Las llamadas con dropout o `enable_gqa` hacen fallback a PyTorch SDPA; builds antiguos `PrivateUse1` son bypassed por tensores `torch.device("mps")`. SimpleTuner ejecuta comprobaciones iniciales de paridad FP32/FP16/BF16 forward y autograd, ademas de paridad causal forward, y rechaza builds UMFA que no coincidan numericamente o que no expongan `get_dispatch_stats()`. `metal-flash-attention-int8` y `metal-flash-attention-int4` configuran el modo global de cuantizacion blockwise de UMFA con `set_quantization_mode(ext.QUANT_INT8, ext.QUANT_BLOCK_WISE)` o `set_quantization_mode(ext.QUANT_INT4, ext.QUANT_BLOCK_WISE)`, limpian ese modo al cambiar backends y requieren una comprobacion inicial adicional de salidas con autograd, gradientes multi-head finitos, soporte dispatcher-level para bool/additive masks y ningun fallback PyTorch. Usa `metal_sdpa_extension.get_dispatch_stats()` durante una ejecucion para confirmar que `fp32_instream` (o `quantized_autograd` para los alias quantized) aumenta y `pytorch_fallback` queda en `0`; bool masks all-true tambien aumentan `mask_all_true_skipped`. La extension expone ademas `rope_scaled_dot_product_attention`, un entry point RoPE+SDPA fusionado que sigue la convencion rotary interleaved-pair de FLUX.1/FLUX.2/Krea2/Z-Image; el entrenamiento fluye por un autograd fusionado (rotacion inversa sobre dQ/dK en backward); las llamadas con gradientes que usan mask o GQA hacen fallback a rotacion eager.
 - `native-efficient`, `native-flash`, `native-math`, `native-npu` y `native-xla` seleccionan el backend nativo correspondiente. cuDNN SDPA está desactivado en entrenamiento e inferencia porque puede producir gradientes NaN con entradas finitas, incluso en cuDNN 9.27. Se rechazan `cudnn` y `native-cudnn`; usa `kohaku-fa-auto` o `native`.
 - `sla` habilita [Sparse–Linear Attention (SLA)](https://github.com/thu-ml/SLA), proporcionando un kernel híbrido disperso/lineal afinable que puede usarse tanto para entrenamiento como para validación sin gating adicional.
@@ -672,16 +704,20 @@ Antes de iniciar un worker GPU, la interfaz web comprueba el destino de los resu
 
 **Ejemplo (cadena)**:
 ```json
-"modelspec_comment": "Entrenado en mi dataset personalizado v2.1"
+{
+  "modelspec_comment": "Entrenado en mi dataset personalizado v2.1"
+}
 ```
 
 **Ejemplo (array para múltiples líneas)**:
 ```json
-"modelspec_comment": [
-  "Ejecución de entrenamiento: experiment-42",
-  "Dataset: custom-portraits-v2",
-  "Notas: {env:TRAINING_NOTES}"
-]
+{
+  "modelspec_comment": [
+    "Ejecución de entrenamiento: experiment-42",
+    "Dataset: custom-portraits-v2",
+    "Notas: {env:TRAINING_NOTES}"
+  ]
+}
 ```
 
 ### `--disable_benchmark`
@@ -828,6 +864,26 @@ Muchas configuraciones se establecen a través del [dataloader config](DATALOADE
 - **Qué**: Resolución de imagen de entrada expresada en longitud de borde en píxeles
 - **Predeterminado**: 1024
 - **Nota**: Este es el valor global por defecto si un dataset no tiene una resolución definida.
+
+### Programación y prompts de validación
+
+`validation_step_interval` (alias: `validation_steps`) ejecuta la validación cada N pasos de entrenamiento (valor predeterminado: `100`). Usa `validation_epoch_interval` para programarla también por épocas completadas. Con `validation_disable: true` se omite la generación. Usa `validation_prompt` para fijar el prompt y `num_validation_images` para indicar cuántas muestras generar por prompt (valor predeterminado: `1`).
+
+#### Opciones del pipeline por prompt
+
+Añade `pipeline_options` a una entrada del archivo JSON de `user_prompt_library` o despliega **Pipeline options** en el editor de prompts. Durante la validación integrada y la inferencia con checkpoints, SimpleTuner pasa cada par clave-valor como argumento con nombre al pipeline. El segundo prompt usa `guidance_scale=4` y `num_inference_steps=30`. El primero conserva los valores predeterminados del entrenamiento.
+
+```json
+{
+  "fox": "A fox in a pine forest",
+  "fox_cfg4": {
+    "prompt": "A fox in a pine forest",
+    "pipeline_options": {"guidance_scale": 4, "num_inference_steps": 30}
+  }
+}
+```
+
+Usa nombres de argumentos compatibles con el pipeline. Los objetos anidados se conservan intactos. Los pipelines con una firma explícita ignoran las claves desconocidas. SimpleTuner reserva `generator`, `callback` y `callback_on_step_end`.
 
 ### `--validation_resolution`
 
@@ -1062,12 +1118,15 @@ Muchas configuraciones se establecen a través del [dataloader config](DATALOADE
 
 ### `--evaluation_type`
 
-- **Qué**: Habilita la evaluación CLIP de imágenes generadas durante las validaciones.
-- **Por qué**: Los puntajes CLIP calculan la distancia de las características de la imagen generada al prompt de validación proporcionado. Esto puede dar una idea de si la adherencia al prompt mejora, aunque requiere un gran número de prompts de validación para tener valor significativo.
-- **Opciones**: "none" o "clip"
+- Para imágenes, `clip` mide la correspondencia de las imágenes generadas con las instrucciones. Usa varias para una comparación representativa.
+- En Qwen4, `text` informa de la precisión del siguiente token, la cantidad de tokens supervisados y la perplejidad (la exponencial de la entropía cruzada media). Con `none` solo se calcula la pérdida. Cada token supervisado pesa lo mismo. Se excluyen el relleno y las instrucciones enmascaradas. Se muestran resultados individuales y globales. Activa `--eval_dataset_pooling` para ver solo el global.
 - **Programación**: Usa `--eval_steps_interval` para programación por pasos o `--eval_epoch_interval` para programación por épocas (fracciones como `0.5` se ejecutan varias veces por época). Si ambos están configurados, el trainer registra una advertencia y ejecuta ambos calendarios.
 
 - **Programación**: Usa `--eval_steps_interval` para programación por pasos o `--eval_epoch_interval` para programación por épocas (fracciones como `0.5` se ejecutan varias veces por época). Si ambos están configurados, el trainer registra una advertencia y ejecuta ambos calendarios.
+
+Para generar una respuesta aparte, configura `--validation_prompt` y `--validation_step_interval`. Qwen4 interpreta la instrucción como un mensaje de usuario y genera hasta `--validation_num_inference_steps` tokens nuevos. Guarda las respuestas en `validation_text/` dentro del directorio de salida. Sin instrucción ni biblioteca, solo se evalúa la pérdida programada.
+
+Activa `--validation_preview` para enviar las respuestas a los webhooks de tipo raw y a la WebUI. Usa `--validation_preview_steps=1` para recibir cada token. En el canal SSE `callback:validation`, agrupa los eventos `validation.text` por `data.stream_id` y concatena `data.delta`. Cada evento incluye `data.token_ids`. El último incluye `data.done=true`, el texto completo en `data.text` y `data.finish_reason` (`stop` o `length`).
 
 ### `--eval_loss_disable`
 
@@ -1099,6 +1158,8 @@ Muchas configuraciones se establecen a través del [dataloader config](DATALOADE
   - Si se define, estas entradas se usan como imágenes de entrada de validación en lugar de descubrir muestras desde datasets.
 
 ### `--eval_dataset_id`
+
+Qwen4 reserva estos ID de texto incluso si se desactiva la evaluación. Repite la opción o pasa una lista en JSON. Deja al menos un conjunto de texto activo para entrenar. La evaluación lee en orden los primeros `--num_eval_images` registros de cada conjunto (4 por defecto), sin mezcla ni repeticiones.
 
 - **Qué**: ID de dataset específico a usar para obtener imágenes de evaluación/validación.
 - **Por qué**: Al usar `--validation_using_datasets` o validación basada en conditioning, controla qué dataset provee las imágenes de entrada:
@@ -1197,25 +1258,37 @@ Está desactivado por defecto. Al activarlo, SimpleTuner descarga el modelo Qwen
 
 Prepara RAM adicional y más tiempo de preprocesamiento. El upsampler y el codificador de texto se turnan en la GPU; sus embeddings se reutilizan durante el entrenamiento. SimpleTuner separa los embeddings ampliados de los originales y reutiliza los resultados cuando vuelven a elegirse las mismas referencias.
 
+<a id="-moss_image_auto_json"></a>
+
 ### `--moss_image_auto_json` {#--moss_image_auto_json}
 
 Codifica las descripciones positivas con el esquema JSON nativo `summary`/`items` de MOSS-Image. Predeterminado: **false**. Las descripciones simples se envuelven sin inventar posiciones; los layouts existentes se validan y serializan. Se conservan los prompts vacíos y negativos.
+
+<a id="-moss_image_prompt_upsample"></a>
 
 ### `--moss_image_prompt_upsample` {#--moss_image_prompt_upsample}
 
 Usa un modelo de visión y lenguaje para ampliar las descripciones positivas a layouts JSON nativos antes de almacenar los embeddings. Predeterminado: **false**. Las imágenes de entrenamiento fundamentan las descripciones y cajas, usando las dimensiones reales del bucket. También amplía los prompts de validación y activa la conversión JSON nativa.
 
+<a id="-moss_image_prompt_upsampler_model_id"></a>
+
 ### `--moss_image_prompt_upsampler_model_id` {#--moss_image_prompt_upsampler_model_id}
 
 Repositorio o ruta local del modelo de descripción. Predeterminado: **Qwen/Qwen3.5-27B**. Se usa con `moss_image_prompt_upsample`. El modelo requiere una GPU de 80 GB y RAM adicional; comparte la GPU por turnos con el codificador de texto. Cambiar el modelo o activar JSON usa una caché de embeddings independiente.
+
+<a id="-moss_image_validation_shift"></a>
 
 ### `--moss_image_validation_shift` {#--moss_image_validation_shift}
 
 Desplazamiento de flujo para la validación de MOSS-Image. Predeterminado: **5.0**. Se aplica una sola vez a una cuadrícula uniforme desde ruido hasta cero; cuatro pasos con desplazamiento 1 usan `[1, 0.75, 0.5, 0.25, 0]`, igual que las trayectorias de entrenamiento de AnyFlow. El entrenamiento usa una cuadrícula sin desplazar de 1.000 puntos, con la distribución logit-normal truncada y reescalada y una mezcla uniforme del 1% del [informe técnico, Apéndice A.2](https://github.com/OpenMOSS/MOSS-Image/blob/main/paper/MOSS_Image_Technical_Report.pdf). `flow_sigmoid_scale` multiplica la desviación estándar nativa de 0,95; cero produce una masa puntual con la mezcla uniforme. Siguen disponibles las selecciones explícitas uniforme, beta, cúbica y de pasos personalizados.
 
+<a id="-moss_image_uncond_skip_layers"></a>
+
 ### `--moss_image_uncond_skip_layers` {#--moss_image_uncond_skip_layers}
 
 Lista JSON de capas del transformador, con índices desde cero, omitidas en la rama negativa de CFG de MOSS-Image. Predeterminado: **[22]**, según la receta del proyecto. Usa `[]` para CFG estándar. Los índices van de 0 a 41. La rama positiva se configura por separado con `validation_guidance_skip_layers` y `validation_guidance_skip_scale`.
+
+<a id="-krea2_reference_latents"></a>
 
 ### `--krea2_reference_latents` {#--krea2_reference_latents}
 
@@ -1226,12 +1299,26 @@ Lista JSON de capas del transformador, con índices desde cero, omitidas en la r
 
 ### Opciones de validación de LTX-2
 
-- **`--ltx2_validation_pipeline_mode`**: Elige si la validación LTX-2 ejecuta solo el modelo entrenado (`trained-stage`) o una pipeline de validación en dos etapas con spatial upscaler (`spatial-upscale`).
-- **`--ltx2_validation_spatial_upsampler_model`**: Repo de Hugging Face, directorio local o archivo `.safetensors` local para el spatial latent upsampler de LTX-2. Predeterminado: `Lightricks/LTX-2.3`.
-- **`--ltx2_validation_spatial_upsampler_filename`**: Nombre de archivo del upsampler cuando la opción de modelo apunta a un repo o directorio. Predeterminado: `ltx-2.3-spatial-upscaler-x2-1.1.safetensors`.
-- **`--ltx2_validation_audio_guidance`**: Escala CFG de audio separada opcional para latentes de audio LTX-2 durante la validación. Déjala sin definir para reutilizar `--validation_guidance`; úsala cuando quieras dual CFG estilo Comfy con escalas separadas para video y audio.
+#### `--ltx2_validation_pipeline_mode` {#-ltx2_validation_pipeline_mode}
+
+Elige si la validación LTX-2 ejecuta solo el modelo entrenado (`trained-stage`) o una pipeline de validación en dos etapas con spatial upscaler (`spatial-upscale`).
+
 - **Qué hace spatial-upscale**: Stage 1 genera video latents a la mitad de la resolución de validación solicitada, el spatial upsampler duplica esos latents, y stage 2 vuelve a denoising en la resolución solicitada con el stage-2 sigma schedule de LTX-2.
 - **Límite**: Spatial-upscale validation es para video; `--validation_audio_only` conserva la ruta normal de validación single-stage.
+
+#### `--ltx2_validation_spatial_upsampler_model` {#-ltx2_validation_spatial_upsampler_model}
+
+Repo de Hugging Face, directorio local o archivo `.safetensors` local para el spatial latent upsampler de LTX-2. Predeterminado: `Lightricks/LTX-2.3`.
+
+#### `--ltx2_validation_spatial_upsampler_filename` {#-ltx2_validation_spatial_upsampler_filename}
+
+Nombre de archivo del upsampler cuando la opción de modelo apunta a un repo o directorio. Predeterminado: `ltx-2.3-spatial-upscaler-x2-1.1.safetensors`.
+
+#### `--ltx2_validation_audio_guidance` {#-ltx2_validation_audio_guidance}
+
+Escala CFG de audio separada opcional para latentes de audio LTX-2 durante la validación. Déjala sin definir para reutilizar `--validation_guidance`; úsala cuando quieras dual CFG estilo Comfy con escalas separadas para video y audio.
+
+<a id="ltx-2-intrinsic-and-reference-conditioning"></a>
 
 ### Opciones de condicionamiento de LTX-2
 
@@ -1283,6 +1370,12 @@ Estos son ajustes avanzados opcionales para entrenamiento LTX-2. Úsalos en arch
 > Nota: Algunos optimizadores pueden no estar disponibles en hardware no NVIDIA.
 
 Para modelos BF16 con formas base µP, usa `--optimizer=adamw_bf16 --optimizer_config=mup=true` para aplicar actualizaciones escaladas por anchura con redondeo estocástico y suma compensada. Para usar AdamW de PyTorch con escalado µP, selecciona `--optimizer=mup-adamw`.
+
+Con `mup=true`, `adamw_bf16` fusiona automáticamente las actualizaciones compatibles en GPU NVIDIA con BF16 nativo y Triton. El parámetro, el gradiente y el estado del optimizador deben ser tensores BF16 contiguos en la misma GPU. Las demás actualizaciones usan la ejecución normal. Sin µP, la fusión está desactivada por defecto.
+
+Usa `--optimizer_config=mup=true,fused=false` para desactivar la fusión. Usa `fused=true` para exigir la fusión de todos los parámetros con gradiente, con o sin µP. Puedes cambiar esta opción al reanudar desde un punto de control del optimizador.
+
+Si ningún proceso usó un experto, `--set_grads_to_none` también omite las actualizaciones de sus momentos, decaimiento y contador de pasos. Este cambio de entrenamiento es independiente de la fusión.
 
 ### `--optimizer_config`
 
@@ -1542,6 +1635,8 @@ CREPA es una técnica de regularización para fine-tuning de modelos de difusió
 - **Por qué**: Controla cuán fuertemente la regularización de alineamiento influye en el entrenamiento. El paper usa 0.5 para CogVideoX y 1.0 para Hunyuan Video.
 - **Predeterminado**: `0.5`
 
+<a id="-crepa_cumulative_neighbors"></a>
+
 ### `--crepa_adjacent_distance`
 
 - **Qué**: Distancia `d` para el alineamiento con fotogramas vecinos.
@@ -1553,14 +1648,6 @@ CREPA es una técnica de regularización para fine-tuning de modelos de difusió
 - **Qué**: Coeficiente de temperatura para la ponderación exponencial por distancia.
 - **Por qué**: Controla qué tan rápido decae el peso de alineamiento con la distancia entre fotogramas vía $e^{-|k-f|/\tau}$. Valores más bajos se enfocan más en vecinos inmediatos.
 - **Predeterminado**: `1.0`
-
-### `--crepa_cumulative_neighbors`
-
-- **Qué**: Usa modo acumulativo en lugar de modo adyacente.
-- **Por qué**:
-  - **Modo adyacente (predeterminado)**: Solo alinea con fotogramas a distancia exacta `d` (coincide con $K = \{f-d, f+d\}$ del paper)
-  - **Modo acumulativo**: Alinea con todos los fotogramas desde distancia 1 hasta `d`, proporcionando gradientes más suaves
-- **Predeterminado**: `false`
 
 ### `--crepa_normalize_neighbour_sum`
 
@@ -1580,12 +1667,22 @@ CREPA es una técnica de regularización para fine-tuning de modelos de difusió
 - **Por qué**: Los estados ocultos DiT y las características DINOv2 pueden tener diferentes resoluciones espaciales. Cuando está habilitado, la interpolación bilineal los alinea espacialmente. Cuando está deshabilitado, recurre a un pooling global.
 - **Predeterminado**: `true`
 
-### `--crepa_model`
+<a id="-crepa_model"></a>
+
+### `--crepa_encoder` {#-crepa_encoder}
 
 - **Qué**: Qué encoder preentrenado usar para extracción de características.
 - **Por qué**: El paper usa DINOv2-g (ViT-Giant). Las variantes DINO más pequeñas usan menos memoria, mientras que los maestros Qwen-VL pueden aportar características visuales semánticas más fuertes.
 - **Predeterminado**: `dinov2_vitg14`
 - **Opciones**: `dinov2_vitg14`, `dinov2_vitb14`, `dinov2_vits14`, `qwen3-vl-4b`, `qwen2.5-vl-7b`, o un id de modelo Qwen-VL de Hugging Face.
+
+### `--crepa_drop_vae_encoder` {#-crepa_drop_vae_encoder}
+
+Libera el codificador VAE para ahorrar memoria cuando CREPA solo necesita decodificar latentes. Actívalo únicamente si ya están disponibles todos los latentes necesarios y el entrenamiento nunca necesitará codificar píxeles. Valor predeterminado: `false`.
+
+### `--crepa_use_tae` {#-crepa_use_tae}
+
+Decodifica los fotogramas con un Tiny AutoEncoder en familias compatibles, como Wan. Reduce el uso de memoria y puede agilizar el proceso a costa de la calidad de reconstrucción. Valor predeterminado: `false`.
 
 ### `--crepa_encoder_frames_batch_size`
 
@@ -1631,6 +1728,22 @@ CREPA es una técnica de regularización para fine-tuning de modelos de difusió
 - **Qué**: Resolución de entrada para el encoder.
 - **Por qué**: Los modelos DINOv2 funcionan mejor a su resolución de entrenamiento. El modelo gigante usa 518x518.
 - **Predeterminado**: `518`
+
+### `--crepa_sigma_scaling`
+
+Activa la ponderación de CREPA o iREPA por nivel de ruido en transformers que proporcionan sigmas de entrenamiento (0 indica una muestra limpia y 1, ruido). Está desactivada por defecto. El factor se aplica a cada muestra antes de calcular la media. Se mantienen el calentamiento, el decaimiento y el corte. Con los valores predeterminados y un peso programado de `0.05`, los sigmas `0.6`, `0.7` y `0.8` dan pesos de `0.005`, `0.0275` y `0.05`.
+
+### `--crepa_sigma_min`
+
+Hasta este sigma inclusive se usa la fracción mínima. El valor predeterminado es `0.6`. Los límites deben estar en [0, 1] y el inferior debe ser menor que el superior.
+
+### `--crepa_sigma_max`
+
+El peso aumenta linealmente entre los límites. A partir de este sigma se aplica el peso programado completo. El valor predeterminado es `0.8`.
+
+### `--crepa_sigma_floor`
+
+Fracción del peso programado que se conserva en muestras limpias, entre 0 y 1. El valor predeterminado es `0.1`. Con `0` estas muestras no aportan gradiente de alineación.
 
 ### `--crepa_scheduler`
 
@@ -1696,11 +1809,10 @@ crepa_block_index = 8          # Ajusta según tu modelo
 crepa_lambda = 0.5
 crepa_adjacent_distance = 1
 crepa_adjacent_tau = 1.0
-crepa_cumulative_neighbors = false
 crepa_normalize_neighbour_sum = false
 crepa_normalize_by_frames = true
 crepa_spatial_align = true
-crepa_model = "dinov2_vitg14"  # o "qwen3-vl-4b" para características visuales Qwen-VL
+crepa_encoder = "dinov2_vitg14"  # o "qwen3-vl-4b" para características visuales Qwen-VL
 crepa_encoder_frames_batch_size = -1
 crepa_use_backbone_features = false
 # crepa_teacher_block_index = 16
@@ -1839,10 +1951,24 @@ urepa_use_tae = false
 
 ## 🔄 Checkpointing y reanudación
 
+<a id="-checkpoint_step_interval"></a>
+
 ### `--checkpoint_step_interval` (alias: `--checkpointing_steps`)
 
 - **Qué**: Intervalo en el que se guardan los checkpoints del estado de entrenamiento (en pasos).
 - **Por qué**: Útil para reanudar entrenamiento y para inferencia. Cada *n* iteraciones, se guardará un checkpoint parcial en formato `.safetensors`, vía el layout de sistema de archivos de Diffusers.
+
+---
+
+## TwinFlow
+
+### `--twinflow_enabled` {#-twinflow_enabled}
+
+Activa el entrenamiento experimental de consistencia de pocos pasos mediante RCGM. Valor predeterminado: `false`. Consulta la [guía de TwinFlow](distillation/TWINFLOW.es.md) para ver una configuración de flow matching y los requisitos para modelos de difusión.
+
+### `--twinflow_target_step_count` {#-twinflow_target_step_count}
+
+Número de pasos de muestreo de TwinFlow durante la validación. El valor predeterminado es `1`. Los valores habituales van de `1` a `4`.
 
 ---
 
@@ -2076,9 +2202,10 @@ JPEG XL requiere el extra `simpletuner[jxl]` y un navegador compatible con `imag
 Las opciones anteriores aplican en su mayor parte a `config.json`, pero algunas entradas deben configurarse en `config.env`.
 
 - `TRAINING_NUM_PROCESSES` debe configurarse al número de GPUs del sistema. Para la mayoría de los casos de uso, esto es suficiente para habilitar entrenamiento DistributedDataParallel (DDP). Usa `num_processes` dentro de `config.json` si prefieres no usar `config.env`.
+- Usa `accelerate_config` para indicar el archivo de configuración de Accelerate. La [guía de FSDP2](FSDP2.es.md) describe las opciones de fragmentación y paralelismo de contexto, como `fsdp_enable`, `context_parallel_size` y `context_parallel_comm_strategy`.
 - En la WebUI, **Hardware → Training GPUs (process count)** controla cuántas GPU usa un host. Activa **Use global defaults** para heredar la selección local de **Settings → GPU Workers**. Desactívalo para establecer el número de GPU del entorno o elegir GPU locales por ID. Los grupos de workers determinan su propia topología. Un archivo de configuración explícito de Accelerate tiene prioridad. Para utilizar distintos modelos de GPU CUDA en un grupo, activa [Allow mixed GPU models](experimental/server/WORKERS.es.md).
 - `TRAINING_DYNAMO_BACKEND` por defecto es `no` pero puede configurarse a cualquier backend de torch.compile soportado (p. ej., `inductor`, `aot_eager`, `cudagraphs`) y combinarse con `--dynamo_mode`, `--dynamo_fullgraph` o `--dynamo_use_regional_compilation` para un ajuste más fino
-- Configura `SIMPLETUNER_RANK_LOCAL_INDUCTOR_CACHE_ROOT` en cada host para que cada rango local use su propia caché de TorchInductor en `rank-<LOCAL_RANK>`.
+- Configura `SIMPLETUNER_RANK_LOCAL_INDUCTOR_CACHE_ROOT` en cada host para que cada rango local use su propia caché de TorchInductor en `rank-<LOCAL_RANK>`. Para cada inicio de entrenamiento, el worker crea un directorio temporal bajo esta raíz y lo elimina al terminar el proceso. Cada ejecución vuelve a compilar los kernels para evitar reutilizar bibliotecas incompletas de una ejecución anterior.
 - `SIMPLETUNER_LOG_LEVEL` por defecto es `INFO` pero puede configurarse a `DEBUG` para añadir más información para reportes de problemas en `debug.log`
 - `SIMPLETUNER_ALLOW_MODIFYING_BSZ=1` omite la comprobación de discrepancia de batch_size del sampler al reanudar desde un checkpoint. Úsalo solo si has cambiado intencionalmente `train_batch_size` entre ejecuciones y aceptas el riesgo de estado inconsistente del sampler. Equivalente a `--i_know_what_i_am_doing`.
 - `VENV_PATH` puede configurarse a la ubicación de tu entorno virtual de python si no está en la ubicación típica `.venv`
@@ -2136,3 +2263,13 @@ Fija el plazo del checkpoint desde el inicio del proceso del worker. Usa, por ej
 ### `simpletuner worker --worker-token-file`
 
 En `simpletuner worker`, `--worker-token-file PATH` (o `SIMPLETUNER_WORKER_TOKEN_FILE`) selecciona un archivo privado con permiso de escritura. En el primer uso, el worker canjea el ticket y reemplaza el archivo. Consulta el [registro de workers](experimental/server/WORKERS.es.md#chat-enrollment).
+
+### `simpletuner worker --transport`
+
+El modo predeterminado es `direct` (HTTP/SSE). Para usar `cloudflare`, indique `--relay-url` y `--relay-token` junto con la credencial del trabajador. El parámetro opcional `--worker-id` comprueba la identidad registrada. Para subir muestras de validación, añada el bucket R2 vinculado como destino y active la publicación de validaciones.
+
+`SIMPLETUNER_WORKER_TRANSPORT` · `SIMPLETUNER_CF_RELAY_URL` · `SIMPLETUNER_CF_RELAY_TOKEN` · `SIMPLETUNER_WORKER_ID` · [Cloudflare](experimental/cloud/CLOUDFLARE.md)
+
+### `SIMPLETUNER_CF_VAST_IMAGE`
+
+En el orquestador, fija por su resumen SHA-256 una imagen de confianza para el grupo de Vast.ai compatible con el relé. Solo afecta a los lanzamientos del grupo mediante Cloudflare. [Cloudflare](experimental/cloud/CLOUDFLARE.md#vastai-image-setup)

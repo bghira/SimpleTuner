@@ -28,11 +28,7 @@ apt -y install python3.13 python3.13-venv
 
 #### コンテナイメージの依存関係
 
-Vast、RunPod、TensorDock（など）の場合、CUDA 12.2-12.8 イメージで CUDA 拡張のコンパイルを有効にするには以下が機能します:
-
-```bash
-apt -y install nvidia-cuda-toolkit
-```
+CUDA 拡張機能をコンパイルする場合は、[CUDA ツールチェーンの設定](../INSTALL.ja.md#cuda-extensions)を参照してください。
 
 ### インストール
 
@@ -108,7 +104,6 @@ cp config/config.json.example config/config.json
 
 ```json
 {
-    "validation_torch_compile": "false",
     "validation_step_interval": 200,
     "validation_seed": 42,
     "validation_resolution": "1024x1024",
@@ -170,12 +165,12 @@ cp config/config.json.example config/config.json
     "factor": 16,
     "apply_preset": {
         "target_module": [
-            "Attention",
+            "Attention"
         ],
         "module_algo_map": {
             "Attention": {
                 "factor": 8
-            },
+            }
         }
     }
 }

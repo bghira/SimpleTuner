@@ -63,7 +63,7 @@ Se você tiver permissão para gerenciar workers, as duas ações também regist
 
 Pesquise sem chave. **Configuration → Test access** verifica a chave ativa. Selecione **Register GPU worker** na oferta. **Register only** cria um token para a [configuração manual](../../DOCKER.pt-BR.md). Com o Remote Access conectado e uma chave do Vast, inicie uma instância paga ou marque **Deploy storage only** para solicitar uma instância parada com a imagem de treinamento. A imagem de treinamento ainda pode ser baixada na primeira inicialização. Há cobrança por armazenamento e transferências. Inicie a instância no Vast.ai quando houver GPUs disponíveis. Mantenha a janela aberta para acompanhar a conexão do worker. Quando o worker estiver pronto, escolha **Run** e selecione-o em **GPU Workers**. Destrua a instância no Vast.ai para encerrar a cobrança. Remover o worker ou bloquear o host mantém os aluguéis ativos.
 
-Para um worker independente da Vast.ai, abra **GPU Workers → Configure Worker** e selecione **Change image**. O SimpleTuner pausa o agendamento durante a troca e mantém as pausas manuais. Se o worker perdeu as configurações de conexão, pare a instância, conecte o Remote Access e selecione **Repair worker** no aviso de falha na inicialização. Confirme a substituição do token e envie o trabalho novamente quando quiser. Antes de qualquer uma das ações, faça backup dos arquivos fora dos volumes anexados. A Vast.ai pode recriar o contêiner.
+Para um worker independente da Vast.ai, abra **GPU Workers → Configure Worker → Storage → Image profile**. Selecione **Standard** ou **Development**, confira **Version** e confirme a ação disponível. Se a instância já tiver sido excluída, **Save image** aplica a escolha ao próximo aluguel. O SimpleTuner pausa o agendamento durante a troca e mantém as pausas manuais. Se o worker perdeu as configurações de conexão, pare a instância, conecte o Remote Access e selecione **Repair worker** no aviso de falha na inicialização. Confirme a substituição do token e envie o trabalho novamente quando quiser. Antes de qualquer uma das ações, faça backup dos arquivos fora dos volumes anexados. A Vast.ai pode recriar o contêiner.
 
 Escolha **Start paid GPU and run** para iniciar um worker parado. Se a Vast recusar a inicialização, o SimpleTuner verifica se há uma solicitação de GPU pendente e tenta interrompê-la até a Vast confirmar. Quando a fila esvazia, a GPU para e a cobrança pelo disco continua.
 
@@ -265,3 +265,13 @@ class NewProviderClient(CloudTrainerService):
         # List recent jobs from the provider
         ...
 ```
+
+## Arquivos e locais
+
+O histórico de jobs, as entradas da fila e as configurações dos provedores ficam em `<state root>/cloud/jobs.db`. Consulte [Localização do banco de dados](OPERATIONS_TUTORIAL.md#database-location) para ver o caminho padrão de cada plataforma e as instruções de backup.
+
+## Recuperação de jobs na nuvem
+
+Antes de uma parada programada de um job em um worker gerenciado, [solicite um checkpoint durável](../../api/TUTORIAL.md#request-a-durable-worker-checkpoint). Aguarde a confirmação do salvamento e confira se o worker substituto consegue ler o checkpoint completo. Defina `resume_from_checkpoint` com a URI e inicie o substituto com o mesmo modelo, a mesma configuração de datasets e a mesma topologia de treinamento. Se a execução já foi interrompida, use um checkpoint completo salvo antes da interrupção.
+
+Os envios diretos à Replicate são jobs independentes. Se uma execução parar, envie um novo job com uma configuração compatível e um checkpoint completo acessível ao novo job. O failover e a restauração automática exigem orquestração adicional.

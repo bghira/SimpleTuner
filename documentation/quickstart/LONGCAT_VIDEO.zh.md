@@ -23,7 +23,7 @@ LongCat‑Video 是一个 13.6B 双语（zh/en）文生视频/图生视频模型
 2. 按硬件选择 extras 安装 SimpleTuner：
    ```bash
    pip install "simpletuner[cuda]" --extra-index-url https://download.pytorch.org/whl/cu132   # NVIDIA
-   pip install "simpletuner[mps]"    # Apple Silicon
+   pip install "simpletuner[apple]"    # Apple Silicon
    pip install "simpletuner[cpu]"    # CPU-only
    ```
 3. 量化已内置（`int8-quanto`, `int4-quanto`, `fp8-torchao`），通常无需额外手动安装。
@@ -40,13 +40,14 @@ simpletuner server
 
 ### CLI 基础配置（config/config.json）
 
-```jsonc
+```json
 {
   "model_type": "lora",
   "model_family": "longcat_video",
   "model_flavour": "final",
-  "pretrained_model_name_or_path": null,      // auto-selected from flavour
-  "base_model_precision": "bf16",             // int8-quanto/fp8-torchao also work for LoRA
+  "pretrained_model_name_or_path": null,
+  "base_model_precision": "no_change",
+  "mixed_precision": "bf16",
   "train_batch_size": 1,
   "gradient_checkpointing": true,
   "lora_rank": 8,
@@ -57,6 +58,8 @@ simpletuner server
   "validation_guidance": 4.0
 }
 ```
+
+模型变体会选择预训练检查点。此处 `base_model_precision` 保留未量化的基础权重，`mixed_precision` 则在支持的硬件上启用 BF16 训练。
 
 **需保留的关键默认值**
 - shift `12.0` 的流匹配调度器是自动的；无需额外噪声参数。

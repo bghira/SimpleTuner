@@ -31,6 +31,7 @@ from simpletuner.helpers.configuration.sanitization import make_public_config_se
 from simpletuner.helpers.data_backend.dataset_runtime import DatasetRuntime
 from simpletuner.helpers.data_backend.dataset_types import DatasetType
 from simpletuner.helpers.data_backend.webshart import CaptionValue, WebshartDataBackend
+from simpletuner.helpers.image_manipulation.pixel_grid import PixelAnalysis
 from simpletuner.helpers.image_manipulation.training_sample import TrainingSample
 from simpletuner.helpers.metadata.backends.base import MetadataBackend, get_cp_aware_dp_info
 from simpletuner.helpers.metadata.backends.webshart_epoch import (
@@ -117,6 +118,7 @@ class _TrainingWindow(NamedTuple):
 
 class WebshartMetadataBackend(MetadataBackend):
     native_policy = None
+    exclude_uniform_images = False
     epoch_recrop_version = 1
     maximum_canvas_size = None
     on_demand_pair_id: str | None = None
@@ -217,6 +219,7 @@ class WebshartMetadataBackend(MetadataBackend):
         self._stored_geometry_digest = None
         self._transforms = None
         self._writing_transforms = None
+        self.exclude_uniform_images = self.dataset_config.get("exclude_uniform_images", False)
         self._window_recipe = None
         self._window_epoch_rows = None
         self._window_revision = None
@@ -630,7 +633,14 @@ class WebshartMetadataBackend(MetadataBackend):
         revision = sha256(json.dumps([pins, buckets], sort_keys=True).encode()).hexdigest()
         shard_pins = dict(zip(indices, pins, strict=True))
         excluded = (
-            load_window_exclusions(self.window_exclusions_path, shard_pins) if self.delete_problematic_images else set()
+            load_window_exclusions(
+                self.window_exclusions_path,
+                shard_pins,
+                uniform=self.exclude_uniform_images,
+                decode=self.delete_problematic_images,
+            )
+            if self.delete_problematic_images or self.exclude_uniform_images
+            else set()
         )
         window = _TrainingWindow(partition, revision, buckets, records, captions, shard_pins, excluded)
         self._recent_windows[partition] = window
@@ -642,6 +652,13 @@ class WebshartMetadataBackend(MetadataBackend):
     @property
     def window_exclusions_path(self):
         return self.membership_path.with_suffix(".runtime-exclusions.sqlite")
+
+    def _uniform_refs(self, refs, images):
+        if not self.exclude_uniform_images:
+            return set()
+        available = [ref for ref in refs if ref in images]
+        flags = PixelAnalysis.uniform_flags(images[ref] for ref in available)
+        return {ref for ref, uniform in zip(available, flags, strict=True) if uniform}
 
     def read_window_batch(self, partition, bucket, refs):
         """Replace undecodable occurrences before resolving their captions and conditioning."""
@@ -660,16 +677,22 @@ class WebshartMetadataBackend(MetadataBackend):
                 images.update(zip(paths, pixels, strict=True))
             else:
                 images.update((ref, decoded[ref]) for ref in requested if ref in decoded)
-            missing = [ref for ref in requested if ref not in images]
-            if missing:
+            missing = {ref for ref in requested if ref not in images}
+            uniform = self._uniform_refs(requested, images)
+            if missing or uniform:
                 with window_exclusion_db(self.window_exclusions_path) as db:
-                    for ref in missing:
+                    for ref in missing | uniform:
                         shard = self.data_backend.shard_of(ref)
+                        reason = "uniform_color" if ref in uniform else "decode"
                         db.execute(
-                            "INSERT OR IGNORE INTO exclusions VALUES (?,?,?,'decode')", (shard, window.pins[shard], ref)
+                            "INSERT OR IGNORE INTO exclusions VALUES (?,?,?,?)", (shard, window.pins[shard], ref, reason)
                         )
-                window.excluded.update(missing)
-                logger.warning("(id=%s) Excluded unreadable Webshart rows: %s", self.id, missing)
+                        images.pop(ref, None)
+                window.excluded.update(missing | uniform)
+                if missing:
+                    logger.warning("(id=%s) Excluded unreadable Webshart rows: %s", self.id, missing)
+                if uniform:
+                    logger.debug("(id=%s) Excluded %d uniform-color images.", self.id, len(uniform))
 
         read(refs, initial)
         vacancies = sum(ref not in images for ref in refs)
@@ -694,17 +717,23 @@ class WebshartMetadataBackend(MetadataBackend):
             refs = [ref if ref in images else next(pads) for ref in refs]
         return refs, images
 
-    def read_paired_batch(self, cursor, bucket, refs, reference):
-        """Drop both halves of an unreadable edit before resolving its instruction."""
+    def read_paired_batch(self, cursor, bucket, refs, reference=None):
+        """Keep replacements on the same rank and resolve any reference after filtering targets."""
         target = self.data_backend
-        source = reference.data_backend
-        scope = sha256(json.dumps([target.columns, source.columns], sort_keys=True).encode()).hexdigest()[:16]
-        path = self.membership_path.with_suffix(f".pairs-{scope}.sqlite")
+        source = reference.data_backend if reference is not None else None
+        if source is None:
+            path = self.membership_path.with_suffix(".uniform.sqlite")
+        else:
+            scope = sha256(json.dumps([target.columns, source.columns], sort_keys=True).encode()).hexdigest()[:16]
+            path = self.membership_path.with_suffix(f".pairs-{scope}.sqlite")
 
         def decode(candidates):
             shards = {target.shard_of(ref) for ref in candidates}
-            pins = {shard: target.dataset.source_revision_for_shard(shard) for shard in shards}
-            excluded = load_window_exclusions(path, pins)
+            pins = {
+                shard: target.dataset.source_revision_for_shard(shard) if source is not None else cursor.view
+                for shard in shards
+            }
+            excluded = load_window_exclusions(path, pins, uniform=self.exclude_uniform_images)
             wanted = list(dict.fromkeys(ref for ref in candidates if ref not in excluded))
             if not wanted:
                 return {}, {}
@@ -713,16 +742,25 @@ class WebshartMetadataBackend(MetadataBackend):
                 if any(target.shard_of(ref) // self.window_shards != cursor.partition for ref in wanted):
                     options["cache_payload"] = False
             targets = dict(zip(*target.read_image_batch(wanted, **options), strict=True))
-            sources = dict(zip(*source.read_image_batch(list(targets), **options), strict=True)) if targets else {}
-            missing = [ref for ref in wanted if ref not in sources]
+            uniform = self._uniform_refs(wanted, targets)
+            for ref in uniform:
+                del targets[ref]
+            sources = None
+            if source is not None:
+                sources = dict(zip(*source.read_image_batch(list(targets), **options), strict=True)) if targets else {}
+            accepted = targets if sources is None else sources
+            missing = [ref for ref in wanted if ref not in accepted]
             if missing:
                 with window_exclusion_db(path) as db:
                     for ref in missing:
                         shard = target.shard_of(ref)
                         reason = "reference_decode" if ref in targets else "target_decode"
+                        if ref in uniform:
+                            reason = "uniform_color"
                         db.execute("INSERT OR IGNORE INTO exclusions VALUES (?,?,?,?)", (shard, pins[shard], ref, reason))
                         targets.pop(ref, None)
-                logger.warning("(id=%s) Excluded unreadable Webshart image pairs: %s", self.id, missing)
+                if failures := set(missing) - uniform:
+                    logger.warning("(id=%s) Excluded unreadable Webshart image pairs: %s", self.id, failures)
             return targets, sources
 
         def resolved(bucket, refs):
@@ -737,7 +775,7 @@ class WebshartMetadataBackend(MetadataBackend):
         for bucket, refs in self._replacement_batches(cursor):
             if batch := resolved(bucket, refs):
                 return batch
-        raise ValueError(f"No decodable Webshart pairs remain for data rank {cursor.spec.dp_rank} in {self.id!r}.")
+        raise ValueError(f"No eligible Webshart samples remain for data rank {cursor.spec.dp_rank} in {self.id!r}.")
 
     def _replacement_batches(self, cursor):
         if not isinstance(cursor, ShardLocalBatches):

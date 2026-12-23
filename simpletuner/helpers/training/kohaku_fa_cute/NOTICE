@@ -8,6 +8,22 @@ The implementation is distributed under AGPL-3.0-or-later;
 see LICENSE.AGPL-3.0. SimpleTuner retains its training backend policy,
 package namespaces and public attention adapters.
 
+Qwen4 indexed attention extends this snapshot with compressed group mask
+packing, packed visibility checks and the full-width query gradient from
+KohakuFA-CuTe revision 2f501d63d7f6b6c4979a9825d8dbcca2b0dc49e0.
+
+Qwen4 routed experts on Hopper use the kernels from KohakuFA-CuTe
+revision 1f94854929964972b73110cbbdc6f4ac66dd4b99. SimpleTuner uses a separate
+PyTorch operator namespace and selects the kernel in the Qwen4 training model.
+
+Qwen4 frozen INT8 expert projections and the updated MoE operators come
+from KohakuFA-CuTe revision fd6a1b040c15df2d29d24114cb04e6338ac2178e.
+SimpleTuner selects compatible TorchAO, Quanto and SDNQ layouts.
+
+Qwen4 Gated DeltaNet and per-layer embedding primitives come from
+KohakuFA-CuTe revision 5afdb917a90a7dcebf26e1b7a8592786c00e50ec.
+SimpleTuner uses its own PyTorch operator namespace.
+
 Explicit 2D neighborhood attention supports shifted boundary windows without
 a NATTEN dependency. It uses normalized dQ and reconstructed dK corrections
 by default, with bounded H100 scheduling and owned-gradient spatial traversal.

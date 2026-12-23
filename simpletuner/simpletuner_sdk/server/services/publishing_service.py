@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -12,6 +11,8 @@ from huggingface_hub import HfApi
 from huggingface_hub import get_token as hf_get_token
 from huggingface_hub import login as hf_login
 from huggingface_hub import logout as hf_logout
+from huggingface_hub.errors import HTTPError as HubHTTPError
+from huggingface_hub.utils import HfHubHTTPError, HFValidationError, validate_repo_id
 
 
 class PublishingServiceError(Exception):
@@ -51,6 +52,16 @@ class PublishingService:
             self._api = HfApi()
         return self._api
 
+    @staticmethod
+    def _get_token() -> Optional[str]:
+        token = hf_get_token()
+        if not token:
+            token_path = Path.home() / ".cache" / "huggingface" / "token"
+            if token_path.exists():
+                with open(token_path, "r") as f:
+                    token = f.read().strip()
+        return token
+
     def validate_token(self) -> Dict[str, Any]:
         """
         Validate HuggingFace token from ~/.cache/huggingface/token.
@@ -59,15 +70,7 @@ class PublishingService:
             Dictionary with validation status and user information.
         """
         try:
-            # Try to get token from huggingface_hub
-            token = hf_get_token()
-
-            # If not found, try direct file read
-            if not token:
-                token_path = Path.home() / ".cache" / "huggingface" / "token"
-                if token_path.exists():
-                    with open(token_path, "r") as f:
-                        token = f.read().strip()
+            token = self._get_token()
 
             if not token:
                 return {
@@ -120,6 +123,7 @@ class PublishingService:
 
             # Also save via huggingface_hub login for compatibility
             hf_login(token=token.strip(), add_to_git_credential=False)
+            self._orgs_cache = None
 
             return {
                 "valid": True,
@@ -154,6 +158,7 @@ class PublishingService:
             except Exception:
                 pass  # May not exist, that's ok
 
+            self._orgs_cache = None
             return {"success": True, "message": "Logged out successfully"}
 
         except Exception as e:
@@ -179,12 +184,7 @@ class PublishingService:
             )
 
         try:
-            token = hf_get_token()
-            if not token:
-                token_path = Path.home() / ".cache" / "huggingface" / "token"
-                if token_path.exists():
-                    with open(token_path, "r") as f:
-                        token = f.read().strip()
+            token = self._get_token()
 
             # Try to get repo info
             try:
@@ -210,6 +210,47 @@ class PublishingService:
                 status.HTTP_500_INTERNAL_SERVER_ERROR,
             ) from e
 
+    def super_squash_repository(self, repo_id: str, confirm_repo_id: str) -> Dict[str, str]:
+        if repo_id != confirm_repo_id:
+            raise PublishingServiceError("Repository IDs do not match.", status.HTTP_400_BAD_REQUEST)
+        if "/" not in repo_id:
+            raise PublishingServiceError("Include the repository namespace.", status.HTTP_400_BAD_REQUEST)
+        try:
+            validate_repo_id(repo_id)
+        except HFValidationError as exc:
+            raise PublishingServiceError("Enter a valid namespace/model ID.", status.HTTP_400_BAD_REQUEST) from exc
+
+        token = self._get_token()
+        if not token:
+            raise PublishingServiceError("Connect to Hugging Face first.", status.HTTP_401_UNAUTHORIZED)
+
+        try:
+            # The Hub can redirect a previous repository name after a move.
+            info = self.api.repo_info(repo_id=repo_id, repo_type="model", revision="main", token=token)
+            if info.id != repo_id:
+                raise PublishingServiceError("Check the current repository ID on Hugging Face.", status.HTTP_409_CONFLICT)
+            self.api.super_squash_history(repo_id=repo_id, repo_type="model", branch="main", token=token)
+        except HfHubHTTPError as exc:
+            code = exc.response.status_code
+            messages = {
+                401: "Reconnect to Hugging Face with a valid token.",
+                403: "The connected Hugging Face account or token lacks permission to rewrite this repository.",
+                404: "The model repository or its main branch was not found. Check the ID and your access.",
+                429: "Hugging Face rate limit reached. Try again later.",
+            }
+            raise PublishingServiceError(
+                messages.get(
+                    code, "Hugging Face could not confirm the squash. Check the repository history before retrying."
+                ),
+                code if 400 <= code < 500 else status.HTTP_502_BAD_GATEWAY,
+            ) from exc
+        except (HubHTTPError, OSError) as exc:
+            raise PublishingServiceError(
+                "Lost contact with Hugging Face. Check the repository history before retrying.", status.HTTP_502_BAD_GATEWAY
+            ) from exc
+
+        return {"message": f"Replaced the history of {repo_id} on main with one commit."}
+
     def get_user_organizations(self, force_refresh: bool = False) -> Dict[str, Any]:
         """
         Get list of organizations the user belongs to for namespace selection.
@@ -230,12 +271,7 @@ class PublishingService:
             return self._orgs_cache
 
         try:
-            token = hf_get_token()
-            if not token:
-                token_path = Path.home() / ".cache" / "huggingface" / "token"
-                if token_path.exists():
-                    with open(token_path, "r") as f:
-                        token = f.read().strip()
+            token = self._get_token()
 
             if not token:
                 raise PublishingServiceError(

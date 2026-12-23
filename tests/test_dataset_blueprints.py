@@ -16,6 +16,8 @@ class TestWebshartEditor(unittest.TestCase):
             "metadata",
             "filter_func.max_white_fraction",
             "filter_func.max_black_fraction",
+            "resolution",
+            "resolution_type",
             "train_batch_size",
             "disable_validation",
             "compress_cache",
@@ -79,7 +81,7 @@ class TestMemoryDatasetBlueprints(unittest.TestCase):
 class TestTrainBatchSizeBlueprints(unittest.TestCase):
     def test_train_batch_size_only_applies_to_independently_sampled_datasets(self):
         lookup = get_blueprint_lookup()
-        supported_types = {"image", "video", "audio", "caption"}
+        supported_types = {"image", "video", "audio", "caption", "text"}
 
         for (_backend_type, dataset_type), blueprint in lookup.items():
             fields = {field.id for field in blueprint.fields}

@@ -32,6 +32,11 @@ window.datasetViewerComponent = function () {
         selectedFileDatasetId: null,
         loadingFileDetail: false,
         _fileRequest: 0,
+        pixelAnalysis: null,
+        pixelError: '',
+        pixelQuery: '',
+        loadingPixels: false,
+        showPixelGrid: true,
         previewOriginal: null,
         previewIntermediary: null,
         previewCropped: null,
@@ -860,6 +865,7 @@ window.datasetViewerComponent = function () {
             this.savingCrop = false;
             this.rebuildingMetadata = false;
             this.deletingVaeCache = false;
+            this.resetPixelInspection();
             this.previewOriginal = null;
             this.previewIntermediary = null;
             this.previewCropped = null;
@@ -880,6 +886,7 @@ window.datasetViewerComponent = function () {
                 return response.ok ? response.json() : null;
             };
 
+            this.pixelQuery = params.toString();
             // Load metadata and preview in parallel
             const fetches = [
                 fetch('/api/datasets/viewer/file-metadata?' + params).then(readDetail),
@@ -1039,6 +1046,50 @@ window.datasetViewerComponent = function () {
             this.cropModified = true;
         },
 
+        resetPixelInspection() {
+            this.pixelAnalysis = null;
+            this.pixelQuery = '';
+            this.pixelError = '';
+            this.loadingPixels = false;
+        },
+
+        async inspectPixels() {
+            if (!this.pixelQuery || this.loadingPixels) return;
+            const request = this._fileRequest;
+            this.loadingPixels = true;
+            this.pixelError = '';
+            try {
+                const response = await fetch('/api/datasets/viewer/pixel-grid?' + this.pixelQuery);
+                if (request !== this._fileRequest) return;
+                if (response.status === 409) {
+                    const datasetId = this.selectedFileDatasetId;
+                    this.closeFileDetail();
+                    await this._refreshStaleView(datasetId);
+                    return;
+                }
+                const result = await response.json();
+                if (request !== this._fileRequest) return;
+                if (!response.ok) throw new Error(result.detail || 'Cannot inspect this image.');
+                this.showPixelGrid = true;
+                this.pixelAnalysis = result;
+            } catch (error) {
+                if (request === this._fileRequest) this.pixelError = error.message;
+            } finally {
+                if (request === this._fileRequest) this.loadingPixels = false;
+            }
+        },
+
+        pixelDetailStyle() {
+            const {pixel_size, detail_size, offset} = this.pixelAnalysis;
+            const zoom = Math.max(1, Math.ceil(12 / pixel_size));
+            return {
+                width: detail_size[0] * zoom + 'px',
+                '--cell': pixel_size * zoom + 'px',
+                '--phase-x': offset[1] * zoom + 'px',
+                '--phase-y': offset[0] * zoom + 'px',
+            };
+        },
+
         closeFileDetail() {
             this._fileRequest++;
             this._destroyBboxCanvas();
@@ -1046,6 +1097,7 @@ window.datasetViewerComponent = function () {
             this.loadingPreview = false;
             this.selectedFile = null;
             this.selectedFileDatasetId = null;
+            this.resetPixelInspection();
             this.previewOriginal = null;
             this.previewIntermediary = null;
             this.previewCropped = null;
@@ -1149,6 +1201,10 @@ window.datasetViewerComponent = function () {
                 const data = await this._writeSelectedFile('crop-coordinates', 'PATCH', { crop_coordinates: coordinates });
                 if (!data) return;
                 if (data.cropped) this.previewCropped = data.cropped;
+                if (data.crop_coordinates) {
+                    this.selectedFile.crop_coordinates = data.crop_coordinates;
+                    this._computeCropOverlay();
+                }
                 this.cropModified = false;
                 window.showToast?.('Crop coordinates saved', 'success');
             } catch (err) {

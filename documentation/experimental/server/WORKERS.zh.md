@@ -224,23 +224,7 @@ Worker 在注册时上报 GPU 能力：
 }
 ```
 
-任务可指定 GPU 需求：
-
-```bash
-curl -s -X POST http://localhost:8001/api/queue/submit \
-  -H "Content-Type: application/json" \
-  -d '{
-    "config_name": "my-config",
-    "target": "worker",
-    "worker_labels": {"gpu_type": "a100*"}
-  }'
-```
-
-调度器按以下规则匹配：
-
-1. GPU 数量需求
-2. 标签匹配（支持 glob 模式）
-3. Worker 可用性（IDLE）
+从提交账号可用的工作节点中选择 ID。在客户端按 A100 等条件筛选候选节点。设置 `target: "worker"`，并按 rank 顺序提交非空的 `worker_ids` 列表。[预览和提交所选节点](../../api/TUTORIAL.md#select-workers-by-id) 时使用相同的 ID。
 
 ## 在多个工作节点上启动同一个任务
 
@@ -295,7 +279,7 @@ curl -s -X POST http://localhost:8001/api/admin/workers \
 
 ## 标签
 
-标签用于灵活选择 Worker：
+标签用于记录工作节点的团队、位置等信息。
 
 **创建 Worker 时设置标签：**
 
@@ -312,17 +296,7 @@ curl -s -X POST http://localhost:8001/api/admin/workers \
   }'
 ```
 
-**按标签选择 Worker：**
-
-```bash
-# 匹配 team=nlp 的 Worker
-curl -s -X POST http://localhost:8001/api/queue/submit \
-  -d '{"config_name": "my-config", "worker_labels": {"team": "nlp"}}'
-
-# 匹配 gpu_type 以 "a100" 开头的 Worker
-curl -s -X POST http://localhost:8001/api/queue/submit \
-  -d '{"config_name": "my-config", "worker_labels": {"gpu_type": "a100*"}}'
-```
+管理员可以通过 `GET /api/admin/workers` 查询标签。在客户端筛选返回的记录，例如匹配 `labels.team == "nlp"` 或 `labels.gpu_type` 的前缀。选择 ID 前，确认得到的 `worker_id` 也出现在提交账号的 `GET /api/training/launch-workers` 结果中。如果没有匹配项，请停止操作。使用所选 ID，按照[预览和提交示例](../../api/TUTORIAL.md#select-workers-by-id)操作。
 
 ## 管理操作
 

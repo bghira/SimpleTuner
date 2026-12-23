@@ -61,7 +61,7 @@ A UI estará disponível em http://localhost:8001.
   - `hd` (maior fidelidade, mais pesado)
   - `flash` (rápido porém instável – não recomendado para produção)
 - `pretrained_model_name_or_path`: deixe vazio para usar o mapeamento de flavour acima
-- `model_precision`: mantenha o padrão `bf16`
+- `mixed_precision`: mantenha o padrão `bf16`
 - `flux_fast_schedule`: deixe **desativado**; Chroma tem amostragem adaptativa própria
 
 ### Exemplo de configuração manual
@@ -69,13 +69,13 @@ A UI estará disponível em http://localhost:8001.
 <details>
 <summary>Ver exemplo de config</summary>
 
-```jsonc
+```json
 {
   "model_type": "lora",
   "model_family": "chroma",
   "model_flavour": "base",
   "output_dir": "/workspace/chroma-output",
-  "network_rank": 16,
+  "lora_rank": 16,
   "learning_rate": 2.0e-4,
   "mixed_precision": "bf16",
   "gradient_checkpointing": true,

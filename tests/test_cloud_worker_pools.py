@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
@@ -14,9 +15,11 @@ from fastapi import FastAPI
 
 from simpletuner.simpletuner_sdk.server.models.worker import WorkerType
 from simpletuner.simpletuner_sdk.server.routes.cloud import pools
-from simpletuner.simpletuner_sdk.server.services.cloud import pool_providers
+from simpletuner.simpletuner_sdk.server.services.cloud import pool_providers, vast_client, worker_pools
 from simpletuner.simpletuner_sdk.server.services.cloud.async_job_store import AsyncJobStore
+from simpletuner.simpletuner_sdk.server.services.cloud.auth import UserStore
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.quotas import QuotaChecker
+from simpletuner.simpletuner_sdk.server.services.cloud.auth.stores.base import BaseAuthStore
 from simpletuner.simpletuner_sdk.server.services.cloud.storage.base import BaseSQLiteStore
 from simpletuner.simpletuner_sdk.server.services.cloud.storage.worker_pools import WorkerPoolStore
 from simpletuner.simpletuner_sdk.server.services.cloud.vast_client import VastClient, VastOffers
@@ -25,12 +28,14 @@ from simpletuner.simpletuner_sdk.server.services.cloud.worker_pools import (
     Member,
     Offer,
     Placement,
+    PoolConnection,
     PoolScheduler,
     Rejected,
     Rental,
     Start,
     rank_offers,
 )
+from simpletuner.simpletuner_sdk.server.services.output_storage import Destination, OutputStore, StorageSettings
 from simpletuner.simpletuner_sdk.server.services.worker_repository import WorkerRepository
 
 
@@ -38,6 +43,9 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(BaseSQLiteStore, "_instances", {}))
+        self.enterContext(patch.object(BaseAuthStore, "_instances", {}))
+        self.enterContext(patch.object(UserStore, "_instance", None))
+        self.root = tmp
         self.repo = WorkerRepository(tmp / "workers.db")
         path = tmp / "cloud.db"
         with closing(sqlite3.connect(path)) as conn, conn:
@@ -98,6 +106,142 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state.phase, "failed")
         self.assertIn("budget", state.message)
         self.providers[name].launch.assert_not_awaited()
+
+    async def setup_relay(self, *, checkpoints=True):
+        await self.jobs.save_provider_config("cloudflare", {"default_worker_transport": "cloudflare"})
+        relay = dict(url="https://relay.example", worker_secret="relay-secret", bucket="training")
+        self.relay = relay
+        self.enterContext(patch.object(worker_pools, "get_relay_connection_config", return_value=relay))
+        self.bridge = SimpleNamespace(is_connected=True, relay_url=relay["url"])
+        self.enterContext(patch.object(worker_pools, "get_cloudflare_relay_bridge", return_value=self.bridge))
+        self.outputs = OutputStore(self.root / "output.db")
+        self.enterContext(patch.object(worker_pools, "OutputStore", return_value=self.outputs))
+        self.enterContext(
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.output_storage.encrypt_credential",
+                side_effect=lambda value, **_: value,
+            )
+        )
+        self.scheduler.remote_url = Mock(side_effect=AssertionError("No tunnel"))
+        target = Destination(
+            name="Relay",
+            kind="s3",
+            bucket="training",
+            r2_jurisdiction="default",
+            endpoint="https://account.r2.cloudflarestorage.com",
+            access_key="key",
+            secret_key="secret",
+            checkpoints=checkpoints,
+            validations=True,
+        )
+        self.outputs.save(7, StorageSettings(destinations=[target]))
+
+    async def test_outbound_pool_retry_persists_no_tokens_and_releases_destination(self):
+        await self.setup_relay()
+        app = FastAPI()
+        app.state.pool_dispatch = asyncio.get_running_loop().create_future()
+        user = SimpleNamespace(id=7)
+        self.providers["vast"].launch.side_effect = Rejected
+        self.enterContext(patch.object(pools, "pool_providers", return_value=self.providers))
+        async with self.pool_api(app, user) as api:
+            self.assertEqual((await api.get("/worker-pools")).json()["default_transport"], "cloudflare")
+            quote = await api.post("/worker-pools/quotes", json=dict(pool="fast", num_gpus=1, min_vram_gb=1, min_hours=1))
+            self.assertEqual(quote.json()["transport"], "cloudflare")
+            url = "/worker-pools/deployments"
+            body = self.start.model_dump(mode="json")
+            body["quoted_transport"] = "direct"
+            self.assertEqual((await api.post(url, json=body)).status_code, 409)
+            body["quoted_transport"] = "cloudflare"
+            self.assertEqual((await api.post(url, json=body)).status_code, 202)
+            self.assertEqual((await self.advance()).phase, "queued")
+            self.assertFalse(self.outputs.read(7).workers)
+            state = await self.advance()
+            self.assertEqual(state.phase, "connecting")
+            self.assertEqual(self.outputs.read(7).workers, {state.worker_id: "Relay"})
+            worker = await self.repo.get_worker(state.worker_id)
+            self.assertEqual(worker.transport, "inherit")
+            _, worker_id, token, connection = self.providers["replicate"].launch.await_args.args
+            self.assertEqual(
+                (worker_id, connection.url, connection.relay_token), (state.worker_id, self.bridge.relay_url, "relay-secret")
+            )
+            history = await api.get(url)
+            self.assertEqual(history.json()[0]["transport"], "cloudflare")
+            for secret in (token, connection.relay_token):
+                self.assertNotIn(secret, state.model_dump_json() + history.text + repr(connection))
+            await self.store.cancel(7, self.start.request_id)
+            self.assertEqual((await self.advance()).phase, "releasing")
+            self.assertEqual((await self.advance()).phase, "cancelled")
+            self.assertFalse(self.outputs.read(7).workers)
+
+    async def test_pool_checks_storage_and_bridge_before_charging(self):
+        await self.setup_relay(checkpoints=False)
+        self.start.transport = "cloudflare"
+        self.bridge.is_connected = False
+        app = FastAPI()
+        app.state.pool_dispatch = asyncio.get_running_loop().create_future()
+        async with self.pool_api(app, SimpleNamespace(id=7)) as api:
+            body = self.start.model_dump(mode="json")
+            url = "/worker-pools/deployments"
+            blocked = await api.post(url, json=body)
+            self.assertEqual(blocked.status_code, 409)
+            self.assertIn("relay", blocked.text)
+            self.bridge.is_connected = True
+            self.assertIn("checkpoint publishing", (await api.post(url, json=body)).text)
+            await self.jobs.save_provider_config("cloudflare", {"default_r2_artifacts": False})
+            self.assertEqual((await api.post(url, json=body)).status_code, 202)
+
+            async def disconnect_during_refresh(*_):
+                self.bridge.is_connected = False
+                return [self.first]
+
+            self.providers["vast"].quotes.side_effect = disconnect_during_refresh
+            self.assertEqual((await self.advance()).phase, "failed")
+            self.providers["vast"].launch.assert_not_awaited()
+
+    async def test_wrong_r2_account_blocks_a_pool_before_rental(self):
+        await self.setup_relay()
+        self.relay["account_id"] = "other"
+        await self.store.submit(self.state)
+        result = await self.advance()
+        self.assertEqual(result.phase, "failed")
+        self.assertIn("validation media", result.message)
+        for provider in self.providers.values():
+            provider.launch.assert_not_awaited()
+
+    async def test_default_change_after_approval_stops_inherited_pool(self):
+        self.start.quoted_transport = "cloudflare"
+        await self.store.submit(self.state)
+        self.assertIn("transport changed", (await self.advance()).message)
+        self.providers["vast"].launch.assert_not_awaited()
+
+    async def test_relay_vast_container_starts_using_only_the_worker_credentials(self):
+        from simpletuner.worker_agent import WorkerConfig
+
+        provider = pool_providers.VastPoolProvider(7)
+        client = VastClient("api-token")
+        client.account_id = AsyncMock(return_value=7)
+        client._request = AsyncMock(return_value=b'{"success":true,"new_contract":123}')
+        provider.client = AsyncMock(return_value=client)
+        connection = PoolConnection("https://relay.example", "worker-relay-token")
+        self.first.labels["vast_disk_gb"] = "60"
+        with patch.dict(os.environ, {}, clear=True), patch.object(vast_client, "VAST_WORKER_TAG", "5.2.0-cu132-vast.1"):
+            with self.assertRaises(Rejected):
+                await provider.launch(self.first, "enrolled", "worker-token", connection)
+            client._request.assert_not_awaited()
+            image = "trusted/worker@sha256:" + "b" * 64
+            os.environ["SIMPLETUNER_CF_VAST_IMAGE"] = image
+            await provider.launch(self.first, "enrolled", "worker-token", connection)
+            payload = client._request.await_args.kwargs["json"]
+            self.assertEqual(payload["image"], image)
+            self.assertEqual(payload["args"], ["simpletuner", "worker"])
+            self.assertEqual(payload["env"]["SIMPLETUNER_DISABLE_SSH"], "1")
+            self.assertNotIn("SIMPLETUNER_ORCHESTRATOR_URL", payload["env"])
+            os.environ.update(payload["env"])
+            config = WorkerConfig.from_env()
+            self.assertEqual(
+                (config.transport, config.worker_id, config.worker_token), ("cloudflare", "enrolled", "worker-token")
+            )
+            self.assertEqual((config.relay_url, config.relay_token), (connection.url, connection.relay_token))
 
     async def test_vast_budget_prevents_launch(self):
         await self.check_budget_denial("vast")
@@ -336,9 +480,10 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
         client.account_id = AsyncMock(return_value=1)
         client._request = AsyncMock(
             side_effect=[
-                b'{"instances":[{"id":2,"label":"worker"}]}',
+                b'{"success":true,"instances":[{"id":1,"label":"other"}],"next_token":"next"}',
+                b'{"success":true,"instances":[{"id":2,"label":"worker"}],"next_token":null}',
                 b'{"success":true}',
-                b'{"instances":[]}',
+                b'{"success":true,"instances":[],"next_token":null}',
             ]
         )
         with self.assertRaises(ValueError):
@@ -361,7 +506,7 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
             client = provider.client.return_value
             client.deploy.return_value = 123
             client.account_id.return_value = 7
-            await provider.launch(quotes[0], "worker", "token", "https://example.test")
+            await provider.launch(quotes[0], "worker", "token", PoolConnection("https://example.test"))
             self.assertEqual(client.deploy.await_args.kwargs["disk_gb"], 240)
             self.assertEqual([(q.offer_id, q.usd_per_hour) for q in quotes], [("124", 1.3)])
             self.assertEqual((quotes[0].base_usd_per_hour, quotes[0].transfer_usd_per_hour), (0.3, 1))
@@ -400,6 +545,12 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
             patch.object(pool_providers, "get_hardware_info_async", return_value={"gpu-h100": {"cost_per_second": 0.001}}),
         ):
             self.assertEqual(await provider.versions("h100"), ["version"])
+            self.start.transport = "cloudflare"
+            self.assertEqual(await provider.quotes(["h100:version"], self.start), [])
+            versions.append(version("outbound", ["worker_name", "worker_token", "worker_relay_token", "worker_relay_url"]))
+            [relay] = await provider.quotes(["h100:version", "h100:outbound"], self.start)
+            self.assertEqual(relay.offer_id, "outbound")
+            self.start.transport = "direct"
             quotes = await provider.quotes(["h100:version", "h100:old"], self.start)
             self.assertEqual(len(quotes), 1)
             self.assertEqual(quotes[0].usd_per_hour, 3.6)
@@ -485,6 +636,12 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
                 payload = json.loads(request.content)
                 self.assertEqual(payload["version"], "version")
                 self.assertEqual(payload["input"]["worker_token"], "worker-secret")
+                if payload["input"]["worker_name"] == "relay":
+                    self.assertEqual(payload["input"]["worker_relay_token"], "relay-secret")
+                    self.assertEqual(payload["input"]["worker_relay_url"], "https://relay.example")
+                    self.assertNotIn("worker_orchestrator_url", payload["input"])
+                else:
+                    self.assertEqual(payload["input"]["worker_orchestrator_url"], "https://example.test")
                 return httpx.Response(201, json={"id": "testprediction"})
             if request.method == "POST":
                 self.assertTrue(request.url.path.endswith("/testprediction/cancel"))
@@ -497,7 +654,10 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(
             httpx, "AsyncClient", side_effect=lambda **kw: client(transport=httpx.MockTransport(handler), **kw)
         ):
-            rental = await provider.launch(self.second, "test", "worker-secret", "https://example.test")
+            await provider.launch(
+                self.second, "relay", "worker-secret", PoolConnection("https://relay.example", "relay-secret")
+            )
+            rental = await provider.launch(self.second, "test", "worker-secret", PoolConnection("https://example.test"))
             self.assertFalse(await provider.release(rental, "test"))
             self.assertTrue(await provider.release(rental, "test"))
 

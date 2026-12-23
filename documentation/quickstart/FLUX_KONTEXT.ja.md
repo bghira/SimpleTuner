@@ -138,7 +138,7 @@ Kontext では `validation_using_datasets` を未設定または `false` のま�
 
 ```json
 {
-  "eval_dataset_id": "edited-images",
+  "eval_dataset_id": "edited-images"
 }
 ```
 </details>

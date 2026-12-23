@@ -7,6 +7,10 @@
 
 面向每个支持的模型架构的逐步训练指南。
 
+## 语言模型
+
+- **[Qwen4-35B-A3B](QWEN4.zh.md)** — 微调 LoRA，评估留出的文本，并用导出的 PEFT 适配器进行推理 · [性能调优](QWEN4.zh.md#performance-tuning)
+
 ## 图像模型
 
 ### 流匹配
@@ -66,7 +70,7 @@
 
 | 模型 | 参数 | 许可证 | 允许商用 | 指南 |
 | ------- | ------------ | --- | :---: | ------- |
-| **Wan Video** | 1.3-14B | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) | 是 | [Wan 指南](WAN.md) |
+| **Wan Video** | 1.3-14B | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) | 是 | [Wan 指南](WAN.zh.md) · [Wan 2.2 S2V](WAN_S2V.zh.md) |
 | **InfiniteTalk** | 14B | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) | 是 | [InfiniteTalk 指南](INFINITETALK.zh.md) |
 | **LTX Video** | 5B | [LTX Video OpenRAIL-M](https://huggingface.co/Lightricks/LTX-Video-0.9.5/blob/main/ltx-video-2b-v0.9.5.license.txt) | 有条件<sup>10</sup> | [LTX 指南](LTXVIDEO.md) |
 | **LTX Video 2** | 19B | [LTX-2 Community](https://ltx.io/model/license) | 有条件<sup>10</sup> | [LTX Video 2 指南](LTXVIDEO2.md) |

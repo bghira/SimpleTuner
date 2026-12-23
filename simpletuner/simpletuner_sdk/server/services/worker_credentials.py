@@ -51,6 +51,7 @@ async def create_worker_credentials(
     current_job_id: Optional[str] = None,
     labels: Optional[dict[str, str]] = None,
     bound_job_id: str | None = None,
+    transport: str = "inherit",
 ) -> WorkerCredentials:
     """Create a Worker record and return its plaintext startup token.
 
@@ -63,6 +64,7 @@ async def create_worker_credentials(
         provider: Infrastructure provider that owns the Worker.
         current_job_id: Initial assignment, if any.
         bound_job_id: Permanent assignment for a provider-managed worker.
+        transport: Connection preference for this worker.
         labels: Provider metadata for this worker.
 
     Returns:
@@ -82,6 +84,7 @@ async def create_worker_credentials(
         current_job_id=bound_job_id or current_job_id,
         bound_job_id=bound_job_id,
         labels=labels or {},
+        transport=transport,
         created_at=datetime.now(timezone.utc),
     )
     await worker_repository.create_worker(worker)

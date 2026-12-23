@@ -1,7 +1,5 @@
 /**
- * Publishing Module - Minimal Authentication Only
- * Handles HuggingFace Hub authentication functionality
- * Form fields are now managed by the dependency manager
+ * Hugging Face authentication and repository actions for the Publishing tab.
  */
 
 // Publishing authentication functionality
@@ -190,6 +188,9 @@ document.addEventListener('alpine:init', () => {
                 fullRepo: initial,
                 loading: false,
                 checking: false,
+                squashing: false,
+                squashTarget: '',
+                squashConfirmation: '',
                 error: '',
                 checkResult: null,
 
@@ -309,6 +310,42 @@ document.addEventListener('alpine:init', () => {
 
                 clearStatus() {
                     this.checkResult = null;
+                },
+
+                get canSquash() {
+                    return !this.loading && !this.error && !this.checking && !this.squashing
+                        && /^[^/\s]+\/[^/\s]+$/.test(this.fullRepo);
+                },
+
+                get squashConfirmed() {
+                    return this.canSquash && this.squashTarget === this.fullRepo
+                        && this.squashConfirmation === this.squashTarget;
+                },
+
+                async superSquash() {
+                    if (!this.squashConfirmed) return;
+                    const repo = this.squashTarget;
+                    const payload = { repo_id: repo, confirm_repo_id: this.squashConfirmation };
+                    const unknown = `Could not confirm the squash. Check the history of ${repo} on Hugging Face before retrying.`;
+                    this.squashing = true;
+                    this.squashTarget = '';
+                    this.clearStatus();
+
+                    try {
+                        const response = await ApiClient.fetch('/api/publishing/repository/super-squash', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(payload)
+                        });
+                        const result = await response.json();
+                        this.checkResult = response.ok
+                            ? { type: 'success', message: result.message }
+                            : { type: 'error', message: UIHelpers.extractErrorMessage(result, unknown) };
+                    } catch {
+                        this.checkResult = { type: 'error', message: unknown };
+                    } finally {
+                        this.squashing = false;
+                    }
                 },
 
                 async checkAvailability() {

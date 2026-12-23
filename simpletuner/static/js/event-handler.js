@@ -78,6 +78,7 @@ class EventHandler {
         this.lastReportedStatus = null;
 
         this.historyLimit = 500;
+        this.pendingReplay = [];
         this.eventPageSize = 25;
         this.eventDisplayLimit = this.eventPageSize;
         this.matchingEventItems = [];
@@ -492,7 +493,26 @@ class EventHandler {
         return eventItem;
     }
 
+    queueReplayedEvent(item) {
+        if (!this.pendingReplay.length) {
+            requestAnimationFrame(() => this.addEventItems([]));
+        }
+        // Don't lay out the full gallery before pagination selects the visible rows.
+        item.hidden = true;
+        this.pendingReplay.push(item);
+    }
+
+    removeEventItem(item) {
+        for (const media of item.querySelectorAll('[data-preview-src]')) this.previewObserver.unobserve(media);
+        item.remove();
+    }
+
     addEventItems(items) {
+        // Flush older replay rows before any interleaved live events to preserve stream order.
+        if (this.pendingReplay.length) {
+            items = this.pendingReplay.concat(items);
+            this.pendingReplay = [];
+        }
         if (!this.eventList || !items.length) return;
 
         const nearTop = this.eventList.scrollTop <= 5;
@@ -500,11 +520,18 @@ class EventHandler {
             this.eventList.replaceChildren();
             this.eventList.dataset.hydrated = 'true';
         }
-        this.eventList.prepend(...items.slice().reverse());
+        const newest = items.slice(-this.historyLimit).reverse();
+        for (const item of newest) {
+            for (const media of item.querySelectorAll('[data-preview-src]')) this.previewObserver.observe(media);
+        }
+        this.eventList.prepend(...newest);
         while (this.eventList.childElementCount > this.historyLimit) {
-            this.eventList.lastElementChild.remove();
+            this.removeEventItem(this.eventList.lastElementChild);
         }
         this.applyEventFilters();
+        if (newest.some(item => item.classList.contains('event-item-validation-media'))) {
+            window.eventLightbox?.onValidationAdded();
+        }
 
         if (nearTop) this.eventList.scrollTop = 0;
     }
@@ -882,6 +909,15 @@ class EventHandler {
         const list = this.eventList;
         if (!list) return;
 
+        this.previewObserver = new IntersectionObserver(entries => {
+            for (const { target, isIntersecting } of entries) {
+                if (!isIntersecting || !target.isConnected) continue;
+                this.previewObserver.unobserve(target);
+                target.src = target.dataset.previewSrc;
+                delete target.dataset.previewSrc;
+            }
+        }, { root: list });
+
         list.addEventListener('scroll', () => {
             if (list.clientHeight > 0 && list.scrollTop + list.clientHeight >= list.scrollHeight - 1) {
                 this.revealOlderEvents();
@@ -930,7 +966,10 @@ class EventHandler {
         this.activeWorkerFilter = worker;
 
         const visible = new Set(this.matchingEventItems.slice(0, this.eventDisplayLimit));
-        for (const item of items) item.hidden = !visible.has(item);
+        for (const item of items) {
+            const hidden = !visible.has(item);
+            if (item.hidden !== hidden) item.hidden = hidden;
+        }
 
         const hasFilter = worker !== 'all' || this.severityFilter !== 'all';
         list.dataset.filtering = String(hasFilter);
@@ -1539,13 +1578,16 @@ class EventHandler {
 
     clearEventHistory() {
         this.historyClearedAt = Date.now();
+        this.pendingReplay = [];
+        this.previewObserver?.disconnect();
         this.eventList?.replaceChildren();
         // Keep the stream cursors and worker log tails so an update extends the cleared history.
         this.applyEventFilters({ resetPage: true });
     }
 
     resetLocalEvents() {
-        this.eventList?.querySelectorAll('.event-item:not([data-worker-id])').forEach(item => item.remove());
+        this.pendingReplay = this.pendingReplay.filter(item => item.dataset.workerId);
+        this.eventList?.querySelectorAll('.event-item:not([data-worker-id])').forEach(item => this.removeEventItem(item));
         this.applyEventFilters();
     }
 

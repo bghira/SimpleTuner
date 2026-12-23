@@ -9,6 +9,7 @@ import random
 import subprocess
 import sys
 from contextlib import contextmanager, nullcontext
+from copy import deepcopy
 from dataclasses import dataclass, replace
 from enum import Enum
 from io import BytesIO
@@ -139,6 +140,7 @@ class ValidationPrompt:
     bbox_keyframes: list[dict] | None = None
     lyrics: str | None = None
     dataset_read_view: DatasetReadView | None = None
+    pipeline_options: dict[str, Any] | None = None
 
 
 def resize_validation_images(validation_images, edge_length):
@@ -251,6 +253,7 @@ def _normalise_validation_sample(sample, idx: int = 0, fallback_shortname: str |
     bbox_entities: list[dict] | None = None
     bbox_keyframes: list[dict] | None = None
     lyrics: str | None = None
+    pipeline_options = None
 
     view = None
 
@@ -267,6 +270,7 @@ def _normalise_validation_sample(sample, idx: int = 0, fallback_shortname: str |
         bbox_entities = sample.bbox_entities
         bbox_keyframes = sample.bbox_keyframes
         lyrics = sample.lyrics
+        pipeline_options = sample.pipeline_options
     elif isinstance(sample, dict) and any(key in sample for key in ("prompt", "caption", "tags")):
         prompt = sample.get("prompt", sample.get("caption", sample.get("tags")))
         explicit_shortname = sample.get("shortname") or sample.get("name")
@@ -276,6 +280,7 @@ def _normalise_validation_sample(sample, idx: int = 0, fallback_shortname: str |
             adapter_strength = None if sample.get("adapter_strength") is None else float(sample.get("adapter_strength"))
         except Exception:
             adapter_strength = None
+        pipeline_options = PromptLibraryEntry.parse_pipeline_options(sample.get("pipeline_options"))
         raw_lyrics = sample.get("lyrics")
         lyrics = raw_lyrics if isinstance(raw_lyrics, str) else None
     elif isinstance(sample, tuple):
@@ -312,6 +317,7 @@ def _normalise_validation_sample(sample, idx: int = 0, fallback_shortname: str |
         bbox_keyframes=bbox_keyframes,
         lyrics=lyrics,
         dataset_read_view=view,
+        pipeline_options=pipeline_options,
     )
 
 
@@ -1616,6 +1622,7 @@ class _ValidationWorkItem:
     bbox_keyframes: list[dict] | None = None
     lyrics: str | None = None
     dataset_read_view: DatasetReadView | None = None
+    pipeline_options: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -1823,12 +1830,15 @@ class ValidationPreviewer:
         }
         if metadata.stage:
             payload["data"]["stage"] = metadata.stage
+        self.send_preview(payload, images=images, videos=videos)
+
+    def send_preview(self, payload, images=None, videos=None):
         if callable(self._preview_callback):
             self._preview_callback(structured_data=payload, images=images, videos=videos)
         if self._webhook_handler is not None:
             self._webhook_handler.send_raw(
                 structured_data=payload,
-                message_type="validation.image",
+                message_type=payload["type"],
                 images=images,
                 videos=videos,
                 job_id=StateTracker.get_job_id(),
@@ -2435,7 +2445,7 @@ class Validation:
     def _update_state(self):
         """Updates internal state with the latest from StateTracker."""
         self.global_step = StateTracker.get_global_step()
-        self.global_resume_step = StateTracker.get_global_resume_step() or 1
+        self.global_resume_step = StateTracker.get_global_resume_step() or 0
         self.current_epoch = StateTracker.get_epoch()
         self.current_epoch_step = StateTracker.get_epoch_step()
 
@@ -3751,7 +3761,7 @@ class Validation:
         call_kwargs = inspect.signature(pipeline.__call__).parameters
         accepts_var_kwargs = any(parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in call_kwargs.values())
         if "num_videos_per_prompt" in call_kwargs and "num_images_per_prompt" in pipeline_kwargs:
-            pipeline_kwargs["num_videos_per_prompt"] = pipeline_kwargs.pop("num_images_per_prompt")
+            pipeline_kwargs.setdefault("num_videos_per_prompt", pipeline_kwargs.pop("num_images_per_prompt"))
 
         removed_kwargs = []
         if not accepts_var_kwargs:
@@ -3811,6 +3821,7 @@ class Validation:
                     bbox_keyframes=validation_prompt.bbox_keyframes,
                     lyrics=validation_prompt.lyrics,
                     dataset_read_view=validation_prompt.dataset_read_view,
+                    pipeline_options=validation_prompt.pipeline_options,
                 )
             )
         return work_items
@@ -3886,6 +3897,7 @@ class Validation:
         decorated_shortname: str,
         validation_type: str | None,
     ) -> dict[str, Any]:
+        generator_seeds: set[int] = set()
         (
             stitched_validation_images,
             checkpoint_validation_images,
@@ -3904,12 +3916,15 @@ class Validation:
             bbox_keyframes=item.bbox_keyframes,
             lyrics=item.lyrics,
             dataset_read_view=item.dataset_read_view,
+            pipeline_options=item.pipeline_options,
+            generator_seeds=generator_seeds,
         )
         return {
             "index": item.index,
             "shortname": item.shortname,
             "decorated_shortname": decorated_shortname,
             "prompt": item.prompt,
+            "seed": next(iter(generator_seeds)) if len(generator_seeds) == 1 else None,
             "stitched": self._serialise_media_list(stitched_validation_images.get(decorated_shortname, [])),
             "checkpoint": self._serialise_media_list(checkpoint_validation_images.get(decorated_shortname, [])),
             "audio": self._serialise_media_list(validation_audio_results.get(decorated_shortname, [])),
@@ -3937,32 +3952,21 @@ class Validation:
 
         if isinstance(self.model, AudioModelFoundation):
             sample_rate = self.model.validation_audio_sample_rate()
-            if sample_rate is None:
-                validation_audio.save_audio(
-                    self.save_dir,
-                    validation_audios,
-                    decorated_shortname,
-                    config=self.config,
-                )
-                validation_audio.log_audio_to_webhook(
-                    validation_audios,
-                    decorated_shortname,
-                    prompt,
-                )
-            else:
-                validation_audio.save_audio(
-                    self.save_dir,
-                    validation_audios,
-                    decorated_shortname,
-                    sample_rate=sample_rate,
-                    config=self.config,
-                )
-                validation_audio.log_audio_to_webhook(
-                    validation_audios,
-                    decorated_shortname,
-                    prompt,
-                    sample_rate=sample_rate,
-                )
+            rate_kwargs = {} if sample_rate is None else {"sample_rate": sample_rate}
+            validation_audio.save_audio(
+                self.save_dir,
+                validation_audios,
+                decorated_shortname,
+                config=self.config,
+                **rate_kwargs,
+            )
+            validation_audio.log_audio_to_webhook(
+                validation_audios,
+                decorated_shortname,
+                prompt,
+                seed=payload.get("seed"),
+                **rate_kwargs,
+            )
         elif isinstance(self.model, VideoModelFoundation):
             audio_sample_rate = None
             audio_only = bool(getattr(self.config, "validation_audio_only", False))
@@ -3987,6 +3991,7 @@ class Validation:
                 decorated_shortname,
                 prompt,
                 self.eval_scores,
+                seed=payload.get("seed"),
             )
             if audio_results:
                 validation_audio.log_audio_to_webhook(
@@ -3994,6 +3999,7 @@ class Validation:
                     decorated_shortname,
                     prompt,
                     sample_rate=audio_sample_rate,
+                    seed=payload.get("seed"),
                 )
         else:
             validation_images_utils.save_images(
@@ -4008,6 +4014,7 @@ class Validation:
                 decorated_shortname,
                 prompt,
                 self.eval_scores,
+                seed=payload.get("seed"),
             )
 
         checkpoint_payload = {decorated_shortname: checkpoint_results}
@@ -4380,8 +4387,20 @@ class Validation:
         bbox_keyframes: list[dict] | None = None,
         lyrics: str | None = None,
         dataset_read_view: DatasetReadView | None = None,
+        *,
+        generator_seeds: set[int] | None = None,
+        pipeline_options: dict[str, Any] | None = None,
     ):
         """Generate validation images for a single prompt."""
+
+        def run_pipeline(pipeline, kwargs):
+            generator = kwargs.get("generator")
+            seed = generator.initial_seed() if isinstance(generator, torch.Generator) else None
+            result = pipeline(**kwargs)
+            if generator_seeds is not None and seed is not None:
+                generator_seeds.add(seed)
+            return result
+
         self._check_abort()
         # Placeholder for actual image generation and logging
         logger.debug(f"Validating ({validation_shortname}) prompt: {prompt}")
@@ -4713,8 +4732,9 @@ class Validation:
                             device=self.inference_device,
                             dtype=self.config.weight_dtype,
                         )
+                        grounding_guidance = (pipeline_options or {}).get("guidance_scale", guidance_scale)
                         grounding_pipeline_kwargs = self.model._build_validation_grounding_pipeline_kwargs(
-                            grounding_batch, do_cfg=(guidance_scale > 1.0)
+                            grounding_batch, do_cfg=(grounding_guidance > 1.0)
                         )
                         pipeline_kwargs.update(grounding_pipeline_kwargs)
                         _grounding_active = True
@@ -4724,6 +4744,8 @@ class Validation:
                 all_validation_type_audio = {}
                 for current_validation_type in validation_types:
                     self._check_abort()
+                    if pipeline_options:
+                        pipeline_kwargs.update(deepcopy(pipeline_options))
                     if not self.config.validation_randomize:
                         pipeline_kwargs["generator"] = self._get_generator()
                         logger.debug(f"Using a generator? {pipeline_kwargs['generator']}")
@@ -4735,7 +4757,7 @@ class Validation:
 
                     call_kwargs = inspect.signature(self.model.pipeline.__call__).parameters
                     if "num_videos_per_prompt" in call_kwargs and "num_images_per_prompt" in pipeline_kwargs:
-                        pipeline_kwargs["num_videos_per_prompt"] = pipeline_kwargs.pop("num_images_per_prompt")
+                        pipeline_kwargs.setdefault("num_videos_per_prompt", pipeline_kwargs.pop("num_images_per_prompt"))
                     logger.debug(f"Possible parameters for {type(self.model.pipeline)}: {call_kwargs}")
 
                     # Set up grounding fuser scheduling + enable fusers before each run
@@ -4761,7 +4783,9 @@ class Validation:
                         # Build combined callback: grounding scheduling + abort check
                         if _grounding_active and denoiser is not None:
                             _grounding_cb = make_grounding_step_callback(
-                                denoiser, num_inference_steps, scheduled_sampling_beta=0.3
+                                denoiser,
+                                pipeline_kwargs.get("num_inference_steps", num_inference_steps),
+                                scheduled_sampling_beta=0.3,
                             )
 
                             def _combined_callback(pipe, step_index, timestep, callback_kwargs):
@@ -4796,10 +4820,13 @@ class Validation:
                         )
 
                     def _pipeline_call(pipeline, kwargs, target_stage: str | Sequence[str] | None = None):
+                        # Some multistage models rebuild kwargs from a subset of the shared options.
+                        if pipeline_options:
+                            kwargs = {**deepcopy(pipeline_options), **kwargs}
                         stage_kwargs = self._filter_pipeline_kwargs_for_call(pipeline, kwargs)
                         ctx = preview_context(pipeline, stage_kwargs, target_stage) if preview_per_stage else nullcontext()
                         with ctx, self._temporary_validation_stage_adapters(pipeline, target_stage):
-                            return pipeline(**stage_kwargs)
+                            return run_pipeline(pipeline, stage_kwargs)
 
                     preview_ctx = (
                         nullcontext() if preview_per_stage else preview_context(self.model.pipeline, pipeline_kwargs)
@@ -4837,7 +4864,7 @@ class Validation:
                                     _pipeline_call,
                                 )
                             else:
-                                pipeline_result = self.model.pipeline(**filtered_pipeline_kwargs)
+                                pipeline_result = run_pipeline(self.model.pipeline, filtered_pipeline_kwargs)
                         if is_audio:
                             current_results = []
                             audio_results = self.model.extract_validation_audio(pipeline_result)
@@ -5314,8 +5341,9 @@ class Evaluation:
 
         completed_intervals = math.floor(epoch_progress / epoch_interval)
         if self._epoch_intervals_completed is None:
-            self._epoch_intervals_completed = completed_intervals
-            return False
+            # The first optimizer update can itself cross a fractional (or single-step) epoch.
+            previous_progress = max(0.0, epoch_progress - 1 / float(steps_per_epoch))
+            self._epoch_intervals_completed = math.floor(previous_progress / epoch_interval)
 
         if completed_intervals > self._epoch_intervals_completed:
             self._epoch_intervals_completed = completed_intervals

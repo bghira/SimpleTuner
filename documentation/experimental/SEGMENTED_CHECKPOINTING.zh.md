@@ -31,7 +31,11 @@ CPU offload 和 FFN-only checkpointing 请看 [Unsloth-style checkpointing](UNSL
 
 这会 checkpoint blocks `0-1`，正常运行 `2-3`，checkpoint `4-5`，正常运行 `6-7`，然后重复。stride 必须大于等于 interval；不支持重叠 schedule。
 
-支持 segmented whole-block 的路径：Flux.1、Flux.2、Flux.3 Image Klein、HunyuanVideo、Krea 2、LongCat Image、LongCat Video、LTXVideo 0.9、LTXVideo2、Lumina2、MageFlow、MiniMax H3、PixArt、Qwen Image 2.1、SD3、SanaVideo、Z-Image、ZLab I1 和 Wan。
+支持 segmented whole-block 的路径：Flux.1、Flux.2、Flux.3 Image Klein、HDiT+、HunyuanVideo、Krea 2、LongCat Image、LongCat Video、LTXVideo 0.9、LTXVideo2、Lumina2、MageFlow、MiniMax H3、PixArt、Qwen4、Qwen Image 2.1、SD3、SanaVideo、Z-Image、ZLab I1 和 Wan。
+
+HDiT+ 会在每个专家的编码器、每次低分辨率计算和每个解码器出口重新开始分段。两个块分为一组时，反向传播会一起重算这两个块。编译边界独立于分段。
+
+Qwen4 使用 `torch` 或 `unsloth` 将语言解码器的连续层分组进行检查点计算。启用 Musubi 块交换或仅 FFN 后端时，每个选中的层单独设置检查点。此时仅设置间隔 2 会选中第 0、2、4 等层，再设置步幅 4 则会选中第 0、1、4、5 等层。仅 FFN 模式只重新计算混合专家部分，注意力计算不在检查点内。
 
 Stable Cascade stage C 也支持 interval 和 stride，但 schedule 作用在 UNet 的 Res/Timestep/Attention micro-block 序列上，而不是 transformer whole-block group。
 

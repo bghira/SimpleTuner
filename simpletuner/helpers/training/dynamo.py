@@ -41,10 +41,49 @@ def dynamo_config_patches(config: Any) -> dict[str, Any]:
     if _coerce_flag(getattr(config, "dynamo_dynamic", None)):
         patches["capture_dynamic_output_shape_ops"] = True
         patches["force_parameter_static_shapes"] = False
-    if _normalise_text(getattr(config, "distillation_method", None)) in {"anyflow", "assistant-lora"}:
+    if (
+        getattr(config, "model_family", None) in {"hdit_plus", "qwen4"}
+        and _coerce_flag(getattr(config, "dynamo_use_regional_compilation", False))
+        and _effective_dynamo_backend(config) != "no"
+    ):
+        # HDiT shares a forward across DCA histories. Qwen4 shares one across attention
+        # types, n-gram lookups and variable text and media sequence lengths.
+        patches["cache_size_limit"] = max(torch._dynamo.config.cache_size_limit, 64)
+    elif _normalise_text(getattr(config, "distillation_method", None)) in {"anyflow", "assistant-lora"}:
         # Shared teacher, training and validation forwards need separate grad/mask/adapter variants.
         patches["cache_size_limit"] = max(torch._dynamo.config.cache_size_limit, 32)
     return patches
+
+
+def _patch_mps_codegen(stack: contextlib.ExitStack, config: Any) -> None:
+    from torch._inductor.codegen.mps import MetalOverrides
+
+    # Metal has no unambiguous abs overload for BF16 intermediates in fused kernels.
+    original_abs = MetalOverrides.abs
+
+    def metal_abs(value):
+        if value.dtype == torch.bfloat16:
+            return f"metal::abs(static_cast<float>({value}))"
+        return original_abs(value)
+
+    stack.callback(setattr, MetalOverrides, "abs", vars(MetalOverrides)["abs"])
+    MetalOverrides.abs = staticmethod(metal_abs)
+
+    if _normalise_text(getattr(config, "dynamo_wrapper", None)) == "python":
+        return
+
+    from torch._inductor.codegen.cpp_wrapper_mps import CppWrapperMps
+
+    # PyTorch 2.15 emits Metal shader handles for AOT but omits them from JIT wrappers.
+    if "_write_jit_entry_point_signature" not in vars(CppWrapperMps):
+        write_signature = CppWrapperMps._write_jit_entry_point_signature
+
+        def write_mps_signature(wrapper):
+            wrapper.codegen_additional_funcs()
+            write_signature(wrapper)
+
+        CppWrapperMps._write_jit_entry_point_signature = write_mps_signature
+        stack.callback(delattr, CppWrapperMps, "_write_jit_entry_point_signature")
 
 
 @contextlib.contextmanager
@@ -59,6 +98,8 @@ def dynamo_config_context(config: Any) -> Iterator[None]:
         InterpreterShim._dummy_gm()
 
     with contextlib.ExitStack() as stack:
+        if backend == "inductor" and torch.__version__.split("+")[0] == "2.15.0" and torch.backends.mps.is_available():
+            _patch_mps_codegen(stack, config)
         if (
             backend != "no"
             and getattr(config, "model_family", None) == "hdit_plus"

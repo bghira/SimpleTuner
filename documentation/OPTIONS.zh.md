@@ -53,15 +53,30 @@ simpletuner configure config/foo/config.json
 
 ### `--model_type`
 
-- **内容**：选择 LoRA 或全量微调。
-- **选项**：lora, full.
-- **默认**：lora
-  - 若使用 lora，`--lora_type` 决定使用 PEFT 还是 LyCORIS。部分模型（PixArt）仅支持 LyCORIS 适配器。
+必须在训练配置或命令行中显式设置此选项。使用 `lora` 训练适配器，或使用 `full` 微调模型权重。WebUI 字段的初始值为 `full`，所选预设或已保存的配置可覆盖该值。LoRA 预设显式选择 `lora`。
+
+若使用 lora，`--lora_type` 决定使用 PEFT 还是 LyCORIS。部分模型（PixArt）仅支持 LyCORIS 适配器。
 
 ### `--model_family`
 
 - **内容**：指定训练的模型架构。
 - 使用已注册的系列 ID，例如 `pixart`、`cosmos`、`hdit_plus` 或 `z_image`。训练器帮助的 `--model_family` 条目列出了可用 ID。
+
+`--model_family=qwen4` — 为 `Qwen/Qwen4-35B-A3B` 设置 `--model_type=lora --lora_type=standard`。仅对可信检查点启用 `--trust_remote_code`。使用[文本数据集](DATALOADER.zh.md#text)。训练会导出 PEFT 适配器并禁用扩散验证。
+
+使用 **Basic → Training Data → Context length** 或 `--tokenizer_max_length`（默认 16,384，范围 2 至 1,048,576）。媒体词元也计入限制，超限会报错。索引注意力每次处理 512 个查询位置，反向传播时重新计算掩码。这能降低峰值内存，但计算量仍随长度呈平方增长。建议先把批大小设为 1 进行测试。
+
+如需使用 LyCORIS LoKr，请设置 `--model_type=lora --lora_type=lycoris --lycoris_config=config/lycoris_config.json`，并将 `{"algo":"lokr","multiplier":1.0,"linear_alpha":1,"full_matrix":true,"factor":16}` 保存到 `config/lycoris_config.json`。默认情况下，LoKr 仅训练语言模型的注意力投影。在 `apply_preset.target_module` 中同时指定 `Attention` 和 `FeedForward`，即可一并训练共享专家的投影。加载适配器时，请将 `pytorch_lora_weights.safetensors` 和 `lycoris_config.json` 放在同一目录下。
+
+Qwen4 的 LoRA 和 LoKr 支持将 `--base_model_precision` (`int8-quanto`, `int8-torchao`, `int8-sdnq`) 与 `--quantize_via` (`cpu`, `accelerator`, `pipeline`) 搭配使用。解码器的投影和打包的专家权重以 INT8 存储。启用 `--gradient_checkpointing` 可减少展开专家权重时的内存占用。不支持自定义量化配置和 FSDP。
+
+使用 `--musubi_blocks_to_swap` (1–39) 卸载解码器块，或在 CUDA/ROCm 上使用 `--ramtorch` 按需传输解码器线性层。两者都会将 n-gram 表保留在 CPU 上，只传输所需的行。选择 `--quantize_via=cpu` 可避免先将整个未量化的基础模型加载到加速器。
+
+对于 Qwen4，`--attention_mechanism=kohaku-fa-auto` 会在受支持的 NVIDIA GPU 上对兼容的训练操作使用 KohakuFA-CuTe。若要强制使用 KohakuFA，请设置 `--attention_mechanism=kohaku-fa` 并使用 BF16 或 FP16。CuTe 让 16 个查询头共享 2 个键值头，并保留索引器生成的布尔掩码。视觉注意力也使用所选后端。循环线性注意力保持不变。两种 Kohaku 模式均可使用相同的 CuTe 依赖在 B200/B300 上训练 Qwen4。对于 513 到 8192 个词元的序列，CuTe 每层只需调用一次即可处理所有索引查询。对于更长的序列，注意力计算分块进行，以限制掩码占用的显存。
+
+在使用 Triton 的 CUDA 环境中，训练 Qwen4 时若冻结 BF16 输出层，则分块计算交叉熵并以 FP32 累加损失。
+
+使用 `--dynamo_backend=inductor --dynamo_use_regional_compilation --dynamo_wrapper=cpp` 编译 Qwen4 解码器中重复的层。视觉编码器和语言模型输出层仍以即时模式运行。如果不同批次的序列长度不同，可启用 `--dynamo_dynamic` 减少重新编译。使用 RamTorch 时，请关闭 `--dynamo_fullgraph`，以便在编译后的图之外运行预取钩子。
 
 ### `--model_flavour`
 
@@ -89,6 +104,10 @@ simpletuner configure config/foo/config.json
 
 HDiT+ 使用默认的 logit-normal 分布训练时，此选项指定每个样本从 CosMap 分布抽取时间步的概率。设为 `0.01` 表示混入 1%，设为 `0`（默认值）则使用原采样器。两种分布均使用数据集的时间步偏移和配置的流偏移。验证调度器单独配置。
 
+### `--lora_type`
+
+使用 `lora_type: "standard"` 时，通过 `lora_rank` 设置适配器容量（默认 `16`），通过 `lora_alpha` 设置缩放（通常与秩相同），通过 `lora_dropout` 设置正则化（默认 `0.1`）。使用 `lora_type: "lycoris"` 时，将 `lycoris_config` 指向适配器的 JSON 配置文件。网络设置与示例见 [LyCORIS 指南](LYCORIS.zh.md)。
+
 ### `--lora_format`
 
 - **内容**：选择 LoRA 检查点的加载/保存键格式。
@@ -96,6 +115,10 @@ HDiT+ 使用默认的 logit-normal 分布训练时，此选项指定每个样本
 - **说明**：
   - `diffusers` 为标准 PEFT/Diffusers 格式。
   - `comfyui` 会转换为 ComfyUI 风格键（`diffusion_model.*`，含 `lora_A/lora_B` 与 `.alpha` 张量）。Flux、Flux2、Lumina2、Z-Image 即便保持 `diffusers` 也会自动识别 ComfyUI 输入，但若希望保存时强制 ComfyUI 输出，请设为 `comfyui`。
+
+### `--minimax_h3_reference_mode` {#-minimax_h3_reference_mode}
+
+选择 MiniMax-H3 处理参考输入的方式。`vanilla`（默认）使用标准的打包注意力。`cached_kv` 仅用于无梯度实验性推理，它保持文本和参考条件固定，并复用相应的键和值投影。
 
 ### `--minimax_h3_target_mode`
 
@@ -148,12 +171,16 @@ HDiT+ 使用默认的 logit-normal 分布训练时，此选项指定每个样本
   - 多节点环境下，仅每个节点的 local-rank 0 执行删除。为处理共享网络存储中的竞态，删除失败会被静默忽略。
   - 不影响训练检查点，仅影响预训练基础模型缓存。
 
+### `--text_encoder_batch_size` {#-text_encoder_batch_size}
+
+预计算文本嵌入时，每次前向传播处理的未缓存描述数量。默认值为 `1`。较大的批次可以提高吞吐量，也会增加峰值显存占用。
+
 ### `--text_embed_full_cache`
 
 - **内容**：在 text embed cache 中保存完整的 raw text encoder 输出。
 - **默认值**：`False`
-- **原因**：默认值允许按模型定制的紧凑 cache 布局。例如，Ideogram 4.0 会在写入 cache 文件前，通过 transformer 中冻结的 `llm_cond_norm` 和 `llm_cond_proj` 层投影 13 层 Qwen hidden-state 堆栈；这些层在 LoRA 和 full transformer 训练中都会保持冻结。
-- **何时使用**：用于调试缓存兼容性、确实需要 raw 未投影的 text encoder features，或在改造类似 Ideogram 的架构进行从零训练且 text projection 不是固定预训练组件时启用。
+- **原因**：默认情况下，官方 Ideogram 4.0 和 4.6 模型使用各自独立的冻结投影组件，在写入缓存前压缩 Qwen 的 13 层特征。自定义 4.6 检查点和非 `main` 修订版本使用各自的投影权重。
+- **何时使用**：调试缓存兼容性或使用可训练的投影层从头训练时启用。训练文本编码器或对 `llm_cond_norm` 或 `llm_cond_proj` 应用 LoRA 时，SimpleTuner 会自动保留原始特征。
 
 ### `--text_cache_ondemand`
 
@@ -202,9 +229,9 @@ HDiT+ 使用默认的 logit-normal 分布训练时，此选项指定每个样本
 
 ### `--musubi_blocks_to_swap`
 
-- **内容**：为 LongCat-Video、Wan、LTXVideo、Kandinsky5-Video、Qwen-Image、Flux、Flux.2、zlab i1、Cosmos2Image、HunyuanVideo、Krea 2 提供 Musubi 块交换。将最后 N 个 Transformer 块保留在 CPU，并在前向中按块流式加载权重。
+- **内容**：为 LongCat-Video、Wan、LTXVideo、Kandinsky5-Video、Qwen-Image、Qwen4、Flux、Flux.2、zlab i1、Cosmos2Image、HunyuanVideo、Krea 2 提供 Musubi 块交换。将最后 N 个 Transformer 块保留在 CPU，并在前向中按块流式加载权重。
 - **默认**：`0`（禁用）
-- **说明**：Musubi 风格权重卸载，会降低吞吐以换取显存节省，且在启用梯度时会跳过。
+- **说明**：块交换以吞吐量为代价节省显存。Qwen4 支持在启用梯度的适配器训练中交换块。
 - **说明**：Musubi 风格权重卸载，通过降低吞吐换取显存节省；启用梯度时会跳过。
 
 ### `--musubi_block_swap_device`
@@ -326,7 +353,7 @@ HDiT+ 使用默认的 logit-normal 分布训练时，此选项指定每个样本
 ### `--gradient_checkpointing_interval`
 
 - **内容**：transformer block checkpointing 的模型相关 interval。1 基本等同于启用 `--gradient_checkpointing`。
-- **说明**：Flux、Flux.2、Flux.3 Image Klein、Krea 2、LTXVideo2、MageFlow、Qwen Image 2.1、Z-Image 和 Wan 在 whole-block 路径上使用连续的 *n* 个 block chunk。其他支持此选项的模型族可能仍使用旧的“每第 *n* 个 block checkpoint”行为。更大的连续分组保存更少的边界状态，但仍需重算 checkpoint 内的 block。请测量速度与峰值显存的取舍，参见 [Segmented Checkpointing](experimental/SEGMENTED_CHECKPOINTING.zh.md#qwen-image-21)。
+- **说明**：Flux、Flux.2、Flux.3 Image Klein、Krea 2、LTXVideo2、MageFlow、Qwen4、Qwen Image 2.1、Z-Image 和 Wan 在 whole-block 路径上使用连续的 *n* 个 block chunk。其他支持此选项的模型族可能仍使用旧的“每第 *n* 个 block checkpoint”行为。更大的连续分组保存更少的边界状态，但仍需重算 checkpoint 内的 block。请测量速度与峰值显存的取舍，参见 [Segmented Checkpointing](experimental/SEGMENTED_CHECKPOINTING.zh.md#qwen-image-21)。
 
 ### `--gradient_checkpointing_segment_stride`
 
@@ -342,7 +369,7 @@ HDiT+ 使用默认的 logit-normal 分布训练时，此选项指定每个样本
   - `torch-ffn`：在有清晰 FFN 边界的模型上，只 checkpoint feed-forward 部分。
   - `unsloth`：checkpoint 整个受支持 block，并把保存的 tensor 卸载到 CPU。
   - `unsloth-ffn`：只 checkpoint feed-forward 部分，并把保存的 tensor 卸载到 CPU。
-- **说明**：仅在启用 `--gradient_checkpointing` 时生效。`unsloth` 变体需要 CUDA。FFN-only 变体目前支持 Chroma、Flux、Krea 2、Kandinsky 6 Video、LTXVideo2、MageFlow、Wan 和 Z-Image；模型不支持该 scope 时会直接报错。实测 tradeoff 见 [Unsloth-style checkpointing](experimental/UNSLOTH_CHECKPOINTING.md)。
+- **说明**：仅在启用 `--gradient_checkpointing` 时生效。`unsloth` 变体需要 CUDA。FFN-only 变体目前支持 Chroma、Flux、Krea 2、Kandinsky 6 Video、LTXVideo2、MageFlow、Qwen4、Wan 和 Z-Image；模型不支持该 scope 时会直接报错。实测 tradeoff 见 [Unsloth-style checkpointing](experimental/UNSLOTH_CHECKPOINTING.md)。
 
 ### `--gradient_checkpointing_offload_attention`
 
@@ -376,6 +403,7 @@ HDiT+ 使用默认的 logit-normal 分布训练时，此选项指定每个样本
   - `accelerator` 可能稍快，但在 Flux 等大模型上 24G 卡可能 OOM。
   - `cpu` 量化约需 30 秒。（**默认**）
   - `pipeline` 将量化交给 Diffusers，通过 `--quantization_config` 或管线可用的预设（如 `nf4-bnb`、`int8-torchao` `fp8-torchao`、`int8-quanto`、`.gguf` 检查点）。
+  - Qwen4 通过 Transformers 加载三种 INT8 预设。
 
 ### `--adapter_model_precision`
 
@@ -383,6 +411,10 @@ HDiT+ 使用默认的 logit-normal 分布训练时，此选项指定每个样本
 - `no_change` 保留现有适配器精度行为。`fp32` 将可训练的 LoRA/LyCORIS 参数和辅助可训练模块存储为 FP32，冻结的基础模型权重保持配置的精度。启用训练的文本编码器适配器也会转换为 FP32。
 - FP32 可以保留在 BF16 中因舍入而丢失的小幅更新，但会增加适配器、梯度和优化器状态的内存占用。前向计算的混合精度仍由 `--mixed_precision` 控制。
 - 需要 `--model_type=lora` 和支持 FP32 参数的优化器，如 `torch-adamw` 或 `optimi-adamw`。不兼容 `adamw_bf16`。此选项不会量化适配器。
+
+### `--text_encoder_1_precision`
+
+使用 `--text_encoder_1_precision`、`--text_encoder_2_precision`、`--text_encoder_3_precision` 或 `--text_encoder_4_precision` 设置所选模型使用的各个文本编码器的精度。默认值均为 `no_change`。使用受支持的量化精度可降低编码器的内存占用。对于 Z-Image 等单编码器模型，请设置 `--text_encoder_1_precision`。
 
 ### `--base_model_precision`
 
@@ -463,16 +495,16 @@ TorchAO 提供通用 4bit/8bit 优化器：`ao-adamw8bit`、`ao-adamw4bit`
 
 ##### SDNQ Native Matmul 选项
 
-- `--sdnq_weights_dtype` - 覆盖 SDNQ 存储 dtype，例如 `float8_e4m3fn`、`int8` 或 `uint4`。
-- `--sdnq_quantized_matmul_dtype` - Matmul dtype：`auto`、`int8`、`float8_e4m3fn`、`fp8`、`float16` 或 `fp16`。
-- `--sdnq_group_size` - 量化 group size。`-1` 表示整张量 static matmul；`fp8-sdnq` 默认使用 `-1`。
-- `--sdnq_use_quantized_matmul` - 启用或禁用 SDNQ quantized matmul。未设置时，`fp8-sdnq` 仅在 SDNQ compile 模式和 FP8 matmul 支持都可用时使用原生 FP8 matmul；其他 preset 跟随 SDNQ compile 可用性。
-- `--sdnq_compile_mode` - `auto`、`compile` 或 `eager`。控制 SDNQ 内部 `torch.compile` 的使用。目前 SDNQ quantized matmul 需要 compile 模式；eager 模式使用 dequantized matmul。
-- `--sdnq_use_static_quantization`、`--sdnq_use_stochastic_rounding`、`--sdnq_dequantize_fp32` - 覆盖 SDNQ 训练量化默认值。
-- `--sdnq_use_svd`、`--sdnq_svd_rank`、`--sdnq_svd_steps` - 配置低 bit SDNQ preset 的 SVDQuant。
-- `--sdnq_use_hadamard`、`--sdnq_hadamard_group_size` - 启用并配置 SDNQ Hadamard rotation。
-- `--sdnq_modules_to_not_convert`、`--sdnq_modules_to_not_use_matmul` - JSON 数组、文件路径或逗号分隔的 module pattern。
-- `--sdnq_modules_dtype_dict`、`--sdnq_modules_quant_config` - 用于逐模块 dtype/quantization 覆盖的 JSON 对象或文件路径。
+- `--sdnq_weights_dtype`{#-sdnq_weights_dtype} - 覆盖 SDNQ 存储 dtype，例如 `float8_e4m3fn`、`int8` 或 `uint4`。
+- `--sdnq_quantized_matmul_dtype`{#-sdnq_quantized_matmul_dtype} - Matmul dtype：`auto`、`int8`、`float8_e4m3fn`、`fp8`、`float16` 或 `fp16`。
+- `--sdnq_group_size`{#-sdnq_group_size} - 量化 group size。`-1` 表示整张量 static matmul；`fp8-sdnq` 默认使用 `-1`。
+- `--sdnq_use_quantized_matmul`{#-sdnq_use_quantized_matmul} - 启用或禁用 SDNQ quantized matmul。未设置时，`fp8-sdnq` 仅在 SDNQ compile 模式和 FP8 matmul 支持都可用时使用原生 FP8 matmul；其他 preset 跟随 SDNQ compile 可用性。
+- `--sdnq_compile_mode`{#-sdnq_compile_mode} - `auto`、`compile` 或 `eager`。控制 SDNQ 内部 `torch.compile` 的使用。目前 SDNQ quantized matmul 需要 compile 模式；eager 模式使用 dequantized matmul。
+- `--sdnq_use_static_quantization`{#-sdnq_use_static_quantization}、`--sdnq_use_stochastic_rounding`{#-sdnq_use_stochastic_rounding}、`--sdnq_dequantize_fp32`{#-sdnq_dequantize_fp32} - 覆盖 SDNQ 训练量化默认值。
+- `--sdnq_use_svd`{#-sdnq_use_svd}、`--sdnq_svd_rank`{#-sdnq_svd_rank}、`--sdnq_svd_steps`{#-sdnq_svd_steps} - 配置低 bit SDNQ preset 的 SVDQuant。
+- `--sdnq_use_hadamard`{#-sdnq_use_hadamard}、`--sdnq_hadamard_group_size`{#-sdnq_hadamard_group_size} - 启用并配置 SDNQ Hadamard rotation。
+- `--sdnq_modules_to_not_convert`{#-sdnq_modules_to_not_convert}、`--sdnq_modules_to_not_use_matmul`{#-sdnq_modules_to_not_use_matmul} - JSON 数组、文件路径或逗号分隔的 module pattern。
+- `--sdnq_modules_dtype_dict`{#-sdnq_modules_dtype_dict}、`--sdnq_modules_quant_config`{#-sdnq_modules_quant_config} - 用于逐模块 dtype/quantization 覆盖的 JSON 对象或文件路径。
 
 ##### SDNQ 优化器
 
@@ -568,8 +600,8 @@ TRAINING_DYNAMO_BACKEND=inductor
 - `xformers` 在模型暴露 `enable_xformers_memory_efficient_attention` 时启用 Meta 的 [xformers](https://github.com/facebookresearch/xformers) 注意力内核（训练+推理）。
 - `flash-attn`、`flash-attn-2`、`flash-attn-3`、`flash-attn-3-varlen` 接入 Diffusers 的 `attention_backend`，将注意力路由到 FlashAttention v1/2/3 内核。需安装对应的 `flash-attn` / `flash-attn-interface`，且 FA3 目前需要 Hopper GPU。
 - `flex` 选择 PyTorch 2.5 的 FlexAttention 后端（CUDA 上 FP16/BF16）。需单独编译/安装 Flex 内核，见 [documentation/attention/FLEX.md](attention/FLEX.md)。
-- `kohaku-fa` 在 A100（sm_80）、SM86 Ampere（RTX 30 系列/A40）、Ada（RTX 40 系列/L40S，sm_89）、Hopper（sm_90）、RTX Blackwell（sm_120）和 GB10（DGX / RTX Spark，sm_121）上使用内置 CuTe 内核。B200/B300（sm_100/sm_103）保留内置 [KohakuFA](https://github.com/KohakuBlueleaf/KohakuFA) 后端。`cuda` 和 `cuda13` 扩展包含标准 CuTe 依赖：PyTorch >= 2.11、CUTLASS DSL >= 4.8、TVM FFI >= 0.1.14、Ninja >= 1.11 和 C++17 编译器；原生扩展在首次使用时编译。B200/B300 需要 PyTorch >= 2.9 和 Triton >= 3.7。支持 FP16/BF16 Q/K/V、布尔掩码、1..512 的头维度和分组查询注意力。CuTe 分别保存未缩放的分数最大值和对数归一化，将 P 和 dS 各舍入一次到输入类型，以 FP32 累加，并在累加后缩放 dQ/dK。反向传播的 delta 使用实际舍入后的前向输出。超过 65,535 的 batch/head 乘积采用展平启动网格。所选调度遵循 PyTorch 当前的确定性策略：无序原子反向传播在严格模式下报错，在仅警告模式下发出警告。Linux ARM64 上的 GB10 需要支持 CUDA 的 ARM64 PyTorch、`python -m pip install 'nvidia-cutlass-dsl[cu13]>=4.8,<4.9'` 和 `export CUTE_DSL_ARCH=sm_121a`。可选的限定 FA4 调度需要精确匹配[上游验证的安装环境](https://github.com/SimpleTuner-io/KohakuFA-CuTe#install)；标准 CuTe 路径不需要外部注意力包。
-- `kohaku-fa-auto` 是默认训练策略。依赖已安装时，sm_80/sm_86/sm_89/sm_90/sm_120/sm_121 上的兼容调用使用 CuTe。CPU/MPS、不支持的 GPU、B200/B300、FP32 输入、dropout、加性掩码、不支持的形状、上下文并行和 MiniMax-H3 稀疏注意力使用原生 SDPA。评估也使用原生注意力。所选内核的导入、编译和执行错误会直接抛出。显式选择原生 SDPA 请使用 `diffusers`。注意力调用的基准结果不代表完整训练的加速。
+- `kohaku-fa` 在 A100（sm_80）、SM86 Ampere（RTX 30 系列/A40）、Ada（RTX 40 系列/L40S，sm_89）、Hopper（sm_90）、RTX Blackwell（sm_120）和 GB10（DGX / RTX Spark，sm_121）上使用内置 CuTe 内核。在 B200/B300（sm_100/sm_103）上，Qwen4 使用 CuTe，其他模型使用内置 [KohakuFA](https://github.com/KohakuBlueleaf/KohakuFA) 的 Gluon 后端。`cuda` 和 `cuda13` 扩展包含标准 CuTe 依赖：PyTorch >= 2.11、CUTLASS DSL >= 4.8、TVM FFI >= 0.1.14、Ninja >= 1.11 和 C++17 编译器；原生扩展在首次使用时编译。Gluon 需要 PyTorch >= 2.9 和 Triton >= 3.7。支持 FP16/BF16 Q/K/V、布尔掩码、1..512 的头维度和分组查询注意力。CuTe 分别保存未缩放的分数最大值和对数归一化，将 P 和 dS 各舍入一次到输入类型，以 FP32 累加，并在累加后缩放 dQ/dK。反向传播的 delta 使用实际舍入后的前向输出。超过 65,535 的 batch/head 乘积采用展平启动网格。所选调度遵循 PyTorch 当前的确定性策略：无序原子反向传播在严格模式下报错，在仅警告模式下发出警告。Linux ARM64 上的 GB10 需要支持 CUDA 的 ARM64 PyTorch、`python -m pip install 'nvidia-cutlass-dsl[cu13]>=4.8,<4.9'` 和 `export CUTE_DSL_ARCH=sm_121a`。可选的限定 FA4 调度需要精确匹配[上游验证的安装环境](https://github.com/SimpleTuner-io/KohakuFA-CuTe#install)；标准 CuTe 路径不需要外部注意力包。
+- `kohaku-fa-auto` 是默认训练策略。依赖已安装时，sm_80/sm_86/sm_89/sm_90/sm_120/sm_121 上的兼容调用使用 CuTe。CPU/MPS、不支持的 GPU、B200/B300（Qwen4 除外）、FP32 输入、dropout、加性掩码、不支持的形状、上下文并行和 MiniMax-H3 稀疏注意力使用原生 SDPA。评估也使用原生注意力。所选内核的导入、编译和执行错误会直接抛出。显式选择原生 SDPA 请使用 `diffusers`。注意力调用的基准结果不代表完整训练的加速。
 - `metal-flash-attention` 在 Apple Silicon 上使用 Universal Metal Flash Attention 的 PyTorch custom-op 后端。请先安装 UMFA 的 `examples/pytorch-custom-op-ffi` 包；SimpleTuner 通过 PyTorch 的 MPS SDPA dispatcher 路由注意力，当前 UMFA build 会注册该 dispatcher。符合条件的 MPS FP32/FP16/BF16 4D SDPA 调用 —— 任意 head 数量（含 single-head）、任意 sequence length、transposed FLUX-style layouts、最多 4D 的 bool/additive masks、以及 causal 调用（含训练 —— causal backward 通过精确梯度一致性验证） —— 会直接编码进 PyTorch 的 MPS command stream，没有每次调用的同步；FP16/BF16 输入使用原生低精度 kernel，不会提升为 FP32。带 dropout 或 `enable_gqa` 的调用会 fallback 到 PyTorch SDPA；旧的 `PrivateUse1` build 会被 `torch.device("mps")` tensors 绕过。SimpleTuner 会在启动时做 FP32/FP16/BF16 forward 和 autograd 数值一致性检查，以及 causal forward parity，并拒绝数值不匹配或不暴露 `get_dispatch_stats()` 的 UMFA build。`metal-flash-attention-int8` 和 `metal-flash-attention-int4` 会通过 `set_quantization_mode(ext.QUANT_INT8, ext.QUANT_BLOCK_WISE)` 或 `set_quantization_mode(ext.QUANT_INT4, ext.QUANT_BLOCK_WISE)` 设置 UMFA 的全局 blockwise quantization mode，切换 backend 时清除该模式，并需要额外的启动检查来确认输出连接 autograd、multi-head 梯度有限、dispatcher-level bool/additive mask 支持且没有 PyTorch fallback。运行中可使用 `metal_sdpa_extension.get_dispatch_stats()` 确认 `fp32_instream`（量化别名则为 `quantized_autograd`）增加且 `pytorch_fallback` 保持为 `0`；all-true bool masks 还会增加 `mask_all_true_skipped`。扩展还提供 `rope_scaled_dot_product_attention`，一个符合 FLUX.1/FLUX.2/Krea2/Z-Image interleaved-pair rotary 约定的融合 RoPE+SDPA 入口；训练走融合 autograd（backward 中对 dQ/dK 应用逆旋转）；需要梯度的带 mask 或 GQA 调用则 fallback 到 eager 旋转。
 - `native-efficient`、`native-flash`、`native-math`、`native-npu` 和 `native-xla` 选择对应的原生注意力后端。训练和推理均禁用 cuDNN SDPA，因为包括 cuDNN 9.27 在内的版本可能从有限输入产生 NaN 梯度。`cudnn` 和 `native-cudnn` 会被拒绝；请改用 `kohaku-fa-auto` 或 `native`。
 - `sla` 启用 [Sparse–Linear Attention (SLA)](https://github.com/thu-ml/SLA)，提供可调的稀疏/线性混合内核，训练与验证均可使用。
@@ -674,16 +706,20 @@ TRAINING_DYNAMO_BACKEND=inductor
 
 **示例（字符串）**：
 ```json
-"modelspec_comment": "在我的自定义数据集 v2.1 上训练"
+{
+  "modelspec_comment": "在我的自定义数据集 v2.1 上训练"
+}
 ```
 
 **示例（数组，多行）**：
 ```json
-"modelspec_comment": [
-  "训练运行：experiment-42",
-  "数据集：custom-portraits-v2",
-  "备注：{env:TRAINING_NOTES}"
-]
+{
+  "modelspec_comment": [
+    "训练运行：experiment-42",
+    "数据集：custom-portraits-v2",
+    "备注：{env:TRAINING_NOTES}"
+  ]
+}
 ```
 
 ### `--disable_benchmark`
@@ -830,6 +866,26 @@ TRAINING_DYNAMO_BACKEND=inductor
 - **内容**：输入图像分辨率（短边像素长度）
 - **默认**：1024
 - **说明**：若数据集未设置分辨率，该值为全局默认。
+
+### 验证调度与提示词
+
+`validation_step_interval`（别名为 `validation_steps`）指定每训练 N 步运行一次验证（默认 `100`）。也可通过 `validation_epoch_interval` 按已完成的轮次调度。设置 `validation_disable: true` 跳过样本生成。通过 `validation_prompt` 使用固定提示词，通过 `num_validation_images` 指定每个提示词的样本数量（默认 `1`）。
+
+#### 为每个提示词设置管线选项
+
+在 `user_prompt_library` 的 JSON 文件中为条目添加 `pipeline_options`，或在提示词编辑器中展开 **Pipeline options**。在内置验证和检查点推理时，SimpleTuner 会将该对象的每个键值对作为关键字参数传给管线。下例中，第二个提示词使用 `guidance_scale=4` 和 `num_inference_steps=30`，第一个提示词沿用本次训练的默认值。
+
+```json
+{
+  "fox": "A fox in a pine forest",
+  "fox_cfg4": {
+    "prompt": "A fox in a pine forest",
+    "pipeline_options": {"guidance_scale": 4, "num_inference_steps": 30}
+  }
+}
+```
+
+请使用管线支持的参数名。嵌套对象会原样保留。只接受显式参数的管线会忽略未知键。SimpleTuner 保留 `generator`、`callback` 和 `callback_on_step_end`。
 
 ### `--validation_resolution`
 
@@ -1064,10 +1120,13 @@ TRAINING_DYNAMO_BACKEND=inductor
 
 ### `--evaluation_type`
 
-- **内容**：在验证期间启用 CLIP 评估生成图像。
-- **原因**：CLIP 分数计算生成图像特征与验证提示词之间的距离，可用于判断提示词一致性是否提升，但需要大量验证提示词才有意义。
-- **选项**："none" 或 "clip"
+- 图像模型可使用 `clip` 衡量生成图像与提示词的一致性。建议使用多个提示词进行比较。
+- Qwen4 选择 `text` 时会报告下一词元准确率、受监督词元数和困惑度（平均交叉熵的指数）。选择 `none` 时仅计算损失。每个受监督词元权重相同，跳过被屏蔽的提示词和填充。默认同时显示各数据集和汇总结果。启用 `--eval_dataset_pooling` 可仅显示汇总结果。
 - **调度**：使用 `--eval_steps_interval` 进行步数调度，或 `--eval_epoch_interval` 进行 epoch 调度（如 `0.5` 表示每个 epoch 多次）。若两者都设定，训练器会记录警告并同时运行。
+
+如需单独生成回复，请设置 `--validation_prompt` 和 `--validation_step_interval`。Qwen4 将提示词作为用户消息，最多生成 `--validation_num_inference_steps` 个新词元，回复保存在输出目录下的 `validation_text/` 中。未设置提示词或提示词库时，仅按计划评估损失。
+
+启用 `--validation_preview` 可向 raw webhook 和 WebUI 流式发送回复。设置 `--validation_preview_steps=1` 可逐词元更新。在 SSE 频道 `callback:validation` 中，按 `data.stream_id` 对 `validation.text` 事件分组，依次拼接 `data.delta`。每个事件均含 `data.token_ids`。末次事件包含 `data.done=true`、完整的 `data.text` 以及 `data.finish_reason`（`stop` 或 `length`）。
 
 ### `--eval_loss_disable`
 
@@ -1099,6 +1158,8 @@ TRAINING_DYNAMO_BACKEND=inductor
   - 设置后，这些条目会作为验证输入图像使用，而不是从数据集中发现验证样本。
 
 ### `--eval_dataset_id`
+
+即使关闭评估，Qwen4 也会将这些文本数据集排除在训练之外。可重复使用该参数或在 JSON 中提供数组。至少保留一个启用的文本训练集。评估按顺序读取每个数据集的前 `--num_eval_images` 条记录（默认 4 条），不打乱、不重复。
 
 - **内容**：用于评估/验证图像来源的特定数据集 ID。
 - **原因**：使用 `--validation_using_datasets` 或基于条件的验证时，控制哪个数据集提供输入图像：
@@ -1197,25 +1258,37 @@ Flux Kontext 的验证也始终走这条基于条件的路径。使用 `--eval_d
 
 请预留额外系统内存和预处理时间。扩写模型与文本编码器轮流使用 GPU，生成的嵌入会在训练中复用。SimpleTuner 将扩写嵌入与原始嵌入分别保存，再次选择相同参考图时可复用缓存结果。
 
+<a id="-moss_image_auto_json"></a>
+
 ### `--moss_image_auto_json` {#--moss_image_auto_json}
 
 使用 MOSS-Image 原生 `summary`/`items` JSON 布局格式编码正向描述。默认值：**false**。普通描述会封装为 JSON，不会凭空添加物体位置；现有布局会被验证并序列化。空提示词和负向提示词保持不变。
+
+<a id="-moss_image_prompt_upsample"></a>
 
 ### `--moss_image_prompt_upsample` {#--moss_image_prompt_upsample}
 
 在缓存文本嵌入前，使用视觉语言模型将正向描述扩写为详细的原生 JSON 布局。默认值：**false**。根据训练图像生成描述和边界框，并使用实际分桶尺寸。验证提示词也会扩写，同时启用原生 JSON 转换。
 
+<a id="-moss_image_prompt_upsampler_model_id"></a>
+
 ### `--moss_image_prompt_upsampler_model_id` {#--moss_image_prompt_upsampler_model_id}
 
 描述模型的仓库或本地路径。默认值：**Qwen/Qwen3.5-27B**。与 `moss_image_prompt_upsample` 配合使用。默认模型需要 80 GB GPU 和额外系统内存，与文本编码器轮流使用 GPU。更换模型或启用 JSON 后会使用独立的嵌入缓存。
+
+<a id="-moss_image_validation_shift"></a>
 
 ### `--moss_image_validation_shift` {#--moss_image_validation_shift}
 
 MOSS-Image 验证时的推理流偏移，默认 **5.0**。偏移仅应用一次，基础网格从噪声均匀下降到零；偏移为 1 的四步网格为 `[1, 0.75, 0.5, 0.25, 0]`，与 AnyFlow 训练轨迹一致。训练使用未偏移的 1,000 点网格，以及[技术报告附录 A.2](https://github.com/OpenMOSS/MOSS-Image/blob/main/paper/MOSS_Image_Technical_Report.pdf)中的截断、重新缩放 logit-normal 分布和 1% 均匀混合。`flow_sigmoid_scale` 乘以原生标准差 0.95；设为零时使用点质量分布加均匀混合。仍可显式选择均匀、beta、三次密度或自定义时间步方案。
 
+<a id="-moss_image_uncond_skip_layers"></a>
+
 ### `--moss_image_uncond_skip_layers` {#--moss_image_uncond_skip_layers}
 
 在 MOSS-Image 负向 CFG 分支跳过的 Transformer 层 JSON 列表，层号从零开始，范围为 0 至 41。默认值：**[22]**，遵循项目采样配方。设为 `[]` 使用标准 CFG。正向分支通过 `validation_guidance_skip_layers` 和 `validation_guidance_skip_scale` 单独配置。
+
+<a id="-krea2_reference_latents"></a>
 
 ### `--krea2_reference_latents` {#--krea2_reference_latents}
 
@@ -1226,12 +1299,26 @@ MOSS-Image 验证时的推理流偏移，默认 **5.0**。偏移仅应用一次�
 
 ### LTX-2 验证选项
 
-- **`--ltx2_validation_pipeline_mode`**：选择 LTX-2 validation 只运行 trained model（`trained-stage`），还是运行两阶段 spatial upscaler validation pipeline（`spatial-upscale`）。
-- **`--ltx2_validation_spatial_upsampler_model`**：LTX-2 spatial latent upsampler 的 Hugging Face repo、本地目录或本地 `.safetensors` 文件。默认 `Lightricks/LTX-2.3`。
-- **`--ltx2_validation_spatial_upsampler_filename`**：当 model 选项指向 repo 或目录时使用的 upsampler 文件名。默认 `ltx-2.3-spatial-upscaler-x2-1.1.safetensors`。
-- **`--ltx2_validation_audio_guidance`**：验证时用于 LTX-2 音频 latents 的可选独立 CFG guidance scale。未设置时复用 `--validation_guidance`；需要 Comfy 风格 dual CFG 的视频/音频独立 scale 时设置它。
+#### `--ltx2_validation_pipeline_mode` {#-ltx2_validation_pipeline_mode}
+
+选择 LTX-2 validation 只运行 trained model（`trained-stage`），还是运行两阶段 spatial upscaler validation pipeline（`spatial-upscale`）。
+
 - **spatial-upscale 的行为**：Stage 1 以请求的验证分辨率一半生成 video latents，spatial upsampler 将 latents 放大 2 倍，stage 2 使用 LTX-2 stage-2 sigma schedule 在请求分辨率重新去噪。
 - **限制**：Spatial-upscale validation 只用于 video；`--validation_audio_only` 会保持常规单阶段 validation 路径。
+
+#### `--ltx2_validation_spatial_upsampler_model` {#-ltx2_validation_spatial_upsampler_model}
+
+LTX-2 spatial latent upsampler 的 Hugging Face repo、本地目录或本地 `.safetensors` 文件。默认 `Lightricks/LTX-2.3`。
+
+#### `--ltx2_validation_spatial_upsampler_filename` {#-ltx2_validation_spatial_upsampler_filename}
+
+当 model 选项指向 repo 或目录时使用的 upsampler 文件名。默认 `ltx-2.3-spatial-upscaler-x2-1.1.safetensors`。
+
+#### `--ltx2_validation_audio_guidance` {#-ltx2_validation_audio_guidance}
+
+验证时用于 LTX-2 音频 latents 的可选独立 CFG guidance scale。未设置时复用 `--validation_guidance`；需要 Comfy 风格 dual CFG 的视频/音频独立 scale 时设置它。
+
+<a id="ltx-2-intrinsic-and-reference-conditioning"></a>
 
 ### LTX-2 条件选项
 
@@ -1283,6 +1370,12 @@ MOSS-Image 验证时的推理流偏移，默认 **5.0**。偏移仅应用一次�
 > 注记：部分优化器在非 NVIDIA 硬件上可能不可用。
 
 对于 已设置 µP 基础形状的 BF16 模型，使用 `--optimizer=adamw_bf16 --optimizer_config=mup=true` 可按宽度缩放更新，并使用随机舍入和补偿求和。 要使用带 µP 缩放的 PyTorch AdamW，请选择 `--optimizer=mup-adamw`。
+
+设置 `mup=true` 后，`adamw_bf16` 会在支持原生 BF16 且装有 Triton 的 NVIDIA GPU 上自动融合符合条件的更新。参数、梯度和优化器状态必须是同一 GPU 上连续的 BF16 张量。其余更新使用常规实现。未启用 µP 时，融合默认关闭。
+
+使用 `--optimizer_config=mup=true,fused=false` 可关闭融合。无论是否启用 µP，设置 `fused=true` 都会要求对每个有梯度的参数进行融合。从优化器检查点恢复时可以更改此设置。
+
+如果所有进程都未使用某个专家，`--set_grads_to_none` 还会跳过该专家的矩估计、权重衰减和步数更新。这会改变训练行为，与是否启用融合无关。
 
 ### `--optimizer_config`
 
@@ -1544,6 +1637,8 @@ CREPA 是一种用于视频扩散模型微调的正则化技术，通过将隐�
 - **原因**：控制对齐正则对训练的影响强度。论文对 CogVideoX 使用 0.5，对 Hunyuan Video 使用 1.0。
 - **默认**：`0.5`
 
+<a id="-crepa_cumulative_neighbors"></a>
+
 ### `--crepa_adjacent_distance`
 
 - **内容**：邻帧对齐距离 `d`。
@@ -1555,14 +1650,6 @@ CREPA 是一种用于视频扩散模型微调的正则化技术，通过将隐�
 - **内容**：指数距离权重的温度系数。
 - **原因**：通过 $e^{-|k-f|/\tau}$ 控制对齐权重随帧距的衰减速度。值越小越强调近邻帧。
 - **默认**：`1.0`
-
-### `--crepa_cumulative_neighbors`
-
-- **内容**：使用累计模式而非邻接模式。
-- **原因**：
-  - **邻接模式（默认）**：仅与距离正好为 `d` 的帧对齐（对应论文的 $K = \{f-d, f+d\}$）
-  - **累计模式**：与距离 1 到 `d` 的所有帧对齐，梯度更平滑
-- **默认**：`false`
 
 ### `--crepa_normalize_neighbour_sum`
 
@@ -1582,12 +1669,22 @@ CREPA 是一种用于视频扩散模型微调的正则化技术，通过将隐�
 - **原因**：DiT 隐藏状态与 DINOv2 特征可能具有不同空间分辨率。启用后使用双线性插值对齐，禁用则回退到全局池化。
 - **默认**：`true`
 
-### `--crepa_model`
+<a id="-crepa_model"></a>
+
+### `--crepa_encoder` {#-crepa_encoder}
 
 - **内容**：用于特征提取的预训练编码器。
 - **原因**：论文使用 DINOv2-g（ViT-Giant）。更小的 DINO 变体占用更少内存，而 Qwen-VL 教师可提供更强的语义视觉特征。
 - **默认**：`dinov2_vitg14`
 - **选项**：`dinov2_vitg14`, `dinov2_vitb14`, `dinov2_vits14`, `qwen3-vl-4b`, `qwen2.5-vl-7b`，或 Hugging Face Qwen-VL 模型 ID。
+
+### `--crepa_drop_vae_encoder` {#-crepa_drop_vae_encoder}
+
+如果 CREPA 只需解码潜变量，可释放 VAE 编码器以节省内存。仅在所需潜变量全部可用且训练无需编码像素时启用。默认值为 `false`。
+
+### `--crepa_use_tae` {#-crepa_use_tae}
+
+在 Wan 等受支持的模型系列上用 Tiny AutoEncoder 解码帧。它可降低内存开销，可能提升速度，但重建质量会下降。默认值为 `false`。
 
 ### `--crepa_encoder_frames_batch_size`
 
@@ -1633,6 +1730,22 @@ CREPA 是一种用于视频扩散模型微调的正则化技术，通过将隐�
 - **内容**：编码器输入分辨率。
 - **原因**：DINOv2 在训练分辨率上效果最好。巨型模型使用 518x518。
 - **默认**：`518`
+
+### `--crepa_sigma_scaling`
+
+对于提供训练 sigma 的 Transformer，按噪声强度调整 CREPA 或 iREPA 的权重（0 表示干净样本，1 表示纯噪声）。默认关闭。先对每个样本加权，再求平均。预热、衰减和截止规则仍然生效。使用默认参数时，如果调度权重为 `0.05`，则 sigma 为 `0.6`、`0.7` 和 `0.8` 时的权重分别为 `0.005`、`0.0275` 和 `0.05`。
+
+### `--crepa_sigma_min`
+
+sigma 小于或等于此值时使用最低比例。默认值为 `0.6`。上下限均须在 [0, 1] 内，且下限须小于上限。
+
+### `--crepa_sigma_max`
+
+权重在两个阈值之间线性增加。sigma 达到或超过此值时使用完整调度权重。默认值为 `0.8`。
+
+### `--crepa_sigma_floor`
+
+干净样本保留的调度权重比例，取值为 0 到 1，默认为 `0.1`。设置为 `0` 可使这些样本不产生对齐梯度。
 
 ### `--crepa_scheduler`
 
@@ -1698,11 +1811,10 @@ crepa_block_index = 8          # 根据模型调整
 crepa_lambda = 0.5
 crepa_adjacent_distance = 1
 crepa_adjacent_tau = 1.0
-crepa_cumulative_neighbors = false
 crepa_normalize_neighbour_sum = false
 crepa_normalize_by_frames = true
 crepa_spatial_align = true
-crepa_model = "dinov2_vitg14"  # 或使用 "qwen3-vl-4b" 获取 Qwen-VL 视觉特征
+crepa_encoder = "dinov2_vitg14"  # 或使用 "qwen3-vl-4b" 获取 Qwen-VL 视觉特征
 crepa_encoder_frames_batch_size = -1
 crepa_use_backbone_features = false
 # crepa_teacher_block_index = 16
@@ -1841,10 +1953,24 @@ urepa_use_tae = false
 
 ## 🔄 检查点与恢复
 
+<a id="-checkpoint_step_interval"></a>
+
 ### `--checkpoint_step_interval`（别名：`--checkpointing_steps`）
 
 - **内容**：保存训练状态检查点的间隔（步数）。
 - **原因**：有助于恢复训练与推理。每 *n* 次迭代会通过 Diffusers 文件布局保存 `.safetensors` 部分检查点。
+
+---
+
+## TwinFlow
+
+### `--twinflow_enabled` {#-twinflow_enabled}
+
+启用基于递归一致性梯度匹配（RCGM）的实验性少步生成一致性训练。默认值为 `false`。流匹配配置示例和扩散模型的要求见 [TwinFlow 指南](distillation/TWINFLOW.zh.md)。
+
+### `--twinflow_target_step_count` {#-twinflow_target_step_count}
+
+设置 TwinFlow 验证时的采样步数。默认值为 `1`，常用范围为 `1` 到 `4`。
 
 ---
 
@@ -2078,9 +2204,10 @@ JPEG XL 需要安装 `simpletuner[jxl]` 可选依赖，并使用支持 `image/jx
 上述选项大多适用于 `config.json`，但有些条目必须在 `config.env` 中设置。
 
 - `TRAINING_NUM_PROCESSES` 应设置为系统中的 GPU 数量。多数场景下已足够启用 DistributedDataParallel（DDP）。如果不想使用 `config.env`，可在 `config.json` 中设置 `num_processes`。
+- 通过 `accelerate_config` 指定 Accelerate 配置文件。分片和上下文并行选项（包括 `fsdp_enable`、`context_parallel_size` 和 `context_parallel_comm_strategy`）见 [FSDP2 指南](FSDP2.zh.md)。
 - 在 WebUI 中，**Hardware → Training GPUs (process count)** 控制单机使用的 GPU 数量。勾选 **Use global defaults** 可继承 **Settings → GPU Workers** 中的本地 GPU 设置。取消勾选后可为当前环境指定数量或本地 GPU ID。工作节点组根据成员确定拓扑。显式指定的 Accelerate 配置文件优先。 要在同一组中使用不同型号的 CUDA GPU，请启用 [Allow mixed GPU models](experimental/server/WORKERS.zh.md)。
 - `TRAINING_DYNAMO_BACKEND` 默认 `no`，但可设置为任意支持的 torch.compile 后端（例如 `inductor`, `aot_eager`, `cudagraphs`），并与 `--dynamo_mode`、`--dynamo_fullgraph` 或 `--dynamo_use_regional_compilation` 配合微调。
-- 在每台主机上设置 `SIMPLETUNER_RANK_LOCAL_INDUCTOR_CACHE_ROOT`，即可让每个本地训练进程在 `rank-<LOCAL_RANK>` 下使用独立的 TorchInductor 缓存。
+- 在每台主机上设置 `SIMPLETUNER_RANK_LOCAL_INDUCTOR_CACHE_ROOT`，即可让每个本地训练进程在 `rank-<LOCAL_RANK>` 下使用独立的 TorchInductor 缓存。每次启动训练时，工作节点都会在此根目录下创建一个临时目录，并在进程退出时将其删除。每次训练都会重新编译内核，以免复用上次运行留下的不完整的库文件。
 - `SIMPLETUNER_LOG_LEVEL` 默认 `INFO`，设置为 `DEBUG` 可在 `debug.log` 中记录更多问题报告信息。
 - `SIMPLETUNER_ALLOW_MODIFYING_BSZ=1` 在从检查点恢复时跳过采样器 batch_size 不匹配检查。仅在您有意在不同训练轮次间更改 `train_batch_size` 并接受采样器状态不一致的风险时使用。等效于 `--i_know_what_i_am_doing`。
 - `VENV_PATH` 可设置为 Python 虚拟环境的位置（如果不在常见 `.venv` 目录）。
@@ -2138,3 +2265,13 @@ Assistant LoRA 和 AnyFlow 会临时将 Dynamo 每段代码的编译缓存上限
 ### `simpletuner worker --worker-token-file`
 
 运行 `simpletuner worker` 时，使用 `--worker-token-file PATH`（或 `SIMPLETUNER_WORKER_TOKEN_FILE`）指定可写的私有凭据文件。首次使用时，工作节点会兑换注册票据并替换文件。详见[工作节点注册](experimental/server/WORKERS.zh.md#chat-enrollment)。
+
+### `simpletuner worker --transport`
+
+默认模式为 `direct`（HTTP/SSE）。使用 `cloudflare` 时，除了工作节点凭据，还需提供 `--relay-url` 和 `--relay-token`。可选的 `--worker-id` 用于核对注册身份。要上传验证样本，请将绑定的 R2 存储桶添加为存储目标，并启用验证样本发布。
+
+`SIMPLETUNER_WORKER_TRANSPORT` · `SIMPLETUNER_CF_RELAY_URL` · `SIMPLETUNER_CF_RELAY_TOKEN` · `SIMPLETUNER_WORKER_ID` · [Cloudflare](experimental/cloud/CLOUDFLARE.md)
+
+### `SIMPLETUNER_CF_VAST_IMAGE`
+
+在编排器上，通过 SHA-256 摘要指定支持中继的可信 Vast.ai 工作池镜像。此设置仅影响通过 Cloudflare 启动的工作池节点。 [Cloudflare](experimental/cloud/CLOUDFLARE.md#vastai-image-setup)

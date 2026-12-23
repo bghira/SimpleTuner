@@ -14,6 +14,7 @@ import torch
 from PIL import Image
 
 from simpletuner.helpers.data_backend.dataset_runtime import text_embed_request
+from simpletuner.helpers.image_manipulation.pixel_grid import PixelAnalysis
 from simpletuner.helpers.image_manipulation.training_sample import TrainingSample
 from simpletuner.helpers.metadata.preparation import DatasetViewChangedError
 from simpletuner.helpers.models.common import TextEmbedCacheKey
@@ -187,15 +188,19 @@ def fetch_latent(fp, data_backend_id: str, vae_cache, view=None):
     return latent
 
 
-def pixel_batch(filepaths, data_backend_id: str, model, *, dataset=None, view=None, decoded_images=None):
+def pixel_batch(filepaths, data_backend_id: str, model, *, dataset=None, view=None, decoded_images=None, grid_examples=None):
     """Stack normalised pixel tensors for models without an autoencoder."""
     if dataset is None:
         dataset = StateTracker.get_dataset(data_backend_id)
     pixels = []
     fields = ("image", "metadata") if decoded_images is None else ("metadata",)
     records = dataset.read_samples(filepaths, fields=fields, view=view)
-    for record in records:
+    for index, record in enumerate(records):
         image = record.pop("image") if decoded_images is None else decoded_images[record["image_path"]]
+        if grid_examples is not None:
+            example = grid_examples[index]
+            if example.get("prepared_geometry"):
+                record = {**record, **{key: example[key] for key in _REQUIRED_GEOMETRY_KEYS}, "prepared_geometry": True}
         sample = TrainingSample(
             image=image,
             image_path=record["image_path"],
@@ -204,6 +209,14 @@ def pixel_batch(filepaths, data_backend_id: str, model, *, dataset=None, view=No
             data_backend_config=dataset.config,
             model=model,
         )
+        if grid_examples is not None:
+            metadata = example.get("json_metadata") or {}
+            label = PixelAnalysis.label(example)
+            if label is None:
+                label = PixelAnalysis.label(record)
+            size, geometry = sample.align_pixel_grid(label)
+            example.update(geometry)
+            example["json_metadata"] = {**metadata, "pixel_size": size}
         pixels.append(sample.prepare(return_tensor=True).image)
     return torch.stack(pixels).to(memory_format=torch.contiguous_format).float()
 
@@ -264,11 +277,23 @@ def conditioning_pixels(pairs, *, dataset, model, view=None):
     return torch.stack(pixels).to(memory_format=torch.contiguous_format).float()
 
 
-def compute_latents(filepaths, data_backend_id: str, model, *, vae_cache=None, dataset=None, view=None, decoded_images=None):
+def compute_latents(
+    filepaths,
+    data_backend_id: str,
+    model,
+    *,
+    vae_cache=None,
+    dataset=None,
+    view=None,
+    decoded_images=None,
+    grid_examples=None,
+):
     # Use a thread pool to fetch latents concurrently
     try:
         extra = {"decoded_images": decoded_images} if decoded_images is not None else {}
         if getattr(model, "AUTOENCODER_CLASS", None) is None:
+            if grid_examples is not None:
+                extra["grid_examples"] = grid_examples
             return pixel_batch(filepaths, data_backend_id, model, dataset=dataset, view=view, **extra)
         if vae_cache is None:
             if dataset is None:
@@ -603,6 +628,10 @@ def collate_fn(batch, *, dataset=None):
     inputs = {}
     if "decoded_training_image" in examples[0]:
         inputs["decoded_images"] = {record["image_path"]: record.pop("decoded_training_image") for record in examples}
+    grid_required = getattr(model, "requires_pixel_size", False) is True
+    if grid_required:
+        examples = [record.copy() for record in examples]
+        inputs["grid_examples"] = examples
     prepare_latents = partial(
         compute_latents,
         filepaths,
@@ -645,7 +674,8 @@ def collate_fn(batch, *, dataset=None):
                 record.setdefault("filepath", path)
                 record.setdefault("data_backend_id", batch_backend_id)
                 latent_metadata.append(record)
-    if getattr(model, "AUTOENCODER_CLASS", None) is not None:
+    pixel_space = getattr(model, "AUTOENCODER_CLASS", None) is None
+    if not pixel_space:
         debug_log("Check latents")
         latent_batch = check_latent_shapes(
             latent_batch, filepaths, batch_backend_id, examples, vae_cache=dataset.vae_cache, view=view
@@ -897,19 +927,23 @@ def collate_fn(batch, *, dataset=None):
                             f"Conditioning dataset {backend_id} supplied multiple views in one batch."
                         )
                     (reference_view,) = views
-                    _latents = compute_latents(
-                        _filepaths,
-                        backend_id,
-                        model,
-                        vae_cache=reference_dataset.vae_cache,
-                        dataset=reference_dataset,
-                        view=reference_view,
-                        decoded_images=(
-                            dict(zip(_filepaths, (sample.image for sample in _examples), strict=True))
-                            if getattr(model, "AUTOENCODER_CLASS", None) is None
-                            else None
-                        ),
-                    )
+                    backend_cond_type = conditioning_types_by_backend[backend_id]
+                    if pixel_space and (backend_cond_type == "reference_strict" or grid_required):
+                        _latents = conditioning_pixels(backend_pairs, dataset=dataset, model=model, view=view)
+                    else:
+                        _latents = compute_latents(
+                            _filepaths,
+                            backend_id,
+                            model,
+                            vae_cache=reference_dataset.vae_cache,
+                            dataset=reference_dataset,
+                            view=reference_view,
+                            decoded_images=(
+                                dict(zip(_filepaths, (sample.image for sample in _examples), strict=True))
+                                if pixel_space
+                                else None
+                            ),
+                        )
                     debug_log(
                         f"Conditioning latents computed: {len(_latents)} items with shapes: {[_latent.shape for _latent in _latents]}"
                     )
@@ -918,7 +952,6 @@ def collate_fn(batch, *, dataset=None):
                     if isinstance(_latents[0], dict):
                         _latents = [v["latents"] for v in _latents]
 
-                    backend_cond_type = conditioning_types_by_backend.get(backend_id)
                     _latents = check_latent_shapes(
                         _latents,
                         _filepaths,
@@ -1260,7 +1293,14 @@ def collate_fn(batch, *, dataset=None):
             num_frames=grounding_num_frames,
         )
 
+    grid = {}
+    if grid_required:
+        sizes = [(record.get("json_metadata") or {}).get("pixel_size") for record in examples]
+        if any(type(size) is not int or size < 1 for size in sizes):
+            raise ValueError("Expected a positive integer pixel_size for every image in the batch.")
+        grid["pixel_size"] = torch.tensor(sizes, dtype=torch.long)
     return {
+        **grid,
         **({"dataset_continuation": continuation} if continuation is not None else {}),
         "latent_batch": latent_batch,
         "latent_metadata": latent_metadata,

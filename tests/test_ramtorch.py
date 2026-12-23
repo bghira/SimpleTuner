@@ -359,6 +359,16 @@ class RamTorchUtilsTests(unittest.TestCase):
         self.assertEqual(model[0].direct_apply_calls, 1)
         self.assertEqual(model[0].weight.device.type, "meta")
 
+    def test_peft_base_layer_relocation_preserves_resident_dense_parameters(self):
+        base_layer = nn.Linear(4, 4)
+        peft_layer = SimpleNamespace(get_base_layer=lambda: base_layer)
+        weight = base_layer.weight.data_ptr()
+
+        ramtorch_utils._move_peft_base_layer_to_device(peft_layer, base_layer.weight.device)
+
+        self.assertEqual(base_layer.weight.data_ptr(), weight)
+        self.assertFalse(hasattr(base_layer, "_ramtorch_peft_resident_device"))
+
     def test_peft_base_layer_relocation_moves_quantized_buffers(self):
         class _BufferBackedLinear(nn.Module):
             def __init__(self):

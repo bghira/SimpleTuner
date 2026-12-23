@@ -63,7 +63,9 @@
     </fieldset>
 </template>
 <template x-if="workerConfig.image">
-    <fieldset x-data="{ get image() { return this.workerConfig.image; } }">
+    <fieldset x-data="{ get image() { return this.workerConfig.image; },
+                        get configured() { return this.image.variant === this.image.currentVariant; },
+                        get unchanged() { return this.configured && this.image.selected === this.image.current; } }">
         <legend>Vast.ai Docker image</legend>
         <p class="worker-hint" role="status" x-show="image.loading">Loading versions…</p>
         <p class="worker-hint" role="status" x-show="image.missing && !image.updated">
@@ -71,18 +73,21 @@
         </p>
         <template x-if="image.current && !image.updated">
             <div>
-                <div class="worker-image-actions">
-                    <select name="vast_image_tag" class="form-select form-select-sm" aria-label="Docker image version"
+                {% from 'components/worker_image_picker.html' import worker_image_picker %}
+                {{ worker_image_picker('image.variant', 'workerConfig.saving || image.loading', 'changeVastImageVariant($event.target.value)') }}
+                <label class="small mb-1" for="worker-image-version" x-show="image.tags.length">Version</label>
+                <div class="worker-image-actions" x-show="image.tags.length">
+                    <select id="worker-image-version" name="vast_image_tag" class="form-select form-select-sm" aria-label="Docker image version"
                             x-model="image.selected" :disabled="workerConfig.saving || image.tags.length < 2">
                         <template x-for="tag in image.tags" :key="tag">
-                            <option :value="tag" x-text="tag === image.current ? tag + ' (configured)' : tag"></option>
+                            <option :value="tag" x-text="configured && tag === image.current ? tag + ' (configured)' : tag"></option>
                         </template>
                     </select>
                     <button type="button" class="btn btn-sm btn-outline-secondary text-nowrap"
-                            :disabled="workerConfig.saving || !!image.blocked || (image.missing && image.selected === image.current)"
-                            @click="updateVastWorkerImage()" x-text="image.missing ? 'Save image' : image.connectionError ? 'Repair worker' : image.selected === image.current ? 'Rebuild container' : 'Change image'"></button>
+                            :disabled="workerConfig.saving || !!image.blocked || (image.missing && unchanged)"
+                            @click="updateVastWorkerImage()" x-text="image.missing ? 'Save image' : image.connectionError ? 'Repair worker' : unchanged ? 'Rebuild container' : 'Change image'"></button>
                 </div>
-                <p class="worker-hint" x-show="image.tags.length < 2 && !image.connectionError">No other versions are published.</p>
+                <p class="worker-hint" x-show="image.tags.length === 1 && configured && !image.connectionError">No other versions are published.</p>
                 <p class="worker-hint" x-show="image.connectionError" x-text="image.connectionError"></p>
                 <p class="worker-hint" x-show="image.blocked" x-text="image.blocked"></p>
                 <p class="worker-hint" x-show="!image.blocked && !image.missing">
@@ -92,10 +97,10 @@
             </div>
         </template>
         <p class="worker-hint" role="status" x-show="image.updated && image.missing">
-            Saved <strong x-text="image.selected"></strong> for the next rental.
+            Saved <strong x-text="(image.variant === 'devel' ? 'Development ' : '') + image.selected"></strong> for the next rental.
         </p>
         <p class="worker-hint" role="status" x-show="image.updated && !image.missing">
-            Vast.ai accepted the rebuild using <strong x-text="image.selected"></strong>.
+            Vast.ai accepted the rebuild using <strong x-text="(image.variant === 'devel' ? 'Development ' : '') + image.selected"></strong>.
             <span x-show="workerConfig.worker.status === 'draining'">Resume scheduling when ready.</span>
         </p>
         <p class="small text-danger mb-1" role="alert" x-show="image.error" x-text="image.error"></p>

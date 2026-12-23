@@ -83,7 +83,7 @@ ssh -L 8080:localhost:8080 user@remote-server
 > simpletuner server --ssl --port 8080 --env my-training-config
 > ```
 >
-> यह सर्वर शुरू करने और फिर WebUI में “Start Training” क्लिक करने के बराबर है, लेकिन unattended startup की अनुमति देता है।
+> `--env` के साथ सर्वर तैयार होते ही ट्रेनिंग शुरू हो जाती है। इसे खुद शुरू करने के लिए WebUI में एनवायरनमेंट चुनें और **Run** पर क्लिक करें।
 
 ## पहली बार सेटअप: admin अकाउंट बनाना
 
@@ -213,6 +213,8 @@ Cosmos2, Sana, और PixArt जैसे छोटे मॉडल्स को
 
 <img width="508" height="370" alt="image" src="https://github.com/user-attachments/assets/8d2d282b-e66f-48a8-a40e-4e4ecc2d280b" />
 
+किसी मौजूदा मॉडल का इतिहास एक कमिट में समेटने के लिए **Publishing → Repository** खोलें, पूरा आईडी जाँचें और **Super-squash history…** चुनें। पुष्टि करने के लिए पूरा आईडी टाइप करें। इससे रिमोट `main` ब्रांच का इतिहास तुरंत एक कमिट में बदल जाता है और मौजूदा फ़ाइलें बनी रहती हैं। **इस बदलाव को वापस नहीं लिया जा सकता।** साझा इंस्टॉलेशन में केवल एडमिन यह कार्रवाई कर सकते हैं।
+
 #### Checkpoint frequency
 
 इस उदाहरण में हर 100 स्टेप पर एक चेकपॉइंट सहेजा जाता है और सबसे हाल के पाँच रखे जाते हैं। ट्रेनिंग जारी रखने के लिए सहेजे गए चेकपॉइंट से फिर शुरू करें।
@@ -289,7 +291,7 @@ Cosmos2, Sana, और PixArt जैसे छोटे मॉडल्स को
 
 ##### वर्कर का डेटासेट कॉन्फ़िगरेशन संपादित करना
 
-**Datasets** में वर्कर का नाम उसकी रीड-ओनली कॉन्फ़िगरेशन के साथ दिखता है। सर्वर पर उसकी कॉपी बनाने के लिए **Pull locally** चुनें।
+**Dataset** में वर्कर का नाम उसकी रीड-ओनली कॉन्फ़िगरेशन के साथ दिखता है। सर्वर पर उसकी कॉपी बनाने के लिए **Pull locally** चुनें।
 
 [![studio-gpu की रीड-ओनली कॉन्फ़िगरेशन और Pull locally बटन](screenshots/worker-dataset-pull.png)](screenshots/worker-dataset-pull.png)
 
@@ -321,7 +323,7 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 #### Memory optimisation presets
 
-**Model** खोलें। अगर Easy Mode दिख रहा है, तो पूरा फ़ॉर्म देखने के लिए उसे बंद करें। **Memory Optimisation** में **Load Presets** चुनें।
+**Model** खोलें और **Full Form** चुनें। **Memory Optimisation** में **Load Presets** चुनें।
 
 [![Model टैब की मेमोरी सेटिंग में Load Presets बटन](screenshots/model-memory-section.png)](screenshots/model-memory-section.png)
 
@@ -335,13 +337,13 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 [![विज़ार्ड का सारांश और Edit व Finish बटन](screenshots/wizard-review.png)](screenshots/wizard-review.png)
 
-सहेजी गई कॉन्फ़िगरेशन प्रबंधित करने के लिए **Environments** खोलें। परिवेशों की सूची देखने के लिए परिचय बंद करें।
+सेव की गई सेटिंग्स के लिए **Environment → Configurations** खोलें। सूची को फ़िल्टर करने के लिए **Model**, **Dataloader**, **Webhook** या **LyCORIS** चुनें। **Active** बैज बताता है कि आप किस एनवायरनमेंट को संपादित कर रहे हैं।
 
-[![ट्रेनिंग परिवेश का परिचय और कॉन्फ़िगरेशन की श्रेणियाँ](screenshots/training-environments.png)](screenshots/training-environments.png)
+[![सेव की गई कॉन्फ़िगरेशन की सूची में monet-512 पर Active बैज](screenshots/training-environments.png)](screenshots/training-environments.png)
 
-**Basic** टैब में पहले **Quick Start — Easy Mode** दिखता है। पूरा फ़ॉर्म देखने के लिए पैनल बंद करें। Default परिवेश की सेटिंग अपनाने के लिए **Use environment defaults** चालू करें।
+**Basic → Easy Mode** में **Dataset and checkpoints** की सेटिंग्स जाँचें। खाली सेटिंग्स के लिए Default एनवायरनमेंट के मान इस्तेमाल करने हेतु **Full Form** चुनें। फिर **Project Settings** में **Advanced** खोलकर **Use environment defaults** चालू करें।
 
-[![Basic टैब पर Quick Start पैनल](screenshots/basic-easy-mode.png)](screenshots/basic-easy-mode.png)
+[![Easy Mode में डेटासेट और चेकपॉइंट की सेटिंग्स और ऊपर Full Form का बटन](screenshots/basic-easy-mode.png)](screenshots/basic-easy-mode.png)
 
 ### ट्रेनिंग रन की निगरानी
 

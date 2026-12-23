@@ -49,11 +49,7 @@ apt -y install python3.13 python3.13-venv
 
 ### Container image dependencies
 
-Vast, RunPod, और TensorDock (आदि) के लिए, CUDA 12.x इमेज पर CUDA extensions कम्पाइल करने हेतु यह काम करेगा:
-
-```bash
-apt -y install nvidia-cuda-toolkit-12-8
-```
+अगर आपको CUDA एक्सटेंशन कम्पाइल करने हैं, तो [CUDA टूलकिट सेटअप](../INSTALL.hi.md#cuda-extensions) देखें।
 
 ## इंस्टॉलेशन
 
@@ -405,15 +401,7 @@ bash simpletuner/train.sh
 
 ## Multi‑GPU Configuration
 
-SimpleTuner में WebUI के माध्यम से **automatic GPU detection** है। Onboarding के दौरान आप कॉन्फ़िगर करेंगे:
-
-- **Auto Mode**: सभी detected GPUs को optimal settings के साथ स्वतः उपयोग करता है
-- **Manual Mode**: विशिष्ट GPUs चुनें या custom process count सेट करें
-- **Disabled Mode**: single GPU training
-
-WebUI आपके hardware को detect करके `--num_processes` और `CUDA_VISIBLE_DEVICES` स्वतः सेट करता है।
-
-Manual configuration या advanced setups के लिए, installation guide में [Multi‑GPU Training section](../INSTALL.md#multiple-gpu-training) देखें।
+लोकल ट्रेनिंग के लिए WebUI के शुरुआती सेटअप या **Settings → GPU Workers → Local GPU defaults** में GPU चलाने की रणनीति चुनें। हर एनवायरनमेंट में **Hardware → Use global defaults** से उस सेटिंग को अपना सकते हैं या बदल सकते हैं। चारों मोड और CLI सेटअप के लिए [मल्टी-GPU सेटअप](../INSTALL.hi.md#multiple-gpu-training) देखें।
 
 ## Inference टिप्स
 
@@ -435,7 +423,7 @@ Z‑Image flow‑matching है; कम guidance मान (0–1 के आस
 - यदि startup पर <=16G कार्ड्स में OOM हो, तो `--quantize_via=cpu` उपयोग करें
 - `--gradient_checkpointing` सक्षम करें
 
-Pre‑caching चरण में मेमोरी खत्म हो सकती है; text encoder quantisation और VAE tiling को `--text_encoder_precision=int8-torchao` और `--vae_enable_tiling=true` से सक्षम किया जा सकता है। startup पर `--offload_during_startup=true` से और मेमोरी बचाई जा सकती है, जिससे text encoder या VAE में से केवल एक लोड रहता है, दोनों नहीं।
+Pre‑caching चरण में मेमोरी खत्म हो सकती है; text encoder quantisation और VAE tiling को `--text_encoder_1_precision=int8-torchao` और `--vae_enable_tiling=true` से सक्षम किया जा सकता है। startup पर `--offload_during_startup=true` से और मेमोरी बचाई जा सकती है, जिससे text encoder या VAE में से केवल एक लोड रहता है, दोनों नहीं।
 
 ### Quantisation
 

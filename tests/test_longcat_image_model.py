@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 import torch
 from PIL import Image, ImageDraw
 
+from simpletuner.helpers.models.longcat_image import split_quotation
 from simpletuner.helpers.models.longcat_image.model import LongCatImage
 from simpletuner.helpers.models.longcat_image.pipeline import LongCatImagePipeline
 from simpletuner.helpers.training.explorative_modeling import ExplorativeModelingConfig
@@ -479,6 +480,23 @@ class LongCatImageModelTests(unittest.TestCase):
         self.assertEqual(nextlat.prediction_shape, (2, 1, 1, 1))
         self.assertAlmostEqual(aux_loss.item(), 0.5)
         self.assertEqual(aux_logs["nextlat_loss"], 0.5)
+
+
+class SplitQuotationTests(unittest.TestCase):
+    def test_multiple_contractions_are_restored(self):
+        prompt = "don't won't it's they're we'll"
+        self.assertEqual(split_quotation(prompt), [(prompt, False)])
+
+    def test_contractions_inside_and_outside_quotes(self):
+        prompt = "a sign that says \"don't panic\" and it won't rain"
+        self.assertEqual(
+            split_quotation(prompt),
+            [
+                ("a sign that says ", False),
+                ('"don\'t panic"', True),
+                (" and it won't rain", False),
+            ],
+        )
 
 
 if __name__ == "__main__":

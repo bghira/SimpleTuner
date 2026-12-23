@@ -30,12 +30,12 @@ File `${VAR}` syntax के साथ environment variable interpolation सप�
 
 ### Quick Start Checklist
 
-1.  **SimpleTuner शुरू करें**: `simpletuner server` (या local use के लिए `--webui`)
-2.  **UI से कॉन्फ़िगर करें**: Administration panel में users, SSO, quotas सेट करें
+1. `simpletuner server` से SimpleTuner शुरू करें।
+2. उपयोगकर्ता और साइन-इन सेट करने के लिए **Administration → Manage Users** खोलें। कोटा **Administration → Quotas** में तय करें।
 3.  **Health Checks** (production के लिए):
     *   Liveness: `GET /api/cloud/health/live` (200 OK)
     *   Readiness: `GET /api/cloud/health/ready` (200 OK)
-    *   Deep Check: `GET /api/cloud/health` (provider connectivity सहित)
+    *   Replicate कनेक्शन की जाँच: `GET /api/cloud/health?include_replicate=true`
 
 ### Network Security & Authentication Bypass
 
@@ -143,7 +143,7 @@ SimpleTuner Okta, Azure AD, Keycloak, और Active Directory के साथ S
 
 ### Providers कॉन्फ़िगर करना
 
-**Web UI से:** **Administration → Auth** पर जाएं और providers जोड़ें/कॉन्फ़िगर करें।
+**Web UI से:** **Administration → Manage Users → Auth Providers** पर जाएं और providers जोड़ें/कॉन्फ़िगर करें।
 
 **API से:** curl examples के लिए [API Cookbook](#4-api-cookbook) देखें।
 
@@ -214,7 +214,7 @@ SimpleTuner hierarchical role system का उपयोग करता है�
 
 प्रमाणित उपयोगकर्ता के `POST /api/cloud/jobs/submit` से भेजे गए Replicate कार्य पर कोई नियम या `require_approval` कोटा लागू होने पर उत्तर में `status: "pending_approval"` मिलता है। SimpleTuner इनपुट को एन्क्रिप्ट करके अधिकतम 24 घंटे तक स्वीकृति की प्रतीक्षा करता है। इस दौरान कोई प्रेडिक्शन शुरू नहीं होता और कोई स्लॉट आरक्षित नहीं रहता।
 
-अनुरोध भेजने वाले से अलग कोई अधिकृत समीक्षक Administration → Approvals या नीचे दिए गए API का उपयोग कर सकता है। कोटा में छूट के लिए व्यवस्थापक की स्वीकृति ज़रूरी है। स्वीकृति के समय उपयोगकर्ता की अनुमतियाँ, कीमत, हार्डवेयर, कोटा और साझा बजट दोबारा जाँचे जाते हैं। अनुमान बढ़ने पर नई समीक्षा चाहिए। अनुरोध अस्वीकृत होने या समय समाप्त होने पर कार्य शुरू नहीं होता।
+अनुरोध भेजने वाले से अलग कोई अधिकृत समीक्षक **Job Queue → Approvals** या नीचे दिए गए API का उपयोग कर सकता है। कोटा में छूट के लिए व्यवस्थापक की स्वीकृति ज़रूरी है। स्वीकृति के समय उपयोगकर्ता की अनुमतियाँ, कीमत, हार्डवेयर, कोटा और साझा बजट दोबारा जाँचे जाते हैं। अनुमान बढ़ने पर नई समीक्षा चाहिए। अनुरोध अस्वीकृत होने या समय समाप्त होने पर कार्य शुरू नहीं होता।
 
 ```http
 GET /api/approvals/requests?pending_only=true
@@ -250,7 +250,7 @@ Rules engine job submissions को configured rules के खिलाफ eval
 **Example: $50 से ऊपर jobs के लिए approval जरूरी:**
 
 ```bash
-curl -X POST http://localhost:8080/api/approvals/rules \
+curl -X POST http://localhost:8001/api/approvals/rules \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -306,7 +306,7 @@ Cloud provider credentials को सुरक्षित तरीके स�
 
 **Keycloak (OIDC):**
 ```bash
-curl -X POST http://localhost:8080/api/auth/external/providers \
+curl -X POST http://localhost:8001/api/auth/external/providers \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -325,7 +325,7 @@ curl -X POST http://localhost:8080/api/auth/external/providers \
 
 **LDAP / Active Directory:**
 ```bash
-curl -X POST http://localhost:8080/api/auth/external/providers \
+curl -X POST http://localhost:8001/api/auth/external/providers \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -353,7 +353,7 @@ curl -X POST http://localhost:8080/api/auth/external/providers \
 
 **Researcher बनाएं:**
 ```bash
-curl -X POST http://localhost:8080/api/users \
+curl -X POST http://localhost:8001/api/users \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -366,7 +366,7 @@ curl -X POST http://localhost:8080/api/users \
 
 **Custom Permission दें:**
 ```bash
-curl -X POST http://localhost:8080/api/users/123/permissions \
+curl -X POST http://localhost:8001/api/users/123/permissions \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"permission_name": "admin.approve", "granted": true}'
@@ -387,7 +387,7 @@ SimpleTuner API credentials के tracking, rotating, और auditing के �
 | **BYOK** | ✅ | ❌ | हर user अपनी key देता है |
 | **Hybrid** | कुछ | ✅ | जिन users के पास keys हैं वे अपनी key इस्तेमाल करते हैं, बाकी global |
 
-**Rotation:** **Admin > Auth** → user → **Manage Credentials** → **Rotate** पर जाएं। 90 दिन से पुराने credentials पर warning badge दिखता है।
+**Rotation:** **Administration → Manage Users → Users** → user → **Cloud Provider Credentials** → **Rotate** पर जाएं। 90 दिन से पुराने credentials पर warning badge दिखता है।
 
 </details>
 
@@ -399,7 +399,7 @@ SimpleTuner API credentials के tracking, rotating, और auditing के �
 ```python
 def submit_and_wait(job_config, provider="replicate", **context):
     resp = requests.post(
-        "http://localhost:8080/api/cloud/jobs/submit",
+        "http://localhost:8001/api/cloud/jobs/submit",
         params={"provider": provider},
         json={**job_config, "idempotency_key": context["run_id"]},
         headers={"X-API-Key": TOKEN}
@@ -413,7 +413,7 @@ def submit_and_wait(job_config, provider="replicate", **context):
     job_id = result["job_id"]
 
     while True:
-        status = requests.get(f"http://localhost:8080/api/cloud/jobs/{job_id}", headers={"X-API-Key": TOKEN})
+        status = requests.get(f"http://localhost:8001/api/cloud/jobs/{job_id}", headers={"X-API-Key": TOKEN})
         status.raise_for_status()
         state = status.json()["job"]["status"]
         if state in ("completed", "failed", "cancelled"):
@@ -466,7 +466,7 @@ Replicate और Vast.ai का अपना एक साझा डॉलर �
 
 **Create Organization:**
 ```bash
-curl -X POST http://localhost:8080/api/orgs \
+curl -X POST http://localhost:8001/api/orgs \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"name": "ML Research", "slug": "ml-research"}'
@@ -474,7 +474,7 @@ curl -X POST http://localhost:8080/api/orgs \
 
 **Set Org Quota Ceiling:**
 ```bash
-curl -X POST http://localhost:8080/api/orgs/1/quotas \
+curl -X POST http://localhost:8001/api/orgs/1/quotas \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"quota_type": "concurrent_jobs", "limit_value": 100, "action": "block"}'
@@ -482,7 +482,7 @@ curl -X POST http://localhost:8080/api/orgs/1/quotas \
 
 **Create Team:**
 ```bash
-curl -X POST http://localhost:8080/api/orgs/1/teams \
+curl -X POST http://localhost:8001/api/orgs/1/teams \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"name": "NLP Team", "slug": "nlp"}'
@@ -490,7 +490,7 @@ curl -X POST http://localhost:8080/api/orgs/1/teams \
 
 **Add User to Team:**
 ```bash
-curl -X POST http://localhost:8080/api/orgs/1/teams/1/members \
+curl -X POST http://localhost:8001/api/orgs/1/teams/1/members \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"user_id": 123, "role": "member"}'
@@ -507,10 +507,10 @@ curl -X POST http://localhost:8080/api/orgs/1/teams/1/members \
 <details>
 <summary>Cost Limit Configuration</summary>
 
-Cost limits प्रति-provider **Cloud tab → Settings** या API से कॉन्फ़िगर किए जा सकते हैं:
+प्रदाता की साझा खर्च सीमा **Cloud → Replicate → Manage limit**, **Cloud → Vast.ai → Configuration** या प्रदाता की कॉन्फ़िगरेशन API से तय करें।
 
 ```bash
-curl -X PUT http://localhost:8080/api/cloud/providers/replicate/config \
+curl -X PUT http://localhost:8001/api/cloud/providers/replicate/config \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -536,27 +536,24 @@ SimpleTuner job dependencies या multi-step workflows सपोर्ट न�
 
 **Recommended approach:** REST API के जरिए jobs chain करने के लिए Airflow, Prefect, या Dagster जैसे external orchestration tools उपयोग करें। ऊपर दिए API Cookbook में [Airflow example](#external-orchestration-airflow) देखें।
 
-### Resuming Training Runs
+### रुकी हुई ट्रेनिंग फिर शुरू करना
 
-Interrupted, failed, या cancelled training runs को resume करने के लिए built-in support नहीं है। Cloud jobs checkpoints से अपने आप recover नहीं करतीं।
+प्रबंधित वर्कर पर जॉब को रोकने से पहले [टिकाऊ चेकपॉइंट का अनुरोध करें](../../api/TUTORIAL.md#request-a-durable-worker-checkpoint)। सफल सेव की रसीद आने तक प्रतीक्षा करें और जाँचें कि नया वर्कर पूरा चेकपॉइंट पढ़ सकता है। `resume_from_checkpoint` को चेकपॉइंट के URI पर सेट करें और उसी मॉडल, डेटासेट कॉन्फ़िगरेशन और ट्रेनिंग टोपोलॉजी के साथ नया रन शुरू करें। जॉब पहले से रुक चुकी हो तो रुकावट से पहले सेव किया गया पूरा चेकपॉइंट इस्तेमाल करें।
 
-**Workarounds:**
-- Frequent HuggingFace Hub pushes (`--push_checkpoints_to_hub`) कॉन्फ़िगर करें
-- Outputs download करके नए jobs के लिए starting points की तरह इस्तेमाल करके custom checkpoint management लागू करें
-- Mission-critical workloads के लिए लंबी training को छोटे segments में विभाजित करें
+Replicate को सीधे भेजी गई हर जॉब स्वतंत्र है। कोई रन रुकने पर संगत ट्रेनिंग कॉन्फ़िगरेशन और नए रन की पहुँच में मौजूद पूरे चेकपॉइंट के साथ नई जॉब सबमिट करें। अपने आप फ़ेलओवर और चेकपॉइंट से बहाली के लिए अलग ऑर्केस्ट्रेशन की ज़रूरत होती है।
 
 <details>
 <summary>UI Feature Reference</summary>
 
 | Feature | UI Location | API |
 |---------|-------------|-----|
-| Organizations & Teams | Administration → Orgs | `/api/orgs` |
+| Organizations & Teams | Administration → Manage Users → Orgs | `/api/orgs` |
 | Quotas | Administration → Quotas | `/api/quotas`, `/api/orgs/{id}/quotas`, `/api/orgs/{id}/teams/{team_id}/quotas` |
-| OIDC/LDAP | Administration → Auth | `/api/auth/external/providers` |
-| Users | Administration → Users | `/api/users` |
+| OIDC/LDAP | Administration → Manage Users → Auth Providers | `/api/auth/external/providers` |
+| Users | Administration → Manage Users → Users | `/api/users` |
 | Audit Logs | Sidebar → Audit Log | `/api/audit` |
 | Queue | Job Queue → Scheduler → Limits | `/api/queue/concurrency` |
-| Approvals | Administration → Approvals | `/api/approvals/requests` |
+| Approvals | Job Queue → Approvals | `/api/approvals/requests` |
 
 No auth configured होने पर (single-user mode) या user के पास admin privileges होने पर Administration section दिखता है।
 
@@ -611,7 +608,7 @@ SimpleTuner job status, approvals, quotas, और system events के लिए
 
 **Email:**
 ```bash
-curl -X POST http://localhost:8080/api/cloud/notifications/channels \
+curl -X POST http://localhost:8001/api/cloud/notifications/channels \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -625,7 +622,7 @@ curl -X POST http://localhost:8080/api/cloud/notifications/channels \
 
 **Slack:**
 ```bash
-curl -X POST http://localhost:8080/api/cloud/notifications/channels \
+curl -X POST http://localhost:8001/api/cloud/notifications/channels \
   -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -651,7 +648,7 @@ Resource rules configs, hardware types, और output paths के लिए glo
 | `hardware` | `gpu-a100*`, `*-80gb` |
 | `provider` | `replicate`, `runpod` |
 
-Rules **allow/deny** actions उपयोग करती हैं, जहां "most permissive wins" logic लागू होता है। **Administration → Rules** से कॉन्फ़िगर करें।
+Rules **allow/deny** actions उपयोग करती हैं, जहां "most permissive wins" logic लागू होता है। **Administration → Manage Users → Rules** से कॉन्फ़िगर करें।
 
 <details>
 <summary>Rule Examples</summary>
@@ -724,4 +721,4 @@ Level: lead → hardware: "*" allow
 
 </details>
 
-**Permission Overrides:** Individual users को **Administration → Users → Permission Overrides** से permissions grant/deny की जा सकती हैं।
+**Permission Overrides:** Individual users को **Administration → Manage Users → Users → Permission Overrides** से permissions grant/deny की जा सकती हैं।

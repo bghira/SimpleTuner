@@ -11,6 +11,7 @@ from skrample.sampling.models import DataModel
 from skrample.sampling.structured import Euler
 from skrample.scheduling import Linear
 
+from simpletuner.helpers.models.hdit_plus.pixel_grid import project_grid, validate_pixel_size
 from simpletuner.helpers.models.hdit_plus.text import SIGLIP_LENGTH, UMT5_LENGTH, encode_stream, siglip_prompt
 
 
@@ -50,7 +51,9 @@ class HDiTPlusPipeline(DiffusionPipeline):
                 else (None, None)
             ),
             *(
-                encode_stream(self.tokenizer_2, self.text_encoder_2, prompts, UMT5_LENGTH, penultimate=penultimate)
+                encode_stream(
+                    self.tokenizer_2, self.text_encoder_2, prompts, UMT5_LENGTH, penultimate=penultimate, fit_json=True
+                )
                 if self.text_encoder_2 is not None
                 else (None, None)
             ),
@@ -73,6 +76,8 @@ class HDiTPlusPipeline(DiffusionPipeline):
         width=64,
         num_inference_steps=30,
         coarse_loops=None,
+        pixel_size=None,
+        enforce_pixel_grid=True,
         num_images_per_prompt=1,
         guidance_scale=1.0,
         negative_prompt=None,
@@ -90,6 +95,13 @@ class HDiTPlusPipeline(DiffusionPipeline):
         negative_prompt_embeds_2=None,
         negative_prompt_attention_mask_2=None,
     ):
+        default_size = getattr(self.transformer.config, "pixel_size", None)
+        if pixel_size is None:
+            pixel_size = default_size
+        if pixel_size is not None:
+            if default_size is None:
+                raise ValueError("This HDiT+ checkpoint has no pixel-size conditioning.")
+            validate_pixel_size(pixel_size, height, width)
         if any(key not in self._callback_tensor_inputs for key in callback_on_step_end_tensor_inputs):
             raise ValueError(f"HDiT+ step callbacks support {self._callback_tensor_inputs}.")
         positive = (prompt_embeds, prompt_attention_mask, prompt_embeds_2, prompt_attention_mask_2)
@@ -131,6 +143,8 @@ class HDiTPlusPipeline(DiffusionPipeline):
         dtype = self.transformer.dtype
         image = randn_tensor((batch_size, 3, height, width), generator=generator, device=device, dtype=dtype)
         transformer_kwargs = {"reference": reference} if reference is not None else {}
+        if pixel_size is not None:
+            transformer_kwargs["pixel_size"] = pixel_size
         if coarse_loops is not None:
             transformer_kwargs["coarse_loops"] = coarse_loops
         self.scheduler.set_timesteps(num_inference_steps, device=device)
@@ -172,6 +186,8 @@ class HDiTPlusPipeline(DiffusionPipeline):
                 outputs = callback_on_step_end(self, step, timestep, inputs)
                 image = outputs.get("latents", image)
 
+        if pixel_size is not None and enforce_pixel_grid:
+            image = project_grid(image, pixel_size)
         if output_type == "latent":
             images = image
         else:

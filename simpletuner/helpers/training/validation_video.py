@@ -17,6 +17,7 @@ from simpletuner.helpers.training import validation_audio
 from simpletuner.helpers.training import validation_images as validation_images_utils
 from simpletuner.helpers.training.local_metrics import record_validation_media
 from simpletuner.helpers.training.state_tracker import StateTracker
+from simpletuner.helpers.webhooks.events import validation_output_event
 
 logger = logging.getLogger(__name__)
 
@@ -379,7 +380,15 @@ def log_videos_to_trackers(accelerator, validation_images, validation_resolution
                 tracker.log(logs, step=global_step)
 
 
-def log_videos_to_webhook(validation_images, validation_video_paths, validation_shortname, validation_prompt, eval_scores):
+def log_videos_to_webhook(
+    validation_images,
+    validation_video_paths,
+    validation_shortname,
+    validation_prompt,
+    eval_scores,
+    *,
+    seed: int | None = None,
+):
     """Publish still images and rendered videos from video-model validation."""
     webhook_handler = StateTracker.get_webhook_handler()
     if webhook_handler is None:
@@ -413,9 +422,9 @@ def log_videos_to_webhook(validation_images, validation_video_paths, validation_
         webhook_handler.send(message, videos=videos)
 
     webhook_handler.send_raw(
-        structured_data={"message": f"Validation: {validation_shortname}"},
-        message_type="training.validation",
-        message_level="info",
+        structured_data=validation_output_event(
+            validation_shortname, validation_prompt, step=StateTracker.get_global_step(), seed=seed
+        ),
         job_id=StateTracker.get_job_id(),
         images=images,
         videos=videos,

@@ -23,7 +23,7 @@ LongCat‑Video एक 13.6B द्विभाषी (zh/en) टेक्स्
 2. अपने हार्डवेयर के अनुसार बैकएंड के साथ SimpleTuner इंस्टॉल करें:
    ```bash
    pip install "simpletuner[cuda]" --extra-index-url https://download.pytorch.org/whl/cu132   # NVIDIA
-   pip install "simpletuner[mps]"    # Apple Silicon
+   pip install "simpletuner[apple]"    # Apple Silicon
    pip install "simpletuner[cpu]"    # CPU-only
    ```
 3. क्वांटाइज़ेशन बिल्ट‑इन है (`int8-quanto`, `int4-quanto`, `fp8-torchao`) और सामान्य सेटअप में अतिरिक्त इंस्टॉल की जरूरत नहीं।
@@ -40,13 +40,14 @@ http://localhost:8001 खोलें और मॉडल फैमिली `lo
 
 ### CLI बेसलाइन (config/config.json)
 
-```jsonc
+```json
 {
   "model_type": "lora",
   "model_family": "longcat_video",
   "model_flavour": "final",
-  "pretrained_model_name_or_path": null,      // auto-selected from flavour
-  "base_model_precision": "bf16",             // int8-quanto/fp8-torchao also work for LoRA
+  "pretrained_model_name_or_path": null,
+  "base_model_precision": "no_change",
+  "mixed_precision": "bf16",
   "train_batch_size": 1,
   "gradient_checkpointing": true,
   "lora_rank": 8,
@@ -57,6 +58,8 @@ http://localhost:8001 खोलें और मॉडल फैमिली `lo
   "validation_guidance": 4.0
 }
 ```
+
+फ़्लेवर प्रीट्रेंड चेकपॉइंट चुनता है। इन मानों के साथ `base_model_precision` बेस वेट्स को क्वांटाइज़ नहीं करता और `mixed_precision` समर्थित हार्डवेयर पर BF16 ट्रेनिंग चालू करता है।
 
 **मुख्य डिफ़ॉल्ट्स जिन्हें रखना चाहिए**
 - shift `12.0` के साथ फ्लो‑मैचिंग शेड्यूलर स्वचालित है; किसी custom noise फ़्लैग की जरूरत नहीं।

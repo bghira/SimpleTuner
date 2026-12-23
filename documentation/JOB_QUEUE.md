@@ -110,7 +110,7 @@ Admins can update limits via the queue panel or API.
 <summary>Example</summary>
 
 ```bash
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{"max_concurrent": 10, "user_max_concurrent": 3}'
 ```
@@ -292,11 +292,11 @@ Active jobs (pending, running, blocked) are never removed by cleanup.
 
 ```bash
 # Clean up entries older than 7 days
-curl -X POST "http://localhost:8000/api/queue/cleanup?days=7" \
+curl -X POST "http://localhost:8001/api/queue/cleanup?days=7" \
   -H "Authorization: Bearer $ADMIN_TOKEN"
 
 # Clean up entries older than 90 days (quarterly cleanup)
-curl -X POST "http://localhost:8000/api/queue/cleanup?days=90" \
+curl -X POST "http://localhost:8001/api/queue/cleanup?days=90" \
   -H "Authorization: Bearer $ADMIN_TOKEN"
 ```
 
@@ -352,43 +352,9 @@ curl -X POST "http://localhost:8000/api/queue/cleanup?days=90" \
 
 ### Database Schema
 
-Queue and job entries are stored in the unified SQLite database (`~/.simpletuner/cloud/jobs.db`).
+Queue entries, job history and provider settings share `<state root>/cloud/jobs.db`. See [Database location](experimental/cloud/OPERATIONS_TUTORIAL.md#database-location) to find the state root used by your server.
 
-<details>
-<summary>Schema definition</summary>
-
-```sql
-CREATE TABLE queue (
-    id INTEGER PRIMARY KEY,
-    job_id TEXT UNIQUE NOT NULL,
-    user_id INTEGER,
-    team_id TEXT,
-    provider TEXT DEFAULT 'replicate',
-    config_name TEXT,
-    priority INTEGER DEFAULT 10,
-    priority_override INTEGER,
-    status TEXT DEFAULT 'pending',
-    position INTEGER DEFAULT 0,
-    queued_at TEXT NOT NULL,
-    started_at TEXT,
-    completed_at TEXT,
-    estimated_cost REAL DEFAULT 0.0,
-    requires_approval INTEGER DEFAULT 0,
-    approval_id INTEGER,
-    attempt INTEGER DEFAULT 1,
-    max_attempts INTEGER DEFAULT 3,
-    error_message TEXT,
-    metadata TEXT,
-    -- GPU allocation (schema v3)
-    allocated_gpus TEXT,          -- JSON array of device indices, e.g., "[0,1]"
-    job_type TEXT DEFAULT 'cloud', -- "local" or "cloud"
-    num_processes INTEGER DEFAULT 1 -- Number of GPUs required
-);
-```
-
-Migrations run automatically on startup.
-
-</details>
+The `jobs` table stores queue fields with each job. Provider settings are in `provider_config`. The server applies schema migrations on startup.
 
 ## Local GPU Concurrency
 
@@ -547,7 +513,7 @@ The concurrency endpoint now accepts local GPU limits alongside cloud limits:
 
 ```bash
 # Allow up to 2 local jobs using up to 6 GPUs total
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{"local_gpu_max_concurrent": 6, "local_job_max_concurrent": 2}'
 ```
@@ -643,24 +609,7 @@ Replay verifies the dataset **configuration**, not the underlying data. A concre
 
 ### Worker Selection
 
-Jobs can specify label requirements for worker matching:
-
-```bash
-curl -s -X POST http://localhost:8001/api/queue/submit \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "config_name": "my-config",
-    "target": "worker",
-    "worker_labels": {"gpu_type": "a100*", "location": "us-*"}
-  }'
-```
-
-Labels support glob patterns. The scheduler matches jobs to workers based on:
-
-1. Label requirements (all must match)
-2. GPU count requirements
-3. Worker availability (IDLE status)
-4. FIFO order within matching workers
+Choose IDs from the submitting account's launch inventory. Filter candidates such as A100 workers on the client. Pass a nonempty `worker_ids` list in machine-rank order with `target: "worker"`. [Preview and submit the selected workers](api/TUTORIAL.md#select-workers-by-id) using the same IDs for both requests.
 
 ### Startup Behavior
 
@@ -684,7 +633,7 @@ Queue concurrency limits are configured via the API and persisted in the queue d
 <summary>API configuration example</summary>
 
 ```bash
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{
     "max_concurrent": 5,
@@ -734,7 +683,7 @@ Jobs without a `team_id` are not subject to team limits.
 <summary>API example</summary>
 
 ```bash
-curl -X POST http://localhost:8000/api/queue/concurrency \
+curl -X POST http://localhost:8001/api/queue/concurrency \
   -H "Content-Type: application/json" \
   -d '{
     "max_concurrent": 10,
@@ -794,7 +743,7 @@ See [Enterprise Guide](experimental/server/ENTERPRISE.md) for approval rule conf
 
 Check concurrency limits:
 ```bash
-curl http://localhost:8000/api/queue/stats
+curl http://localhost:8001/api/queue/stats
 ```
 
 If `running` equals `max_concurrent`, jobs are waiting for slots.
@@ -822,7 +771,7 @@ If not visible, the scheduler may have failed to start.
 
 Check if it was completed or failed:
 ```bash
-curl "http://localhost:8000/api/queue?include_completed=true"
+curl "http://localhost:8001/api/queue?include_completed=true"
 ```
 
 </details>

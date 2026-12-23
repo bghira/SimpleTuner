@@ -85,7 +85,59 @@ const SKIP_DISCOVERY_OPTIONS = [
     }
 ];
 
-const TRAIN_BATCH_SIZE_DATASET_TYPES = new Set(['image', 'video', 'audio', 'caption']);
+const TRAIN_BATCH_SIZE_DATASET_TYPES = new Set(['image', 'video', 'audio', 'caption', 'text']);
+
+const batchSize = {
+    supported(dataset) {
+        return typeof dataset?.dataset_type === 'string' && TRAIN_BATCH_SIZE_DATASET_TYPES.has(dataset.dataset_type.toLowerCase());
+    },
+    perResolution(dataset) {
+        return ['image', 'video'].includes(dataset.dataset_type) && Array.isArray(dataset.resolution);
+    },
+    normalize(dataset) {
+        const raw = dataset.train_batch_size;
+        if (!this.supported(dataset) || raw == null || raw === '') {
+            delete dataset.train_batch_size;
+            return;
+        }
+        const integer = value => typeof value === 'string' && /^[1-9]\d*$/.test(value) ? Number(value) : value;
+        dataset.train_batch_size = Array.isArray(raw) ? raw.map(integer) : integer(raw);
+    },
+    edit(dataset, text) {
+        const values = text.split(',').map(value => value.trim());
+        dataset.train_batch_size = values.length === 1 ? values[0] : values;
+        this.normalize(dataset);
+    },
+    error(dataset) {
+        const sizes = dataset.train_batch_size;
+        if (sizes == null || dataset.disabled || dataset.disable) return '';
+        const values = Array.isArray(sizes) ? sizes : [sizes];
+        if (!values.length || values.some(n => !Number.isSafeInteger(n) || n < 1)) {
+            return 'Enter positive whole numbers for batch size.';
+        }
+        if (!Array.isArray(sizes)) return '';
+        if (!this.perResolution(dataset)) return 'Use one batch size for this dataset or clear the field.';
+        if (sizes.length !== dataset.resolution.length) {
+            return `Enter one shared batch size or ${dataset.resolution.length} sizes for ${dataset.resolution.join(', ')}.`;
+        }
+        const seen = new Map();
+        for (const [i, resolution] of dataset.resolution.entries()) {
+            const key = Number(resolution);
+            if (seen.has(key) && seen.get(key) !== sizes[i]) return `Use the same batch size for each occurrence of ${resolution}.`;
+            seen.set(key, sizes[i]);
+        }
+        return '';
+    },
+    hint(dataset) {
+        if (!this.perResolution(dataset)) return 'Leave blank to use the global batch size.';
+        const sizes = dataset.train_batch_size;
+        if (Array.isArray(sizes) && sizes.length === dataset.resolution.length) {
+            return dataset.resolution.map((resolution, i) => resolution + ' → ' + sizes[i]).join(' · ');
+        }
+        return 'Use one size for all or enter comma-separated sizes for ' + dataset.resolution.join(', ') + ' in order.';
+    },
+};
+window.datasetBatchSize = batchSize;
 
 window.CONDITIONING_GENERATOR_TYPES = window.CONDITIONING_GENERATOR_TYPES || CONDITIONING_GENERATOR_TYPES;
 
@@ -195,6 +247,12 @@ function dataloaderSectionComponent() {
     get datasets() {
         return this.trainer.datasets || [];
     },
+    resolutionSummary(dataset) {
+        const value = dataset.resolution;
+        if (Array.isArray(value) && value.length > 2) return value.length + ' resolutions';
+        const unit = dataset.resolution_type === 'area' ? 'MP' : dataset.resolution_type === 'pixel_area' ? 'area' : 'px';
+        return (Array.isArray(value) ? value.join(', ') : value || '—') + ' ' + unit;
+    },
     datasetStorage(dataset) {
         if (dataset.dataset_type === 'text_embeds' && this.normalizeBoolean(dataset.text_cache_encode_only)) {
             return {
@@ -234,8 +292,11 @@ function dataloaderSectionComponent() {
         return this.trainer.hasUnsavedChanges || false;
     },
     get loadValidationErrors() {
-        // Get validation errors that were returned when loading the dataset config
-        return this.trainer.loadValidationErrors || [];
+        return (this.trainer.loadValidationErrors || []).filter(issue => {
+            if (!issue.field.endsWith('.train_batch_size')) return true;
+            const dataset = this.datasetForIssue(issue.field);
+            return dataset && batchSize.error(dataset);
+        });
     },
     get modelContext() {
         const trainer = Alpine.store('trainer');
@@ -262,6 +323,32 @@ function dataloaderSectionComponent() {
     get isVideoModel() {
         const context = this.modelContext || {};
         return this.normalizeBoolean(context.isVideoModel) || this.normalizeBoolean(context.supportsVideo);
+    },
+    recordInputs({images, videos, tool_calls}) {
+        const parts = [];
+        if (images) parts.push(images + (images === 1 ? ' image' : ' images'));
+        if (videos) parts.push(videos + (videos === 1 ? ' video' : ' videos'));
+        if (tool_calls) parts.push(tool_calls + (tool_calls === 1 ? ' tool call' : ' tool calls'));
+        return parts.join(' · ') || 'Text only';
+    },
+    async previewRecord(dataset) {
+        const path = dataset.instance_data_dir;
+        const kind = dataset.dataset_type;
+        const file = dataset.record_file || '';
+        const current = () => dataset.instance_data_dir === path && dataset.dataset_type === kind && (dataset.record_file || '') === file;
+        dataset._preview = null;
+        dataset._previewError = '';
+        dataset._previewPending = true;
+        try {
+            const response = await fetch('/api/datasets/record-preview?' + new URLSearchParams({path, kind, record_file: file}));
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.detail || 'Could not read the first record.');
+            if (current()) dataset._preview = result;
+        } catch (error) {
+            if (current()) dataset._previewError = error.message;
+        } finally {
+            dataset._previewPending = false;
+        }
     },
     get isAudioModel() {
         const trainer = Alpine.store('trainer');
@@ -414,12 +501,8 @@ function dataloaderSectionComponent() {
         this.datasetSearchQuery = '';
     },
 
-    supportsTrainBatchSize(dataset) {
-        const datasetType = typeof dataset?.dataset_type === 'string'
-            ? dataset.dataset_type.toLowerCase()
-            : '';
-        return TRAIN_BATCH_SIZE_DATASET_TYPES.has(datasetType);
-    },
+    batchSize,
+    supportsTrainBatchSize: batchSize.supported,
     isEmbed(dataset) {
         return ['text_embeds', 'image_embeds'].includes(dataset.dataset_type);
     },
@@ -444,6 +527,7 @@ function dataloaderSectionComponent() {
         dataset._editedSections ||= {};
         if (!this.supportsTrainBatchSize(dataset)) delete dataset.train_batch_size;
         if (dataset.dataset_type !== 'audio') delete dataset.data_transforms;
+        if (dataset.dataset_type === 'text') dataset.type = 'local';
         if ((dataset.type === 'webshart' && dataset.dataset_type !== 'image') ||
             (dataset.type === 'memory' && !this.isEmbed(dataset)) ||
             (dataset.type === 'huggingface' && this.isEmbed(dataset)) ||
@@ -503,15 +587,15 @@ function dataloaderSectionComponent() {
         add('storage', web ? 'Source & format' : 'Storage', 'database',
             web ? 'WebShart · ' + (shard.format === 'parquet' ? 'Parquet' : 'Tar') : dataset.type);
         if (this.isEmbed(dataset)) return sections;
-        if (type !== 'audio') add('basic', 'Basic', 'sliders-h', [dataset.resolution, dataset.crop ? 'Crop' : 'No crop'].join(' · '));
-        if (type !== 'conditioning') add('captions', web ? 'Captions & mapping' : 'Captions & Metadata', 'comment-alt', dataset.caption_strategy);
+        if (!['audio', 'text'].includes(type)) add('basic', 'Basic', 'sliders-h', [dataset.resolution, dataset.crop ? 'Crop' : 'No crop'].join(' · '));
+        if (!['conditioning', 'text'].includes(type)) add('captions', web ? 'Captions & mapping' : 'Captions & Metadata', 'comment-alt', dataset.caption_strategy);
         add('sampling', 'Sampling', 'random', 'Batch ' + (dataset.train_batch_size || 'inherited') + ' · ' + (dataset.repeats || 0) + ' repeats');
         if (web) add('filters', 'Filters', 'filter', Object.keys(dataset.filter_func || {}).length + ' limits');
         if (type === 'video') add('video', 'Video', 'film');
         if (['audio', 'video'].includes(type)) add('audio', 'Audio', 'music');
         if (['image', 'video', 'conditioning'].includes(type) && this.shouldShowConditioningSection(dataset)) add('conditioning', 'Conditioning', 'project-diagram', dataset.conditioning_type);
         if (['image', 'video'].includes(type)) add('grounding', 'Grounding', 'crosshairs', dataset.grounding?.enabled ? 'Enabled' : 'Off');
-        add('advanced', web ? 'Cache & downloads' : 'Caching', 'database', web
+        if (type !== 'text') add('advanced', web ? 'Cache & downloads' : 'Caching', 'database', web
             ? (shard.shard_cache_gb === 0 ? 'Range reads' : (shard.shard_cache_gb ?? 'Default') + ' GiB') + ' · ' + (shard.parallel_downloads ?? 4) + ' parallel' : '');
         add('scheduling', 'Scheduling', 'clock', dataset.start_step ? 'Step ' + dataset.start_step : 'Epoch ' + (dataset.start_epoch || 1));
         return sections;

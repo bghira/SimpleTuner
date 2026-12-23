@@ -37,6 +37,8 @@ class ImageBackendConfig(BaseBackendConfig):
     aws_data_prefix: Union[str, List[str]] = ""
 
     crop: bool = False
+    align_pixel_grid: bool = False
+    exclude_uniform_images: bool = False
     crop_aspect: str = "square"
     crop_aspect_buckets: Optional[List[Union[float, Dict[str, Any]]]] = None
     crop_style: str = "random"
@@ -146,11 +148,24 @@ class ImageBackendConfig(BaseBackendConfig):
         config.aws_data_prefix = backend_dict.get("aws_data_prefix", "")
 
         config.crop = backend_dict.get("crop", False)
+        for flag in ("align_pixel_grid", "exclude_uniform_images"):
+            value = backend_dict.get(flag, False)
+            if not isinstance(value, bool):
+                raise ValueError(f"{flag} must be a boolean.")
+            setattr(config, flag, value)
         config.crop_aspect = backend_dict.get("crop_aspect", "square")
         config.crop_aspect_buckets = backend_dict.get("crop_aspect_buckets")
         config.crop_style = backend_dict.get("crop_style", "random")
 
         config.metadata_backend = backend_dict.get("metadata_backend")
+        if (config.align_pixel_grid or config.exclude_uniform_images) and config.dataset_type != DatasetType.IMAGE:
+            raise ValueError("Pixel grid alignment and uniform filtering require an image dataset.")
+        if config.exclude_uniform_images:
+            if config.backend_type == "webshart":
+                if not (backend_dict.get("webshart") or {}).get("sampling_policy"):
+                    raise ValueError("exclude_uniform_images requires a native webshart.sampling_policy.")
+            elif config.backend_type == "huggingface" or config.metadata_backend not in (None, "", "discovery", "json"):
+                raise ValueError("exclude_uniform_images requires discovery metadata or native Webshart sampling.")
         config.caption_strategy = backend_dict.get("caption_strategy")
         for key in (
             "cache_file_suffix",
@@ -532,6 +547,10 @@ class ImageBackendConfig(BaseBackendConfig):
         config["dataset_type"] = self.dataset_type.value
 
         config["crop"] = self.crop
+        if self.align_pixel_grid:
+            config["align_pixel_grid"] = True
+        if self.exclude_uniform_images:
+            config["exclude_uniform_images"] = True
         config["crop_aspect"] = self.crop_aspect
         config["crop_style"] = self.crop_style
         config["disable_validation"] = self.disable_validation

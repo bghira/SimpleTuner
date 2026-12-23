@@ -40,7 +40,7 @@ On those segmented paths, `gradient_checkpointing_segment_stride` also works wit
 
 `gradient_checkpointing_offload_pin_memory_max_buckets` controls pinned CPU pooling for offloaded saved tensors. The default is `12` distinct tensor buckets; set it to `0` to use normal CPU memory only.
 
-`torch-ffn` and `unsloth-ffn` currently support Chroma, Flux, Krea 2, LTXVideo2, MageFlow, Wan, and Z-Image. Other model families fail clearly until their block internals expose the same safe boundary.
+`torch-ffn` and `unsloth-ffn` currently support Chroma, Flux, Krea 2, LTXVideo2, MageFlow, Qwen4, Wan, and Z-Image. Other model families fail clearly until their block internals expose the same safe boundary.
 
 ## What It Trades
 

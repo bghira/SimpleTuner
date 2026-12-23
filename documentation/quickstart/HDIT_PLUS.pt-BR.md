@@ -42,6 +42,12 @@ A receita usa amostragem sequencial por shard e computa os embeddings de texto d
 
 Com `dataloader_prefetch` ativado, o HDiT+ prepara os pixels RGB sem recorte em uma thread da CPU enquanto o acelerador codifica as legendas. Isso se aplica a conjuntos de imagens que codificam as legendas a cada lote e não usam imagens de condicionamento.
 
+## Checkpoints de pixel art
+
+Use um checkpoint de texto para imagem treinado com um inteiro positivo `pixel_size` na configuração do transformer. O valor 4 representa células de 4×4 pixels RGB. Inclua `pixel_size` nos metadados de cada imagem. Se faltar, o carregador pode inferir o tamanho de uma grade nítida. Use recortes na escala original ou imagens já no tamanho de destino. As duas dimensões devem ser divisíveis por 8 e pelo tamanho da célula. Este modo exclui referências RGB.
+
+O treinamento penaliza variações de cor dentro das células e preserva a previsão original. Use `"pipeline_options": {"pixel_size": 4}` em um prompt de validação para alterar o padrão do checkpoint. O pipeline calcula a média de cada célula após a última etapa de amostragem. Adicione `"enforce_pixel_grid": false` em `pipeline_options` para ver o resultado sem a média.
+
 ## Datasets
 
 As imagens e os índices Webshart do exemplo são públicos no Hugging Face. Confira os termos de cada fonte.

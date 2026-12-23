@@ -1,6 +1,6 @@
 # SimpleTuner
 
-**SimpleTuner** é um toolkit de fine-tuning de modelos de difusão multimodais focado em simplicidade e facilidade de entendimento.
+Treine grandes modelos de linguagem (LLMs) como o [Qwen4](quickstart/QWEN4.pt-BR.md) e modelos de imagem, vídeo e áudio com o **SimpleTuner**.
 
 <div class="grid cards" markdown>
 
@@ -18,7 +18,7 @@
 
     Configure e execute o treinamento por uma interface web elegante
 
-    [:octicons-arrow-right-24: Tutorial da Web UI](webui/TUTORIAL.md)
+    [:octicons-arrow-right-24: Tutorial da Web UI](webui/TUTORIAL.pt-BR.md) · [:octicons-arrow-right-24: Temas da interface](webui/UI_THEMES.pt-BR.md)
 
     [:octicons-arrow-right-24: Monitorar trabalhos no terminal](JOB_QUEUE.pt-BR.md)
 
@@ -100,6 +100,7 @@
 
 ## Recursos
 
+- **Treinamento de LLMs** — Use texto puro para continuar o pré-treinamento ou ajuste o Qwen4 com respostas, conversas e chamadas de ferramentas. Inclua imagens e vídeos nas mensagens.
 - **Treinamento multimodal** - Modelos de geração de imagem, vídeo e áudio
 - **Web UI e API** - Treine pelo navegador ou automatize com REST
 - **Captioning com CaptionFlow** - Gere captions com GPUs locais pela fila de jobs da Web UI
@@ -112,6 +113,7 @@
 
 | Tipo | Modelos |
 |------|--------|
+| **Modelos de linguagem** | [Qwen4-35B-A3B](quickstart/QWEN4.pt-BR.md) · [Otimize o desempenho](quickstart/QWEN4.pt-BR.md#performance-tuning) |
 | **Imagem** | [HDiT+](quickstart/HDIT_PLUS.pt-BR.md), [MiniMax H3 Image](quickstart/MINIMAX_H3.md), Flux.1/2, [FLUX.3 Image Klein](quickstart/FLUX3_IMAGE.pt-BR.md), [MOSS-Image](quickstart/MOSS_IMAGE.pt-BR.md), SD3, SDXL, Chroma, Auraflow, PixArt, Sana, Lumina2, HiDream e mais |
 | **Vídeo** | Wan, LTX Video, Hunyuan Video, Kandinsky 5, [Kandinsky 6](quickstart/KANDINSKY6_VIDEO.pt-BR.md), LongCat |
 | **Áudio** | ACE-Step |

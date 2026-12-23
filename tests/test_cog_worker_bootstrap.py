@@ -52,6 +52,25 @@ class CogWorkerBootstrapTests(unittest.TestCase):
                     spec = PathFinder.find_spec("simpletuner", path)
                     self.assertEqual(Path(spec.origin), root / "simpletuner" / "__init__.py")
 
+    def test_worker_bootstrap_does_not_initialize_training(self):
+        script = """
+import os, sys
+from unittest.mock import patch
+from predict import Predictor
+
+predictor = Predictor()
+predictor.setup()
+with patch("subprocess.Popen") as spawn:
+    spawn.return_value.wait.return_value = 0
+    predictor._run_worker("https://orchestrator.example", "test-token", None, None)
+    assert spawn.call_args.kwargs["env"]["SIMPLETUNER_SKIP_TORCH"] == "1"
+assert "SIMPLETUNER_SKIP_TORCH" not in os.environ
+assert not {"simpletuner.cog", "torch", "diffusers"}.intersection(sys.modules)
+"""
+        env = os.environ.copy()
+        env.pop("SIMPLETUNER_SKIP_TORCH", None)
+        subprocess.run([sys.executable, "-c", script], cwd=Path(__file__).resolve().parents[1], env=env, check=True)
+
     def test_worker_mode_and_validation(self):
         from cog import Secret
 
@@ -76,17 +95,64 @@ class CogWorkerBootstrapTests(unittest.TestCase):
                     predictor, worker_orchestrator_url="https://orchestrator.example", worker_token=secret, config_json="{}"
                 )
 
+    def test_cloudflare_worker_is_ephemeral_and_receives_only_relay_settings(self):
+        from cog import Secret
+
+        from predict import Predictor
+
+        inputs = dict(
+            worker_name="pool",
+            worker_token=Secret("worker"),
+            worker_relay_token=Secret("relay"),
+            worker_relay_url="https://relay.example/",
+        )
+        with (
+            patch.dict(
+                os.environ,
+                SIMPLETUNER_ORCHESTRATOR_URL="https://stale.example",
+                SIMPLETUNER_WORKER_PERSISTENT="true",
+                SIMPLETUNER_WORKER_ID="stale",
+            ),
+            patch("subprocess.Popen") as spawn,
+        ):
+            spawn.return_value.wait.return_value = 0
+            predict(Predictor(), **inputs)
+            env = spawn.call_args.kwargs["env"]
+            self.assertEqual(env["SIMPLETUNER_WORKER_TRANSPORT"], "cloudflare")
+            self.assertEqual(env["SIMPLETUNER_CF_RELAY_URL"], "https://relay.example")
+            self.assertEqual(env["SIMPLETUNER_CF_RELAY_TOKEN"], "relay")
+            self.assertEqual(env["SIMPLETUNER_WORKER_TOKEN"], "worker")
+            for key in ("SIMPLETUNER_ORCHESTRATOR_URL", "SIMPLETUNER_WORKER_PERSISTENT", "SIMPLETUNER_WORKER_ID"):
+                self.assertNotIn(key, env)
+            for invalid in (
+                {"worker_token": None},
+                {"worker_relay_token": None},
+                {"worker_relay_url": "http://relay.example"},
+                {"worker_orchestrator_url": "https://direct.example"},
+            ):
+                with self.assertRaises(ValueError):
+                    predict(Predictor(), **(inputs | invalid))
+            spawn.assert_called_once()
+
     def test_training_without_worker_inputs_still_uses_the_cog_runner(self):
         from predict import Predictor
 
         predictor = Predictor()
-        predictor.runner = Mock()
-        predictor.runner.run.return_value = {"output_dir": "outputs"}
+        runner = Mock()
+        runner.return_value.run.return_value = {"output_dir": "outputs"}
         receiver = MagicMock()
         receiver.return_value.__enter__.return_value.url = "http://127.0.0.1:9999"
         receiver.build_webhook_config.return_value = {"url": "http://127.0.0.1:9999"}
-        with patch("simpletuner.cog.CogWebhookReceiver", receiver), patch.object(predictor, "_run_worker") as run_worker:
+        with (
+            patch("simpletuner.cog.CogWebhookReceiver", receiver),
+            patch("simpletuner.cog.SimpleTunerCogRunner", runner),
+            patch.object(predictor, "_run_worker") as run_worker,
+        ):
+            predictor.setup()
+            runner.assert_not_called()
             result = predict(predictor, config_json='{"model_family":"sdxl"}', max_train_steps=5, return_logs=False)
+            self.assertIs(predictor.runner, runner.return_value)
+            runner.assert_called_once_with()
         run_worker.assert_not_called()
         self.assertEqual(result, "Training complete. Output: outputs")
         self.assertEqual(predictor.runner.run.call_args.kwargs["base_config_dict"], {"model_family": "sdxl"})

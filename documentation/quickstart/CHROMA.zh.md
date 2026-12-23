@@ -61,7 +61,7 @@ UI 将在 http://localhost:8001 提供。
   - `hd`（更高保真、更耗算力）
   - `flash`（快但不稳定 — 不推荐用于生产）
 - `pretrained_model_name_or_path`: 留空以使用上述风味映射
-- `model_precision`: 保持默认 `bf16`
+- `mixed_precision`: 保持默认 `bf16`
 - `flux_fast_schedule`: 保持 **禁用**；Chroma 有自己的自适应采样
 
 ### 手动配置示例
@@ -69,13 +69,13 @@ UI 将在 http://localhost:8001 提供。
 <details>
 <summary>查看示例配置</summary>
 
-```jsonc
+```json
 {
   "model_type": "lora",
   "model_family": "chroma",
   "model_flavour": "base",
   "output_dir": "/workspace/chroma-output",
-  "network_rank": 16,
+  "lora_rank": 16,
   "learning_rate": 2.0e-4,
   "mixed_precision": "bf16",
   "gradient_checkpointing": true,
