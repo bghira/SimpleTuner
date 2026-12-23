@@ -5,7 +5,8 @@ from typing import Any, Dict
 
 import torch
 from diffusers import AutoencoderKL, StableDiffusionUpscalePipeline
-from diffusers.pipelines import IFPipeline, IFSuperResolutionPipeline
+from diffusers.pipelines import IFPipeline as DiffusersIFPipeline
+from diffusers.pipelines import IFSuperResolutionPipeline as DiffusersIFSuperResolutionPipeline
 from diffusers.utils import convert_state_dict_to_diffusers, convert_unet_state_dict_to_peft
 from peft import set_peft_model_state_dict
 from peft.utils import get_peft_model_state_dict
@@ -27,6 +28,7 @@ from simpletuner.helpers.models.common import (
     PredictionTypes,
     ValidationPipelineCall,
 )
+from simpletuner.helpers.models.json_caption import prepare_text_inputs, structured_caption
 from simpletuner.helpers.models.unet_flowmap import FlowMapUNet2DConditionModel as UNet2DConditionModel
 
 logger = logging.getLogger(__name__)
@@ -38,7 +40,31 @@ else:
     logger.setLevel("ERROR")
 
 
+class _IFCaptionMixin:
+    def _text_preprocessing(self, text, clean_caption=False):
+        # Both IF stages use a fixed 77-token T5 input. The prose cleaner strips JSON punctuation.
+        prompts = [text] if isinstance(text, str) else text
+        preprocess = super()._text_preprocessing
+        return [
+            (
+                prepare_text_inputs(self.tokenizer, item, 77)
+                if structured_caption(item) is not None
+                else preprocess(item, clean_caption=clean_caption)[0]
+            )
+            for item in prompts
+        ]
+
+
+class IFPipeline(_IFCaptionMixin, DiffusersIFPipeline):
+    pass
+
+
+class IFSuperResolutionPipeline(_IFCaptionMixin, DiffusersIFSuperResolutionPipeline):
+    pass
+
+
 class DeepFloydIF(ImageModelFoundation):
+    FITS_JSON_CAPTIONS = True
     NAME = "DeepFloyd IF"
     MODEL_DESCRIPTION = "Pixel-space diffusion model with T5 text encoder"
     ENABLED_IN_WIZARD = True
@@ -46,7 +72,7 @@ class DeepFloydIF(ImageModelFoundation):
     MODEL_TYPE = ModelTypes.UNET
     # DeepFloyd-IF is a pixel space model.
     AUTOENCODER_CLASS = None
-    PIXEL_PREVIEW_INPUTS = {IFPipeline: "latents", IFSuperResolutionPipeline: "latents"}
+    PIXEL_PREVIEW_INPUTS = {DiffusersIFPipeline: "latents", DiffusersIFSuperResolutionPipeline: "latents"}
     LATENT_CHANNEL_COUNT = None
     DEFAULT_NOISE_SCHEDULER = "ddpm"
     # The safe diffusers default value for LoRA training targets.

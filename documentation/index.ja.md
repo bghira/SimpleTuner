@@ -38,7 +38,7 @@
 
     ローカル GPU ワーカーで dataset captions を生成
 
-    [:octicons-arrow-right-24: CaptionFlow キャプション生成](CAPTIONFLOW.ja.md)
+    [:octicons-arrow-right-24: CaptionFlow キャプション生成](CAPTIONFLOW.ja.md) · [:octicons-arrow-right-24: 構造化 JSON キャプション](DATALOADER.ja.md#caption_strategy)
 
 -   :material-shield-check:{ .lg .middle } __NSFW チェック__
 

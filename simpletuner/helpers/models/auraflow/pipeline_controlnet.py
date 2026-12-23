@@ -42,6 +42,7 @@ from transformers import T5EncoderModel, T5TokenizerFast
 
 from simpletuner.helpers.models.auraflow.controlnet import AuraFlowControlNetModel, AuraFlowControlNetOutput
 from simpletuner.helpers.models.auraflow.pipeline import AuraFlowLoraLoaderMixin
+from simpletuner.helpers.models.json_caption import prepare_text_inputs
 from simpletuner.helpers.training.lycoris import apply_tlora_inference_mask, clear_tlora_mask
 
 if is_torch_xla_available():
@@ -328,6 +329,7 @@ class AuraFlowControlNetPipeline(
         text_encoders = self.text_encoder if self.text_encoder is not None else self.text_encoder
 
         if prompt_embeds is None:
+            prompt = prepare_text_inputs(tokenizers, prompt, max_sequence_length)
             text_inputs = tokenizers(
                 prompt,
                 padding="max_length",
@@ -378,6 +380,7 @@ class AuraFlowControlNetPipeline(
                     f"`negative_prompt` should be a string or list of strings, but got {type(negative_prompt)}."
                 )
 
+            uncond_tokens = prepare_text_inputs(tokenizers, uncond_tokens, max_sequence_length)
             uncond_input = tokenizers(
                 uncond_tokens,
                 padding="max_length",

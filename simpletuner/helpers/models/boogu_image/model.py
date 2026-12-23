@@ -27,6 +27,7 @@ from simpletuner.helpers.models.boogu_image.schedulers.scheduling_flow_match_eul
 from simpletuner.helpers.models.boogu_image.transformer import BooguImageTransformer2DModel
 from simpletuner.helpers.models.common import ImageModelFoundation, ModelTypes, PipelineTypes, PredictionTypes
 from simpletuner.helpers.models.flux.model import Flux
+from simpletuner.helpers.models.json_caption import prepare_chat_input
 from simpletuner.helpers.models.prompt_upsampling import load_prompt_images
 from simpletuner.helpers.models.registry import ModelRegistry
 from simpletuner.helpers.training.deepspeed import deepspeed_zero_init_disabled_context_manager
@@ -36,6 +37,7 @@ logger = logging.getLogger(__name__)
 
 class BooguImage(ImageModelFoundation):
     SUPPORTS_MUON_CLIP = True
+    FITS_JSON_CAPTIONS = True
     NAME = "Boogu-Image"
     MODEL_DESCRIPTION = "Boogu-Image 0.1 multimodal image generation and editing model"
     ENABLED_IN_WIZARD = True
@@ -320,11 +322,18 @@ class BooguImage(ImageModelFoundation):
         text_encoder = self.text_encoders[0]
         processor = self._load_processor_for_pipeline()
         prompt_images = self._prompt_context_images(prompts)
+        max_length = getattr(self.config, "tokenizer_max_length", None) or 1024
         messages = [
-            self._build_prompt_messages(prompt, None if prompt_images is None else prompt_images[idx])
+            prepare_chat_input(
+                processor,
+                prompt,
+                max_length,
+                lambda text, index=idx: self._build_prompt_messages(
+                    text, None if prompt_images is None else prompt_images[index]
+                ),
+            )
             for idx, prompt in enumerate(prompts)
         ]
-        max_length = getattr(self.config, "tokenizer_max_length", None) or 1024
         inputs = processor.apply_chat_template(
             messages,
             padding="longest",

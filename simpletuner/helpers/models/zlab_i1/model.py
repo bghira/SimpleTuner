@@ -16,6 +16,7 @@ from simpletuner.helpers.acceleration import (
     get_torchao_presets,
 )
 from simpletuner.helpers.models.common import ImageModelFoundation, ModelTypes, PipelineTypes, PredictionTypes
+from simpletuner.helpers.models.json_caption import prepare_text_inputs
 from simpletuner.helpers.models.registry import ModelRegistry
 from simpletuner.helpers.models.zlab_i1.latent_utils import (
     normalize_flux2_latents,
@@ -32,6 +33,7 @@ logger = logging.getLogger(__name__)
 
 
 class ZLabI1(ImageModelFoundation):
+    FITS_JSON_CAPTIONS = True
     NAME = "zlab i1"
     MODEL_DESCRIPTION = "zlab-princeton i1 flow-matching transformer"
     PREDICTION_TYPE = PredictionTypes.FLOW_MATCHING
@@ -191,6 +193,7 @@ class ZLabI1(ImageModelFoundation):
         text_encoder = self.text_encoders[0]
         encoder = getattr(text_encoder, "encoder", text_encoder)
         max_length = getattr(self.config, "tokenizer_max_length", None) or 256
+        prompts = prepare_text_inputs(tokenizer, prompts, max_length)
         tokenized = tokenizer(
             prompts,
             max_length=max_length,

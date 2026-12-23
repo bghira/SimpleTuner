@@ -44,6 +44,7 @@ from huggingface_hub.utils import validate_hf_hub_args
 from transformers import CLIPImageProcessor, CLIPVisionModelWithProjection, T5EncoderModel, T5TokenizerFast
 
 from simpletuner.helpers.models.chroma.transformer import ChromaTransformer2DModel
+from simpletuner.helpers.models.json_caption import prepare_text_inputs
 from simpletuner.helpers.training.lora_format import get_peft_kwargs
 from simpletuner.helpers.training.lycoris import apply_tlora_inference_mask, clear_tlora_mask
 from simpletuner.helpers.utils.offloading import restore_offload_state, unpack_offload_state
@@ -845,6 +846,7 @@ class ChromaPipeline(
         if isinstance(self, TextualInversionLoaderMixin):
             prompt = self.maybe_convert_prompt(prompt, self.tokenizer)
 
+        prompt = prepare_text_inputs(self.tokenizer, prompt, max_sequence_length)
         text_inputs = self.tokenizer(
             prompt,
             padding="max_length",

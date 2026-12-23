@@ -47,6 +47,7 @@ from simpletuner.helpers.models.hidream.transformer import (
     PooledEmbed,
     TimestepEmbed,
 )
+from simpletuner.helpers.models.json_caption import prepare_text_inputs
 
 logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
 
@@ -491,10 +492,12 @@ class HiDreamControlNetPipeline(DiffusionPipeline, FromSingleFileMixin, HiDreamI
         prompt = [prompt] if isinstance(prompt, str) else prompt
         batch_size = len(prompt)
 
+        max_length = min(max_sequence_length, self.tokenizer_3.model_max_length)
+        prompt = prepare_text_inputs(self.tokenizer_3, prompt, max_length)
         text_inputs = self.tokenizer_3(
             prompt,
             padding="max_length",
-            max_length=min(max_sequence_length, self.tokenizer_3.model_max_length),
+            max_length=max_length,
             truncation=True,
             add_special_tokens=True,
             return_tensors="pt",
@@ -507,12 +510,12 @@ class HiDreamControlNetPipeline(DiffusionPipeline, FromSingleFileMixin, HiDreamI
             removed_text = self.tokenizer_3.decode(
                 untruncated_ids[
                     :,
-                    min(max_sequence_length, self.tokenizer_3.model_max_length) - 1 : -1,
+                    max_length - 1 : -1,
                 ]
             )
             logger.warning(
                 "The following part of your input was truncated because `max_sequence_length` is set to "
-                f" {min(max_sequence_length, self.tokenizer_3.model_max_length)} tokens: {removed_text}"
+                f" {max_length} tokens: {removed_text}"
             )
 
         prompt_embeds = self.text_encoder_3(text_input_ids.to(device), attention_mask=attention_mask.to(device))[0]

@@ -40,6 +40,7 @@ else:
 
 class SanaVideo(VideoModelFoundation):
     SUPPORTS_MUON_CLIP = True
+    FITS_JSON_CAPTIONS = True
     NAME = "SanaVideo"
     MODEL_DESCRIPTION = "Sana Video generation model"
     ENABLED_IN_WIZARD = True
@@ -279,13 +280,6 @@ class SanaVideo(VideoModelFoundation):
         """
         Encode a prompt.
         """
-        # Handle Motion Score
-        motion_score = getattr(self.config, "sana_motion_score", None)
-        if motion_score is not None and not is_negative_prompt:
-            # Append motion score to each prompt
-            prompts = [f"{p} motion score: {motion_score}." for p in prompts]
-            logger.debug(f"Appended motion score {motion_score} to prompts.")
-
         # Handle Complex Human Instruction (CHI)
         use_chi = getattr(self.config, "sana_complex_human_instruction", True)
         chi_prompt = self.COMPLEX_HUMAN_INSTRUCTION if use_chi else None
@@ -301,6 +295,7 @@ class SanaVideo(VideoModelFoundation):
             device=self.accelerator.device,
             do_classifier_free_guidance=False,  # We just want embeddings for now
             complex_human_instruction=chi_prompt,
+            motion_score=None if is_negative_prompt else getattr(self.config, "sana_motion_score", None),
         )
 
     def model_predict(self, prepared_batch):

@@ -5,7 +5,7 @@ from typing import Optional
 
 import torch
 from diffusers import FlowMatchEulerDiscreteScheduler
-from diffusers.pipelines import LTXPipeline
+from diffusers.pipelines import LTXPipeline as DiffusersLTXPipeline
 from transformers import AutoTokenizer, T5EncoderModel
 
 from simpletuner.helpers.acceleration import (
@@ -18,6 +18,7 @@ from simpletuner.helpers.acceleration import (
     get_torchao_presets,
 )
 from simpletuner.helpers.models.common import ModelTypes, PipelineTypes, PredictionTypes, VideoModelFoundation
+from simpletuner.helpers.models.json_caption import prepare_text_inputs
 from simpletuner.helpers.models.ltxvideo import (
     apply_first_frame_protection,
     make_i2v_conditioning_mask,
@@ -38,7 +39,19 @@ else:
     logger.setLevel("ERROR")
 
 
+class LTXPipeline(DiffusersLTXPipeline):
+    def _get_t5_prompt_embeds(self, prompt=None, num_videos_per_prompt=1, max_sequence_length=128, device=None, dtype=None):
+        return super()._get_t5_prompt_embeds(
+            prompt=prepare_text_inputs(self.tokenizer, prompt, max_sequence_length),
+            num_videos_per_prompt=num_videos_per_prompt,
+            max_sequence_length=max_sequence_length,
+            device=device,
+            dtype=dtype,
+        )
+
+
 class LTXVideo(VideoModelFoundation):
+    FITS_JSON_CAPTIONS = True
     NAME = "LTXVideo"
     MODEL_DESCRIPTION = "Video generation model with flow matching"
     ENABLED_IN_WIZARD = True

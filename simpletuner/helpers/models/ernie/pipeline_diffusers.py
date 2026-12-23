@@ -29,6 +29,7 @@ from transformers import AutoModel, AutoModelForCausalLM, AutoTokenizer
 from simpletuner.helpers.models.ernie.pipeline_output import ErnieImagePipelineOutput
 from simpletuner.helpers.models.ernie.transformer import ErnieImageTransformer2DModel
 from simpletuner.helpers.models.flux2.autoencoder import AutoencoderKLFlux2
+from simpletuner.helpers.models.json_caption import prepare_text_inputs
 
 
 class ErnieImagePipeline(DiffusionPipeline):
@@ -132,7 +133,7 @@ class ErnieImagePipeline(DiffusionPipeline):
 
         text_hiddens = []
 
-        for p in prompt:
+        for p in prepare_text_inputs(self.tokenizer, prompt, None):
             ids = self.tokenizer(
                 p,
                 add_special_tokens=True,

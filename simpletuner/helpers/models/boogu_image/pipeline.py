@@ -38,6 +38,8 @@ logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
 
 import gc
 
+from simpletuner.helpers.models.json_caption import prepare_chat_input
+
 from .transformer import BooguImageTransformer2DModel, PromptEmbedding
 
 
@@ -1157,13 +1159,13 @@ class BooguImagePipeline(DiffusionPipeline, BooguImageLoraLoaderMixin):
             sample_imgs: Optional[List[PIL.Image.Image]] = None
             if processed_samples and i < len(processed_samples):
                 sample_imgs = processed_samples[i]
-            # _apply_chat_template expects (instruction: str, input_pil_images: Optional[List[PIL.Image.Image]])
             prompts.append(
-                self._apply_chat_template(
+                self._instruction_messages(
                     instruction[i],
                     sample_imgs,
-                    system_prompt_follows_task_type=system_prompt_follows_task_type,
-                    task_type=task_type,
+                    system_prompt_follows_task_type,
+                    task_type,
+                    max_sequence_length if truncate_instruction_sequence else None,
                 )
             )
 
@@ -1385,6 +1387,14 @@ class BooguImagePipeline(DiffusionPipeline, BooguImageLoraLoaderMixin):
         final_instruction_mask = final_instruction_mask.to(device=device)
 
         return final_instruction_feats, final_instruction_mask
+
+    def _instruction_messages(self, instruction, images, follow_task, task_type, max_length):
+        def messages(text):
+            return self._apply_chat_template(text, images, system_prompt_follows_task_type=follow_task, task_type=task_type)
+
+        if max_length is None:
+            return messages(instruction)
+        return prepare_chat_input(self.processor, instruction, max_length, messages)
 
     def _apply_chat_template(
         self,
@@ -3466,13 +3476,13 @@ class BooguImagePromptTuningPipeline(BooguImagePipeline):
             sample_imgs: Optional[List[PIL.Image.Image]] = None
             if processed_samples and i < len(processed_samples):
                 sample_imgs = processed_samples[i]
-            # _apply_chat_template expects (instruction: str, input_pil_images: Optional[List[PIL.Image.Image]])
             prompts.append(
-                self._apply_chat_template(
+                self._instruction_messages(
                     instruction[i],
                     sample_imgs,
-                    system_prompt_follows_task_type=system_prompt_follows_task_type,
-                    task_type=task_type,
+                    system_prompt_follows_task_type,
+                    task_type,
+                    max_sequence_length if truncate_instruction_sequence else None,
                 )
             )
 

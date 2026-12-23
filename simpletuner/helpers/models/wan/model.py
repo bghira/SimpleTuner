@@ -6,7 +6,8 @@ from functools import partial
 from typing import Any, Dict, Optional
 
 import torch
-from diffusers import AutoencoderKLWan, FlowMatchEulerDiscreteScheduler, WanImageToVideoPipeline
+from diffusers import AutoencoderKLWan, FlowMatchEulerDiscreteScheduler
+from diffusers import WanImageToVideoPipeline as DiffusersWanImageToVideoPipeline
 from torchvision import transforms
 from transformers import CLIPImageProcessor, CLIPVisionModel, T5TokenizerFast, UMT5EncoderModel
 
@@ -277,8 +278,13 @@ def add_first_frame_conditioning_v22(
     return latent, mask
 
 
+class WanImageToVideoPipeline(DiffusersWanImageToVideoPipeline):
+    _get_t5_prompt_embeds = WanPipeline._get_t5_prompt_embeds
+
+
 class Wan(VideoModelFoundation):
     SUPPORTS_MUON_CLIP = True
+    FITS_JSON_CAPTIONS = True
     NAME = "Wan"
     MODEL_DESCRIPTION = "Video generation model (text-to-video)"
     ENABLED_IN_WIZARD = True

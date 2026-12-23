@@ -38,7 +38,7 @@
 
     Local GPU workers से dataset captions generate करें
 
-    [:octicons-arrow-right-24: CaptionFlow captioning](CAPTIONFLOW.hi.md)
+    [:octicons-arrow-right-24: CaptionFlow captioning](CAPTIONFLOW.hi.md) · [:octicons-arrow-right-24: संरचित JSON कैप्शन](DATALOADER.hi.md#caption_strategy)
 
 -   :material-shield-check:{ .lg .middle } __NSFW checks__
 

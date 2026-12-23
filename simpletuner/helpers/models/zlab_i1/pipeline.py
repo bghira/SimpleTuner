@@ -11,6 +11,7 @@ from diffusers.utils.torch_utils import randn_tensor
 from PIL import Image
 from transformers import AutoTokenizer, T5GemmaModel
 
+from simpletuner.helpers.models.json_caption import prepare_text_inputs
 from simpletuner.helpers.models.zlab_i1.latent_utils import unscale_flux2_latents
 from simpletuner.helpers.models.zlab_i1.transformer import ZlabI1Transformer2DModel
 
@@ -107,6 +108,7 @@ class ZlabI1Pipeline(DiffusionPipeline, FluxLoraLoaderMixin):
                 raise ValueError("`prompt_embeds` must be provided when tokenizer or text_encoder is not available.")
             self.text_encoder.to(device)
             prompts = [prompt] if isinstance(prompt, str) else prompt
+            prompts = prepare_text_inputs(self.tokenizer, prompts, max_sequence_length)
             tokenized = self.tokenizer(
                 prompts,
                 max_length=max_sequence_length,

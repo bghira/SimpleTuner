@@ -128,6 +128,7 @@ def _pad_ltx2_audio_sequence_for_cp(
 
 
 class LTXVideo2(VideoModelFoundation):
+    FITS_JSON_CAPTIONS = True
     NAME = "LTXVideo2"
     MODEL_DESCRIPTION = "Audio-video generation model with flow matching"
     ENABLED_IN_WIZARD = True

@@ -19,6 +19,7 @@ from simpletuner.helpers.acceleration import (
     get_torchao_presets,
 )
 from simpletuner.helpers.models.common import ImageModelFoundation, ModelTypes, PipelineTypes, PredictionTypes
+from simpletuner.helpers.models.json_caption import prepare_text_inputs
 from simpletuner.helpers.models.sd3.controlnet import StableDiffusion3ControlNetPipeline
 from simpletuner.helpers.models.sd3.pipeline import StableDiffusion3Img2ImgPipeline, StableDiffusion3Pipeline
 from simpletuner.helpers.models.sd3.transformer import SD3Transformer2DModel
@@ -45,6 +46,7 @@ def _encode_sd3_prompt_with_t5(
     prompt = [prompt] if isinstance(prompt, str) else prompt
     batch_size = len(prompt)
 
+    prompt = prepare_text_inputs(tokenizer, prompt, max_sequence_length)
     text_inputs = tokenizer(
         prompt,
         padding="max_length",
@@ -109,6 +111,7 @@ def _encode_sd3_prompt_with_clip(
 
 
 class SD3(ImageModelFoundation):
+    FITS_JSON_CAPTIONS = True
     NAME = "Stable Diffusion 3.x"
     MODEL_DESCRIPTION = "Latest SD3 architecture with improved quality"
     ENABLED_IN_WIZARD = True

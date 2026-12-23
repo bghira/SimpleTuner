@@ -19,6 +19,7 @@ from simpletuner.helpers.training.state_tracker import StateTracker
 
 
 class Flux3Image(ImageModelFoundation):
+    FITS_JSON_CAPTIONS = True
     NAME = "FLUX.3 Image Klein"
     MODEL_DESCRIPTION = "FLUX.3 image generation and reference-image editing"
     ENABLED_IN_WIZARD = True

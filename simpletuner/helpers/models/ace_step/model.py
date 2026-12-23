@@ -52,6 +52,7 @@ from simpletuner.helpers.models.common import (
     PredictionTypes,
     get_model_config_path,
 )
+from simpletuner.helpers.models.json_caption import prepare_text_inputs
 from simpletuner.helpers.models.registry import ModelRegistry
 from simpletuner.helpers.scheduled_sampling.reflexflow import apply_reflexflow
 from simpletuner.helpers.training.state_tracker import StateTracker
@@ -63,6 +64,7 @@ logger = logging.getLogger(__name__)
 
 
 class ACEStep(AudioModelFoundation):
+    FITS_JSON_CAPTIONS = True
     NAME = "ACE-Step"
     MODEL_DESCRIPTION = "Audio generation foundation model (ACE-Step v1 3.5B)"
     ENABLED_IN_WIZARD = True
@@ -1090,13 +1092,24 @@ class ACEStep(AudioModelFoundation):
         """
         if not isinstance(prompts, (list, tuple)):
             prompts = [prompts]
+        tokenizer = self.tokenizers[0]
         if self._is_v15_layout_active():
             prompt_contexts = self._current_prompt_contexts or [{} for _ in prompts]
             prompts = [
-                self._build_v15_text_prompt(prompt, context) if prompt else ""
+                (
+                    prepare_text_inputs(
+                        tokenizer,
+                        prompt,
+                        self.text_tokenizer_max_length,
+                        render=lambda text, context=context: self._build_v15_text_prompt(text, context),
+                    )
+                    if prompt
+                    else ""
+                )
                 for prompt, context in zip(prompts, prompt_contexts, strict=True)
             ]
-        tokenizer = self.tokenizers[0]
+        else:
+            prompts = prepare_text_inputs(tokenizer, prompts, self.text_tokenizer_max_length)
         text_encoder = self.text_encoders[0]
         tokenizer_kwargs = {
             "padding": True if not self._is_v15_layout_active() else "max_length",

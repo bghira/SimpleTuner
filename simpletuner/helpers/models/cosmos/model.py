@@ -20,6 +20,7 @@ from simpletuner.helpers.acceleration import (
 from simpletuner.helpers.models.common import ModelTypes, PipelineTypes, PredictionTypes, VideoModelFoundation
 from simpletuner.helpers.models.cosmos.pipeline import Cosmos2TextToImagePipeline
 from simpletuner.helpers.models.cosmos.transformer import CosmosTransformer3DModel
+from simpletuner.helpers.models.json_caption import prepare_text_inputs
 from simpletuner.helpers.models.tae.types import VideoTAESpec
 from simpletuner.helpers.musubi_block_swap import apply_musubi_pretrained_defaults
 from simpletuner.helpers.scheduled_sampling.reflexflow import apply_reflexflow
@@ -36,6 +37,7 @@ else:
 
 class Cosmos2Image(VideoModelFoundation):
     SUPPORTS_MUON_CLIP = True
+    FITS_JSON_CAPTIONS = True
     NAME = "Cosmos (T2I)"
     MODEL_DESCRIPTION = "NVIDIA's text-to-image transformer model"
     ENABLED_IN_WIZARD = True
@@ -429,6 +431,7 @@ class Cosmos2Image(VideoModelFoundation):
         prompts = [prompts] if isinstance(prompts, str) else prompts
 
         # Tokenize
+        prompts = prepare_text_inputs(self.tokenizers[0], prompts, max_sequence_length)
         text_inputs = self.tokenizers[0](
             prompts,
             padding="max_length",

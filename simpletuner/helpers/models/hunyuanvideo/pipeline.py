@@ -26,6 +26,7 @@ from diffusers.utils import is_torch_xla_available, logging, replace_example_doc
 from diffusers.utils.torch_utils import randn_tensor
 from transformers import ByT5Tokenizer, Qwen2_5_VLTextModel, Qwen2Tokenizer, T5EncoderModel
 
+from simpletuner.helpers.models.json_caption import prepare_chat_input
 from simpletuner.helpers.training.lycoris import apply_tlora_inference_mask, clear_tlora_mask
 
 from .autoencoder import AutoencoderKLConv3D
@@ -168,25 +169,6 @@ class HunyuanVideo15PipelineOutput(BaseOutput):
     """
 
     frames: torch.Tensor
-
-
-def format_text_input(prompt: List[str], system_message: str) -> List[Dict[str, Any]]:
-    """
-    Apply text to template.
-
-    Args:
-        prompt (List[str]): Input text.
-        system_message (str): System message.
-
-    Returns:
-        List[Dict[str, Any]]: List of chat conversation.
-    """
-
-    template = [
-        [{"role": "system", "content": system_message}, {"role": "user", "content": p if p else " "}] for p in prompt
-    ]
-
-    return template
 
 
 def extract_glyph_texts(prompt: str) -> List[str]:
@@ -365,7 +347,13 @@ class HunyuanVideo15Pipeline(DiffusionPipeline, LoraLoaderMixin):
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         prompt = [prompt] if isinstance(prompt, str) else prompt
 
-        prompt = format_text_input(prompt, system_message)
+        def messages(text):
+            return [{"role": "system", "content": system_message}, {"role": "user", "content": text or " "}]
+
+        prompt = [
+            prepare_chat_input(tokenizer, text, tokenizer_max_length + crop_start, messages, add_generation_prompt=True)
+            for text in prompt
+        ]
 
         text_inputs = tokenizer.apply_chat_template(
             prompt,

@@ -45,6 +45,7 @@ from transformers import (
 )
 
 from simpletuner.helpers.models.hidream.schedule import FlowUniPCMultistepScheduler
+from simpletuner.helpers.models.json_caption import prepare_text_inputs
 from simpletuner.helpers.training.lora_format import get_peft_kwargs
 from simpletuner.helpers.training.lycoris import apply_tlora_inference_mask, clear_tlora_mask
 from simpletuner.helpers.utils.offloading import restore_offload_state, unpack_offload_state
@@ -952,10 +953,12 @@ class HiDreamImagePipeline(DiffusionPipeline, FromSingleFileMixin, HiDreamImageL
         prompt = [prompt] if isinstance(prompt, str) else prompt
         batch_size = len(prompt)
 
+        max_length = min(max_sequence_length, self.tokenizer_3.model_max_length)
+        prompt = prepare_text_inputs(self.tokenizer_3, prompt, max_length)
         text_inputs = self.tokenizer_3(
             prompt,
             padding="max_length",
-            max_length=min(max_sequence_length, self.tokenizer_3.model_max_length),
+            max_length=max_length,
             truncation=True,
             add_special_tokens=True,
             return_tensors="pt",
@@ -968,12 +971,12 @@ class HiDreamImagePipeline(DiffusionPipeline, FromSingleFileMixin, HiDreamImageL
             removed_text = self.tokenizer_3.decode(
                 untruncated_ids[
                     :,
-                    min(max_sequence_length, self.tokenizer_3.model_max_length) - 1 : -1,
+                    max_length - 1 : -1,
                 ]
             )
             logger.warning(
                 "The following part of your input was truncated because `max_sequence_length` is set to "
-                f" {min(max_sequence_length, self.tokenizer_3.model_max_length)} tokens: {removed_text}"
+                f" {max_length} tokens: {removed_text}"
             )
 
         prompt_embeds = self.text_encoder_3(text_input_ids.to(device), attention_mask=attention_mask.to(device))[0]

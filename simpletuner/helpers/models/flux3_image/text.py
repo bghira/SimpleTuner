@@ -3,6 +3,7 @@
 import torch
 import torch.nn.functional as F
 
+from simpletuner.helpers.models.json_caption import prepare_text_inputs
 from simpletuner.helpers.models.text import collate_embeddings
 
 TEXT_LAYERS = (4, 8, 12, 16, 20, 24, 28, 32)
@@ -12,13 +13,15 @@ TEXT_PADDING_MULTIPLE = 80
 
 @torch.no_grad()
 def encode_prompts(tokenizer, text_encoder, prompts, device, max_length=MAX_TEXT_LENGTH):
-    entries = []
-    for prompt in prompts:
-        formatted = tokenizer.apply_chat_template(
+    def render(prompt):
+        return tokenizer.apply_chat_template(
             [{"role": "user", "content": [{"type": "text", "text": prompt}]}],
             tokenize=False,
             add_generation_prompt=True,
         )
+
+    entries = []
+    for formatted in prepare_text_inputs(tokenizer, prompts, max_length, render=render):
         tokens = tokenizer(formatted, truncation=True, max_length=max_length, return_tensors="pt")
         length = tokens.input_ids.shape[1]
         padding = min(length + (-length) % TEXT_PADDING_MULTIPLE, max_length) - length

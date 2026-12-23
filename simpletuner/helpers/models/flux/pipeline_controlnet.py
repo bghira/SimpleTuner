@@ -61,6 +61,7 @@ from transformers import (
     T5TokenizerFast,
 )
 
+from simpletuner.helpers.models.json_caption import prepare_text_inputs
 from simpletuner.helpers.training.lycoris import apply_tlora_inference_mask, clear_tlora_mask
 
 if is_torch_xla_available():
@@ -220,6 +221,7 @@ class FluxControlNetPipeline(DiffusionPipeline, FluxLoraLoaderMixin, FromSingleF
         if isinstance(self, TextualInversionLoaderMixin):
             prompt = self.maybe_convert_prompt(prompt, self.tokenizer)
 
+        prompt = prepare_text_inputs(self.tokenizer_2, prompt, max_sequence_length)
         text_inputs = self.tokenizer_2(
             prompt,
             padding="max_length",
@@ -1245,6 +1247,7 @@ class FluxControlPipeline(
         if isinstance(self, TextualInversionLoaderMixin):
             prompt = self.maybe_convert_prompt(prompt, self.tokenizer_2)
 
+        prompt = prepare_text_inputs(self.tokenizer_2, prompt, max_sequence_length)
         text_inputs = self.tokenizer_2(
             prompt,
             padding="max_length",

@@ -50,6 +50,7 @@ class HunyuanVideo(VideoModelFoundation):
     Hunyuan Video 1.5 (8.3B) text-to-video and image-to-video transformer.
     """
 
+    FITS_JSON_CAPTIONS = True
     NAME = "HunyuanVideo"
     MODEL_DESCRIPTION = "Text-to-video / image-to-video flow-matching transformer (8.3B)"
     ENABLED_IN_WIZARD = True

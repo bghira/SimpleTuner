@@ -38,7 +38,7 @@ Train large language models (LLMs) such as [Qwen4](quickstart/QWEN4.md) alongsid
 
     Generate dataset captions with local GPU workers
 
-    [:octicons-arrow-right-24: CaptionFlow Captioning](CAPTIONFLOW.md)
+    [:octicons-arrow-right-24: CaptionFlow Captioning](CAPTIONFLOW.md) · [:octicons-arrow-right-24: Structured JSON captions](DATALOADER.md#caption_strategy)
 
 -   :material-shield-check:{ .lg .middle } __NSFW Checks__
 

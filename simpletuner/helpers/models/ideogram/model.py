@@ -61,6 +61,7 @@ def _resolve_flavour(config) -> str:
 
 
 class Ideogram4(ImageModelFoundation):
+    FITS_JSON_CAPTIONS = True
     NAME = "Ideogram 4"
     PROMPT_UPSAMPLING_CONFIG_KEY = "ideogram_prompt_upsample"
     MODEL_DESCRIPTION = "Ideogram 4 conditional transformer"

@@ -16,6 +16,8 @@ from diffusers.utils.torch_utils import lru_cache_unless_export
 from peft.utils.other import AuxiliaryTrainingWrapper
 from peft.utils.other import _set_adapter as set_auxiliary_adapter
 
+from simpletuner.helpers.models.json_caption import prepare_multimodal_input, prepare_text_inputs
+
 logger = logging.getLogger(__name__)
 
 # SimpleTuner always fuses.
@@ -703,7 +705,7 @@ def _patched_qwen_prompt_embeds_from_tokenizer(
 
     template = self.prompt_template_encode
     drop_idx = self.prompt_template_encode_start_idx
-    txt = [template.format(entry) for entry in prompt]
+    txt = prepare_text_inputs(self.tokenizer, prompt, self.tokenizer_max_length + drop_idx, render=template.format)
     txt_tokens = self.tokenizer(
         txt,
         max_length=self.tokenizer_max_length + drop_idx,
@@ -750,26 +752,25 @@ def _patched_qwen_prompt_embeds_from_processor(
             "return_tensors": "pt",
         }
 
-        if image is None and hasattr(self, "prompt_template_encode"):
-            text_inputs = [self.prompt_template_encode.format(entry) for entry in prompt]
+        template_images = self.prompt_template_encode.count("<|image_pad|>")
+
+        def prepare(entry, images):
+            count = len(images) if isinstance(images, list) else int(images is not None)
+            prefix = "".join(
+                f"Picture {i + 1}: <|vision_start|><|image_pad|><|vision_end|>" for i in range(template_images, count)
+            )
+            return prepare_multimodal_input(
+                self.processor,
+                entry,
+                images,
+                processor_kwargs["max_length"],
+                lambda text: self.prompt_template_encode.format(prefix + text),
+            )
+
+        if isinstance(image, list) and len(image) == len(prompt):
+            text_inputs = [prepare(entry, sample) for entry, sample in zip(prompt, image, strict=True)]
         else:
-            img_prompt_template = "Picture {}: <|vision_start|><|image_pad|><|vision_end|>"
-            if isinstance(image, list) and len(image) == len(prompt):
-                text_inputs = []
-                for sample_image, entry in zip(image, prompt):
-                    if sample_image is None:
-                        base_img_prompt = ""
-                    else:
-                        base_img_prompt = img_prompt_template.format(1)
-                    text_inputs.append(self.prompt_template_encode.format(base_img_prompt + entry))
-            else:
-                if isinstance(image, list):
-                    base_img_prompt = "".join(img_prompt_template.format(i + 1) for i, _ in enumerate(image))
-                elif image is not None:
-                    base_img_prompt = img_prompt_template.format(1)
-                else:
-                    base_img_prompt = ""
-                text_inputs = [self.prompt_template_encode.format(base_img_prompt + entry) for entry in prompt]
+            text_inputs = [prepare(entry, image) for entry in prompt]
 
         model_inputs = self.processor(text=text_inputs, images=image, **processor_kwargs).to(device)
         outputs = self.text_encoder(

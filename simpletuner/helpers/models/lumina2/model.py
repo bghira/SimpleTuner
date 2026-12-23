@@ -2,7 +2,8 @@ import logging
 import os
 
 import torch
-from diffusers import AutoencoderKL, Lumina2Pipeline
+from diffusers import AutoencoderKL
+from diffusers import Lumina2Pipeline as DiffusersLumina2Pipeline
 from transformers import Gemma2Model, PreTrainedTokenizerFast
 
 from simpletuner.helpers.acceleration import (
@@ -15,6 +16,7 @@ from simpletuner.helpers.acceleration import (
     get_torchao_presets,
 )
 from simpletuner.helpers.models.common import ImageModelFoundation, ModelTypes, PipelineTypes, PredictionTypes
+from simpletuner.helpers.models.json_caption import prepare_text_inputs
 from simpletuner.helpers.models.lumina2.transformer import Lumina2Transformer2DModel
 from simpletuner.helpers.training.multi_process import _get_rank
 
@@ -27,7 +29,25 @@ else:
     logger.setLevel("ERROR")
 
 
+class Lumina2Pipeline(DiffusersLumina2Pipeline):
+    def _get_gemma_prompt_embeds(self, prompt, device=None, max_sequence_length=256):
+        def prepare(item):
+            # Both training and Diffusers add the system prompt before calling this method.
+            if not item.lstrip().startswith("{") and " <Prompt Start> " in item:
+                system, separator, item = item.partition(" <Prompt Start> ")
+                return prepare_text_inputs(
+                    self.tokenizer, item, max_sequence_length, render=lambda text: system + separator + text
+                )
+            return prepare_text_inputs(self.tokenizer, item, max_sequence_length)
+
+        prompts = [prompt] if isinstance(prompt, str) else prompt
+        return super()._get_gemma_prompt_embeds(
+            prompt=[prepare(item) for item in prompts], device=device, max_sequence_length=max_sequence_length
+        )
+
+
 class Lumina2(ImageModelFoundation):
+    FITS_JSON_CAPTIONS = True
     NAME = "Lumina-T2I"
     MODEL_DESCRIPTION = "Next-gen diffusion with Gemma2 text encoder"
     ENABLED_IN_WIZARD = True

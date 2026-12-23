@@ -12,7 +12,7 @@ from diffusers.utils import USE_PEFT_BACKEND, is_torch_xla_available, logging
 from diffusers.utils.torch_utils import randn_tensor
 from transformers import AutoModel, AutoProcessor, AutoTokenizer, CLIPImageProcessor, CLIPVisionModelWithProjection
 
-from simpletuner.helpers.models.longcat_image import calculate_shift, prepare_pos_ids, retrieve_timesteps, split_quotation
+from simpletuner.helpers.models.longcat_image import calculate_shift, prepare_pos_ids, retrieve_timesteps, tokenize_prompt
 from simpletuner.helpers.models.longcat_image.pipeline_output import LongCatImagePipelineOutput
 from simpletuner.helpers.training.lycoris import apply_tlora_inference_mask, clear_tlora_mask
 
@@ -93,29 +93,7 @@ class LongCatImageEditPipeline(
         pixel_values = raw_vl_input["pixel_values"]
         image_grid_thw = raw_vl_input["image_grid_thw"]
 
-        prompts = [
-            prompt.strip('"') if isinstance(prompt, str) and prompt.startswith('"') and prompt.endswith('"') else prompt
-            for prompt in prompts
-        ]
-        all_tokens = []
-
-        for clean_prompt_sub, matched in split_quotation(prompts[0]):
-            if matched:
-                for sub_word in clean_prompt_sub:
-                    tokens = self.tokenizer(sub_word, add_special_tokens=False)["input_ids"]
-                    all_tokens.extend(tokens)
-            else:
-                tokens = self.tokenizer(clean_prompt_sub, add_special_tokens=False)["input_ids"]
-                all_tokens.extend(tokens)
-
-        all_tokens = all_tokens[: self.max_tokenizer_len]
-        text_tokens_and_mask = self.tokenizer.pad(
-            {"input_ids": [all_tokens]},
-            max_length=self.max_tokenizer_len,
-            padding="max_length",
-            return_attention_mask=True,
-            return_tensors="pt",
-        )
+        text_tokens_and_mask = tokenize_prompt(self.tokenizer, prompts[0], self.max_tokenizer_len)
         text = self.prompt_template_encode_prefix
 
         merge_length = self.image_processor_vl.merge_size**2

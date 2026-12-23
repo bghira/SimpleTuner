@@ -17,6 +17,7 @@ from simpletuner.helpers.acceleration import (
     get_torchao_presets,
 )
 from simpletuner.helpers.models.common import ImageModelFoundation, ModelTypes, PipelineTypes, PredictionTypes
+from simpletuner.helpers.models.json_caption import prepare_qwen_inputs
 from simpletuner.helpers.models.registry import ModelRegistry
 from simpletuner.helpers.models.tae.types import ImageTAESpec
 from simpletuner.helpers.models.z_image.pipeline import ZImagePipeline
@@ -27,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 class ZImage(ImageModelFoundation):
     SUPPORTS_MUON_CLIP = True
+    FITS_JSON_CAPTIONS = True
     NAME = "Z-Image"
     MODEL_DESCRIPTION = "Z-Image flow-matching transformer"
     ENABLED_IN_WIZARD = True
@@ -271,18 +273,8 @@ class ZImage(ImageModelFoundation):
         if not hasattr(tokenizer, "apply_chat_template"):
             raise ValueError("Z-Image tokenizer must implement apply_chat_template.")
 
-        processed = []
-        for prompt in prompts:
-            messages = [{"role": "user", "content": prompt}]
-            processed_prompt = tokenizer.apply_chat_template(
-                messages,
-                tokenize=False,
-                add_generation_prompt=True,
-                enable_thinking=True,
-            )
-            processed.append(processed_prompt)
-
         max_length = getattr(self.config, "tokenizer_max_length", None) or 512
+        processed = prepare_qwen_inputs(tokenizer, prompts, max_length, enable_thinking=True)
         tokenized = tokenizer(
             processed,
             padding="max_length",

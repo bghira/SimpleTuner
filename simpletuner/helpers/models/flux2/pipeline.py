@@ -30,6 +30,7 @@ from transformers import AutoProcessor, Mistral3ForConditionalGeneration
 
 from simpletuner.helpers.models.flux2.autoencoder import AutoencoderKLFlux2
 from simpletuner.helpers.models.flux2.transformer import Flux2Transformer2DModel
+from simpletuner.helpers.models.json_caption import prepare_chat_input
 from simpletuner.helpers.training.lora_format import (
     PEFTLoRAFormat,
     convert_comfyui_to_diffusers,
@@ -340,22 +341,25 @@ def _convert_diffusers_flux2_lora_to_comfyui(state_dict, adapter_metadata=None):
     return converted_state_dict
 
 
-def format_text_input(prompts: List[str], system_message: str = None):
-    # Remove [IMG] tokens from prompts to avoid Pixtral validation issues
-    # when truncation is enabled. The processor counts [IMG] tokens and fails
-    # if the count changes after truncation.
-    cleaned_txt = [prompt.replace("[IMG]", "") for prompt in prompts]
-
-    return [
-        [
-            {
-                "role": "system",
-                "content": [{"type": "text", "text": system_message}],
-            },
-            {"role": "user", "content": [{"type": "text", "text": prompt}]},
+def tokenize_mistral_prompts(processor, prompts, system_message, max_length):
+    def messages(text):
+        # Pixtral reserves [IMG] for image inputs.
+        return [
+            {"role": "system", "content": [{"type": "text", "text": system_message}]},
+            {"role": "user", "content": [{"type": "text", "text": text.replace("[IMG]", "")}]},
         ]
-        for prompt in cleaned_txt
-    ]
+
+    conversations = [prepare_chat_input(processor, prompt, max_length, messages) for prompt in prompts]
+    return processor.apply_chat_template(
+        conversations,
+        add_generation_prompt=False,
+        tokenize=True,
+        return_dict=True,
+        return_tensors="pt",
+        padding="max_length",
+        truncation=True,
+        max_length=max_length,
+    )
 
 
 def compute_empirical_mu(image_seq_len: int, num_steps: int) -> float:
@@ -903,20 +907,7 @@ class Flux2Pipeline(DiffusionPipeline, Flux2LoraLoaderMixin):
 
         prompt = [prompt] if isinstance(prompt, str) else prompt
 
-        # Format input messages
-        messages_batch = format_text_input(prompts=prompt, system_message=system_message)
-
-        # Process all messages at once
-        inputs = tokenizer.apply_chat_template(
-            messages_batch,
-            add_generation_prompt=False,
-            tokenize=True,
-            return_dict=True,
-            return_tensors="pt",
-            padding="max_length",
-            truncation=True,
-            max_length=max_sequence_length,
-        )
+        inputs = tokenize_mistral_prompts(tokenizer, prompt, system_message, max_sequence_length)
 
         # Move to device
         input_ids = inputs["input_ids"].to(device)

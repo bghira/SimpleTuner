@@ -374,6 +374,8 @@ LTX-2 使用原生纯音频分支；MiniMax-H3 在打包序列中为每个 laten
 - textfile 以换行拆分，每行作为一个字幕。
 - parquet 表的字段可以是可迭代类型。
 
+**结构化 JSON 描述。** 如果整条描述是一个 JSON 对象，且 `high_level_description` 字段的值为字符串，SimpleTuner 会根据所支持的 T5 XXL、UMT5、Qwen、Gemma 和 Mistral 编码器的输入上限调整其长度。特殊 token 和提示词模板也计入上限。未超出上限的描述保留原始格式。超出上限时，SimpleTuner 会先去掉多余空白，再按需依次移除元数据、风格细节和完整的场景元素，最后才缩短描述文本。如果连仅含空描述的 JSON 对象也放不下，编码会报错。即使模型同时使用 T5 或 Qwen，CLIP 的输入处理方式也保持不变。
+
 ### `disable_multiline_split`
 
 - 当设为 `true` 时，阻止字幕文本文件按换行符拆分为多个字幕变体。

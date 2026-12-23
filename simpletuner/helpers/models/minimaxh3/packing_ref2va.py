@@ -52,6 +52,8 @@ from diffusers.utils import is_av_available, load_image
 from diffusers.utils.constants import DIFFUSERS_REQUEST_TIMEOUT
 from PIL import Image
 
+from simpletuner.helpers.models.json_caption import prepare_text_inputs
+
 from .packing import (
     _ROPE_FRAME_RESCALE,
     _ROPE_FRAMES_PER_LATENT,
@@ -810,10 +812,13 @@ def build_ref2va_presentation(
                 # `"{:.1f}"` rounds half to even, so the mean of a 2 fps pair renders as "<0.2 seconds>".
                 emit(text(f"<{timestamp:.1f} seconds>"))
                 emit(vision("<|video_pad|>", video_block_token_counts[counts["video"] - 1]))
+    limit = int(max_prompt_length or 0)
+    if limit > 0:
+        prompt = prepare_text_inputs(tokenizer, prompt, limit, add_special_tokens=False)
     prompt_ids, prompt_tags = text(prompt)
-    if max_prompt_length is not None and int(max_prompt_length) > 0:
-        prompt_ids = prompt_ids[: int(max_prompt_length)]
-        prompt_tags = prompt_tags[: int(max_prompt_length)]
+    if limit > 0:
+        prompt_ids = prompt_ids[:limit]
+        prompt_tags = prompt_tags[:limit]
     if null_prompt_token_id is not None:
         prompt_ids = [null_prompt_token_id] * len(prompt_ids)
     emit((prompt_ids, prompt_tags))

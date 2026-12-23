@@ -7,6 +7,7 @@ from diffusers.pipelines.pipeline_utils import ImagePipelineOutput
 from einops import rearrange
 from PIL import Image
 
+from simpletuner.helpers.models.json_caption import prepare_multimodal_input
 from simpletuner.helpers.models.mageflow.pipeline import (
     MageFlowPipeline,
     _mageflow_velocity,
@@ -89,9 +90,16 @@ class MageFlowEditPipeline(MageFlowPipeline):
             ref_list = refs if isinstance(refs, (list, tuple)) else [refs]
             ref_list = [_resize_long_edge(_load_image(ref), vl_cond_long_edge) for ref in ref_list]
             placeholders = "\n".join(["<|vision_start|><|image_pad|><|vision_end|>"] * len(ref_list))
-            body = f"{placeholders}\n{prompt_item}" if placeholders else str(prompt_item)
+            prefix = f"{placeholders}\n" if placeholders else ""
+            text = prepare_multimodal_input(
+                self.processor,
+                prompt_item,
+                ref_list,
+                max_sequence_length + drop_idx,
+                lambda item, prefix=prefix: template.format(prefix + item),
+            )
             processed = self.processor(
-                text=[template.format(body)],
+                text=[text],
                 images=ref_list,
                 padding=True,
                 truncation=True,

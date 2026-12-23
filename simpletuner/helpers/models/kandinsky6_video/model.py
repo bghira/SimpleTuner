@@ -13,6 +13,7 @@ from transformers import CLIPTextModel, CLIPTokenizer, Qwen2_5_VLForConditionalG
 
 from simpletuner.helpers.assistant_lora import load_assistant_adapter
 from simpletuner.helpers.models.common import ModelTypes, PipelineTypes, PredictionTypes, VideoModelFoundation
+from simpletuner.helpers.models.json_caption import prepare_text_inputs
 from simpletuner.helpers.models.kandinsky_lora_loader import KandinskyLoraLoaderMixin
 from simpletuner.helpers.models.registry import ModelRegistry
 from simpletuner.helpers.scheduled_sampling.reflexflow import apply_reflexflow
@@ -24,6 +25,22 @@ from .transformer import Kandinsky6Transformer
 
 
 class Kandinsky6Pipeline(KandinskyLoraLoaderMixin, Kandinsky6TI2VAPipeline):
+    @staticmethod
+    def _get_prompt_embeds(prompt, tokenizer, text_encoder, tokenizer_2, text_encoder_2, max_sequence_length, device):
+        # Diffusers passes the same captions to both encoders. Only fit the templated Qwen inputs.
+        def qwen_inputs(*, text, max_length, **kwargs):
+            def prepare(caption, formatted):
+                return prepare_text_inputs(
+                    tokenizer.tokenizer, caption, max_length, render=lambda item: formatted.replace(caption, item, 1)
+                )
+
+            fitted = [prepare(item, full) for item, full in zip(prompt, text, strict=True)]
+            return tokenizer(text=fitted, max_length=max_length, **kwargs)
+
+        return Kandinsky6TI2VAPipeline._get_prompt_embeds(
+            prompt, qwen_inputs, text_encoder, tokenizer_2, text_encoder_2, max_sequence_length, device
+        )
+
     @wraps(Kandinsky6TI2VAPipeline.__call__)
     def __call__(self, *args, **kwargs):
         images = kwargs.get("image")
@@ -72,6 +89,7 @@ class Kandinsky6Pipeline(KandinskyLoraLoaderMixin, Kandinsky6TI2VAPipeline):
 
 
 class Kandinsky6Video(VideoModelFoundation):
+    FITS_JSON_CAPTIONS = True
     NAME = "Kandinsky 6 Video"
     MODEL_DESCRIPTION = "Kandinsky 6 Pro video diffusion transformer"
     ENABLED_IN_WIZARD = True
@@ -384,7 +402,7 @@ class Kandinsky6Video(VideoModelFoundation):
         return super().get_pipeline(pipeline_type, load_base_model=False)
 
     def _encode_prompts(self, prompts, is_negative_prompt=False):
-        embeds, pooled, mask = Kandinsky6TI2VAPipeline._get_prompt_embeds(
+        embeds, pooled, mask = Kandinsky6Pipeline._get_prompt_embeds(
             prompts,
             self.tokenizers[0],
             self.text_encoders[0],

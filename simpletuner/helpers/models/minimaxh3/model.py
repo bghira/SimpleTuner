@@ -123,6 +123,7 @@ class MiniMaxH3(VideoModelFoundation):
     ASSISTANT_LORA_PATH = "SimpleTuner/minimax-h3-image-training-assistant"
     ASSISTANT_LORA_WEIGHT_NAME = "pytorch_lora_weights.safetensors"
     DEFAULT_AUDIO_CHANNELS = MINIMAX_H3_AUDIO_CHANNELS
+    FITS_JSON_CAPTIONS = True
     NAME = "MiniMax H3"
     MODEL_DESCRIPTION = "Joint audio-video flow-matching transformer"
     ENABLED_IN_WIZARD = True

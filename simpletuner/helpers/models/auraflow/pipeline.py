@@ -39,6 +39,7 @@ from diffusers.utils import (
 from diffusers.utils.torch_utils import randn_tensor
 from transformers import T5Tokenizer, UMT5EncoderModel
 
+from simpletuner.helpers.models.json_caption import prepare_text_inputs
 from simpletuner.helpers.training.attention_backend import use_native_sdpa
 from simpletuner.helpers.training.lycoris import apply_tlora_inference_mask, clear_tlora_mask
 
@@ -688,6 +689,7 @@ class AuraFlowPipeline(DiffusionPipeline, AuraFlowLoraLoaderMixin):
 
         max_length = max_sequence_length
         if prompt_embeds is None:
+            prompt = prepare_text_inputs(self.tokenizer, prompt, max_length)
             text_inputs = self.tokenizer(
                 prompt,
                 truncation=True,
@@ -731,6 +733,7 @@ class AuraFlowPipeline(DiffusionPipeline, AuraFlowLoraLoaderMixin):
             negative_prompt = negative_prompt or ""
             uncond_tokens = [negative_prompt] * batch_size if isinstance(negative_prompt, str) else negative_prompt
             max_length = prompt_embeds.shape[1]
+            uncond_tokens = prepare_text_inputs(self.tokenizer, uncond_tokens, max_length)
             uncond_input = self.tokenizer(
                 uncond_tokens,
                 truncation=True,

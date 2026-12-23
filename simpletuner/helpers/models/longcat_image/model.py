@@ -42,6 +42,7 @@ else:
 
 class LongCatImage(ImageModelFoundation):
     SUPPORTS_MUON_CLIP = True
+    FITS_JSON_CAPTIONS = True
     NAME = "LongCat-Image"
     MODEL_DESCRIPTION = "Bilingual 6B image generation and editing"
     ENABLED_IN_WIZARD = True

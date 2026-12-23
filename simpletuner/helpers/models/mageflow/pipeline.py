@@ -10,6 +10,7 @@ from diffusers.pipelines.pipeline_utils import ImagePipelineOutput
 from einops import rearrange
 from huggingface_hub import snapshot_download
 
+from simpletuner.helpers.models.json_caption import prepare_text_inputs
 from simpletuner.helpers.models.mageflow.vendor.pipeline import (
     PROMPT_TEMPLATE,
     _build_pack_ctx,
@@ -254,10 +255,6 @@ class MageFlowPipeline(DiffusionPipeline, MageFlowLoraLoaderMixin):
             processor=processor,
         )
 
-    def _template_prompt(self, prompt, prompt_template: str = "mage-flow"):
-        info = PROMPT_TEMPLATE[prompt_template]
-        return info["template"].format(prompt), int(info.get("start_idx", 0))
-
     @torch.no_grad()
     def encode_prompt(
         self,
@@ -273,18 +270,17 @@ class MageFlowPipeline(DiffusionPipeline, MageFlowLoraLoaderMixin):
             raise ValueError("MageFlowPipeline.encode_prompt requires a loaded text_encoder and tokenizer.")
         device = device or self._execution_device
         prompts = [prompt] if isinstance(prompt, str) else list(prompt)
-        templated = []
-        drop_idx = None
-        for item in prompts:
-            text, current_drop_idx = self._template_prompt(item, prompt_template)
-            templated.append(text)
-            drop_idx = current_drop_idx
+        info = PROMPT_TEMPLATE[prompt_template]
+        drop_idx = int(info.get("start_idx", 0))
+        templated = prepare_text_inputs(
+            self.tokenizer, prompts, max_sequence_length + drop_idx, render=info["template"].format
+        )
 
         inputs = self.tokenizer(
             templated,
             padding=True,
             truncation=True,
-            max_length=max_sequence_length + int(drop_idx or 0),
+            max_length=max_sequence_length + drop_idx,
             return_tensors="pt",
         ).to(device)
         outputs = self.text_encoder(**inputs, output_hidden_states=True, return_dict=True)

@@ -4,7 +4,7 @@ import random
 
 import torch
 from diffusers import AutoencoderDC, DPMSolverMultistepScheduler, FlowMatchEulerDiscreteScheduler
-from diffusers.pipelines import SanaPipeline
+from diffusers.pipelines import SanaPipeline as DiffusersSanaPipeline
 from diffusers.training_utils import compute_loss_weighting_for_sd3
 from transformers import Gemma2Model, GemmaTokenizerFast
 
@@ -38,7 +38,13 @@ else:
     logger.setLevel("ERROR")
 
 
+class SanaPipeline(DiffusersSanaPipeline):
+    _text_preprocessing = SanaImg2ImgPipeline._text_preprocessing
+    _get_gemma_prompt_embeds = SanaImg2ImgPipeline._get_gemma_prompt_embeds
+
+
 class Sana(ImageModelFoundation):
+    FITS_JSON_CAPTIONS = True
     NAME = "Sana"
     MODEL_DESCRIPTION = "Scalable autoregressive model for images"
     ENABLED_IN_WIZARD = True
