@@ -733,6 +733,58 @@ def register_loss_fields(registry: "FieldRegistry") -> None:
     # CREPA Scheduling Options
     registry._add_field(
         ConfigField(
+            name="crepa_sigma_scaling",
+            arg_name="--crepa_sigma_scaling",
+            ui_label="Scale CREPA by noise level",
+            field_type=FieldType.CHECKBOX,
+            tab="training",
+            section="loss_functions",
+            default_value=False,
+            dependencies=[FieldDependency(field="crepa_enabled", operator="equals", value=True)],
+            help_text="Reduce CREPA or iREPA on cleaner samples. Requires training sigmas from 0 (clean) to 1 (noise).",
+            importance=ImportanceLevel.EXPERIMENTAL,
+            order=21.1,
+            documentation="OPTIONS.md#--crepa_sigma_scaling",
+        )
+    )
+    for name, label, default, order, help_text in (
+        ("crepa_sigma_min", "Start sigma", 0.6, 21.2, "Use the minimum weight at or below this noise level."),
+        ("crepa_sigma_max", "Full-weight sigma", 0.8, 21.3, "End the linear ramp here. Must exceed the start sigma."),
+        (
+            "crepa_sigma_floor",
+            "Minimum weight fraction",
+            0.1,
+            21.4,
+            "Fraction of the scheduled CREPA weight to retain on clean samples. Use 0 to turn it off below the start sigma.",
+        ),
+    ):
+        registry._add_field(
+            ConfigField(
+                name=name,
+                arg_name=f"--{name}",
+                ui_label=label,
+                field_type=FieldType.NUMBER,
+                tab="training",
+                section="loss_functions",
+                default_value=default,
+                step=0.01,
+                validation_rules=[
+                    ValidationRule(ValidationRuleType.MIN, value=0.0, message="Must be between 0 and 1"),
+                    ValidationRule(ValidationRuleType.MAX, value=1.0, message="Must be between 0 and 1"),
+                ],
+                dependencies=[
+                    FieldDependency(field="crepa_enabled", operator="equals", value=True),
+                    FieldDependency(field="crepa_sigma_scaling", operator="equals", value=True),
+                ],
+                help_text=help_text,
+                importance=ImportanceLevel.EXPERIMENTAL,
+                order=order,
+                documentation=f"OPTIONS.md#--{name}",
+            )
+        )
+
+    registry._add_field(
+        ConfigField(
             name="crepa_scheduler",
             arg_name="--crepa_scheduler",
             ui_label="CREPA Scheduler",

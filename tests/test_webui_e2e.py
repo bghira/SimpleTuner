@@ -7906,6 +7906,64 @@ class PublishingCheckpointFlowTestCase(_TrainerPageMixin, WebUITestCase):
         self.for_each_browser("test_root_only_checkpoint_setting_survives_save_and_reload", scenario)
 
 
+class CrepaSigmaScalingTestCase(_TrainerPageMixin, WebUITestCase):
+    MAX_BROWSERS = 1
+
+    def test_sigma_ramp_survives_save_and_reload(self) -> None:
+        self.with_sample_environment()
+        config_path = self.config_dir / "test-config" / "config.json"
+
+        def scenario(driver, _browser):
+            wait = WebDriverWait(driver, 10)
+            page = self._trainer_page(driver)
+
+            def field(name):
+                return (By.CSS_SELECTOR, f'#training-tab-content input[name="{name}"]')
+
+            def click(locator):
+                element = wait.until(EC.element_to_be_clickable(locator))
+                driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", element)
+                element.click()
+
+            def ready():
+                page.wait_for_tab("training")
+                wait.until(
+                    lambda d: d.execute_script(
+                        "const t = Alpine.store('trainer');"
+                        "return t.activeEnvironment === 'test-config' && t.activeEnvironmentConfig && !t._suppressDirtyTracking"
+                    )
+                )
+                self.dismiss_onboarding(driver)
+                wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
+
+            driver.get(f"{self.base_url}/web/trainer#training")
+            ready()
+            click((By.CSS_SELECTOR, "#training-tab-content [data-mode='full']"))
+            click(field("crepa_enabled"))
+            toggle = field("crepa_sigma_scaling")
+            floor = field("crepa_sigma_floor")
+            wait.until(EC.invisibility_of_element_located(floor))
+            click(toggle)
+            for name, value in (("crepa_sigma_min", "0.6"), ("crepa_sigma_max", "0.8"), ("crepa_sigma_floor", "0.1")):
+                self.assertEqual(wait.until(EC.visibility_of_element_located(field(name))).get_attribute("value"), value)
+            control = driver.find_element(*floor)
+            control.clear()
+            control.send_keys("0.15")
+            save = (By.CSS_SELECTOR, "button[aria-label='Save configuration']")
+            click(save)
+            click((By.ID, "confirmSaveConfigButton"))
+            wait.until(lambda _: float(json.loads(config_path.read_text()).get("crepa_sigma_floor", 0)) == 0.15)
+            wait.until(lambda d: not d.find_element(*save).is_enabled())
+            driver.refresh()
+            ready()
+            self.assertTrue(wait.until(EC.visibility_of_element_located(toggle)).is_selected())
+            self.assertEqual(wait.until(EC.visibility_of_element_located(floor)).get_attribute("value"), "0.15")
+            click(toggle)
+            wait.until(EC.invisibility_of_element_located(floor))
+
+        self.for_each_browser("crepa_sigma_scaling", scenario)
+
+
 class FormDirtyStateFlowTestCase(_TrainerPageMixin, WebUITestCase):
     """Test form dirty state transitions across Easy Mode and full form tabs."""
 

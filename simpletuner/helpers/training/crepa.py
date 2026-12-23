@@ -352,6 +352,15 @@ class CrepaRegularizer:
         if self.tau <= 0:
             raise ValueError("crepa_adjacent_tau must be greater than zero.")
         self.base_weight = float(getattr(config, "crepa_lambda", 0.5) or 0.0)
+        self.sigma_scaling = bool(getattr(config, "crepa_sigma_scaling", False))
+        if self.sigma_scaling:
+            self.sigma_min = float(getattr(config, "crepa_sigma_min", 0.6))
+            self.sigma_max = float(getattr(config, "crepa_sigma_max", 0.8))
+            self.sigma_floor = float(getattr(config, "crepa_sigma_floor", 0.1))
+            if not 0 <= self.sigma_min < self.sigma_max <= 1:
+                raise ValueError("CREPA requires 0 <= crepa_sigma_min < crepa_sigma_max <= 1.")
+            if not 0 <= self.sigma_floor <= 1:
+                raise ValueError("crepa_sigma_floor must be between 0 and 1.")
 
         # Initialize scheduler for coefficient scheduling
         self.scheduler = CrepaScheduler(config, max_train_steps) if self.enabled else None
@@ -441,6 +450,14 @@ class CrepaRegularizer:
     def wants_hidden_states(self) -> bool:
         return self.enabled
 
+    def _sigma_factors(self, sigmas: Optional[torch.Tensor], batch_size: int) -> torch.Tensor:
+        if not torch.is_tensor(sigmas) or sigmas.ndim == 0 or sigmas.shape[0] != batch_size or not sigmas.numel():
+            raise ValueError("crepa_sigma_scaling requires a batch of noise sigmas matching the alignment samples.")
+        ramp = (sigmas.detach().float() - self.sigma_min) / (self.sigma_max - self.sigma_min)
+        # Self-Flow can apply different noise levels to patches of the same sample.
+        ramp = ramp.clamp_(0, 1).reshape(batch_size, -1).mean(dim=1)
+        return self.sigma_floor + (1 - self.sigma_floor) * ramp
+
     def compute_loss(
         self,
         hidden_states: Optional[torch.Tensor],
@@ -448,6 +465,7 @@ class CrepaRegularizer:
         vae: Optional[nn.Module] = None,
         *,
         frame_features: Optional[torch.Tensor] = None,
+        sigmas: Optional[torch.Tensor] = None,
         step: int = 0,
     ) -> Tuple[Optional[torch.Tensor], Optional[dict]]:
         if not self.enabled:
@@ -575,13 +593,18 @@ class CrepaRegularizer:
                 log_data["crepa_alignment_score_ema"] = self.scheduler.get_similarity_ema()
             return None, log_data
 
+        effective_weight = scheduled_weight
+        if self.sigma_scaling:
+            factors = self._sigma_factors(sigmas, per_video_sum.shape[0]).to(per_video_sum.device)
+            per_video_sum = per_video_sum * factors
+            effective_weight *= factors.mean().item()
         align_loss = -per_video_sum.mean() * scheduled_weight
 
         log_data = {
             "crepa_loss": align_loss.detach().item(),
             "crepa_alignment_score": alignment_score,
             "crepa_similarity_self": self_similarity,
-            "crepa_weight": scheduled_weight,
+            "crepa_weight": effective_weight,
             "crepa_cutoff": False,
         }
         if self.scheduler is not None and self.scheduler.get_similarity_ema() is not None:

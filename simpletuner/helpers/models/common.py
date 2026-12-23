@@ -6903,6 +6903,7 @@ class ImageModelFoundation(ImagePromptUpsamplingMixin, PipelineSupportMixin, Vae
                 latents=prepared_batch.get("latents"),
                 vae=self.get_vae(),
                 frame_features=crepa_frame_features,
+                sigmas=prepared_batch.get("mixflow_interpolation_sigmas", prepared_batch.get("sigmas")),
                 step=StateTracker.get_global_step(),
             )
             if crepa_loss is not None:

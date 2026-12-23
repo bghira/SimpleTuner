@@ -1061,6 +1061,7 @@ class HDiTPlusTests(unittest.TestCase):
             crepa_block_index=0,
             crepa_encoder_image_size=112,
             crepa_lambda=0.2,
+            crepa_sigma_scaling=True,
             weight_dtype=torch.float32,
             controlnet=False,
         )
@@ -1109,6 +1110,7 @@ class HDiTPlusTests(unittest.TestCase):
             loss, logs = foundation.auxiliary_loss(output, batch, loss)
         self.assertEqual(foundation.crepa_regularizer.encoder.last_frame_shape, (98, 140))
         self.assertIn("crepa_loss", logs)
+        self.assertAlmostEqual(logs["crepa_weight"], 0.02)
         loss.backward()
         self.assertTrue(torch.isfinite(loss))
         self.assertTrue(torch.isfinite(projected.grad).all())
