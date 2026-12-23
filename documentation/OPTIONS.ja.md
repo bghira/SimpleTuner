@@ -1369,7 +1369,11 @@ LTX-2 audio latents の validation 用に任意で指定する個別 CFG guidanc
 
 µP のベース形状を設定した BF16 モデルでは、`--optimizer=adamw_bf16 --optimizer_config=mup=true` を指定すると、幅に応じて更新量を調整し、確率的丸めと補償和を使用します。 µP スケーリングを適用した PyTorch の AdamW を使用するには、`--optimizer=mup-adamw` を指定します。
 
-NVIDIA CUDA と Triton の環境では、`--optimizer=adamw_bf16 --optimizer_config=mup=true,fused=true` でテンソルごとの更新処理を融合できます。パラメータ、勾配、オプティマイザの状態には、同じ GPU 上の連続した BF16 テンソルが必要です。µP を使わないモデルでは `mup=true` を省略します。融合は既定で無効で、既存のチェックポイントから再開できます。どのランクも使わなかったエキスパートでは、`--set_grads_to_none` によりモーメント、重み減衰、ステップ数の更新も省略されます。これは融合とは独立に学習動作を変えます。
+ネイティブ BF16 と Triton が使える NVIDIA GPU では、`mup=true` を指定すると `adamw_bf16` が条件を満たす更新を自動的に融合します。パラメータ、勾配、オプティマイザの状態が同じ GPU 上の連続した BF16 テンソルであることが条件です。それ以外の更新には通常の処理を使います。µP を使わない場合、融合は既定で無効です。
+
+融合を無効にするには `--optimizer_config=mup=true,fused=false` を指定します。`fused=true` にすると、µP の有無にかかわらず、勾配を持つすべてのパラメータで融合が必須になります。オプティマイザのチェックポイントから再開するときにも変更できます。
+
+どのランクも使わなかったエキスパートでは、`--set_grads_to_none` によりモーメント、重み減衰、ステップ数の更新も省略されます。これは融合とは独立に学習動作を変えます。
 
 ### `--optimizer_config`
 

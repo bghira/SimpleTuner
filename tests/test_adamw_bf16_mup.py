@@ -1,10 +1,12 @@
 import copy
+import sys
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import torch
 
+from simpletuner.helpers.training.optimizers import adamw_bfloat16
 from simpletuner.helpers.training.optimizers.adamw_bfloat16 import AdamWBF16
 
 
@@ -60,21 +62,24 @@ class AdamWBF16MuPTests(unittest.TestCase):
             self.assertEqual(state["accumulated_decay"], reference.state[manual]["accumulated_decay"])
         self.assertFalse(torch.equal(matrix, torch.ones_like(matrix)))
 
-    def test_registered_optimizers_agree_on_width_scaling(self):
+    def registered_optimizer(self, params, name, config):
         from simpletuner.helpers.training.optimizer_param import optimizer_parameters
 
+        args = SimpleNamespace(
+            optimizer=name,
+            optimizer_config=config,
+            optimizer_beta1=None,
+            optimizer_beta2=None,
+            optimizer_release_gradients=False,
+        )
+        cls, details = optimizer_parameters(name, args)
+        return cls(params, lr=0.01, **details["default_settings"])
+
+    def test_registered_optimizers_agree_on_width_scaling(self):
         params = [self.parameter(n, w) for n, w in [(2, 2), (2, 4), (1, 2)]]
         rates = []
         for name, config in [("mup-adamw", None), ("adamw_bf16", "mup=true")]:
-            args = SimpleNamespace(
-                optimizer=name,
-                optimizer_config=config,
-                optimizer_beta1=None,
-                optimizer_beta2=None,
-                optimizer_release_gradients=False,
-            )
-            optimizer_cls, details = optimizer_parameters(name, args)
-            optimizer = optimizer_cls(params, lr=0.01, **details["default_settings"])
+            optimizer = self.registered_optimizer(params, name, config)
             rates.append({id(p): (g["lr"], g["weight_decay"]) for g in optimizer.param_groups for p in g["params"]})
         self.assertEqual(rates[0], rates[1])
 
@@ -87,6 +92,59 @@ class AdamWBF16MuPTests(unittest.TestCase):
                 optimizer.add_param_group({"params": [param]})
             self.assertEqual(len(optimizer.param_groups), 1)
 
+    def test_config_selects_automatic_mup_fusion_and_explicit_overrides(self):
+        for config, expected in [
+            ("mup=true", True),
+            ("mup=true,fused=false", False),
+            ("mup=false", False),
+            ("fused=true", True),
+        ]:
+            with self.subTest(config=config):
+                p = self.parameter(2, 2)
+                opt = self.registered_optimizer([p], "adamw_bf16", config)
+                p.grad = torch.ones_like(p)
+                kernel = Mock()
+                with (
+                    patch.object(adamw_bfloat16, "_supports_fusion", return_value=True),
+                    patch.dict(sys.modules, {f"{adamw_bfloat16.__name__}.fused": kernel}),
+                ):
+                    opt.step()
+                self.assertEqual(kernel.fused_step.call_count, int(expected))
+
+    def test_auto_fusion_rechecks_active_gradients_and_restored_state(self):
+        eligible, strided, plain = [self.parameter(2, 2) for _ in range(3)]
+        opt = AdamWBF16([{"params": [eligible, strided], "mup": True}, {"params": [plain]}], fused=False)
+        for p in (eligible, strided, plain):
+            p.grad = torch.ones_like(p)
+        opt.step()
+        saved = copy.deepcopy(opt.state_dict())
+        opt = AdamWBF16([{"params": [eligible, strided], "mup": True}, {"params": [plain]}])
+        opt.load_state_dict(saved)
+        self.assertIsNone(opt.fused)
+        strided.grad = strided.grad.T
+        with patch.object(adamw_bfloat16, "_supports_fusion", return_value=True):
+            self.assertEqual(opt._fused_parameters(), {eligible})
+            strided.grad = strided.grad.contiguous()
+            eligible.grad = None
+            self.assertEqual(opt._fused_parameters(), {strided})
+            opt.state[strided]["shift"] = opt.state[strided]["shift"].T
+            self.assertFalse(opt._fused_parameters())
+
+    def test_fused_preflight_checks_all_state_before_updating_any_parameter(self):
+        first, last = self.parameter(2, 2), self.parameter(2, 2)
+        for p in (first, last):
+            p.grad = torch.ones_like(p)
+        eager = AdamWBF16([first, last], mup=True, fused=False)
+        eager.step()
+        opt = AdamWBF16([first, last], mup=True, fused=True)
+        opt.load_state_dict(copy.deepcopy(eager.state_dict()))
+        opt.state[last]["exp_avg"] = opt.state[last]["exp_avg"].T
+        with patch.object(adamw_bfloat16, "_supports_fusion", return_value=True):
+            with self.assertRaisesRegex(ValueError, "contiguous BF16"):
+                opt.step()
+        self.assertEqual(opt.state[first]["step"], 1)
+        self.assertEqual(opt.state[last]["step"], 1)
+
     def test_fused_cpu_rejected_before_mutating_state(self):
         param = self.parameter(2, 2)
         opt = AdamWBF16([param], mup=True, fused=True)
@@ -96,7 +154,10 @@ class AdamWBF16MuPTests(unittest.TestCase):
         self.assertFalse(opt.state)
         self.assertTrue(copy.deepcopy(opt).fused)
 
-    @unittest.skipUnless(torch.cuda.is_available() and torch.version.cuda, "Requires NVIDIA CUDA")
+    @unittest.skipUnless(
+        torch.cuda.is_available() and adamw_bfloat16._supports_fusion(torch.device("cuda")),
+        "Requires NVIDIA CUDA, native BF16 and Triton",
+    )
     def test_fused_cuda_matches_eager_with_skips_decay_and_resume(self):
         with torch.random.fork_rng():
             torch.manual_seed(51)
@@ -105,18 +166,19 @@ class AdamWBF16MuPTests(unittest.TestCase):
             for values in (params, fused_params):
                 for i, p in enumerate(values):
                     p.infshape = self.parameter(2 if i else 1, 2).infshape
-            eager = AdamWBF16(params, lr=0.002, weight_decay=1.5, mup=True)
-            fused = AdamWBF16(fused_params, lr=0.002, weight_decay=1.5, mup=True, fused=True)
+            eager = AdamWBF16(params, lr=0.002, weight_decay=1.5, mup=True, fused=False)
+            fused = AdamWBF16(fused_params, lr=0.002, weight_decay=1.5, mup=True)
             for step in range(6):
                 if step == 3:
                     fused.load_state_dict(copy.deepcopy(eager.state_dict()))
-                    self.assertTrue(fused.fused)
+                    self.assertIsNone(fused.fused)
                 for i, (p, q) in enumerate(zip(params, fused_params)):
                     if step == i:
                         p.grad = q.grad = None
                     else:
                         p.grad = torch.randn_like(p) * (1e-4 if step % 2 else 0.25)
                         q.grad = p.grad.clone()
+                self.assertEqual(fused._fused_parameters(), {p for p in fused_params if p.grad is not None})
                 rng = torch.cuda.get_rng_state()
                 eager.step(zero_grad=step % 2 == 1)
                 fused.step(zero_grad=step % 2 == 1)

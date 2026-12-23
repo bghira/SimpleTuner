@@ -71,10 +71,6 @@ def _update(
 
 def fused_step(p, grad, state, seed, beta1, beta2, lr, eps, decay, zero_grad):
     tensors = (p, grad, state["shift"], state["exp_avg"], state["exp_avg_sq"])
-    if not all(
-        t.is_contiguous() and t.dtype == p.dtype and t.device == p.device and t.shape == p.shape for t in tensors[2:]
-    ):
-        raise ValueError("Fused AdamWBF16 requires contiguous state matching its parameter.")
     n = p.numel()
     if not n:
         return
