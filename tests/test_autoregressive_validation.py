@@ -203,6 +203,27 @@ class AutoregressiveValidationTests(unittest.TestCase):
         self.assertTrue(payload["data"]["done"])
         self.assertEqual(payload["data"]["finish_reason"], "stop")
 
+    def test_text_eta_reuses_completed_prompts_and_clears_on_failure(self):
+        validation = TextValidation(self.accelerator, self.model, self.args, [SimpleNamespace(prompt="Hello")])
+        self.model.generate_validation_text = Mock()
+        with (
+            patch.object(StateTracker, "get_webhook_handler") as get_webhook,
+            patch("simpletuner.helpers.training.validation.time") as clock,
+        ):
+            clock.monotonic.side_effect = [0, 12, 300, 312]
+            validation.run_validations(force_evaluation=True)
+            with (
+                patch.object(Path, "write_text", side_effect=OSError("disk full")),
+                self.assertRaisesRegex(OSError, "disk full"),
+            ):
+                validation.run_validations(force_evaluation=True)
+        start, end, complete, restart, _, failure = get_webhook.return_value.send_lifecycle_stage.call_args_list
+        self.assertIsNone(start.kwargs["eta_seconds"])
+        self.assertEqual(end.kwargs["progress_metrics"], {"prompts_completed": 1, "prompts_total": 1})
+        self.assertEqual(complete.args[-1], "completed")
+        self.assertEqual(restart.kwargs["eta_seconds"], 12)
+        self.assertEqual(failure.args[-1], "failed")
+
     def test_text_generation_interval_final_artifact_and_exception_cleanup(self):
         self.args.validation_preview_steps = 3
         validation = TextValidation(self.accelerator, self.model, self.args, [SimpleNamespace(prompt="Hello")])

@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 import torch
 
 from simpletuner.helpers.models.common import AudioModelFoundation
-from simpletuner.helpers.training.validation import Validation, _ValidationWorkItem
+from simpletuner.helpers.training.validation import Validation, ValidationPromptProgress, _ValidationWorkItem
 
 
 def _validation_for_rank(rank: int, *, world_size: int = 8):
@@ -156,8 +156,14 @@ class ValidationContextParallelTests(unittest.TestCase):
             patch("simpletuner.helpers.training.validation.validation_audio.log_audio_to_webhook"),
             patch("simpletuner.helpers.training.validation.validation_audio.log_audio_to_trackers"),
         ):
-            validation.process_prompts(validation_type="intermediary")
+            webhook = MagicMock()
+            progress = ValidationPromptProgress(webhook, 2, validation._prompt_durations)
+            validation.process_prompts(validation_type="intermediary", progress=progress)
 
+        self.assertEqual(
+            [c.kwargs["progress_metrics"]["prompts_completed"] for c in webhook.send_lifecycle_stage.call_args_list],
+            [0, 1, 2],
+        )
         self.assertEqual(sorted(validation.validation_audios.keys()), ["song_0", "song_1"])
         torch.testing.assert_close(validation.validation_audios["song_0"][0], torch.zeros(1, 4))
         torch.testing.assert_close(validation.validation_audios["song_1"][0], torch.ones(1, 4))

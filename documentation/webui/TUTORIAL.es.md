@@ -351,6 +351,8 @@ Despliega **Training Events** al pie de la página. Cuando lleguen registros de 
 
 Durante la validación, **Training step** indica qué paso del entrenamiento se está validando. **Validation step** y la barra de progreso muestran el avance de la generación de muestras.
 
+La notificación de validación muestra los prompts completados, el total y el porcentaje global. Cada prompt se cuenta una vez por ejecución de adaptador cuando se completan todas sus resoluciones. El tiempo restante se estima a partir de los últimos cinco prompts completos, incluidas las rondas anteriores de la misma sesión. La cuenta atrás comienza cuando termina el primer prompt y continúa al reiniciarse los pasos de muestreo con otra resolución.
+
 [![Eventos de validación filtrados por el worker studio-gpu](screenshots/training-events-worker.png)](screenshots/training-events-worker.png)
 
 Para ver las imágenes guardadas, abre la [galería de validación](#validaciones-del-modelo) del checkpoint. En la terminal, `simpletuner monitor JOB_ID` muestra los registros, las validaciones y la configuración del dataset de ese trabajo.

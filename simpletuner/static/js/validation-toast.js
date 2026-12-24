@@ -5,6 +5,18 @@ function setupValidationToast(manager) {
     let progress;
     let timer;
 
+    function formatEta(seconds) {
+        if (seconds >= 3600) return window.UIHelpers.formatDuration(seconds);
+        if (seconds >= 60) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+        return `${seconds}s`;
+    }
+
+    function countdown(eta, deadline) {
+        const seconds = deadline ? Math.ceil((deadline - Date.now()) / 1000) : 0;
+        eta.textContent = seconds > 0 ? `ETA ${formatEta(seconds)}` : 'Estimating ETA…';
+        if (seconds > 0 && toast.isConnected) timer = setTimeout(() => countdown(eta, deadline), 1000);
+    }
+
     function render(completed) {
         clearTimeout(timer);
         if (!active.size && !completed) {
@@ -34,16 +46,47 @@ function setupValidationToast(manager) {
             }, 3000);
             return;
         }
+        if (active.size > 1) {
+            message.textContent = `Validating ${active.size} runs…`;
+            progress.removeAttribute('value');
+            return;
+        }
         const [sample] = active.values();
-        message.textContent = active.size > 1 ? `Validating ${active.size} runs…`
-            : sample.total ? `Validation step ${sample.current} / ${sample.total}` : 'Running validation…';
-        if (active.size === 1 && sample.percent != null) progress.value = sample.percent;
+        const step = sample.total ? `Validation step ${sample.current} / ${sample.total}` : 'Running validation…';
+        if (sample.prompts) {
+            const {completed, total} = sample.prompts;
+            const percent = Math.floor(100 * completed / total);
+            const noun = total === 1 ? 'prompt' : 'prompts';
+            message.textContent = `${completed} / ${total} ${noun} complete · ${percent}%`;
+            const detail = document.createElement('div');
+            detail.className = 'validation-detail';
+            if (completed === total) {
+                detail.textContent = 'Finalizing validation…';
+            } else {
+                detail.textContent = sample.total ? step : 'Running validation';
+                const eta = document.createElement('span');
+                countdown(eta, sample.deadline);
+                detail.append(eta);
+            }
+            message.append(detail);
+            progress.value = percent;
+            return;
+        }
+        message.textContent = step;
+        if (sample.percent != null) progress.value = sample.percent;
         else progress.removeAttribute('value');
     }
 
     function update(jobId, sample) {
         // A closed toast stays dismissed until the next validation starts.
         if (!active.size && !toast?.isConnected) toast = null;
+        // A preview restarts its step counter for each resolution, never the prompt ETA.
+        const previous = active.get(jobId);
+        if (sample.prompts?.eta_seconds > 0) {
+            const deadline = previous?.deadline && previous.prompts.completed === sample.prompts.completed
+                ? previous.deadline : Date.now() + sample.prompts.eta_seconds * 1000;
+            sample = { ...sample, deadline };
+        }
         active.set(jobId, sample);
         render(false);
     }

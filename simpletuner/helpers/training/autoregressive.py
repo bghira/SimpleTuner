@@ -15,7 +15,9 @@ from simpletuner.helpers.training.state_tracker import StateTracker
 from simpletuner.helpers.training.validation import (
     Evaluation,
     Validation,
+    ValidationAbortedException,
     ValidationPreviewer,
+    ValidationPromptProgress,
     iter_eval_batches,
     reset_eval_datasets,
 )
@@ -183,23 +185,36 @@ class TextValidation(Validation):
         output_dir = Path(self.config.output_dir) / "validation_text"
         output_dir.mkdir(exist_ok=True, parents=True)
         samples = []
-        with evaluation_mode(self.model, self.accelerator):
-            for entry in self.validation_prompt_metadata:
-                self._check_abort()
-                stream = TextStreamer(self.preview, entry.prompt, validation_type, self._check_abort)
-                self.model.generate_validation_text(entry.prompt, stream, self.config.validation_num_inference_steps)
-                samples.append({"prompt": entry.prompt, "text": stream.text, "tokens": len(stream.tokens)})
-        path = output_dir / f"{self.global_step}-{validation_type}.json"
-        path.write_text(json.dumps(samples, indent=2, ensure_ascii=False), encoding="utf-8")
-        logger.info("Saved %d text validation samples to %s", len(samples), path)
-        self.preview.send_preview(
-            {
-                "type": "training.validation",
-                "title": "Text validation complete",
-                "message": f"Generated {len(samples)} text sample(s) at step {self.global_step}",
-                "data": {"global_step": self.global_step, "samples": samples},
-            }
-        )
+        webhook = StateTracker.get_webhook_handler()
+        prompts = self.validation_prompt_metadata
+        if webhook:
+            progress = ValidationPromptProgress(webhook, len(prompts), self._prompt_durations)
+            prompts = progress.track(prompts)
+        try:
+            with evaluation_mode(self.model, self.accelerator):
+                for entry in prompts:
+                    self._check_abort()
+                    stream = TextStreamer(self.preview, entry.prompt, validation_type, self._check_abort)
+                    self.model.generate_validation_text(entry.prompt, stream, self.config.validation_num_inference_steps)
+                    samples.append({"prompt": entry.prompt, "text": stream.text, "tokens": len(stream.tokens)})
+            path = output_dir / f"{self.global_step}-{validation_type}.json"
+            path.write_text(json.dumps(samples, indent=2, ensure_ascii=False), encoding="utf-8")
+            logger.info("Saved %d text validation samples to %s", len(samples), path)
+            self.preview.send_preview(
+                {
+                    "type": "training.validation",
+                    "title": "Text validation complete",
+                    "message": f"Generated {len(samples)} text sample(s) at step {self.global_step}",
+                    "data": {"global_step": self.global_step, "samples": samples},
+                }
+            )
+        except Exception as error:
+            if webhook:
+                status = "cancelled" if isinstance(error, ValidationAbortedException) else "failed"
+                webhook.send_lifecycle_stage("validation", "Running Validation", status)
+            raise
+        if webhook:
+            webhook.send_lifecycle_stage("validation", "Running Validation", "completed")
         if self._pending_epoch_validation is not None:
             self._epoch_validations_completed.add(self._pending_epoch_validation)
             self._pending_epoch_validation = None

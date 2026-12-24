@@ -353,6 +353,8 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 验证期间，**Training step** 表示正在验证的训练步，**Validation step** 和进度条显示样本生成进度。
 
+验证通知会显示已完成的提示词数、总数和整体完成百分比。每轮适配器运行中，一个提示词的所有分辨率都生成完毕后才计为完成一次。剩余时间根据最近最多五个完整提示词的耗时估算，包括同一会话中之前轮次的数据。第一个提示词完成后开始倒计时，切换分辨率导致采样步数重新计数时，倒计时不会重置。
+
 [![按 studio-gpu 筛选后的验证日志](screenshots/training-events-worker.png)](screenshots/training-events-worker.png)
 
 要查看已保存的图像，请打开检查点的[验证图库](#tutorial-validations)。在终端运行 `simpletuner monitor JOB_ID` 可查看该作业的日志、验证输出和数据集配置。

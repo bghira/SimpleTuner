@@ -10454,8 +10454,8 @@ class ToastNotificationsTestCase(_TrainerPageMixin, WebUITestCase):
                     timeout=5,
                 ).raise_for_status()
 
-            def stage(status):
-                report("lifecycle.stage", stage={"key": "validation", "status": status})
+            def stage(status, **progress):
+                report("lifecycle.stage", stage={"key": "validation", "status": status, "progress": progress})
 
             stage("running")
             toast = wait.until(EC.visibility_of_element_located(locator))
@@ -10474,8 +10474,27 @@ class ToastNotificationsTestCase(_TrainerPageMixin, WebUITestCase):
             self.assertEqual(driver.find_elements(*locator), [toast])
             wait.until(EC.staleness_of(toast))
 
-            stage("running")
+            stage("running", metrics={"prompts_completed": 0, "prompts_total": 4})
             toast = wait.until(EC.visibility_of_element_located(locator))
+            bar = toast.find_element(By.TAG_NAME, "progress")
+            wait.until(lambda _: "0 / 4 prompts complete · 0%" in toast.text)
+            self.assertIn("Estimating ETA", toast.text)
+            stage("running", metrics={"prompts_completed": 1, "prompts_total": 4}, eta_seconds=95)
+            wait.until(lambda _: "1 / 4 prompts complete · 25%" in toast.text)
+            self.assertIn("ETA 1m", toast.text)
+            for size, current in ((512, 10), (1024, 1)):
+                report("validation.image", data={"step": current, "total_steps": 10, "resolution": [size, size]})
+                wait.until(lambda _: f"Validation step {current} / 10" in toast.text)
+                self.assertEqual(bar.get_property("value"), 25)
+                self.assertIn("ETA 1m", toast.text)
+            stage("running", metrics={"prompts_completed": 4, "prompts_total": 4}, eta_seconds=0)
+            wait.until(lambda _: "4 / 4 prompts complete · 100%" in toast.text)
+            self.assertNotIn("ETA", toast.text)
+            stage("completed")
+            wait.until(lambda _: "Validation completed" in toast.text)
+
+            stage("running")
+            wait.until(lambda _: "Running validation" in toast.text)
             toast.find_element(By.CLASS_NAME, "btn-close").click()
             stage("running")
             stage("completed")
@@ -10506,6 +10525,20 @@ class ToastNotificationsTestCase(_TrainerPageMixin, WebUITestCase):
             worker_snapshot("running", {"current": 1, "total": 4, "percent": 25})
             toast = wait.until(EC.visibility_of_element_located(locator))
             self.assertEqual(toast.find_element(By.TAG_NAME, "progress").get_property("value"), 25)
+            worker_snapshot(
+                "running",
+                {"current": 1, "total": 4, "percent": 25, "prompts": {"completed": 2, "total": 4, "eta_seconds": 45}},
+            )
+            self.assertIn("2 / 4 prompts complete · 50%", toast.text)
+            self.assertIn("Validation step 1 / 4", toast.text)
+            self.assertRegex(toast.text, r"ETA 4\ds")
+            wait.until(lambda _: "ETA 45s" not in toast.text)
+            worker_snapshot(
+                "running",
+                {"current": 2, "total": 4, "percent": 50, "prompts": {"completed": 2, "total": 4, "eta_seconds": 45}},
+            )
+            self.assertNotIn("ETA 45s", toast.text)
+            self.assertEqual(toast.find_element(By.TAG_NAME, "progress").get_property("value"), 50)
             worker_snapshot("completed")
             self.assertIn("Validation completed", toast.text)
 

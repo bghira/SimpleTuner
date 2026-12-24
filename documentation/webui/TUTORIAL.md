@@ -351,6 +351,8 @@ Expand **Training Events** at the bottom of the page. When worker logs arrive, c
 
 During validation, **Training step** identifies the step being validated. **Validation step** and the progress bar track sample generation.
 
+The validation notification shows completed prompts, the total and the overall percentage. A prompt counts once per adapter run after all its resolutions finish. The ETA uses the last five complete prompt times, including earlier rounds in the same session. It appears after the first prompt finishes and keeps counting down when sampling steps restart at a new resolution.
+
 [![Training Events filtered to studio-gpu during validation](screenshots/training-events-worker.png)](screenshots/training-events-worker.png)
 
 To inspect saved images, open the checkpoint’s [validation gallery](#model-validations). From a terminal, `simpletuner monitor JOB_ID` shows the job’s logs, validation outputs and dataset configuration.

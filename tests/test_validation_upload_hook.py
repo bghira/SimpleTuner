@@ -25,6 +25,7 @@ class ValidationUploadHookTests(unittest.TestCase):
         validation.global_step = 7
         validation._pending_epoch_validation = None
         validation.validation_prompt_metadata = {"validation_prompts": ["a cat"]}
+        validation.validation_image_inputs = None
         validation.validation_video_paths = {}
         validation.validation_adapter_runs = [None]
         validation.evaluation_result = None
@@ -44,7 +45,7 @@ class ValidationUploadHookTests(unittest.TestCase):
         validation._temporary_validation_adapters = MagicMock(side_effect=lambda _: nullcontext())
         validation.process_prompts = MagicMock(side_effect=self.generate)
         self.submit = self.enterContext(patch("simpletuner.helpers.training.script_runner.submit_script"))
-        self.enterContext(
+        self.get_webhook = self.enterContext(
             patch("simpletuner.helpers.training.validation.StateTracker.get_webhook_handler", return_value=None)
         )
         self.enterContext(patch("simpletuner.helpers.training.validation.reclaim_memory"))
@@ -56,6 +57,36 @@ class ValidationUploadHookTests(unittest.TestCase):
 
     def run_validation(self, **kwargs):
         return self.validation.run_validations(step=7, force_evaluation=True, **kwargs)
+
+    def test_progress_times_whole_prompts_across_resolutions_and_adapters(self):
+        webhook = self.get_webhook.return_value = MagicMock()
+        self.validation.validation_adapter_runs = [None, None]
+        self.validation.validation_image_inputs = ["first", "second"]
+        self.validation.model.NAME = "test"
+        self.validation._use_context_parallel_validation = MagicMock(return_value=False)
+        self.validation._should_publish_validation_payloads = MagicMock(return_value=True)
+        self.validation._apply_serialised_validation_result = MagicMock()
+        self.validation._log_validations_to_trackers = MagicMock()
+        del self.validation.process_prompts
+        now = 0
+        times = iter([(1, 9), (2, 98), (1, 9), (1, 9)])
+
+        def generate(**kwargs):
+            nonlocal now
+            for seconds in next(times):
+                now += seconds
+
+        self.validation._execute_validation_work_item = generate
+        with patch("simpletuner.helpers.training.validation.time") as clock:
+            clock.monotonic.side_effect = lambda: now
+            self.run_validation()
+        stages = [c.kwargs for c in webhook.send_lifecycle_stage.call_args_list]
+        self.assertEqual(stages[-1]["stage_status"], "completed")
+        self.assertEqual(
+            [stage["progress_metrics"] for stage in stages[1:-1]],
+            [{"prompts_completed": n, "prompts_total": 4} for n in range(5)],
+        )
+        self.assertEqual([stage["eta_seconds"] for stage in stages[1:-1]], [None, 30, 20, 10, 0])
 
     def test_sample_timing_only_fires_once_for_a_round_with_generated_media(self):
         sampled = MagicMock()
