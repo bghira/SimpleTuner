@@ -195,7 +195,7 @@ base_deps = [
     "datasets>=3.0.1",
     "wandb>=0.21.0",
     "requests>=2.32.4",
-    "pillow>=11.3.0",
+    "pillow>=13.0.0",
     "trainingsample==0.5.1",
     "accelerate>=1.15.0",
     "filelock>=3.16.1",
