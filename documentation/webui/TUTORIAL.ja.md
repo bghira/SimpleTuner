@@ -351,6 +351,8 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 ページ下部の **Training Events** を開きます。ワーカーのログが届いたら **Worker** で名前を選ぶと、そのマシンのログだけを追えます。**Training Progress** は見出しの矢印で折りたためます。
 
+検証中は、**Training step** に検証対象の学習ステップが表示されます。**Validation step** と進捗バーでサンプル生成の進み具合を確認できます。
+
 [![検証中の studio-gpu のイベントに絞ったログ](screenshots/training-events-worker.png)](screenshots/training-events-worker.png)
 
 保存済みの画像はチェックポイントの[検証ギャラリー](#tutorial-validations)で確認できます。端末では `simpletuner monitor JOB_ID` でジョブのログ、検証出力、データセット設定を確認できます。

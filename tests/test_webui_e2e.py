@@ -2909,12 +2909,13 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
             timeout=5,
         ).raise_for_status()
 
-    def finish_progress_report(self, job_id):
+    def report_callback(self, job_id, kind, **payload):
         requests.post(
-            f"{self.base_url}/callback",
-            json={"type": "training.status", "job_id": job_id, "data": {"status": "completed"}},
-            timeout=5,
+            f"{self.base_url}/callback", json={"job_id": job_id, "type": kind, **payload}, timeout=5
         ).raise_for_status()
+
+    def finish_progress_report(self, job_id):
+        self.report_callback(job_id, "training.status", data={"status": "completed"})
 
     def assert_worker_row_uses_theme(self, driver, row):
         colors = driver.execute_script(
@@ -4134,16 +4135,33 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
 
         self.for_each_browser("manual_training_target", scenario)
 
+    def test_validation_only_shows_reported_training_step_and_total(self):
+        def scenario(driver, browser):
+            job = f"validation-start-{browser}"
+            self.addCleanup(self.finish_progress_report, job)
+
+            validation = {"key": "validation", "status": "running"}
+            self.report_callback(job, "lifecycle.stage", stage=validation)
+            driver.get(f"{self.base_url}/web")
+            row = (By.CSS_SELECTOR, f'.training-run[aria-label="{job}"]')
+            wait = WebDriverWait(driver, 20)
+            wait.until(EC.text_to_be_present_in_element(row, "Running validation…"))
+            self.assertNotIn("Training step", driver.find_element(*row).text)
+
+            self.report_callback(job, "training.progress", progress={"current": 250})
+            wait.until(EC.text_to_be_present_in_element(row, "Step 250"))
+            self.assertNotIn("Step 250 /", driver.find_element(*row).text)
+            self.report_callback(job, "lifecycle.stage", stage=validation)
+            wait.until(EC.text_to_be_present_in_element(row, "Training step 250"))
+            self.assertNotIn("Training step 250 /", driver.find_element(*row).text)
+
+        self.for_each_browser("validation_partial_progress", scenario)
+
     def test_interleaved_workers_survive_reload_and_terminal_status(self):
         from datetime import datetime, timezone
 
         def report(job, status, progress, **data):
-            response = requests.post(
-                f"{self.base_url}/callback",
-                json={"type": "training.status", "job_id": job, "data": {"status": status, **data}, "progress": progress},
-                timeout=5,
-            )
-            response.raise_for_status()
+            self.report_callback(job, "training.status", data={"status": status, **data}, progress=progress)
 
         def scenario(driver, browser):
             first, second = f"l40s-{browser}", f"h200-{browser}"
@@ -4154,9 +4172,7 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
             headers = {"X-Worker-Token": second + "-token"}
 
             def callback(kind, **payload):
-                requests.post(
-                    f"{self.base_url}/callback", json={"job_id": first, "type": kind, **payload}, timeout=5
-                ).raise_for_status()
+                self.report_callback(first, kind, **payload)
 
             callback(
                 "lifecycle.stage", stage={"key": "init_text_encoder", "label": "Loading text encoder", "status": "running"}
@@ -4243,11 +4259,14 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
             wait.until(lambda _: "Running validation…" in row(first).text)
             self.assertIsNone(row(first).find_element(By.TAG_NAME, "progress").get_dom_attribute("value"))
             self.assertNotIn("Loss", row(first).text)
+            self.assertIn("Training step 7 / 10", row(first).text)
             callback("validation.image", data={"step": 3, "step_label": "3/10"})
             wait.until(lambda _: "Validation step 3 / 10" in row(first).text)
+            self.assertIn("Training step 7 / 10", row(first).text)
             self.assertIn("30%", row(first).text)
             driver.refresh()
             wait.until(lambda _: "Validation step 3 / 10" in row(first).text)
+            self.assertIn("Training step 7 / 10", row(first).text)
             self.assertIn("Step 0 / 200", row(second).text)
 
             def worker_validation(status, **progress):
@@ -4266,11 +4285,15 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
 
             worker_validation("running", current=2, total=4)
             wait.until(lambda _: "Validation step 2 / 4" in row(second).text)
+            self.assertIn("Training step 0 / 200", row(second).text)
+            self.assertIn("Training step 7 / 10", row(first).text)
             callback("lifecycle.stage", stage={"key": "validation", "status": "completed"})
             wait.until(lambda _: "Step 7 / 10" in row(first).text)
+            self.assertNotIn("Validation step", row(first).text)
             self.assertIn("50%", row(second).text)
             worker_validation("cancelled")
             wait.until(lambda _: "Step 0 / 200" in row(second).text)
+            self.assertNotIn("Validation step", row(second).text)
             report(first, "running", {"current": 8, "total": 10})
             wait.until(lambda _: "80%" in row(first).text)
             driver.refresh()

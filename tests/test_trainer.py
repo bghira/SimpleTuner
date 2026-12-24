@@ -1280,17 +1280,27 @@ class TestTrainer(unittest.TestCase):
 
     def test_run_startup_validation_uses_restored_global_step(self):
         trainer = object.__new__(Trainer)
-        trainer.config = SimpleNamespace(validation_on_startup=True)
+        trainer.config = SimpleNamespace(validation_on_startup=True, max_train_steps=1000)
         trainer.validation = MagicMock()
         trainer.state = {"global_step": 500}
-        trainer._run_intermediary_validation = MagicMock(return_value=True)
+        trainer.job_id = "resumed"
+        trainer.accelerator = SimpleNamespace(is_main_process=True)
+        trainer.webhook_handler = Mock()
+        calls = Mock()
+        trainer._emit_event = calls.report
+        trainer._run_intermediary_validation = calls.validate
+        calls.validate.return_value = True
 
         with patch("simpletuner.helpers.training.trainer.logger.info") as log_info:
             result = trainer.run_startup_validation()
 
         self.assertTrue(result)
         log_info.assert_called_once_with("Running startup validation at restored global step %d.", 500)
-        trainer._run_intermediary_validation.assert_called_once_with(500, manual_validation_requested=True)
+        self.assertEqual([item[0] for item in calls.mock_calls], ["report", "validate"])
+        event = calls.report.call_args.args[0]
+        self.assertEqual(event["job_id"], "resumed")
+        self.assertEqual(event["progress"], {"current": 500, "total": 1000})
+        calls.validate.assert_called_once_with(500, manual_validation_requested=True)
 
     def test_run_startup_validation_is_disabled_by_default(self):
         trainer = object.__new__(Trainer)
@@ -1307,6 +1317,7 @@ class TestTrainer(unittest.TestCase):
         trainer = object.__new__(Trainer)
         trainer.config = SimpleNamespace(validation_on_startup=True)
         trainer.validation = MagicMock()
+        trainer.webhook_handler = None
         trainer.state = {"global_step": None}
         trainer._run_intermediary_validation = MagicMock(return_value=True)
 

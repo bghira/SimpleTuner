@@ -349,6 +349,8 @@ En **Basic → Easy Mode**, revisa **Dataset and checkpoints**. Para completar l
 
 Despliega **Training Events** al pie de la página. Cuando lleguen registros de workers, elige un nombre en **Worker** para seguir esa máquina. Puedes plegar **Training Progress** con la flecha de su cabecera.
 
+Durante la validación, **Training step** indica qué paso del entrenamiento se está validando. **Validation step** y la barra de progreso muestran el avance de la generación de muestras.
+
 [![Eventos de validación filtrados por el worker studio-gpu](screenshots/training-events-worker.png)](screenshots/training-events-worker.png)
 
 Para ver las imágenes guardadas, abre la [galería de validación](#validaciones-del-modelo) del checkpoint. En la terminal, `simpletuner monitor JOB_ID` muestra los registros, las validaciones y la configuración del dataset de ese trabajo.
