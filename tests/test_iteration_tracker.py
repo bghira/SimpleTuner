@@ -55,6 +55,29 @@ class IterationTrackerTestCase(unittest.TestCase):
         resumed.mark_start(30)
         self.assertEqual(resumed.record_validation(40), {})
 
+    def test_pauses_preserve_training_time_before_and_after_interrupted_validation(self):
+        clock = FakeClock()
+        tracker = IterationTracker(time_source=clock)
+        with tracker.pause_training():
+            clock.advance(60)
+        tracker.mark_start(100)
+        clock.advance(1)
+        with tracker.pause_training():
+            clock.advance(90)
+        clock.advance(2)
+        with self.assertRaisesRegex(RuntimeError, "cancelled"):
+            with tracker.pause_training():
+                clock.advance(300)
+                raise RuntimeError("cancelled")
+        clock.advance(3)
+        tracker.record_step(101)
+
+        metrics = tracker.iteration_metrics()
+        for key in ("iteration_step_time_seconds", "step_speed_seconds", "seconds_per_step"):
+            self.assertEqual(metrics[key], 6)
+        self.assertEqual(metrics["iterations_per_minute_overall"], 10)
+        self.assertEqual(tracker.estimate_eta(101, 103), 12)
+
     def test_eta_falls_back_to_overall_rate(self):
         clock = FakeClock()
         tracker = IterationTracker(windows=(5,), time_source=clock)

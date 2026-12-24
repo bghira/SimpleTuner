@@ -5,8 +5,9 @@ from __future__ import annotations
 import math
 import time
 from collections import deque
+from contextlib import contextmanager
 from statistics import median
-from typing import Callable, Deque, Iterable, Sequence
+from typing import Callable, Deque, Iterator, Sequence
 
 
 class IterationTracker:
@@ -28,6 +29,7 @@ class IterationTracker:
         self._windows: tuple[int, ...] = tuple(cleaned_windows)
         self._max_window_seconds: float = float(self._windows[-1] * 60)
         self._history: Deque[tuple[float, float]] = deque()
+        self._paused_seconds = 0.0
         self._training_started_at: float | None = None
         self._starting_step = 0.0
         self._last_timestamp: float | None = None
@@ -37,17 +39,29 @@ class IterationTracker:
         self.validation_metrics: dict[str, float] = {}
         self._time_source: Callable[[], float] = time_source or time.monotonic
 
+    @contextmanager
+    def pause_training(self) -> Iterator[None]:
+        """Exclude validation from step timing while sample intervals keep wall time."""
+        start = self._time_source()
+        try:
+            yield
+        finally:
+            self._paused_seconds += self._time_source() - start
+
+    def _training_time(self) -> float:
+        return self._time_source() - self._paused_seconds
+
     def mark_start(self, global_step: float | int = 0) -> None:
         """Record the timestamp and step when training begins or resumes."""
         if self._training_started_at is None:
-            now = self._time_source()
+            now = self._training_time()
             self._starting_step = float(global_step)
             self._training_started_at = now
             self._last_timestamp = now
 
     def record_step(self, global_step: float | int) -> None:
         """Add a completed global step to the timing history."""
-        now = self._time_source()
+        now = self._training_time()
         if self._training_started_at is None:
             self._training_started_at = now
         if self._last_timestamp is not None:

@@ -6894,6 +6894,23 @@ class Trainer:
         if self.webhook_handler is not None:
             self.webhook_handler.report_worker_validation_metrics(global_step, metrics)
 
+    @contextmanager
+    def _validation_mode(self, *, sampling: bool):
+        with self.iteration_tracker.pause_training():
+            self.mark_optimizer_eval()
+            if sampling:
+                AttentionBackendController.apply(self.config, AttentionPhase.EVAL)
+                if not isinstance(self.validation, TextValidation):
+                    self.disable_gradient_checkpointing()
+            try:
+                yield
+            finally:
+                if sampling:
+                    AttentionBackendController.apply(self.config, AttentionPhase.TRAIN)
+                    if not isinstance(self.validation, TextValidation):
+                        self.enable_gradient_checkpointing()
+                self.mark_optimizer_train()
+
     def _run_intermediary_validation(
         self,
         step: int,
@@ -6905,34 +6922,22 @@ class Trainer:
             return False
 
         should_validate = manual_validation_requested or self.validation.would_validate(step=step, epoch_end=epoch_end)
-        if should_validate:
-            self.mark_optimizer_eval()
-            AttentionBackendController.apply(self.config, AttentionPhase.EVAL)
-            if not isinstance(self.validation, TextValidation):
-                self.disable_gradient_checkpointing()
+        with self._validation_mode(sampling=True) if should_validate else nullcontext():
+            try:
+                self.validation.run_validations(
+                    validation_type="intermediary",
+                    step=step,
+                    force_evaluation=manual_validation_requested,
+                    epoch_end=epoch_end,
+                    on_samples_generated=self._record_validation_samples,
+                )
+            except Exception as error:
+                from simpletuner.helpers.training.validation import ValidationAbortedException
 
-        try:
-            self.validation.run_validations(
-                validation_type="intermediary",
-                step=step,
-                force_evaluation=manual_validation_requested,
-                epoch_end=epoch_end,
-                on_samples_generated=self._record_validation_samples,
-            )
-        except Exception as error:
-            from simpletuner.helpers.training.validation import ValidationAbortedException
-
-            if isinstance(error, ValidationAbortedException):
-                raise
-            root_logger = logging.getLogger()
-            root_logger.exception(f"Validation run failed at step {step}: {error}")
-
-        finally:
-            if should_validate:
-                AttentionBackendController.apply(self.config, AttentionPhase.TRAIN)
-                if not isinstance(self.validation, TextValidation):
-                    self.enable_gradient_checkpointing()
-                self.mark_optimizer_train()
+                if isinstance(error, ValidationAbortedException):
+                    raise
+                root_logger = logging.getLogger()
+                root_logger.exception(f"Validation run failed at step {step}: {error}")
 
         return should_validate
 
@@ -7761,11 +7766,8 @@ class Trainer:
 
                     # here we might run eval loss calculations.
                     if self.evaluation is not None and self.evaluation.would_evaluate(self.state):
-                        self.mark_optimizer_eval()
-                        try:
+                        with self._validation_mode(sampling=False):
                             all_accumulated_losses = self._execute_eval_loss()
-                        finally:
-                            self.mark_optimizer_train()
                         if all_accumulated_losses:
                             tracker_table = self.evaluation.generate_tracker_table(
                                 all_accumulated_losses=all_accumulated_losses
