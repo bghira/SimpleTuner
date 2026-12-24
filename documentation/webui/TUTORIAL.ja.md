@@ -353,6 +353,8 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 検証中は、**Training step** に検証対象の学習ステップが表示されます。**Validation step** と進捗バーでサンプル生成の進み具合を確認できます。
 
+検証通知には、完了したプロンプト数、総数、全体の進捗率が表示されます。アダプターの実行ごとに、すべての解像度で生成が終わったプロンプトを 1 件として数えます。残り時間の推定には、同じセッションの前回までの検証を含め、直近で完了した最大 5 件のプロンプトの所要時間を使います。最初のプロンプトが完了するとカウントダウンが始まり、解像度が変わってサンプリングのステップ数がリセットされても続きます。
+
 [![検証中の studio-gpu のイベントに絞ったログ](screenshots/training-events-worker.png)](screenshots/training-events-worker.png)
 
 保存済みの画像はチェックポイントの[検証ギャラリー](#tutorial-validations)で確認できます。端末では `simpletuner monitor JOB_ID` でジョブのログ、検証出力、データセット設定を確認できます。

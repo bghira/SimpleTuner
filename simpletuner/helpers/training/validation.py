@@ -8,12 +8,16 @@ import os
 import random
 import subprocess
 import sys
+import time
+from collections import deque
 from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from enum import Enum
+from functools import cached_property
 from io import BytesIO
 from pathlib import Path
+from statistics import median_low
 from typing import Any, Callable, Mapping, Optional, Sequence, Union
 
 import diffusers
@@ -106,10 +110,6 @@ SCHEDULER_NAME_MAP = {
     "perflow": PeRFlowScheduler,
     "twinflow": TwinFlowScheduler,
 }
-
-import logging
-import os
-import time
 
 from diffusers import AutoencoderKL, DDIMScheduler
 from diffusers.utils import is_wandb_available
@@ -1635,6 +1635,37 @@ class _PreviewMetadata:
     stage: str | None = None
 
 
+class ValidationPromptProgress:
+    """Time complete prompts, including all their resolutions, across adapter runs."""
+
+    def __init__(self, webhook, total: int, durations: deque[float]):
+        self.webhook = webhook
+        self.total = total
+        self.completed = 0
+        self.durations = durations
+
+    def report(self, workers: int) -> None:
+        remaining = math.ceil((self.total - self.completed) / workers)
+        self.webhook.send_lifecycle_stage(
+            stage_key="validation",
+            stage_label="Running Validation",
+            stage_status="running",
+            progress_metrics={"prompts_completed": self.completed, "prompts_total": self.total},
+            # A single slow prompt must not inflate the estimate when only two have finished.
+            eta_seconds=median_low(self.durations) * remaining if self.durations else None,
+        )
+
+    def track(self, prompts, workers: int = 1):
+        if self.completed == 0:
+            self.report(workers)
+        for prompt in prompts:
+            start = time.monotonic()
+            yield prompt
+            self.durations.append(time.monotonic() - start)
+            self.completed += 1
+            self.report(workers=workers)
+
+
 class ValidationPreviewer:
     """
     Streams validation previews from RGB samples or a Tiny AutoEncoder.
@@ -1871,6 +1902,11 @@ class ValidationCheckpointUnavailableError(ValueError):
 
 
 class Validation:
+    @cached_property
+    def _prompt_durations(self) -> deque[float]:
+        """Reuse recent full prompts so even single-prompt rounds get an ETA after warmup."""
+        return deque(maxlen=5)
+
     def __init__(
         self,
         accelerator,
@@ -2610,6 +2646,8 @@ class Validation:
                     if self.model.pipeline is None:
                         logger.error("Not able to run validations, we did not obtain a valid pipeline.")
                         self.validation_images = None
+                        if should_notify:
+                            webhook_handler.send_lifecycle_stage("validation", "Running Validation", "failed")
                         return self
                     self.setup_scheduler(validation_type=validation_type)
                     master_validation_images: dict = {}
@@ -2617,6 +2655,10 @@ class Validation:
                     self.validation_prompt_dict = {}
                     self.validation_video_paths.clear()
                     self.eval_scores = {}
+                    progress = None
+                    if should_notify:
+                        total = len(self.validation_image_inputs or content) * len(self.validation_adapter_runs)
+                        progress = ValidationPromptProgress(webhook_handler, total, self._prompt_durations)
                     for adapter_run in self.validation_adapter_runs:
                         self._check_abort()
                         self._log_adapter_run(adapter_run)
@@ -2626,6 +2668,7 @@ class Validation:
                                 adapter_run=adapter_run,
                                 image_accumulator=master_validation_images,
                                 audio_accumulator=master_validation_audios,
+                                progress=progress,
                             )
                     self.validation_images = master_validation_images
                     self.validation_audios = master_validation_audios
@@ -2656,6 +2699,10 @@ class Validation:
                             stage_status="cancelled",
                             message="Validation was cancelled.",
                         )
+                    raise
+                except Exception:
+                    if should_notify:
+                        webhook_handler.send_lifecycle_stage("validation", "Running Validation", "failed")
                     raise
                 finally:
                     if pipeline_prepared:
@@ -4034,6 +4081,7 @@ class Validation:
         adapter_run: ValidationAdapterRun | None = None,
         image_accumulator: dict | None = None,
         audio_accumulator: dict | None = None,
+        progress: ValidationPromptProgress | None = None,
     ):
         """Processes each validation prompt and logs the result."""
         self.evaluation_result = None
@@ -4084,8 +4132,10 @@ class Validation:
         )
         progress_disable = use_distributed and not self.accelerator.is_main_process
         local_payloads: list[dict[str, Any]] = []
+        workers = validation_worker_count if use_distributed else 1
+        prompts = progress.track(local_work_items, workers) if progress else local_work_items
         for item in tqdm(
-            local_work_items,
+            prompts,
             desc="Processing validation prompts",
             total=len(local_work_items),
             leave=False,
@@ -4126,6 +4176,10 @@ class Validation:
             if not self.accelerator.is_main_process:
                 return
             logger.info(f"[Rank {rank}] Total aggregated payloads: {len(aggregated_payloads)}")
+
+            if progress and len(aggregated_payloads) > len(local_payloads):
+                progress.completed += len(aggregated_payloads) - len(local_payloads)
+                progress.report(workers=workers)
 
             aggregated_payloads.sort(key=lambda payload: payload["index"])
             for payload in aggregated_payloads:

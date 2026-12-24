@@ -223,6 +223,24 @@ class TestWebhookHTTPSending(unittest.TestCase):
         )
         self.assertEqual(progress["metrics"], {"loss": 0.25})
 
+    def test_worker_previews_keep_prompt_counts_until_validation_ends(self):
+        handler = WebhookHandler(None, "worker")
+        handler._worker_telemetry = MagicMock()
+        metrics = {"prompts_completed": 1, "prompts_total": 3}
+        handler.send_lifecycle_stage("validation", "Validation", progress_metrics=metrics, eta_seconds=60)
+        preview = {"type": "validation.text", "data": {"step": 4, "total_steps": 8, "done": True}}
+        handler.send_raw(preview)
+        validation = handler._worker_telemetry.enqueue.call_args.args[0]["validation"]
+        self.assertEqual(validation["status"], "running")
+        self.assertEqual(validation["progress"]["metrics"], metrics)
+        self.assertEqual(validation["progress"]["eta_seconds"], 60)
+        self.assertEqual(validation["progress"]["current"], 4)
+        handler.send_lifecycle_stage("validation", "Validation", "completed")
+        handler.send_raw(preview)
+        validation = handler._worker_telemetry.enqueue.call_args.args[0]["validation"]
+        self.assertEqual(validation["status"], "completed")
+        self.assertNotIn("metrics", validation["progress"])
+
     def test_worker_reports_cache_counts_without_overwriting_training_steps(self):
         env = {"SIMPLETUNER_WORKER_STATUS_URL": "http://127.0.0.1:8999/status", "SIMPLETUNER_WORKER_TOKEN": "test-token"}
         with patch.dict(os.environ, env):

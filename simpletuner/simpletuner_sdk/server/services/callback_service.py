@@ -495,6 +495,12 @@ class CallbackService:
             "total": total,
         }
 
+        if stage.key == "validation":
+            completed = parse_number(progress.metrics.get("prompts_completed"))
+            count = parse_number(progress.metrics.get("prompts_total"))
+            if completed is not None and count and completed.is_integer() and count.is_integer() and 0 <= completed <= count:
+                state["prompts"] = {"completed": int(completed), "total": int(count), "eta_seconds": progress.eta_seconds}
+
         should_remove = stage.status == StageStatus.COMPLETED or stage.status == StageStatus.FAILED
         # Sampling progress can reach 100% for each prompt in a validation run.
         if stage.key != "validation":
@@ -544,15 +550,20 @@ class CallbackService:
         return status
 
     @staticmethod
-    def _update_validation(run: dict, event: CallbackEvent, training_resumed: bool, terminal: bool) -> None:
+    def _update_validation(
+        run: dict, event: CallbackEvent, stage: dict | None, training_resumed: bool, terminal: bool
+    ) -> None:
         timestamp = event.timestamp.timestamp()
         if not terminal and timestamp < run.get("validation_at", 0):
             return
-        if event.stage and event.stage.key == "validation":
+        if stage and stage["progress_type"] == "validation":
             active = event.stage.status in {StageStatus.PENDING, StageStatus.RUNNING}
             progress = event.stage.progress or ProgressData()
+            prompts = stage.get("prompts")
         elif event.type.is_validation_preview:
-            active = not event.data.get("done", False)
+            prompts = (run.get("validation") or {}).get("prompts")
+            # A text stream ends once per prompt. The lifecycle ends the whole round.
+            active = prompts is not None or not event.data.get("done", False)
             # Older workers send the sampling total only in the displayed step label.
             total = event.data.get("total_steps")
             if total is None:
@@ -569,6 +580,8 @@ class CallbackService:
             if active
             else None
         )
+        if active and prompts:
+            run["validation"]["prompts"] = prompts
 
     @staticmethod
     def _update_stage(run: dict, event: CallbackEvent, stage: dict | None, training_resumed: bool, terminal: bool) -> None:
@@ -638,7 +651,7 @@ class CallbackService:
         terminal = status in TERMINAL_STATUSES
         training_resumed = progress is not None and progress["step"] > previous_step
         stage = self._stage_state(event.stage) if event.stage else None
-        self._update_validation(run, event, training_resumed, terminal)
+        self._update_validation(run, event, stage, training_resumed, terminal)
         self._update_stage(run, event, stage, training_resumed, terminal)
         failed = terminal and status not in {"completed", "success"}
         if terminal:
@@ -792,6 +805,8 @@ class CallbackService:
                 "total": stage_state.get("total", 0),
             },
         }
+        if "prompts" in stage_state:
+            payload["stage"]["prompts"] = stage_state["prompts"]
         logger.debug(
             f"Broadcasting lifecycle stage: {stage_state.get('progress_type')} (status={stage_state.get('status')}) for job {job_id}"
         )

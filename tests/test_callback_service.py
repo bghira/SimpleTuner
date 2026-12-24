@@ -356,6 +356,29 @@ class CallbackServiceTestCase(unittest.TestCase):
         stage = get_manager.return_value.broadcast_threadsafe.call_args.args[0]["stage"]
         self.assertEqual((stage["status"], stage["percent"]), ("running", 100))
 
+    def test_validation_previews_preserve_the_round_across_steps_and_text_streams(self):
+        def stage(status, **progress):
+            self.service.handle_incoming(
+                {
+                    "type": "lifecycle.stage",
+                    "job_id": "sample",
+                    "stage": {"key": "validation", "status": status, "progress": progress},
+                }
+            )
+
+        stage("running", metrics={"prompts_completed": 1, "prompts_total": 4}, eta_seconds=45)
+        for event, step in (("validation.image", 10), ("validation.image", 1), ("validation.text", 7)):
+            self.service.handle_incoming(
+                {"type": event, "job_id": "sample", "data": {"step": step, "total_steps": 10, "done": step == 7}}
+            )
+            (row,) = self.service.training_runs_since(-1)[1]
+            self.assertEqual(row["validation"]["current"], step)
+            self.assertEqual(row["validation"]["prompts"], {"completed": 1, "total": 4, "eta_seconds": 45})
+        stage("completed")
+        stage("running")
+        (row,) = self.service.training_runs_since(-1)[1]
+        self.assertNotIn("prompts", row["validation"])
+
     def test_validation_can_precede_training_and_ends_on_skip_cancel_or_training(self):
         def stage(status):
             self.service.handle_incoming(

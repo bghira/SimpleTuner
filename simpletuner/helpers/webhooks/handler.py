@@ -13,7 +13,7 @@ import requests
 from simpletuner.helpers.logging import get_logger
 from simpletuner.helpers.multiaspect.image import MultiaspectImage
 from simpletuner.helpers.webhooks.config import WebhookConfig
-from simpletuner.helpers.webhooks.events import trainer_milestone
+from simpletuner.helpers.webhooks.events import lifecycle_stage_event, trainer_milestone
 from simpletuner.helpers.webhooks.worker_telemetry import WorkerTelemetrySender
 
 # Define log levels
@@ -87,6 +87,7 @@ class WebhookHandler:
         self.video_framerate = video_framerate
         self.stored_response = None
         self._worker_progress = None
+        self._worker_prompt_progress = {}
         worker_status_url = os.environ.get("SIMPLETUNER_WORKER_STATUS_URL")
         self._worker_telemetry = (
             WorkerTelemetrySender(
@@ -742,6 +743,9 @@ class WebhookHandler:
                 worker_report = {"progress": payload["progress"]}
             elif payload.get("type") == "lifecycle.stage" and (stage := payload.get("stage")):
                 if stage["key"] == "validation":
+                    progress = stage.get("progress") or {}
+                    # A preview can replace a queued validation update before the worker sends it.
+                    self._worker_prompt_progress = progress if "prompts_total" in progress.get("metrics", {}) else {}
                     worker_report = {"validation": {"status": stage["status"], "progress": stage.get("progress")}}
                 elif stage["key"] not in {"training_complete", "training_abort"}:
                     worker_report = {
@@ -757,8 +761,12 @@ class WebhookHandler:
                 data = payload["data"]
                 worker_report = {
                     "validation": {
-                        "status": "completed" if data.get("done") else "running",
-                        "progress": {"current": data["step"], "total": data.get("total_steps")},
+                        "status": "completed" if data.get("done") and not self._worker_prompt_progress else "running",
+                        "progress": {
+                            **self._worker_prompt_progress,
+                            "current": data["step"],
+                            "total": data.get("total_steps"),
+                        },
                     }
                 }
         if worker_report is not None:
@@ -833,6 +841,8 @@ class WebhookHandler:
         progress_current: int | None = None,
         progress_total: int | None = None,
         progress_percent: float | None = None,
+        progress_metrics: dict | None = None,
+        eta_seconds: float | None = None,
     ):
         """
         Send a lifecycle stage event to raw webhooks.
@@ -845,36 +855,23 @@ class WebhookHandler:
             progress_current: Optional current progress value
             progress_total: Optional total progress value
             progress_percent: Optional percentage complete
+            progress_metrics: Additional measurements for this stage
+            eta_seconds: Estimated seconds remaining in this stage
         """
         from simpletuner.helpers.training.state_tracker import StateTracker
 
-        stage_data = {
-            "key": stage_key,
-            "label": stage_label,
-            "status": stage_status,
-            "progress": {
-                "label": stage_label,
-            },
-        }
-
-        if progress_current is not None:
-            stage_data["progress"]["current"] = progress_current
-        if progress_total is not None:
-            stage_data["progress"]["total"] = progress_total
-        if progress_percent is not None:
-            stage_data["progress"]["percent"] = progress_percent
-
-        payload = {
-            "type": "lifecycle.stage",
-            "stage": stage_data,
-        }
-
-        if message:
-            payload["message"] = message
-            payload["title"] = message
-
         self.send_raw(
-            structured_data=payload,
+            structured_data=lifecycle_stage_event(
+                stage_key,
+                label=stage_label,
+                status=stage_status,
+                message=message,
+                current=progress_current,
+                total=progress_total,
+                percent=progress_percent,
+                metrics=progress_metrics,
+                eta_seconds=eta_seconds,
+            ),
             message_type="lifecycle.stage",
             message_level="info",
             job_id=StateTracker.get_job_id(),
