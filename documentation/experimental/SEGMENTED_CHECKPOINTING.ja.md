@@ -725,6 +725,38 @@ Example: `pixart/default/default/lycoris-lokr`. Resolution: 1024x1024.
 | fp8-torchao | seg2-stride4 | 2.827 / 63.27 | OOM |
 | fp8-torchao | seg2-stride4-offload | unsupported | unsupported |
 
+### Qwen4
+
+GPU 1 枚で Qwen4-35B-A3B の LoRA 学習を計測しました。3 種類の GPU で同じ 2,048 トークンの合成テキスト、バッチサイズ 1、ランク 8 の LoRA、AdamW、BF16 演算、TorchAO の重みのみの INT8、eager モードの PyTorch 標準 SDPA を使用しました。固定した n-gram テーブルは CPU に置きました。デコーダーの連続する層をまとめてチェックポイント化するため、ブロックスワップは無効にしました。
+
+各セルは **オプティマイザー更新 1 回あたりの平均秒数 / GPU メモリのピーク使用量（GiB）** です。時間は更新 3～10 回目から求め、読み込みと保存は除外しました。GPU メモリは各実行中に 200 ms ごとにサンプリングしました。使用したバージョンは PyTorch `2.15.0+cu132`、Transformers `5.27.1`、TorchAO `0.18.0+cu132` です。両方の表で使用した SimpleTuner のリビジョンは `6d00e2630` です。
+
+#### INT8 の重みで 2,048 トークン
+
+各層をチェックポイント化すると、3 種類の GPU すべてでピークメモリ使用量が 44 GiB 未満に収まりました。4 層ごとに 2 層をチェックポイント化する測定を完了できたのは H200 だけでした。
+
+| チェックポイント方式 | H100 80 GB | L40S 48 GB | H200 141 GB |
+| --- | ---: | ---: | ---: |
+| 無効 | OOM | OOM | OOM |
+| `torch` · 各層 | 1.721 / 43.22 | 4.085 / 43.00 | 1.559 / 43.22 |
+| `torch` · 2 層ずつ (`interval=2`) | 1.723 / 44.92 | 5.224 / 44.38 | 1.554 / 44.92 |
+| `torch` · 4 層ごとに 2 層 (`interval=2`, `stride=4`) | OOM | OOM | 1.306 / 92.13 |
+| `unsloth` · 4 層ごとに 2 層 (`interval=2`, `stride=4`) | OOM | OOM | 1.301 / 91.71 |
+
+#### H200 で BF16 の重みを使った 8,192 トークンの測定
+
+この測定では、より長い合成テキストと BF16 の重みを使いました。固定した n-gram テーブルは CPU に置きました。それ以外の学習設定、計測対象の更新、メモリのサンプリング方法は最初の表と同じです。
+
+| チェックポイント方式 | H200 141 GB |
+| --- | ---: |
+| 無効 | OOM |
+| `torch` · 各層 | 2.874 / 82.45 |
+| `torch` · 4 層ごとに 2 層 (`interval=2`, `stride=4`) | OOM |
+| `unsloth` · 4 層ごとに 2 層 (`interval=2`, `stride=4`) | OOM |
+| `torch` · 8 層ごとに 7 層 (`interval=7`, `stride=8`) | 2.802 / 111.35 |
+
+**OOM** は、実行が完了する前に CUDA のメモリが不足したことを示します。
+
 ### Qwen Image 2.1
 
 GPU 型番を確認した H200 と L40S で測定しました。`qwen_image/v2.1/default/peft-lora`、Qwen-Image 2.1、512x512 の Domokun、BF16、rank-32 LoRA、Optimi Lion、regional Inductor compilation（`default` モード）を使用しています。各実行は20ステップで、最初の5ステップを計時から除外します。各セルは **秒/ステップ / ピーク VRAM GiB** で、ピークにはコンポーネントの初期化も含まれます。

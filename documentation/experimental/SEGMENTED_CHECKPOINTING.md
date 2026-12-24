@@ -725,6 +725,38 @@ Example: `pixart/default/default/lycoris-lokr`. Resolution: 1024x1024.
 | fp8-torchao | seg2-stride4 | 2.827 / 63.27 | OOM |
 | fp8-torchao | seg2-stride4-offload | unsupported | unsupported |
 
+### Qwen4
+
+We measured Qwen4-35B-A3B LoRA training on one GPU at a time. All three GPUs used the same 2,048-token synthetic text record, batch size 1, rank-8 LoRA, AdamW, BF16 compute, TorchAO weight-only INT8, and native PyTorch SDPA in eager mode. The frozen n-gram table stayed on the CPU. Block swapping was disabled so the decoder could checkpoint consecutive layers as a group.
+
+Cells show **mean seconds per optimizer update / peak GPU memory in GiB**. Timings use updates 3–10 and exclude loading and saving. We sampled GPU memory every 200 ms throughout each run. The runtime was PyTorch `2.15.0+cu132`, Transformers `5.27.1`, and TorchAO `0.18.0+cu132`. Both tables use SimpleTuner revision `6d00e2630`.
+
+#### 2,048 tokens with INT8 weights
+
+Checkpointing every layer kept peak memory below 44 GiB on all three GPUs. Only the H200 finished the runs that checkpointed two layers out of every four.
+
+| Checkpoint schedule | H100 80 GB | L40S 48 GB | H200 141 GB |
+| --- | ---: | ---: | ---: |
+| Disabled | OOM | OOM | OOM |
+| `torch` · Every layer | 1.721 / 43.22 | 4.085 / 43.00 | 1.559 / 43.22 |
+| `torch` · Paired layers (`interval=2`) | 1.723 / 44.92 | 5.224 / 44.38 | 1.554 / 44.92 |
+| `torch` · Two layers out of every four (`interval=2`, `stride=4`) | OOM | OOM | 1.306 / 92.13 |
+| `unsloth` · Two layers out of every four (`interval=2`, `stride=4`) | OOM | OOM | 1.301 / 91.71 |
+
+#### 8,192 tokens with BF16 weights on H200
+
+This separate run used a longer synthetic text record and BF16 weights. The H200 kept the frozen n-gram table on the CPU. The other training settings, timing window, and memory sampling match the first table.
+
+| Checkpoint schedule | H200 141 GB |
+| --- | ---: |
+| Disabled | OOM |
+| `torch` · Every layer | 2.874 / 82.45 |
+| `torch` · Two layers out of every four (`interval=2`, `stride=4`) | OOM |
+| `unsloth` · Two layers out of every four (`interval=2`, `stride=4`) | OOM |
+| `torch` · Seven layers out of every eight (`interval=7`, `stride=8`) | 2.802 / 111.35 |
+
+**OOM** means CUDA ran out of memory before the run completed.
+
 ### Qwen Image 2.1
 
 Measured on verified H200 and L40S GPUs with `qwen_image/v2.1/default/peft-lora`, Qwen-Image 2.1, Domokun at 512x512, BF16, rank-32 LoRA, Optimi Lion and regional Inductor compilation (`default` mode). Each run has 20 steps; timings exclude the first five. Cells are **seconds/step / peak VRAM GiB**; peaks include component setup.

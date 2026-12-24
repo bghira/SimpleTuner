@@ -725,6 +725,38 @@ Example: `pixart/default/default/lycoris-lokr`. Resolution: 1024x1024.
 | fp8-torchao | seg2-stride4 | 2.827 / 63.27 | OOM |
 | fp8-torchao | seg2-stride4-offload | unsupported | unsupported |
 
+### Qwen4
+
+在单张 GPU 上测量 Qwen4-35B-A3B 的 LoRA 训练。三张显卡使用相同的 2,048 token 合成文本记录、批大小 1、秩为 8 的 LoRA、AdamW、BF16 计算、TorchAO 仅权重 INT8，以及 eager 模式下的 PyTorch 原生 SDPA。冻结的 n-gram 表保留在 CPU 上。禁用块交换，让解码器能将连续层分组并对每组启用梯度检查点。
+
+单元格表示 **每次优化器更新的平均秒数 / GPU 显存峰值（GiB）**。计时取第 3–10 次更新，排除加载与保存。每次运行期间每隔 200 ms 采样 GPU 显存。使用 PyTorch `2.15.0+cu132`、Transformers `5.27.1` 和 TorchAO `0.18.0+cu132`。两张表均使用 SimpleTuner 版本 `6d00e2630`。
+
+#### 使用 INT8 权重处理 2,048 个 token
+
+逐层启用梯度检查点时，三张显卡的显存峰值均低于 44 GiB。每四层启用两层梯度检查点时，只有 H200 完成了测试。
+
+| 检查点方案 | H100 80 GB | L40S 48 GB | H200 141 GB |
+| --- | ---: | ---: | ---: |
+| 禁用 | OOM | OOM | OOM |
+| `torch` · 逐层 | 1.721 / 43.22 | 4.085 / 43.00 | 1.559 / 43.22 |
+| `torch` · 每两层一组 (`interval=2`) | 1.723 / 44.92 | 5.224 / 44.38 | 1.554 / 44.92 |
+| `torch` · 每四层检查点化两层 (`interval=2`, `stride=4`) | OOM | OOM | 1.306 / 92.13 |
+| `unsloth` · 每四层检查点化两层 (`interval=2`, `stride=4`) | OOM | OOM | 1.301 / 91.71 |
+
+#### 在 H200 上使用 BF16 权重处理 8,192 个 token
+
+这项测试使用较长的合成文本记录和 BF16 权重。冻结的 n-gram 表仍保留在 CPU 上。其余训练设置、计时区间和显存采样方式与第一张表相同。
+
+| 检查点方案 | H200 141 GB |
+| --- | ---: |
+| 禁用 | OOM |
+| `torch` · 逐层 | 2.874 / 82.45 |
+| `torch` · 每四层检查点化两层 (`interval=2`, `stride=4`) | OOM |
+| `unsloth` · 每四层检查点化两层 (`interval=2`, `stride=4`) | OOM |
+| `torch` · 每八层检查点化七层 (`interval=7`, `stride=8`) | 2.802 / 111.35 |
+
+**OOM** 表示该次运行完成前 CUDA 显存耗尽。
+
 ### Qwen Image 2.1
 
 在确认型号的 H200 和 L40S 上测量：`qwen_image/v2.1/default/peft-lora`、Qwen-Image 2.1、512x512 Domokun、BF16、rank-32 LoRA、Optimi Lion，以及区域 Inductor 编译（`default` 模式）。每次运行 20 步，计时排除前 5 步。表格单元格为 **秒/步 / 峰值显存 GiB**，峰值包含组件初始化。

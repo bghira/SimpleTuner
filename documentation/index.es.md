@@ -113,7 +113,7 @@ Entrena grandes modelos de lenguaje (LLM) como [Qwen4](quickstart/QWEN4.es.md) y
 
 | Tipo | Modelos |
 |------|--------|
-| **Modelos de lenguaje** | [Qwen4-35B-A3B](quickstart/QWEN4.es.md) · [Ajusta el rendimiento](quickstart/QWEN4.es.md#performance-tuning) |
+| **Modelos de lenguaje** | [Qwen4-35B-A3B](quickstart/QWEN4.es.md) · [Ajusta el rendimiento](quickstart/QWEN4.es.md#performance-tuning) · [Pruebas de rendimiento del checkpointing](experimental/SEGMENTED_CHECKPOINTING.es.md#qwen4) |
 | **Imagen** | [HDiT+](quickstart/HDIT_PLUS.es.md), [MiniMax H3 Image](quickstart/MINIMAX_H3.md), Flux.1/2, [FLUX.3 Image Klein](quickstart/FLUX3_IMAGE.es.md), [MOSS-Image](quickstart/MOSS_IMAGE.es.md), SD3, SDXL, Chroma, Auraflow, PixArt, Sana, Lumina2, HiDream y más |
 | **Video** | Wan, LTX Video, Hunyuan Video, Kandinsky 5, [Kandinsky 6](quickstart/KANDINSKY6_VIDEO.es.md), LongCat |
 | **Audio** | ACE-Step |

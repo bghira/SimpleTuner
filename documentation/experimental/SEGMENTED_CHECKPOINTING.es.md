@@ -725,6 +725,38 @@ Example: `pixart/default/default/lycoris-lokr`. Resolution: 1024x1024.
 | fp8-torchao | seg2-stride4 | 2.827 / 63.27 | OOM |
 | fp8-torchao | seg2-stride4-offload | unsupported | unsupported |
 
+### Qwen4
+
+Medimos el entrenamiento LoRA de Qwen4-35B-A3B en una GPU a la vez. Las tres GPU usaron el mismo registro de texto sintético de 2048 tokens, tamaño de lote 1, LoRA de rango 8, AdamW, cálculo BF16, INT8 de TorchAO solo para pesos y SDPA nativo de PyTorch en modo eager. La tabla de n-gramas congelada quedó en la CPU. Desactivamos el intercambio de bloques para que el decodificador pudiera agrupar capas consecutivas en un mismo checkpoint.
+
+Cada celda muestra **segundos medios por actualización del optimizador / pico de memoria de GPU en GiB**. Los tiempos corresponden a las actualizaciones 3–10 y excluyen la carga y el guardado. La memoria de GPU se muestreó cada 200 ms durante cada ejecución. Usamos PyTorch `2.15.0+cu132`, Transformers `5.27.1` y TorchAO `0.18.0+cu132`. Ambas tablas usan la revisión de SimpleTuner `6d00e2630`.
+
+#### 2048 tokens con pesos INT8
+
+Al aplicar checkpointing en cada capa, el pico de memoria se mantuvo por debajo de 44 GiB en las tres GPU. Solo la H200 completó las pruebas con checkpointing en dos de cada cuatro capas.
+
+| Esquema de checkpoints | H100 80 GB | L40S 48 GB | H200 141 GB |
+| --- | ---: | ---: | ---: |
+| Desactivado | OOM | OOM | OOM |
+| `torch` · Cada capa | 1.721 / 43.22 | 4.085 / 43.00 | 1.559 / 43.22 |
+| `torch` · Pares de capas (`interval=2`) | 1.723 / 44.92 | 5.224 / 44.38 | 1.554 / 44.92 |
+| `torch` · Dos capas de cada cuatro (`interval=2`, `stride=4`) | OOM | OOM | 1.306 / 92.13 |
+| `unsloth` · Dos capas de cada cuatro (`interval=2`, `stride=4`) | OOM | OOM | 1.301 / 91.71 |
+
+#### 8192 tokens con pesos BF16 en la H200
+
+En esta prueba usamos un registro de texto sintético más largo y pesos BF16. La tabla de n-gramas congelada quedó en la CPU. Los demás ajustes de entrenamiento, el intervalo de medición y el muestreo de memoria coinciden con la primera tabla.
+
+| Esquema de checkpoints | H200 141 GB |
+| --- | ---: |
+| Desactivado | OOM |
+| `torch` · Cada capa | 2.874 / 82.45 |
+| `torch` · Dos capas de cada cuatro (`interval=2`, `stride=4`) | OOM |
+| `unsloth` · Dos capas de cada cuatro (`interval=2`, `stride=4`) | OOM |
+| `torch` · Siete capas de cada ocho (`interval=7`, `stride=8`) | 2.802 / 111.35 |
+
+**OOM** indica que CUDA agotó la memoria antes de completar la ejecución.
+
 ### Qwen Image 2.1
 
 Mediciones en H200 y L40S con el modelo de GPU verificado: `qwen_image/v2.1/default/peft-lora`, Qwen-Image 2.1, Domokun a 512x512, BF16, LoRA rank 32, Optimi Lion y compilación regional Inductor (modo `default`). Cada ejecución tiene 20 pasos y excluye los cinco primeros del tiempo. Las celdas muestran **segundos/paso / VRAM máxima GiB**; el pico incluye la preparación de componentes.
