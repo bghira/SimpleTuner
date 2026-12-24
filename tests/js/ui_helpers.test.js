@@ -215,6 +215,13 @@ describe('UIHelpers', () => {
             expect(window.UIHelpers.formatDuration(7200)).toBe('2h 0m');
         });
 
+        test('keeps compact durations together', () => {
+            const compact = { compact: true };
+            expect(window.UIHelpers.formatDuration(59, compact)).toBe('<1m');
+            expect(window.UIHelpers.formatDuration(120, compact)).toBe('2m');
+            expect(window.UIHelpers.formatDuration(3900, compact)).toBe('1h5m');
+        });
+
         test('handles 0 seconds correctly', () => {
             expect(window.UIHelpers.formatDuration(0)).toBe('< 1m');
         });

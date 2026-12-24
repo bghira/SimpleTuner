@@ -351,6 +351,8 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 展开页面底部的 **Training Events**。收到工作节点日志后，在 **Worker** 下选择名称即可查看该节点的日志。点击 **Training Progress** 标题栏的箭头可折叠进度卡片。
 
+每张 **Training Progress** 卡片右下角的 **ETA** 表示完成剩余训练步数所需的预计时间，不含验证时间。训练器首次上报估算值后，**ETA** 就会显示在 **Updated** 旁边。
+
 验证期间，**Training step** 表示正在验证的训练步，**Validation step** 和进度条显示样本生成进度。
 
 验证通知会显示已完成的提示词数、总数和整体完成百分比。每轮适配器运行中，一个提示词的所有分辨率都生成完毕后才计为完成一次。剩余时间根据最近最多五个完整提示词的耗时估算，包括同一会话中之前轮次的数据。第一个提示词完成后开始倒计时，切换分辨率导致采样步数重新计数时，倒计时不会重置。

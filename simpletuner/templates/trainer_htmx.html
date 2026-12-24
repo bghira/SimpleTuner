@@ -7872,8 +7872,12 @@ function trainerComponent() {
                                     <span><b x-text="run.samplesPerSecond?.toLocaleString(undefined, { maximumFractionDigits: 2 }) ?? '—'"></b> samples/s</span>
                                 </div>
                                 <template x-if="run.lastUpdateAt">
-                                    <time class="training-run-update-age" :datetime="run.lastUpdateAt.toISOString()"
-                                          x-text="'Updated ' + formatUpdateAge(run.lastUpdateAt)"></time>
+                                    <span class="training-run-timing">
+                                        <span x-show="run.progress.eta_seconds > 0"
+                                              x-text="'ETA ' + window.UIHelpers.formatDuration(run.progress.eta_seconds, { compact: true }) + ' ·'"></span>
+                                        <time class="training-run-update-age" :datetime="run.lastUpdateAt.toISOString()"
+                                              x-text="'Updated ' + formatUpdateAge(run.lastUpdateAt)"></time>
+                                    </span>
                                 </template>
                             </div>
                         </article>

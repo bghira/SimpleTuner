@@ -349,6 +349,8 @@ In **Basic → Easy Mode**, review **Dataset and checkpoints**. To fill missing 
 
 Expand **Training Events** at the bottom of the page. When worker logs arrive, choose a name under **Worker** to follow that machine. The **Training Progress** header has a chevron to collapse the progress card.
 
+In the lower right of each **Training Progress** card, **ETA** shows the estimated time left for training steps, excluding validation. It appears beside **Updated** once the trainer reports an estimate.
+
 During validation, **Training step** identifies the step being validated. **Validation step** and the progress bar track sample generation.
 
 The validation notification shows completed prompts, the total and the overall percentage. A prompt counts once per adapter run after all its resolutions finish. The ETA uses the last five complete prompt times, including earlier rounds in the same session. It appears after the first prompt finishes and keeps counting down when sampling steps restart at a new resolution.

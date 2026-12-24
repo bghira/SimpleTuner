@@ -349,6 +349,8 @@ Em **Basic → Easy Mode**, revise **Dataset and checkpoints**. Para preencher a
 
 Expanda **Training Events** no rodapé. Quando os logs dos workers aparecerem, selecione um nome em **Worker** para acompanhar aquela máquina. A seta no cabeçalho de **Training Progress** recolhe o cartão de progresso.
 
+No canto inferior direito de cada cartão de **Training Progress**, **ETA** indica o tempo estimado para concluir os passos de treinamento, sem contar a validação. Aparece ao lado de **Updated** quando o treinador envia a primeira estimativa.
+
 Durante a validação, **Training step** indica qual passo do treinamento está sendo validado. **Validation step** e a barra de progresso mostram o andamento da geração de amostras.
 
 A notificação de validação mostra os prompts concluídos, o total e a porcentagem geral. Cada prompt conta uma vez por execução do adaptador, após a conclusão de todas as resoluções. A estimativa de tempo restante usa a duração dos últimos cinco prompts completos, inclusive os de rodadas anteriores da mesma sessão. A contagem regressiva começa quando o primeiro prompt termina e continua quando as etapas de amostragem recomeçam em outra resolução.

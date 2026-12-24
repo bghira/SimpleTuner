@@ -415,6 +415,8 @@ class CallbackService:
 
         if progress.current is not None and progress.current < merged.get("step", 0):
             return merged
+        if progress.eta_seconds is not None or (progress.current is not None and progress.current > merged.get("step", 0)):
+            merged["eta_seconds"] = progress.eta_seconds
         percent = progress.normalized_percent
         if percent is None and progress.current is not None and merged.get("total_steps"):
             percent = min(100, 100 * progress.current / merged["total_steps"])
@@ -748,6 +750,7 @@ class CallbackService:
                     progress = self._merge_progress_state(None, ProgressData())
                 metrics = progress.get("metrics", {})
                 stats = {key: progress[key] for key in ("step", "total_steps", "percent", "epoch", "loss", "learning_rate")}
+                stats["eta_seconds"] = progress.get("eta_seconds")
                 stats["metrics"] = {
                     key: value
                     for key in (
