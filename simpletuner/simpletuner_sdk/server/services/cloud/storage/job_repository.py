@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from simpletuner.checkpoint_storage import is_checkpoint_name
 from simpletuner.worker_protocol import WORKER_JOB_ACTIVE_STATUSES
 
 from ..base import CloudJobStatus, JobType, UnifiedJob
@@ -26,6 +27,58 @@ logger = logging.getLogger(__name__)
 # Schema version for this repository
 # v9: Identify previously imported Replicate account history
 SCHEMA_VERSION = 9
+
+
+def _metric_chains(rows, job_id, limit):
+    """Follow earlier submissions only. Two resumes of one checkpoint remain independent branches."""
+    jobs = {}
+    previous_by_directory = {}
+    parents = {}
+    for row in rows:
+        key = row["job_id"]
+        scope = (row["user_id"], row["provider"], row["config_name"])
+        source = row["source"]
+        # Environment storage reuses a worker directory. Managed storage pins the source job explicitly.
+        if row["destination"] == "environment" and row["output_dir"] and not row["replay"]:
+            directory = (*scope, row["worker_id"], row["output_dir"])
+            if not source and row["resume"] == "loaded" and row["requested"] in ("latest", row["loaded_checkpoint"]):
+                source = previous_by_directory.get(directory)
+            previous_by_directory[directory] = key
+        parent = jobs.get(source)
+        jobs[key] = row
+        if not parent or row["resume"] == "fresh" or parent["status"] in WORKER_JOB_ACTIVE_STATUSES:
+            continue
+        if scope != (parent["user_id"], parent["provider"], parent["config_name"]):
+            continue
+        step = row["resume_step"]
+        if step is None and is_checkpoint_name(row["checkpoint"] or ""):
+            step = int(row["checkpoint"].split("-")[1])
+        parents[key] = (source, step)
+
+    if job_id is not None:
+        heads = [job_id] if job_id in jobs else []
+    else:
+        heads = jobs.keys() - {source for source, _ in parents.values()}
+        heads = sorted(
+            heads,
+            key=lambda key: (
+                jobs[key]["status"] in WORKER_JOB_ACTIVE_STATUSES,
+                jobs[key]["completed_at"] or jobs[key]["started_at"] or jobs[key]["created_at"],
+                key,
+            ),
+            reverse=True,
+        )[:limit]
+
+    chains = []
+    for key in heads:
+        chain = []
+        while key in parents:
+            source, step = parents[key]
+            chain.append((key, step))
+            key = source
+        chain.append((key, None))
+        chains.append(chain[::-1])
+    return chains
 
 
 class JobRepository(BaseSQLiteStore):
@@ -870,27 +923,55 @@ class JobRepository(BaseSQLiteStore):
 
         return await asyncio.to_thread(_load)
 
-    async def list_worker_history_jobs(
-        self, kind: str, user_id: int | None, limit: int = 100
-    ) -> list[tuple[UnifiedJob, dict | list]]:
-        def _list():
+    async def worker_metric_histories(
+        self, user_id: int | None, *, job_id: str | None = None, limit: int = 100
+    ) -> list[list[tuple[UnifiedJob, dict, int | None]]]:
+        """Load the selected runs and their checkpoint ancestors in one read transaction."""
+
+        def read():
             with self.transaction() as conn:
+                conn.execute("BEGIN")
                 rows = conn.execute(
                     """
-                    SELECT jobs.*, history.payload AS history_payload FROM worker_run_history AS history
-                    JOIN jobs USING (job_id)
-                    WHERE history.kind = ? AND (jobs.user_id = ? OR ? IS NULL)
+                    SELECT jobs.job_id, jobs.user_id, jobs.config_name, jobs.provider, jobs.status,
+                           jobs.started_at, jobs.completed_at, jobs.created_at, history.worker_id,
+                           json_extract(metadata, '$.checkpoint_source.job_id') AS source,
+                           json_extract(metadata, '$.checkpoint_source.name') AS checkpoint,
+                           json_extract(metadata, '$.output_destination.kind') AS destination,
+                           json_extract(metadata, '$.replay_output_nonce') IS NOT NULL AS replay,
+                           COALESCE(json_extract(metadata, '$.config."--output_dir"'),
+                                    json_extract(metadata, '$.config.output_dir')) AS output_dir,
+                           COALESCE(json_extract(metadata, '$.config."--resume_from_checkpoint"'),
+                                    json_extract(metadata, '$.config.resume_from_checkpoint')) AS requested,
+                           json_extract(observation, '$.resume') AS resume,
+                           json_extract(observation, '$.checkpoint') AS loaded_checkpoint,
+                           json_extract(observation, '$.resume_step') AS resume_step
+                    FROM worker_run_history AS history JOIN jobs USING (job_id)
+                    LEFT JOIN trainer_rank_observations AS ranks
+                      ON ranks.job_id = jobs.job_id AND ranks.worker_id = history.worker_id AND ranks.rank = 0
+                    WHERE history.kind = 'metrics' AND (:owner IS NULL OR jobs.user_id = :owner)
                       AND history.worker_id = json_extract(jobs.metadata, '$.worker_id')
                       AND history.started_at IS jobs.started_at
-                    ORDER BY (jobs.status IN ('starting', 'running', 'training')) DESC,
-                             COALESCE(jobs.completed_at, jobs.started_at, jobs.created_at) DESC, jobs.job_id DESC
-                    LIMIT ?
+                      AND (:job IS NULL OR jobs.config_name IS (SELECT config_name FROM jobs WHERE job_id = :job))
+                    ORDER BY COALESCE(jobs.started_at, jobs.created_at), jobs.rowid
                     """,
-                    (kind, user_id, user_id, limit),
+                    {"owner": user_id, "job": job_id},
                 )
-                return [(self._row_to_job(row), json.loads(row["history_payload"])) for row in rows]
+                chains = _metric_chains(rows, job_id, limit)
+                ids = {key for chain in chains for key, _ in chain}
+                histories = {
+                    row["job_id"]: (self._row_to_job(row), json.loads(row["payload"]))
+                    for row in conn.execute(
+                        """
+                        SELECT jobs.*, history.payload FROM jobs JOIN worker_run_history AS history USING (job_id)
+                        WHERE history.kind = 'metrics' AND jobs.job_id IN (SELECT value FROM json_each(?))
+                        """,
+                        (json.dumps(list(ids)),),
+                    )
+                }
+                return [[(*histories[key], step) for key, step in chain] for chain in chains]
 
-        return await asyncio.to_thread(_list)
+        return await asyncio.to_thread(read)
 
     async def worker_resume_runs(self, owner, environment, source_id=None):
         def lookup():

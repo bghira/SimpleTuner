@@ -384,6 +384,8 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 **Metrics → Training Runs** を開き、一覧から実行を選びます。この例のグラフでは、100 ステップにわたる `train_loss` の変化を確認できます。
 
+ワーカーが以前のジョブのチェックポイントから学習を再開すると、ドロップダウンには一連のジョブが 1 件の実行として表示され、ジョブ数も示されます。グラフにはチェックポイントまでの元のサンプルと、再開後のジョブのサンプルが表示されます。最初から学習を始めた場合は別の実行になります。
+
 [![Alpine lake LoRA を選んだ状態でのステップ別学習損失](screenshots/metrics-training-run.png)](screenshots/metrics-training-run.png)
 
 オフラインレポートとメトリクス API については[ローカル学習メトリクス](LOCAL_METRICS.ja.md)を参照してください。

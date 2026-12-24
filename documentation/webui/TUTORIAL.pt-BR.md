@@ -382,6 +382,8 @@ Para conversar e gerenciar modelos de instruções pelo terminal, consulte o [gu
 
 Abra **Metrics → Training Runs** e selecione o treinamento na lista. Neste exemplo, o gráfico mostra como `train_loss` variou ao longo de 100 passos.
 
+Quando um worker retoma o treinamento a partir do checkpoint de um trabalho anterior, a lista mostra uma única execução com o número de trabalhos. O gráfico mantém as amostras originais até o checkpoint e usa as do trabalho retomado a partir daí. Um treinamento iniciado do zero aparece em uma execução separada.
+
 [![Treinamento Alpine lake LoRA selecionado com a perda por passo global](screenshots/metrics-training-run.png)](screenshots/metrics-training-run.png)
 
 Consulte [Métricas locais de treinamento](LOCAL_METRICS.pt-BR.md) para saber mais sobre relatórios offline e a API de métricas.

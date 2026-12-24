@@ -34,8 +34,7 @@
                         :disabled="trainingMetricsLoading || !trainingRuns.length"
                         data-testid="training-run-select">
                     <template x-for="run in trainingRuns" :key="trainingRunKey(run)">
-                        <option :value="trainingRunKey(run)"
-                                x-text="run.worker ? run.run_name + ' · ' + run.workers.map(w => w.name).join(', ') + ' · ' + run.job_id : run.run_name + ' · ' + run.environment"></option>
+                        <option :value="trainingRunKey(run)" x-text="trainingRunLabel(run)"></option>
                     </template>
                 </select>
                 <button type="button"
@@ -95,7 +94,7 @@
                         <strong x-text="(trainingRunData.run.last_step ?? 0).toLocaleString()"></strong>
                     </div>
                     <div>
-                        <span>Samples</span>
+                        <span x-text="trainingRunData.run.job_ids?.length > 1 ? 'Samples across ' + trainingRunData.run.job_ids.length + ' jobs' : 'Samples'"></span>
                         <strong x-text="(trainingRunData.run.record_count || 0).toLocaleString()"></strong>
                     </div>
                 </div>
@@ -105,7 +104,7 @@
                     <template x-if="trainingTimings.length">
                         <div>
                             <p>
-                                <span x-text="trainingRunData.run.worker ? 'Reported by rank 0 on ' + trainingRunData.run.worker + '.' : 'Reported by the local trainer.'"></span>
+                                <span x-text="trainingTimingSource(trainingRunData.run)"></span>
                                 Wall-clock measurements, not per-GPU kernel timings.
                             </p>
                             <dl class="training-timings-grid">

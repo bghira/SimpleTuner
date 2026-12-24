@@ -7235,6 +7235,58 @@ class RemoteWorkerTrainingMetricsTestCase(_TrainingWorkerFixture, WebUITestCase)
 
         self.for_each_browser("group_member_metrics", scenario)
 
+    def test_checkpoint_resume_combines_the_selected_chart_after_refresh_and_reload(self):
+        def report(job_id, worker, step, loss, **metadata):
+            self.register_job(job_id, worker, "L40S", group=metadata)
+            requests.post(
+                f"{self.base_url}/api/workers/job/{job_id}/status",
+                headers={"X-Worker-Token": f"{job_id}-token"},
+                json={"progress": {"current": step, "metrics": {"loss": loss, "step_speed_seconds": 1.5}}},
+                timeout=10,
+            ).raise_for_status()
+
+        report("prior-job", "First GPU", 10, 0.75)
+        self._complete_run("prior-job")
+
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer#metrics")
+            wait = WebDriverWait(driver, 20)
+            selector = (By.ID, "training-run-select")
+            select = wait.until(EC.element_to_be_clickable(selector))
+            self.dismiss_onboarding(driver)
+            Select(select).select_by_value("worker:prior-job")
+            report(
+                "resumed-job",
+                "Next GPU",
+                15,
+                0.25,
+                checkpoint_source={"job_id": "prior-job", "name": "checkpoint-10", "kind": "return"},
+            )
+            self.addCleanup(self._complete_run, "resumed-job")
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, '[title="Refresh training metrics"]'))).click()
+            for reload in (False, True):
+                if reload:
+                    driver.refresh()
+                wait.until(
+                    lambda d: d.execute_script(
+                        """
+                    const panel = document.querySelector('#metrics-tab-content');
+                    const data = panel && Alpine.$data(panel).trainingRunData;
+                    return data?.run.job_id === 'resumed-job' && data.records.length === 2
+                        && data.records[0].metrics.loss === 0.75 && data.records[1].metrics.loss === 0.25;
+                """
+                    )
+                )
+                selected = Select(driver.find_element(*selector))
+                self.assertIn("2 jobs", selected.first_selected_option.text)
+                self.assertNotIn("worker:prior-job", [option.get_attribute("value") for option in selected.options])
+                summary = driver.find_element(By.CSS_SELECTOR, ".training-run-summary").text
+                self.assertIn("Next GPU", summary)
+                self.assertIn("samples across 2 jobs", summary.lower())
+                wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, '[data-testid="training-metrics-canvas"]')))
+
+        self.for_each_browser("resumed_worker_metrics", scenario)
+
     def test_shared_environment_workers_have_separate_training_runs(self):
         runs = (("progress-first", "First worker", 0.1, 0.75), ("progress-second", "Second worker", 0.2, 1.5))
         for job_id, worker, loss, duration in runs:

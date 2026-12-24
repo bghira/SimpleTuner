@@ -267,7 +267,8 @@
                         this.trainingRunData = null;
                         return;
                     }
-                    const selected = this.trainingRuns.find((run) => this.trainingRunKey(run) === this.selectedTrainingRunKey);
+                    const selected = this.trainingRuns.find((run) => this.trainingRunKey(run) === this.selectedTrainingRunKey)
+                        || this.trainingRuns.find((run) => run.job_ids?.some(id => 'worker:' + id === this.selectedTrainingRunKey));
                     this.setSelectedTrainingRun(selected || this.trainingRuns[0]);
                     await this.loadTrainingRun({ silent, preserveSelections: silent && Boolean(selected) });
                 } catch (error) {
@@ -279,6 +280,19 @@
 
             trainingRunKey(run) {
                 return run.job_id ? 'worker:' + run.job_id : 'local:' + run.environment;
+            },
+
+            trainingRunLabel(run) {
+                if (!run.job_id) return run.run_name + ' · ' + run.environment;
+                const parts = [run.run_name];
+                if (run.job_ids?.length > 1) parts.push(run.job_ids.length + ' jobs');
+                return [...parts, run.workers.map(worker => worker.name).join(', '), run.job_id].join(' · ');
+            },
+
+            trainingTimingSource(run) {
+                if (!run.worker) return 'Reported by the local trainer.';
+                if (run.job_ids?.length > 1) return 'Latest job on ' + run.worker + '.';
+                return 'Reported by rank 0 on ' + run.worker + '.';
             },
 
             setSelectedTrainingRun(run) {
