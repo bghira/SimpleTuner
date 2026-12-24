@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import time
 from collections import deque
+from statistics import median
 from typing import Callable, Deque, Iterable, Sequence
 
 
@@ -12,6 +13,7 @@ class IterationTracker:
     """Collects per-step timing information to compute iteration speeds and ETAs."""
 
     DEFAULT_WINDOWS = (5, 15, 30, 60)
+    VALIDATION_INTERVAL_METRIC = "validation_interval_median_seconds"
 
     def __init__(
         self,
@@ -30,6 +32,9 @@ class IterationTracker:
         self._starting_step = 0.0
         self._last_timestamp: float | None = None
         self._latest_step_duration: float | None = None
+        self._last_validation: tuple[int, float] | None = None
+        self._validation_intervals: list[float] = []
+        self.validation_metrics: dict[str, float] = {}
         self._time_source: Callable[[], float] = time_source or time.monotonic
 
     def mark_start(self, global_step: float | int = 0) -> None:
@@ -54,6 +59,17 @@ class IterationTracker:
         cutoff = now - self._max_window_seconds
         while self._history and self._history[0][0] < cutoff:
             self._history.popleft()
+
+    def record_validation(self, global_step: int) -> dict[str, float]:
+        """Measure completed sampling rounds once per global step in this session."""
+        if self._last_validation is not None and global_step == self._last_validation[0]:
+            return {}
+        now = self._time_source()
+        if self._last_validation is not None:
+            self._validation_intervals.append(now - self._last_validation[1])
+            self.validation_metrics = {self.VALIDATION_INTERVAL_METRIC: median(self._validation_intervals)}
+        self._last_validation = (global_step, now)
+        return self.validation_metrics
 
     @property
     def latest_step_duration(self) -> float | None:

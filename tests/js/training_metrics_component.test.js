@@ -1,5 +1,6 @@
 global.fetch = jest.fn();
 
+require('../../simpletuner/static/js/utils/ui-helpers.js');
 require('../../simpletuner/static/js/training_metrics_chart.js');
 require('../../simpletuner/static/js/training_metrics_component.js');
 
@@ -98,6 +99,29 @@ describe('training metrics component', () => {
             ['eta_seconds', 0, 8],
         ]);
         expect(state.formatTrainingTiming(state.trainingTimings[0])).toBe('0.5 s');
+    });
+
+    test('shows the latest measured validation interval only when reported', async () => {
+        state.selectedTrainingEnvironment = 'anima';
+        const records = [{ step: 10, metrics: { loss: 0.5 } }];
+        fetch.mockResolvedValue({
+            ok: true,
+            json: async () => ({ run: { environment: 'anima', status: 'running' }, records }),
+        });
+        await state.loadTrainingRun();
+        expect(state.trainingTimings).toEqual([]);
+
+        records.push({ step: 20, metrics: { validation_interval_median_seconds: 42.5 } });
+        await state.loadTrainingRun({ silent: true });
+        expect(state.formatTrainingTiming(state.trainingTimings[0])).toBe('42.5 s');
+
+        records.push({ step: 30, metrics: { validation_interval_median_seconds: 95 } });
+        records.push({ step: 31, metrics: { loss: 0.1 } });
+        await state.loadTrainingRun({ silent: true });
+        expect(state.trainingTimings).toEqual([expect.objectContaining({
+            label: 'Median validation interval', step: 30, value: 95,
+        })]);
+        expect(state.formatTrainingTiming(state.trainingTimings[0])).toBe('1m 35s');
     });
 
     test('preserves metric selection while silently refreshing a running run', async () => {

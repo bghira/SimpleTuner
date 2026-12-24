@@ -34,6 +34,27 @@ class IterationTrackerTestCase(unittest.TestCase):
         eta = tracker.estimate_eta(current_step=2, total_steps=6)
         self.assertAlmostEqual(eta, 120.0)
 
+    def test_median_validation_interval_uses_distinct_steps_in_this_session(self):
+        clock = FakeClock()
+        tracker = IterationTracker(time_source=clock)
+        self.assertEqual(tracker.validation_metrics, {})
+        self.assertEqual(tracker.record_validation(0), {})
+        tracker.mark_start()
+        clock.advance(60)
+        tracker.record_step(10)
+        self.assertEqual(tracker.record_validation(10), {"validation_interval_median_seconds": 60})
+        clock.advance(1)
+        self.assertEqual(tracker.record_validation(10), {})
+        clock.advance(89)
+        self.assertEqual(tracker.record_validation(20), {"validation_interval_median_seconds": 75})
+        clock.advance(3000)
+        self.assertEqual(tracker.record_validation(30), {"validation_interval_median_seconds": 90})
+        self.assertEqual(tracker.latest_step_duration, 60)
+
+        resumed = IterationTracker(time_source=clock)
+        resumed.mark_start(30)
+        self.assertEqual(resumed.record_validation(40), {})
+
     def test_eta_falls_back_to_overall_rate(self):
         clock = FakeClock()
         tracker = IterationTracker(windows=(5,), time_source=clock)

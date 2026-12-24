@@ -28,6 +28,7 @@ _METRIC_NAMES = (
     "effective_batch_size",
     "iterations_per_minute_overall",
     "eta_seconds",
+    IterationTracker.VALIDATION_INTERVAL_METRIC,
     *(f"iterations_per_minute_{window}m" for window in IterationTracker.DEFAULT_WINDOWS),
 )
 _SAMPLE_INTERVAL = 5
@@ -135,7 +136,9 @@ class WorkerRunMetrics:
                 series = self._runs[job.job_id] = _RunSeries(assignment, worker_name)
             if series.samples:
                 last_time, last = series.samples[-1]
-                if now - last_time < _SAMPLE_INTERVAL or step < last["step"]:
+                key = IterationTracker.VALIDATION_INTERVAL_METRIC
+                new_interval = key in metrics and metrics[key] != last["metrics"].get(key)
+                if step < last["step"] or (now - last_time < _SAMPLE_INTERVAL and not new_interval):
                     return False
                 if step == last["step"]:
                     series.samples.pop()
