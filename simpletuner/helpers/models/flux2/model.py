@@ -467,7 +467,7 @@ class Flux2(ImageModelFoundation):
         try:
             from transformers import Qwen2TokenizerFast, Qwen3ForCausalLM
         except ImportError:
-            logger.error("Qwen3ForCausalLM not found. Please install transformers>=4.45.0")
+            logger.error("Qwen3ForCausalLM not found. Please install Transformers 5.27.1 or later.")
             sys.exit(1)
 
         dtype = self.config.weight_dtype
@@ -538,7 +538,7 @@ class Flux2(ImageModelFoundation):
         try:
             from transformers import AutoProcessor, Mistral3ForConditionalGeneration
         except ImportError:
-            logger.error("Mistral3ForConditionalGeneration not found. Please install transformers>=4.45.0")
+            logger.error("Mistral3ForConditionalGeneration not found. Please install Transformers 5.27.1 or later.")
             sys.exit(1)
 
         dtype = self.config.weight_dtype
