@@ -25,6 +25,11 @@ def load_setup_kwargs() -> dict:
 
 
 class SetupPlatformDependencyTests(unittest.TestCase):
+    def test_base_dependencies_require_pillow_with_image_decoder_fixes(self):
+        base = {req.name: req.specifier for req in map(Requirement, load_setup_kwargs()["install_requires"])}
+        self.assertNotIn("12.3.0", base["pillow"])
+        self.assertIn("13.0.0", base["pillow"])
+
     def test_base_dependencies_pin_trainingsample_with_pixel_grid(self):
         install_requires = load_setup_kwargs()["install_requires"]
 

@@ -95,7 +95,7 @@ SimpleTuner के लिए Python 3.12 या 3.13 इस्तेमाल �
 
 ```bash
 python --version  # 3.12 / 3.13
-pip install transformers>=4.45.0
+python -m pip install "transformers>=5.27.1"
 ```
 
 ### मॉडल एक्सेस
