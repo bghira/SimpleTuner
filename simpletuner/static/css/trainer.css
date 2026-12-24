@@ -1682,7 +1682,7 @@ body[data-theme="dark"] .tab-fragment .btn-primary:is(:hover, :focus-visible) {
     gap: 0.25rem 0.75rem;
 }
 
-.training-run-update-age {
+.training-run-timing {
     margin-inline-start: auto;
     color: var(--text-secondary);
     font-size: 0.75rem;

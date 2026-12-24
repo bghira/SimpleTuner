@@ -329,6 +329,19 @@ class CallbackServiceTestCase(unittest.TestCase):
         self.assertEqual(APIState.get_state("current_job_id"), "local-run")
         self.assertEqual(APIState.get_state("training_progress")["step"], local["progress"]["step"])
 
+    def test_training_eta_belongs_to_the_reported_step(self):
+        def report(**progress):
+            self.service.handle_incoming({"type": "training.progress", "job_id": "eta", "progress": progress})
+            (run,) = self.service.training_runs_since(-1)[1]
+            return run["progress"].get("eta_seconds")
+
+        self.assertIsNone(report(current=0, total=20))
+        self.assertEqual(report(current=3, eta_seconds=3900), 3900)
+        self.assertEqual(report(metrics={"loss": 0.5}), 3900)
+        self.assertEqual(report(current=2, eta_seconds=4200), 3900)
+        self.assertIsNone(report(current=4))
+        self.assertEqual(report(current=20, eta_seconds=0), 0)
+
     def test_run_freshness_tracks_receipt_per_job_and_survives_event_replay(self):
         context = {"assigned_worker": True, "worker": "H200"}
         event = {"type": "training.progress", "timestamp": 10, "progress": {"step": 1, "total": 20}}

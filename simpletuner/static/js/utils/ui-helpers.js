@@ -372,15 +372,17 @@ window.UIHelpers = {
     /**
      * Format a duration in seconds to human-readable format
      * @param {number} seconds - Duration in seconds
+     * @param {Object} [options] - Formatting options
+     * @param {boolean} [options.compact] - Omit spaces between units
      * @returns {string} Formatted duration like "2h 30m" or "45m"
      */
-    formatDuration(seconds) {
+    formatDuration(seconds, { compact = false } = {}) {
         if (!seconds && seconds !== 0) return '--';
         const hrs = Math.floor(seconds / 3600);
         const mins = Math.floor((seconds % 3600) / 60);
-        if (hrs > 0) return `${hrs}h ${mins}m`;
+        if (hrs > 0) return `${hrs}h${compact ? '' : ' '}${mins}m`;
         if (mins > 0) return `${mins}m`;
-        return '< 1m';
+        return compact ? '<1m' : '< 1m';
     },
 
     /**

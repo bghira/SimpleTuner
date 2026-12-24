@@ -4400,7 +4400,7 @@ class TrainingRunUpdateAgeTestCase(_TrainingWorkerFixture, WebUITestCase):
                 timeout=5,
             ).raise_for_status()
 
-        update_remote({"progress": {"current": 1, "total": 20}})
+        update_remote({"progress": {"current": 1, "total": 20, "eta_seconds": 3900}})
         self.addCleanup(update_remote, {"status": "completed"})
 
         def scenario(driver, _):
@@ -4420,8 +4420,13 @@ class TrainingRunUpdateAgeTestCase(_TrainingWorkerFixture, WebUITestCase):
                 match = fullmatch(r"Updated (\d+)s ago", element.text)
                 return int(match[1]) if match else -1
 
+            def timing(element):
+                return element.find_element(By.XPATH, "..").text
+
             local = timestamp(local_job)
             remote = timestamp(remote_job)
+            self.assertRegex(timing(local), r"^Updated \d+s ago$")
+            self.assertRegex(timing(remote), r"^ETA 1h5m · Updated \d+s ago$")
             local_receipt = local.get_dom_attribute("datetime")
             first_remote_receipt = remote.get_dom_attribute("datetime")
             initial_age = seconds(remote)
@@ -4434,7 +4439,7 @@ class TrainingRunUpdateAgeTestCase(_TrainingWorkerFixture, WebUITestCase):
                 {
                     "validation": {
                         "status": "running",
-                        "progress": {"current": 1, "total": 2},
+                        "progress": {"current": 1, "total": 2, "eta_seconds": 40},
                         "timestamp": "2020-01-01T12:00:00Z",
                     }
                 }
@@ -4447,16 +4452,17 @@ class TrainingRunUpdateAgeTestCase(_TrainingWorkerFixture, WebUITestCase):
             driver.refresh()
             remote = timestamp(remote_job)
             self.assertEqual(remote.get_dom_attribute("datetime"), refreshed_receipt)
+            self.assertRegex(timing(remote), r"^ETA 1h5m · Updated \d+s ago$")
             previous_size = driver.get_window_size()
             driver.set_window_size(650, 900)
             try:
                 wait.until(
                     lambda d: d.execute_script(
                         """
-                        const label = arguments[0];
+                        const label = arguments[0].closest('.training-run-timing');
                         const footer = label.closest('.training-run-footer').getBoundingClientRect();
                         const bounds = label.getBoundingClientRect();
-                        return Math.abs(footer.right - bounds.right) <= 1
+                        return bounds.left >= footer.left && Math.abs(footer.right - bounds.right) <= 1
                             && Math.abs(footer.bottom - bounds.bottom) <= 1;
                         """,
                         remote,
@@ -4464,6 +4470,11 @@ class TrainingRunUpdateAgeTestCase(_TrainingWorkerFixture, WebUITestCase):
                 )
             finally:
                 driver.set_window_size(previous_size["width"], previous_size["height"])
+
+            update_local({"type": "training.progress", "progress": {"current": 2, "eta_seconds": 42}})
+            wait.until(lambda _: timing(timestamp(local_job)).startswith("ETA <1m · Updated "))
+            update_remote({"progress": {"current": 20, "total": 20, "eta_seconds": 0}})
+            wait.until(lambda _: timing(remote).startswith("Updated "))
 
         self.for_each_browser("training_progress_update_age", scenario)
 

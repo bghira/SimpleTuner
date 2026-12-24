@@ -349,6 +349,8 @@ En **Basic → Easy Mode**, revisa **Dataset and checkpoints**. Para completar l
 
 Despliega **Training Events** al pie de la página. Cuando lleguen registros de workers, elige un nombre en **Worker** para seguir esa máquina. Puedes plegar **Training Progress** con la flecha de su cabecera.
 
+En la esquina inferior derecha de cada tarjeta de **Training Progress**, **ETA** indica el tiempo estimado que queda para los pasos de entrenamiento, sin contar la validación. Aparece junto a **Updated** cuando el entrenador envía la primera estimación.
+
 Durante la validación, **Training step** indica qué paso del entrenamiento se está validando. **Validation step** y la barra de progreso muestran el avance de la generación de muestras.
 
 La notificación de validación muestra los prompts completados, el total y el porcentaje global. Cada prompt se cuenta una vez por ejecución de adaptador cuando se completan todas sus resoluciones. El tiempo restante se estima a partir de los últimos cinco prompts completos, incluidas las rondas anteriores de la misma sesión. La cuenta atrás comienza cuando termina el primer prompt y continúa al reiniciarse los pasos de muestreo con otra resolución.
