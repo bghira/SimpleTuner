@@ -531,6 +531,86 @@ We also reloaded the two scene adapters with section 6’s SDPA script. Base rep
 
 </details>
 
+<a id="checkpointing-8k"></a>
+
+**8K BF16 on one GPU.** On an H100 80 GB, offload checkpoint inputs to the CPU to save VRAM. On an H200 141 GB, checkpointing three of every eight layers raised throughput by **19.2%** over checkpointing every layer. Peak allocation rose by **53.29 GiB**.
+
+<details markdown="1">
+<summary>Choose a checkpoint schedule for 8,192 tokens</summary>
+
+We timed the Qwen4 training model directly with one 8,192-token [WikiText-2](https://huggingface.co/datasets/Salesforce/wikitext/tree/b08601e04326c79dfdd32d625aee71d232d685c3/wikitext-2-raw-v1) passage per update. We used BF16 LoRA (rank and alpha 8), fused AdamW and regional Inductor compilation with `kohaku-fa-auto`. After three warmups we timed 16 consecutive updates on different passages. The tables show mean update time, total input tokens divided by elapsed time and peak PyTorch memory. Loading, compilation, evaluation and saving are excluded.
+
+| GPU and checkpointing | ms/update | Input tokens/s | Allocated (GiB) | Reserved (GiB) |
+| --- | ---: | ---: | ---: | ---: |
+| H100 · `unsloth`, every layer | 1,321.4 | 6,199 | 70.72 | 71.90 |
+| H200 · `torch`, every layer | 1,012.8 | 8,088 | 79.43 | 79.77 |
+| H200 · `torch`, first 3 of every 8 layers | 849.7 | 9,641 | 132.72 | 132.99 |
+
+For **one H200**, merge these fields into the config from section 4. Use a fresh output directory and examples long enough to fill the context.
+
+```json
+{
+  "lora_rank": 8,
+  "lora_alpha": 8,
+  "tokenizer_max_length": 8192,
+  "attention_mechanism": "kohaku-fa-auto",
+  "ramtorch": true,
+  "ramtorch_target_modules": "model.language_model.layers.*",
+  "ramtorch_transformer_percent": 0,
+  "musubi_blocks_to_swap": 0,
+  "gradient_checkpointing": true,
+  "gradient_checkpointing_backend": "torch",
+  "gradient_checkpointing_interval": 3,
+  "gradient_checkpointing_segment_stride": 8,
+  "dynamo_backend": "inductor",
+  "dynamo_use_regional_compilation": true,
+  "dynamo_fullgraph": true,
+  "dynamo_wrapper": "cpp"
+}
+```
+
+For **one H100**, set `gradient_checkpointing_backend` to `unsloth` and remove both `gradient_checkpointing_interval` and `gradient_checkpointing_segment_stride`. This uses SimpleTuner’s own CPU offload. On H200, remove the same two fields and keep `torch` if the 3-of-8 schedule runs out of memory.
+
+**Why three of eight?** Qwen4 uses indexed attention every fourth layer. Checkpointing layers 1–3, 9–11 and so on recomputes 15 of the 40 layers and keeps the activations of all indexed-attention layers. In a separate trace, forward kernel launches held steady at 4,558 while backward launches fell from 7,572 to 4,507.
+
+**How much did regional compilation help?** In a separate H200 test with fixed adapter weights and every layer checkpointed, the median across eight updates fell from 1,863 ms in eager mode to 1,005 ms with regional compilation. The 3-of-8 schedule ran out of memory in eager mode. See [other schedules tested with native SDPA](../experimental/SEGMENTED_CHECKPOINTING.md#qwen4).
+
+**Which tensors move?** The frozen 38.15 GiB n-gram table stays on the CPU. At 8K, layer 2 reads 32 MiB of rows during the forward pass and again during recomputation. All other decoder weights stay on the GPU. The larger transfers on H100 restore saved layer inputs for the backward pass. Dynamo recorded zero graph breaks in the compiled decoder regions, including the CPU lookup.
+
+We used PyTorch 2.15.0+cu132, Transformers 5.27.1 and PEFT 0.22.0 with `TORCH_BLAS_PREFER_CUBLASLT=1` and `PYTORCH_ALLOC_CONF=expandable_segments:True`.
+
+</details>
+
+<details markdown="1">
+<summary>Try prefetch, selective recomputation or intermediate offload</summary>
+
+**Trainer settings.** These options require the [Qwen4 activation changes](https://github.com/bghira/SimpleTuner/pull/4035). Start with the matching GPU configuration above. We timed another 16 updates per configuration with the integrated model code. The trainer tests prefetch at startup and keeps it if forward and backward together take over 2% less time.
+
+- **H100.** Set `gradient_checkpointing_offload_prefetch` to `true`. Throughput rose from 6,126 to 7,179 input tokens/s at 70.72 GiB allocated. If VRAM allows, try `qwen4_keep_indexed_layers` at `4`. With `5`, we saw 7,285 tokens/s and 77.27 GiB reserved, leaving little headroom.
+- **H200, highest throughput.** Remove `gradient_checkpointing_interval` and `gradient_checkpointing_segment_stride`. Set `gradient_checkpointing` to `false`, `qwen4_gdn_budget_layers` to `20` and `qwen4_gdn_memory_budget` to `0.60`. We measured 10,041 tokens/s at 133.11 GiB allocated, up from 9,666 tokens/s with the 3-of-8 schedule.
+- **H200, less VRAM.** Keep the 3-of-8 schedule. Set `qwen4_offload_intermediate_layers` to `36` and `gradient_checkpointing_offload_prefetch` to `true`. Offloading selected activations between segments reduced peak allocation from 132.72 to 124.47 GiB at 9,538 tokens/s.
+
+**Original experiments.** The table below uses the original 16-update prototypes. The trainer now lets PyTorch reuse memory on the consuming CUDA stream so that restore buffers can change size.
+
+| GPU and prototype | ms/update | Input tokens/s | Allocated (GiB) | Reserved (GiB) |
+| --- | ---: | ---: | ---: | ---: |
+| H100 · Prefetch checkpoint inputs | 1,143.2 | 7,166 | 70.72 | 73.93 |
+| H100 · Prefetch and save activations for 4 layers | 1,109.0 | 7,387 | 74.96 | 77.84 |
+| H100 · Two restore buffers and activations saved for 5 layers | 1,094.4 | 7,485 | 76.81 | 77.86 |
+| H200 · Memory budget on 20 Gated DeltaNet layers | 818.6 | 10,007 | 133.11 | 133.40 |
+
+**H100.** Giving each checkpoint a stable label let SimpleTuner learn which input to fetch next. In a separate trace, 38 restores of 256 MiB each (9.5 GiB) overlapped GPU work for **93.3%** of their duration, up from 0%. Both runs launched 12,132 kernels. Prefetching alone raised throughput by **15.6%** at the same peak allocation.
+
+We kept activations for indexed-attention layers 28, 32, 36 and 40. A second prototype also kept layer 24 and alternated between two GPU buffers for restores. That version beat the H100 baseline by **20.7%** in throughput. Over eight matched updates, buffer reuse eliminated 16 allocation retries. Keeping a sixth layer exhausted memory.
+
+**H200.** We disabled whole-layer checkpointing and let Inductor choose which intermediates to recompute within 20 Gated DeltaNet layers. A [regional activation memory budget](https://github.com/pytorch/pytorch/blob/v2.15.0/torch/autograd/graph.py#L574-L644) of `0.60` reduced saved intermediates per affected layer from 3,105 to 671 MiB. Throughput rose **3.8%** over the 3-of-8 schedule.
+
+A separate H200 prototype kept the 3-of-8 schedule and offloaded selected MoE and Gated DeltaNet activations to the CPU. Across eight matched inputs, peak allocation fell by **8.06 GiB** and median update time rose from 841 to 849 ms.
+
+With adapter weights fixed, each variant matched the loss from checkpointing every layer on the same GPU for all eight inputs. Gradients differed slightly. Compare held-out loss and generations on your own data before a longer run.
+
+</details>
+
 **Long-context benchmarks.** The tables report **input tokens/s across all GPUs** and **peak GiB on the busiest GPU**. These short rank-8 LoRA runs used repeated synthetic text. Use them to choose a starting point, then measure speed and held-out loss on your data. Section 9 uses a separate rank-16 benchmark.
 
 <details markdown="1">
@@ -703,13 +783,13 @@ Only FP32 state is used in training. Weight-only INT8 leaves that state unchange
 </details>
 
 <details markdown="1">
-<summary>How to reproduce and interpret these measurements</summary>
+<summary>How to reproduce the long-context benchmarks with native SDPA</summary>
 
 The timing runs used `Qwen/Qwen4-35B-A3B`, BF16 compute, LoRA rank and alpha 8, AdamW, native PyTorch SDPA, one example per replica and one accumulation step. We used full activation checkpointing unless specified. The samples repeat a short passage to reach an exact input length. 32K means 32,768 tokens including the prompt.
 
 **Hardware and software used for the long-context runs** · H100 80 GB · H200 141 GB · PyTorch 2.15.0+cu132 · Transformers 5.27.1 · PEFT 0.22.0
 
-The examples here set `attention_mechanism` to `diffusers` to measure native SDPA consistently. With CP, `kohaku-fa-auto` also selects native SDPA. The separate 8K trainer comparison in section 9 uses automatic CuTe dispatch.
+The long-context examples set `attention_mechanism` to `diffusers` to measure native SDPA consistently. With CP, `kohaku-fa-auto` also selects native SDPA. The separate 8K trainer comparison in section 9 uses automatic CuTe dispatch.
 
 Skip step one, then divide total input tokens by total elapsed step time. Count each sequence once across CP ranks. We timed two or three more steps and sampled device memory every one or two seconds. Short peaks may be higher. Loading, saving and evaluation are excluded. Repeat with real examples because text affects expert routing.
 

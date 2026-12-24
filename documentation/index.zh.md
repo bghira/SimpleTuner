@@ -113,7 +113,7 @@
 
 | 类型 | 模型 |
 |------|------|
-| **语言模型** | [Qwen4-35B-A3B](quickstart/QWEN4.zh.md) · [性能调优](quickstart/QWEN4.zh.md#performance-tuning) · [梯度检查点性能测试](experimental/SEGMENTED_CHECKPOINTING.zh.md#qwen4) |
+| **语言模型** | [Qwen4-35B-A3B](quickstart/QWEN4.zh.md) · [性能调优](quickstart/QWEN4.zh.md#performance-tuning) · [H100 和 H200 上的 8K 训练](quickstart/QWEN4.zh.md#checkpointing-8k) · [梯度检查点性能测试](experimental/SEGMENTED_CHECKPOINTING.zh.md#qwen4) |
 | **图像** | [HDiT+](quickstart/HDIT_PLUS.zh.md), [MiniMax H3 Image](quickstart/MINIMAX_H3.md), Flux.1/2, [FLUX.3 Image Klein](quickstart/FLUX3_IMAGE.zh.md), [MOSS-Image](quickstart/MOSS_IMAGE.zh.md)、SD3、SDXL、Chroma、Auraflow、PixArt、Sana、Lumina2、HiDream 等 |
 | **视频** | Wan、LTX Video、Hunyuan Video、Kandinsky 5、[Kandinsky 6](quickstart/KANDINSKY6_VIDEO.zh.md)、LongCat |
 | **音频** | ACE-Step |
