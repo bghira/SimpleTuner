@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 from enum import Enum
 from io import BytesIO
 from pathlib import Path
-from typing import Any, Mapping, Optional, Sequence, Union
+from typing import Any, Callable, Mapping, Optional, Sequence, Union
 
 import diffusers
 import numpy as np
@@ -2504,6 +2504,7 @@ class Validation:
         force_evaluation: bool = False,
         skip_execution: bool = False,
         epoch_end: bool = False,
+        on_samples_generated: Callable[[int], None] | None = None,
     ):
         self._update_state()
         configured_validation_method = self._validation_method()
@@ -2640,6 +2641,12 @@ class Validation:
                             stage_status="completed",
                             message="Validation completed.",
                         )
+                    if (
+                        on_samples_generated
+                        and self.accelerator.is_main_process
+                        and (any(master_validation_images.values()) or any(master_validation_audios.values()))
+                    ):
+                        on_samples_generated(self.global_step)
                 except ValidationAbortedException:
                     logger.info("Validation was aborted during execution")
                     if should_notify:

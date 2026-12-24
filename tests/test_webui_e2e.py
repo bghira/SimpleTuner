@@ -7205,13 +7205,16 @@ class RemoteWorkerTrainingMetricsTestCase(_TrainingWorkerFixture, WebUITestCase)
         runs = (("progress-first", "First worker", 0.1, 0.75), ("progress-second", "Second worker", 0.2, 1.5))
         for job_id, worker, loss, duration in runs:
             self.register_job(job_id, worker, "L40S")
+            metrics = {"loss": loss, "step_speed_seconds": duration, "iterations_per_minute_15m": 90}
+            if job_id == runs[0][0]:
+                metrics["validation_interval_median_seconds"] = 95
             requests.post(
                 f"{self.base_url}/api/workers/job/{job_id}/status",
                 json={
                     "progress": {
                         "current": 25,
                         "eta_seconds": 1800,
-                        "metrics": {"loss": loss, "step_speed_seconds": duration, "iterations_per_minute_15m": 90},
+                        "metrics": metrics,
                     }
                 },
                 headers={"X-Worker-Token": f"{job_id}-token"},
@@ -7253,6 +7256,11 @@ class RemoteWorkerTrainingMetricsTestCase(_TrainingWorkerFixture, WebUITestCase)
                 self.assertIn(f"Reported by rank 0 on {worker}", panel)
                 self.assertIn("90 steps/min", panel)
                 self.assertIn("30m", panel)
+                if job_id == runs[0][0]:
+                    self.assertIn("Median validation interval", panel)
+                    self.assertIn("1m 35s", panel)
+                else:
+                    self.assertNotIn("Median validation interval", panel)
                 wait.until(
                     lambda d: d.execute_script(
                         """
@@ -7350,7 +7358,13 @@ class TrainingMetricsDashboardTestCase(_TrainerPageMixin, WebUITestCase):
             "status": "completed",
             "last_step": 20,
             "record_count": 3,
-            "metric_names": ["learning_rate", "train_loss", "iteration_step_time_seconds", "iterations_per_minute_5m"],
+            "metric_names": [
+                "learning_rate",
+                "train_loss",
+                "iteration_step_time_seconds",
+                "iterations_per_minute_5m",
+                "validation_interval_median_seconds",
+            ],
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }
         (output_dir / "training_metrics.json").write_text(json.dumps(manifest), encoding="utf-8")
@@ -7366,6 +7380,7 @@ class TrainingMetricsDashboardTestCase(_TrainerPageMixin, WebUITestCase):
             }
             for step, loss in ((0, 1.0), (10, 0.7), (20, 0.4))
         ]
+        records[-1]["metrics"]["validation_interval_median_seconds"] = 42.5
         (output_dir / "training_metrics.jsonl").write_text(
             "".join(f"{json.dumps(record)}\n" for record in records),
             encoding="utf-8",
@@ -7431,6 +7446,8 @@ class TrainingMetricsDashboardTestCase(_TrainerPageMixin, WebUITestCase):
             panel = driver.find_element(*timings).text
             self.assertIn("Reported by the local trainer", panel)
             self.assertIn("48 steps/min", panel)
+            self.assertIn("Median validation interval", panel)
+            self.assertIn("42.5 s", panel)
             canvas = WebDriverWait(driver, 10).until(
                 EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-testid='training-metrics-canvas']"))
             )

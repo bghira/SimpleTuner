@@ -1275,6 +1275,7 @@ class TestTrainer(unittest.TestCase):
             step=8,
             force_evaluation=False,
             epoch_end=True,
+            on_samples_generated=trainer._record_validation_samples,
         )
 
     def test_run_startup_validation_uses_restored_global_step(self):
@@ -1857,6 +1858,25 @@ class TestTrainer(unittest.TestCase):
         trainer.iteration_tracker = IterationTracker()
         trainer.iteration_tracker.mark_start()
         return trainer
+
+    def test_validation_interval_reaches_the_sampled_step_and_subsequent_progress(self):
+        from simpletuner.helpers.training.iteration_tracker import IterationTracker
+
+        trainer = self._build_trainer_for_progress_metrics("norm", False, None)
+        trainer.iteration_tracker = IterationTracker(time_source=Mock(side_effect=[5, 80]))
+        trainer.local_metrics_tracker = Mock()
+        trainer.webhook_handler = Mock()
+        trainer._record_validation_samples(10)
+        trainer.local_metrics_tracker.log.assert_not_called()
+        trainer.webhook_handler.report_worker_validation_metrics.assert_not_called()
+        trainer._record_validation_samples(20)
+        trainer._record_validation_samples(20)
+        metrics = {"validation_interval_median_seconds": 75}
+        trainer.local_metrics_tracker.log.assert_called_once_with(metrics, step=20)
+        trainer.webhook_handler.report_worker_validation_metrics.assert_called_once_with(20, metrics)
+        trainer.state["global_step"] = 21
+        progress, _ = trainer._prepare_training_progress_payload()
+        self.assertEqual(progress["metrics"]["validation_interval_median_seconds"], 75)
 
     def test_model_loss_metrics_reach_progress_without_changing_total(self):
         trainer = self._build_trainer_for_progress_metrics("norm", False, None)

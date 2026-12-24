@@ -5977,6 +5977,7 @@ class Trainer:
             metrics.setdefault("effective_batch_size", batch_size_value)
             metrics.setdefault("total_batch_size", batch_size_value)
         metrics.update(self.iteration_tracker.iteration_metrics())
+        metrics.update(self.iteration_tracker.validation_metrics)
         # Add gradient metrics (same logic as _update_grad_metrics but for webhook payload)
         self._update_grad_metrics(
             metrics,
@@ -6884,6 +6885,15 @@ class Trainer:
             dirs = sorted(dirs, key=lambda x: int(x.split("-")[1]))
             return dirs[-1] if len(dirs) > 0 else None
 
+    def _record_validation_samples(self, global_step: int) -> None:
+        metrics = self.iteration_tracker.record_validation(global_step)
+        if not metrics:
+            return
+        if tracker := getattr(self, "local_metrics_tracker", None):
+            tracker.log(metrics, step=global_step)
+        if self.webhook_handler is not None:
+            self.webhook_handler.report_worker_validation_metrics(global_step, metrics)
+
     def _run_intermediary_validation(
         self,
         step: int,
@@ -6907,6 +6917,7 @@ class Trainer:
                 step=step,
                 force_evaluation=manual_validation_requested,
                 epoch_end=epoch_end,
+                on_samples_generated=self._record_validation_samples,
             )
         except Exception as error:
             from simpletuner.helpers.training.validation import ValidationAbortedException

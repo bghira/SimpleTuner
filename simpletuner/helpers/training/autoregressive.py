@@ -165,7 +165,13 @@ class TextValidation(Validation):
         return False
 
     def run_validations(
-        self, step=0, validation_type="intermediary", force_evaluation=False, skip_execution=False, epoch_end=False
+        self,
+        step=0,
+        validation_type="intermediary",
+        force_evaluation=False,
+        skip_execution=False,
+        epoch_end=False,
+        on_samples_generated=None,
     ):
         if (
             skip_execution
@@ -197,4 +203,6 @@ class TextValidation(Validation):
         if self._pending_epoch_validation is not None:
             self._epoch_validations_completed.add(self._pending_epoch_validation)
             self._pending_epoch_validation = None
+        if samples and on_samples_generated:
+            on_samples_generated(self.global_step)
         return self

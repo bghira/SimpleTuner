@@ -209,6 +209,20 @@ class TestWebhookHTTPSending(unittest.TestCase):
             if report["path"] == "/user-callback":
                 self.assertNotIn("X-Worker-Token", report["headers"])
 
+    def test_validation_refresh_preserves_the_worker_step_and_loss(self):
+        handler = WebhookHandler(None, "worker")
+        handler._worker_telemetry = MagicMock()
+        progress = {"current": 12, "total": 12, "metrics": {"loss": 0.25}}
+        handler.send_raw({"type": "training.status", "progress": progress})
+        metrics = {"validation_interval_median_seconds": 80}
+        handler.report_worker_validation_metrics(11, metrics)
+        handler._worker_telemetry.enqueue.assert_called_once_with({"progress": progress})
+        handler.report_worker_validation_metrics(12, metrics)
+        handler._worker_telemetry.enqueue.assert_called_with(
+            {"progress": {"current": 12, "total": 12, "metrics": {"loss": 0.25, **metrics}}}
+        )
+        self.assertEqual(progress["metrics"], {"loss": 0.25})
+
     def test_worker_reports_cache_counts_without_overwriting_training_steps(self):
         env = {"SIMPLETUNER_WORKER_STATUS_URL": "http://127.0.0.1:8999/status", "SIMPLETUNER_WORKER_TOKEN": "test-token"}
         with patch.dict(os.environ, env):

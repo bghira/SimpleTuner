@@ -216,7 +216,9 @@ class AutoregressiveValidationTests(unittest.TestCase):
             stream.end()
 
         self.model.generate_validation_text = generate
-        validation.run_validations(step=1)
+        sampled = Mock()
+        validation.run_validations(step=1, on_samples_generated=sampled)
+        sampled.assert_called_once_with(1)
         self.assertTrue(self.component.training)
         self.assertEqual([e["data"]["delta"] for e in self.events[:-1]], ["t", "es", "t"])
         self.assertEqual(self.events[-2]["data"]["finish_reason"], "length")
@@ -227,5 +229,6 @@ class AutoregressiveValidationTests(unittest.TestCase):
         validation.run_validations(validation_type="final", force_evaluation=True, skip_execution=True)
         self.model.generate_validation_text.assert_not_called()
         with self.assertRaisesRegex(RuntimeError, "abort"):
-            validation.run_validations(force_evaluation=True)
+            validation.run_validations(force_evaluation=True, on_samples_generated=sampled)
+        sampled.assert_called_once_with(1)
         self.assertTrue(self.component.training)

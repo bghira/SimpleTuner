@@ -239,6 +239,9 @@ class WorkerTrainingMetricsTests(unittest.IsolatedAsyncioTestCase):
                 await live.capture(jobs, job, "Worker", report, dataset_runtime=[dataset_runtime])
                 clock.return_value = 10
                 await live.capture(jobs, job, "Worker", {**report, "current": 2})
+                clock.return_value = 11
+                updated = {**report["metrics"], "validation_interval_median_seconds": 75}
+                await live.capture(jobs, job, "Worker", {"current": 2, "metrics": updated})
                 await live.capture(jobs, newer, "Worker", {**report, "current": 7})
                 await jobs.update(job.job_id, {"status": "failed"})
                 await live.finish(jobs, job)
@@ -262,6 +265,7 @@ class WorkerTrainingMetricsTests(unittest.IsolatedAsyncioTestCase):
                     result["records"][0]["metrics"],
                     {**timings, "loss": 0.3, "eta_seconds": 3600.0, "step_speed_seconds": 0.25},
                 )
+                self.assertEqual(result["records"][1]["metrics"]["validation_interval_median_seconds"], 75)
                 self.assertEqual((await TRAINING_METRICS_SERVICE.get_worker_run(newer.job_id, owner))["run"]["last_step"], 7)
                 self.assertEqual(await TRAINING_METRICS_SERVICE.list_worker_runs(other), [])
                 with self.assertRaises(TrainingMetricsServiceError):

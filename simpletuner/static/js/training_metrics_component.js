@@ -11,6 +11,7 @@
             unit: 'steps/min',
             keys: [`iterations_per_minute_${minutes}m`],
         })),
+        { label: 'Median validation interval', unit: 's', keys: ['validation_interval_median_seconds'] },
         { label: 'Last ETA', unit: 's', keys: ['eta_seconds'] },
     ];
 
@@ -657,6 +658,11 @@
             },
 
             formatTrainingTiming(timing) {
+                if (timing.key === 'validation_interval_median_seconds' && timing.value >= 60) {
+                    const seconds = Math.round(timing.value);
+                    const duration = global.UIHelpers.formatDuration(seconds);
+                    return seconds % 60 ? `${duration} ${seconds % 60}s` : duration;
+                }
                 if (timing.key === 'eta_seconds' && timing.value >= 60) {
                     return global.UIHelpers.formatDuration(timing.value);
                 }

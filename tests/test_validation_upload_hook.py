@@ -57,6 +57,23 @@ class ValidationUploadHookTests(unittest.TestCase):
     def run_validation(self, **kwargs):
         return self.validation.run_validations(step=7, force_evaluation=True, **kwargs)
 
+    def test_sample_timing_only_fires_once_for_a_round_with_generated_media(self):
+        sampled = MagicMock()
+        self.validation.validation_adapter_runs = [None, None]
+        self.run_validation(on_samples_generated=sampled)
+        sampled.assert_called_once_with(7)
+        sampled.reset_mock()
+        self.run_validation(skip_execution=True, on_samples_generated=sampled)
+        self.validation.accelerator.is_main_process = False
+        self.validation._use_distributed_validation.return_value = True
+        self.run_validation(on_samples_generated=sampled)
+        self.validation.accelerator.is_main_process = True
+        self.validation.process_prompts.side_effect = None
+        self.run_validation(on_samples_generated=sampled)
+        self.validation.model.pipeline = None
+        self.run_validation(on_samples_generated=sampled)
+        sampled.assert_not_called()
+
     def test_manual_validation_runs_hook_without_provider_or_checkpoint_after_completion(self):
         def submitted(command):
             self.assertTrue((Path(self.directory.name) / "validation.png").exists())

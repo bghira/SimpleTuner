@@ -86,6 +86,7 @@ class WebhookHandler:
         self.send_video = send_video
         self.video_framerate = video_framerate
         self.stored_response = None
+        self._worker_progress = None
         worker_status_url = os.environ.get("SIMPLETUNER_WORKER_STATUS_URL")
         self._worker_telemetry = (
             WorkerTelemetrySender(
@@ -131,6 +132,13 @@ class WebhookHandler:
 
     def report_worker_rank(self, observation: dict) -> None:
         self._worker_telemetry.enqueue({"rank_observation": observation})
+
+    def report_worker_validation_metrics(self, step: int, metrics: dict[str, float]) -> None:
+        # Sampling finishes after step reporting, possibly on the last step.
+        progress = self._worker_progress
+        if progress and progress.get("current") == step:
+            updated = {**progress, "metrics": {**progress.get("metrics", {}), **metrics}}
+            self._worker_telemetry.enqueue({"progress": updated})
 
     def close_worker_telemetry(self) -> None:
         if self._worker_telemetry is not None:
@@ -756,7 +764,10 @@ class WebhookHandler:
         if worker_report is not None:
             if "validation" in worker_report:
                 worker_report["validation"]["timestamp"] = payload["timestamp"]
-            self._worker_telemetry.enqueue(self._sanitize_for_json(worker_report))
+            worker_report = self._sanitize_for_json(worker_report)
+            if "progress" in worker_report:
+                self._worker_progress = worker_report["progress"]
+            self._worker_telemetry.enqueue(worker_report)
 
         exclude_urls = set()
         if exclude_webhook_urls:
