@@ -95,7 +95,7 @@ Klein 模型更易于访问：
 
 ```bash
 python --version  # 3.12 / 3.13
-pip install transformers>=4.45.0
+python -m pip install "transformers>=5.27.1"
 ```
 
 ### 模型访问
