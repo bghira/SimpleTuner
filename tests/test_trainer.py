@@ -1278,6 +1278,46 @@ class TestTrainer(unittest.TestCase):
             on_samples_generated=trainer._record_validation_samples,
         )
 
+    def test_validation_time_is_excluded_from_the_next_training_step(self):
+        from simpletuner.helpers.training.iteration_tracker import IterationTracker
+        from tests.test_iteration_tracker import FakeClock
+
+        clock = FakeClock()
+        trainer = self._build_trainer_for_progress_metrics("norm", False, None)
+        trainer.config.max_train_steps = 17
+        tracker = IterationTracker(time_source=clock)
+        trainer.iteration_tracker = tracker
+        trainer.validation = Mock()
+        trainer.mark_optimizer_eval = Mock()
+        trainer.mark_optimizer_train = Mock()
+        trainer.disable_gradient_checkpointing = Mock()
+        trainer.enable_gradient_checkpointing = Mock(side_effect=lambda: clock.advance(3))
+        trainer.webhook_handler = None
+        tracker.mark_start(9)
+        clock.advance(2)
+        tracker.record_step(10)
+        tracker.record_validation(10)
+
+        def sample(**kwargs):
+            clock.advance(3600)
+            kwargs["on_samples_generated"](11)
+
+        trainer.validation.run_validations.side_effect = sample
+        clock.advance(2)
+        tracker.record_step(11)
+        with patch("simpletuner.helpers.training.trainer.AttentionBackendController.apply"):
+            trainer._run_intermediary_validation(11, manual_validation_requested=True)
+        clock.advance(2)
+        tracker.record_step(12)
+        trainer.state["global_step"] = 12
+        progress, _ = trainer._prepare_training_progress_payload()
+        metrics = progress["metrics"]
+        self.assertEqual(metrics["validation_interval_median_seconds"], 3602)
+        self.assertEqual(metrics["step_speed_seconds"], 2)
+        self.assertEqual(metrics["steps_per_second"], 0.5)
+        self.assertEqual(metrics["iterations_per_minute_5m"], 30)
+        self.assertEqual(progress["eta_seconds"], 10)
+
     def test_run_startup_validation_uses_restored_global_step(self):
         trainer = object.__new__(Trainer)
         trainer.config = SimpleNamespace(validation_on_startup=True, max_train_steps=1000)
