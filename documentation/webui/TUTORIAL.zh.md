@@ -384,6 +384,8 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 打开 **Metrics → Training Runs** 并在下拉菜单中选择要查看的运行。本例图表展示了 `train_loss` 在 100 个训练步中的变化。
 
+当工作节点从先前任务的检查点恢复训练时，下拉列表会将这些任务显示为一次运行，并标明任务数。图表保留截至该检查点的原始采样数据，之后使用恢复训练后的数据。从头开始的训练会单独列出。
+
 [![已选 Alpine lake LoRA 及训练损失随全局步数变化的曲线](screenshots/metrics-training-run.png)](screenshots/metrics-training-run.png)
 
 有关离线报告和指标 API，请参阅[本地训练指标](LOCAL_METRICS.zh.md)。

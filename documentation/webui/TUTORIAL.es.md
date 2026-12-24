@@ -382,6 +382,8 @@ Para usar el chat y gestionar plantillas desde la terminal, consulta la [guía d
 
 Abre **Metrics → Training Runs** y selecciona el entrenamiento en la lista. En este ejemplo, la gráfica muestra cómo cambió `train_loss` a lo largo de 100 pasos.
 
+Cuando un worker reanuda el entrenamiento desde un punto de control de un trabajo anterior, la lista muestra una sola ejecución con el número de trabajos. La gráfica conserva las muestras originales hasta el punto de control y después usa las del trabajo reanudado. Si empiezas desde cero, se crea una ejecución independiente.
+
 [![Entrenamiento Alpine lake LoRA seleccionado y pérdida por paso global](screenshots/metrics-training-run.png)](screenshots/metrics-training-run.png)
 
 Consulta [Métricas locales de entrenamiento](LOCAL_METRICS.es.md) para obtener información sobre los informes sin conexión y la API de métricas.

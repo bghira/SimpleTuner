@@ -54,6 +54,22 @@ def _select_records(records: list[dict], start_step, end_step, max_points, metri
     return downsample_records(selected, max_points=max_points) if selected else []
 
 
+def _append_worker_samples(records: list[dict], samples: list[dict], resume_step: int | None) -> None:
+    if records:
+        first = samples[0]
+        # Older managed "latest" launches only supply the starting step in the progress stream.
+        boundary = resume_step if resume_step is not None else first["step"]
+        while records and records[-1]["step"] > boundary:
+            records.pop()
+        # Initialization reports the loaded step with a reset loss, before any optimizer update.
+        if first["step"] == boundary:
+            if records and records[-1]["step"] == boundary:
+                samples = samples[1:]
+            elif first["metrics"].get("loss") == 0:
+                samples[0] = {**first, "metrics": {k: v for k, v in first["metrics"].items() if k != "loss"}}
+    records.extend(samples)
+
+
 class TrainingMetricsService:
     def _get_config_store(self) -> ConfigStore:
         defaults = WebUIStateStore().load_defaults()
@@ -170,12 +186,9 @@ class TrainingMetricsService:
         return await get_job_repository().list(job_ids=WORKER_RUN_METRICS.job_ids(), user_id=user_id)
 
     async def list_worker_runs(self, user: User) -> list[dict]:
-        runs = []
         jobs = get_job_repository()
         user_id = None if user.has_permission("job.view.all") else user.id
-        for job, saved in await jobs.list_worker_history_jobs("metrics", user_id):
-            runs.append(self._worker_run(job, saved)[0])
-        return runs
+        return [self._worker_run(chain)[0] for chain in await jobs.worker_metric_histories(user_id)]
 
     async def latest_worker_samples(self, user: User) -> list[dict]:
         samples = []
@@ -186,13 +199,17 @@ class TrainingMetricsService:
         return samples
 
     @staticmethod
-    def _worker_run(job: UnifiedJob, saved: dict) -> tuple[dict, list[dict], list[str]]:
-        snapshot = WORKER_RUN_METRICS.snapshot(job, include_stale=True)
-        if snapshot:
-            worker_name, records = snapshot
-        else:
-            worker_name = saved["worker_name"]
-            records = saved["older"] + saved["recent"]
+    def _worker_run(chain: list[tuple[UnifiedJob, dict, int | None]]) -> tuple[dict, list[dict], list[str]]:
+        records = []
+        for job, saved, resume_step in chain:
+            snapshot = WORKER_RUN_METRICS.snapshot(job, include_stale=True)
+            if snapshot:
+                worker_name, samples = snapshot
+            else:
+                worker_name = saved["worker_name"]
+                samples = saved["older"] + saved["recent"]
+            updated_at = samples[-1]["timestamp"]
+            _append_worker_samples(records, samples, resume_step)
         config = (job.metadata or {}).get("config") or {}
         if not isinstance(config, dict):
             config = {}
@@ -204,6 +221,7 @@ class TrainingMetricsService:
         names_by_id.setdefault(lead, worker_name)
         run = {
             "job_id": job.job_id,
+            "job_ids": [part.job_id for part, _, _ in chain],
             "environment": environment,
             "worker": worker_name,
             "workers": [{"id": worker_id, "name": names_by_id.get(worker_id, worker_id)} for worker_id in worker_ids],
@@ -213,7 +231,7 @@ class TrainingMetricsService:
             "last_step": records[-1]["step"],
             "record_count": len(records),
             "metric_count": len(metric_names),
-            "updated_at": records[-1]["timestamp"],
+            "updated_at": updated_at,
             "has_report": False,
         }
         return run, records, metric_names
@@ -229,13 +247,13 @@ class TrainingMetricsService:
         metric_names: Optional[list[str]] = None,
     ) -> dict:
         jobs = get_job_repository()
-        job = await jobs.get(job_id)
-        if job is None or not job.can_access(user.id, user.has_permission("job.view.all")):
+        user_id = None if user.has_permission("job.view.all") else user.id
+        histories = await jobs.worker_metric_histories(user_id, job_id=job_id)
+        if not histories:
             raise TrainingMetricsServiceError("Worker training run not found.", status.HTTP_404_NOT_FOUND)
-        saved = await jobs.get_worker_run_history(job, "metrics")
-        if saved is None:
-            raise TrainingMetricsServiceError("Worker training run not found.", status.HTTP_404_NOT_FOUND)
-        run, records, available_metrics = self._worker_run(job, saved)
+        (chain,) = histories
+        job, saved, _ = chain[-1]
+        run, records, available_metrics = self._worker_run(chain)
         return {
             "run": run,
             "records": _select_records(records, start_step, end_step, max_points, metric_names),

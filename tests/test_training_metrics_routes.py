@@ -106,6 +106,107 @@ class TrainingMetricsRoutesTests(APITestCase, unittest.TestCase):
         self.assertIn("start_step", response.json()["detail"])
 
 
+class ResumedWorkerMetricsTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(JobRepository._instances, clear=True))
+        self.jobs = JobRepository(Path(root) / "jobs.db")
+        service = "simpletuner.simpletuner_sdk.server.services.training_metrics_service"
+        self.enterContext(patch(f"{service}.get_job_repository", return_value=self.jobs))
+        self.live = WorkerRunMetrics()
+        self.enterContext(patch(f"{service}.WORKER_RUN_METRICS", self.live))
+        self.owner = Mock(id=1, has_permission=Mock(return_value=False))
+        self.service = TRAINING_METRICS_SERVICE
+
+    async def submit(
+        self, name, samples, *, loaded=None, source=None, worker="gpu", owner=1, output="out", status="completed"
+    ):
+        now = datetime.now(timezone.utc).isoformat()
+        metadata = {
+            "worker_id": worker,
+            "config": {"--output_dir": output, "--resume_from_checkpoint": "latest"},
+            "output_destination": {"kind": "environment"},
+        }
+        if source:
+            metadata["checkpoint_source"] = source
+        job = UnifiedJob(
+            name, JobType.LOCAL, "worker", status, "shared", now, started_at=now, user_id=owner, metadata=metadata
+        )
+        await self.jobs.add(job)
+        if loaded is not None:
+            self.jobs.record_rank_observation(
+                name, worker, {"rank": 0, "resume": "loaded", "resume_step": loaded, "checkpoint": f"checkpoint-{loaded}"}
+            )
+        records = [{"step": step, "metrics": metrics, "timestamp": now} for step, metrics in samples]
+        await self.jobs.save_worker_run_history(job, "metrics", {"worker_name": worker, "older": [], "recent": records})
+        return job
+
+    async def test_loaded_checkpoint_replaces_abandoned_steps_before_filtering(self):
+        await self.submit("first", [(1, {"loss": 1, "epoch": 1}), (5, {"loss": 0.6}), (7, {"discard": 2})], status="failed")
+        await self.submit("second", [(5, {"loss": 0}), (8, {"loss": 0.4})], loaded=5)
+        last = await self.submit("third", [(9, {"loss": 0, "epoch": 2})], loaded=9, status="running")
+        with patch("simpletuner.simpletuner_sdk.server.services.worker_run_metrics.monotonic", side_effect=[0, 6]):
+            self.live.record(last, "gpu", {"current": 9, "metrics": {"loss": 0, "epoch": 2}})
+            self.live.record(last, "gpu", {"current": 10, "metrics": {"loss": 0.2, "learning_rate": 0.01}})
+
+        runs = await self.service.list_worker_runs(self.owner)
+        self.assertEqual([run["job_id"] for run in runs], ["third"])
+        data = await self.service.get_worker_run("third", self.owner)
+        self.assertEqual(data["run"], runs[0])
+        self.assertEqual(data["run"]["job_ids"], ["first", "second", "third"])
+        self.assertEqual(data["run"]["record_count"], 5)
+        self.assertEqual([r["step"] for r in data["records"]], [1, 5, 8, 9, 10])
+        self.assertEqual(data["run"]["last_step"], 10)
+        self.assertEqual(data["available_metrics"], ["epoch", "learning_rate", "loss"])
+        self.assertEqual(
+            [(r["step"], r["metrics"]["loss"]) for r in data["records"] if "loss" in r["metrics"]],
+            [(1, 1), (5, 0.6), (8, 0.4), (10, 0.2)],
+        )
+        selected = await self.service.get_worker_run("third", self.owner, start_step=5, max_points=2, metric_names=["loss"])
+        self.assertEqual([r["step"] for r in selected["records"]], [5, 10])
+        self.assertEqual(selected["records"][-1]["metrics"], {"loss": 0.2})
+        original = await self.service.get_worker_run("first", self.owner)
+        self.assertEqual(original["run"]["last_step"], 7)
+
+    async def test_managed_resumes_can_branch_and_move_workers(self):
+        await self.submit("parent", [(1, {"loss": 1}), (6, {"loss": 0.6}), (9, {"loss": 0.3})])
+        source = {"job_id": "parent", "name": "checkpoint-6", "kind": "return"}
+        await self.submit("left", [(8, {"loss": 0.5})], source=source, worker="replacement")
+        await self.submit("right", [(10, {"loss": 0.2})], source={**source, "name": "latest"}, loaded=9)
+        runs = await self.service.list_worker_runs(self.owner)
+        self.assertCountEqual([run["job_id"] for run in runs], ["left", "right"])
+        for job_id, steps in (("left", [1, 6, 8]), ("right", [1, 6, 9, 10])):
+            data = await self.service.get_worker_run(job_id, self.owner)
+            self.assertEqual([row["step"] for row in data["records"]], steps)
+        self.assertEqual((await self.service.get_worker_run("left", self.owner))["run"]["worker"], "replacement")
+        await self.jobs.delete("parent")
+        data = await self.service.get_worker_run("right", self.owner)
+        self.assertEqual(data["run"]["job_ids"], ["right"])
+
+    async def test_history_limit_applies_to_runs_and_fresh_start_breaks_the_chain(self):
+        await self.submit("old", [(1, {"loss": 1})])
+        await self.submit("fresh", [(2, {"loss": 2})])
+        self.jobs.record_rank_observation("fresh", "gpu", {"rank": 0, "resume": "fresh"})
+        await self.submit("resumed", [(3, {"loss": 3})], loaded=2)
+        (chain,) = await self.jobs.worker_metric_histories(1, limit=1)
+        self.assertEqual([job.job_id for job, _, _ in chain], ["fresh", "resumed"])
+        self.assertCountEqual([r["job_id"] for r in await self.service.list_worker_runs(self.owner)], ["old", "resumed"])
+
+    async def test_latest_alone_does_not_join_worker_directories_or_owners(self):
+        await self.submit("old", [(1, {"loss": 1})])
+        await self.submit("fresh", [(2, {"loss": 2})])
+        await self.submit("new-worker", [(3, {"loss": 3})], worker="other", loaded=2)
+        await self.submit("new-output", [(4, {"loss": 4})], output="new", loaded=2)
+        await self.submit("private", [(5, {"loss": 5})], owner=2, source={"job_id": "old", "name": "checkpoint-1"})
+        self.assertEqual(len(await self.service.list_worker_runs(self.owner)), 4)
+        with self.assertRaises(TrainingMetricsServiceError):
+            await self.service.get_worker_run("private", self.owner)
+        admin = Mock(id=1, has_permission=Mock(return_value=True))
+        runs = await self.service.list_worker_runs(admin)
+        self.assertEqual(len(runs), 5)
+        self.assertTrue(all(run["record_count"] == 1 for run in runs))
+
+
 class WorkerTrainingMetricsTests(unittest.IsolatedAsyncioTestCase):
     def test_active_worker_history_keeps_early_and_recent_samples(self):
         job = UnifiedJob(
@@ -147,9 +248,7 @@ class WorkerTrainingMetricsTests(unittest.IsolatedAsyncioTestCase):
         )
         history = WorkerRunMetrics()
         store = AsyncMock()
-        store.get.return_value = job
-        store.get_worker_run_history.return_value = {}
-        store.list_worker_history_jobs.return_value = [(job, {})]
+        store.worker_metric_histories.side_effect = lambda owner, **kwargs: [[(job, {}, None)]] if owner == 1 else []
         owner = Mock(id=1)
         owner.has_permission.return_value = False
         other_user = Mock(id=2)
@@ -180,7 +279,7 @@ class WorkerTrainingMetricsTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(group["records"], result["records"])
             self.assertEqual([run["job_id"] for run in await TRAINING_METRICS_SERVICE.list_worker_runs(owner)], [job.job_id])
-            store.list_worker_history_jobs.assert_awaited_once_with("metrics", owner.id)
+            store.worker_metric_histories.assert_awaited_with(owner.id)
             with self.assertRaises(TrainingMetricsServiceError) as error:
                 await TRAINING_METRICS_SERVICE.get_worker_run(job.job_id, other_user)
             self.assertEqual(error.exception.status_code, 404)

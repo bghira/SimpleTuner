@@ -382,6 +382,8 @@ For terminal chat and template commands, see the [Agents guide](AGENTS_GUIDE.md)
 
 Open **Metrics → Training Runs** and choose your run from the dropdown. In this example, the chart shows how `train_loss` changed over 100 training steps.
 
+When a worker resumes from a previous job’s checkpoint, the dropdown shows one run with the number of jobs. The chart keeps the original samples through the checkpoint and uses the resumed job’s samples after it. A fresh start gets a separate run.
+
 [![Alpine lake LoRA selected with training loss plotted against global step](screenshots/metrics-training-run.png)](screenshots/metrics-training-run.png)
 
 See [Local training metrics](LOCAL_METRICS.md) for offline reports and the metrics API.

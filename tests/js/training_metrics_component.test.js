@@ -49,6 +49,23 @@ describe('training metrics component', () => {
         expect(fetch).toHaveBeenNthCalledWith(2, '/api/metrics/training/runs/anima?max_points=4000');
     });
 
+    test('refresh follows a selected job into its resumed history ahead of unrelated runs', async () => {
+        state.selectedTrainingRunKey = 'worker:original';
+        const resumed = { job_id: 'continued', job_ids: ['original', 'continued'], environment: 'shared' };
+        fetch.mockResolvedValueOnce({
+            ok: true,
+            json: async () => ({ runs: [{ job_id: 'unrelated', environment: 'shared' }, resumed] }),
+        }).mockResolvedValueOnce({
+            ok: true,
+            json: async () => ({ run: resumed, records: [], available_metrics: [] }),
+        });
+
+        await state.loadTrainingRuns({ silent: true });
+
+        expect(state.selectedTrainingRunKey).toBe('worker:continued');
+        expect(fetch).toHaveBeenLastCalledWith('/api/metrics/training/jobs/continued?max_points=4000');
+    });
+
     test('groups validation media by prompt for the selected step', () => {
         state.trainingRunData = {
             media: [
