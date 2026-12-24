@@ -6944,6 +6944,10 @@ class Trainer:
             step = StateTracker.get_global_step()
         step = int(step or 0)
         logger.info("Running startup validation at restored global step %d.", step)
+        if self.webhook_handler is not None and self.accelerator.is_main_process:
+            self._emit_event(
+                training_status_event("running", job_id=self.job_id, current=step, total=self.config.max_train_steps)
+            )
         return self._run_intermediary_validation(step, manual_validation_requested=True)
 
     def _run_startup_validation(self) -> bool:

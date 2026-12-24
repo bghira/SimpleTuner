@@ -349,6 +349,8 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 पेज के नीचे **Training Events** खोलें। वर्कर के लॉग आने पर **Worker** में उसका नाम चुनें। **Training Progress** को उसके शीर्षक में दिए तीर से समेट सकते हैं।
 
+वैलिडेशन के दौरान **Training step** बताता है कि प्रशिक्षण के किस स्टेप की जाँच हो रही है। **Validation step** और प्रगति पट्टी से पता चलता है कि सैंपल बनाने का काम कितना आगे बढ़ा है।
+
 [![वैलिडेशन के दौरान studio-gpu के फ़िल्टर किए गए इवेंट](screenshots/training-events-worker.png)](screenshots/training-events-worker.png)
 
 सहेजी गई इमेज के लिए चेकपॉइंट की [वैलिडेशन गैलरी](#model-validations) खोलें। टर्मिनल में `simpletuner monitor JOB_ID` से जॉब के लॉग, वैलिडेशन आउटपुट और डेटासेट कॉन्फ़िगरेशन देखें।

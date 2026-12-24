@@ -349,6 +349,8 @@ In **Basic → Easy Mode**, review **Dataset and checkpoints**. To fill missing 
 
 Expand **Training Events** at the bottom of the page. When worker logs arrive, choose a name under **Worker** to follow that machine. The **Training Progress** header has a chevron to collapse the progress card.
 
+During validation, **Training step** identifies the step being validated. **Validation step** and the progress bar track sample generation.
+
 [![Training Events filtered to studio-gpu during validation](screenshots/training-events-worker.png)](screenshots/training-events-worker.png)
 
 To inspect saved images, open the checkpoint’s [validation gallery](#model-validations). From a terminal, `simpletuner monitor JOB_ID` shows the job’s logs, validation outputs and dataset configuration.

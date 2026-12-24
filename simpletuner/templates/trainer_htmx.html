@@ -7815,6 +7815,12 @@ function trainerComponent() {
                 <div id="training-progress-runs" class="training-run-list" x-show="!collapsed"
                      x-visible-jobs="defaults?.training_progress_visible_jobs ?? 4">
                     <p class="text-muted small mb-0" x-show="!matchingRuns.length" role="status">No matching jobs.</p>
+                    {% macro training_step(label) %}
+                        <span x-show="run.progress.step > 0 || run.progress.total_steps > 0">
+                            {{ label }} <b x-text="run.progress.step.toLocaleString()"></b>
+                            <span x-show="run.progress.total_steps > 0">/ <b x-text="run.progress.total_steps.toLocaleString()"></b></span>
+                        </span>
+                    {% endmacro %}
                     <template x-for="run in matchingRuns" :key="run.job_id">
                         <article class="training-run" :aria-label="run.job_id" tabindex="-1">
                             <button type="button" class="training-run-dismiss" title="Dismiss from Training Progress"
@@ -7844,6 +7850,7 @@ function trainerComponent() {
                             <div class="training-run-footer">
                                 <template x-if="run.validation">
                                     <div class="training-run-metrics">
+                                        {{ training_step('Training step') }}
                                         <span x-show="run.validation.current == null">Running validation…</span>
                                         <span x-show="run.validation.current != null">Validation step <b x-text="run.validation.current"></b><template x-if="run.validation.total != null"><span> / <b x-text="run.validation.total"></b></span></template></span>
                                     </div>
@@ -7857,7 +7864,7 @@ function trainerComponent() {
                                     </div>
                                 </template>
                                 <div class="training-run-metrics" x-show="!run.validation && !run.stage">
-                                    <span>Step <b x-text="run.progress.step.toLocaleString()"></b> / <b x-text="run.progress.total_steps.toLocaleString()"></b></span>
+                                    {{ training_step('Step') }}
                                     <span>Epoch <b x-text="run.progress.epoch"></b></span>
                                     <span>Loss <b x-text="run.progress.loss?.toFixed(4) ?? '—'"></b></span>
                                     <span>LR <b x-text="run.progress.learning_rate?.toExponential(2) ?? '—'"></b></span>
