@@ -499,6 +499,32 @@ class TestOffloadedGradientCheckpointer(unittest.TestCase):
             set_activation_offload_prefetch_enabled(original_enabled)
             reset_activation_offload_prefetch_stats()
 
+    @unittest.skipUnless(torch.cuda.is_available(), "CUDA required for checkpoint prefetch")
+    def test_checkpoint_prefetch_handles_different_shapes_on_a_nondefault_stream(self):
+        from simpletuner.helpers.training import offloaded_gradient_checkpointer as offload
+
+        runtime = offload._ActivationOffloadPrefetchRuntime()
+        stream = torch.cuda.Stream()
+        with (
+            mock.patch.object(offload, "_ACTIVATION_PREFETCH_RUNTIME", runtime),
+            mock.patch.object(offload, "_ACTIVATION_PREFETCH_ENABLED", True),
+            mock.patch.object(offload, "_ACTIVATION_PREFETCH_AUTOTUNE_ENABLED", False),
+            mock.patch.object(offload, "_PINNED_MEMORY_POOL", offload._PinnedMemoryPool()),
+            torch.cuda.stream(stream),
+        ):
+            for length in (128, 128, 128, 63, 256, 128):
+                inputs = torch.randn((32, length), device="cuda", requires_grad=True)
+                actual = expected = inputs.t()
+                for i in range(5):
+                    expected = expected.sin()
+                    actual = offload.offloaded_checkpoint(torch.sin, actual, offload_label=f"decoder.layer.{i}")
+                torch.testing.assert_close(
+                    torch.autograd.grad(actual.sum(), inputs), torch.autograd.grad(expected.sum(), inputs)
+                )
+            self.assertEqual(runtime.prefetch_hits, 16)
+            self.assertEqual(runtime.prefetch_attempts, runtime.prefetch_hits)
+            self.assertFalse(runtime.records)
+
     def test_activation_offload_prefetch_retires_unconsumed_generation_records(self):
         """Unpacked-only subsets should not strand pinned buffers in the prefetch runtime."""
         from simpletuner.helpers.training import offloaded_gradient_checkpointer as offload
@@ -526,9 +552,11 @@ class TestOffloadedGradientCheckpointer(unittest.TestCase):
 
             runtime.register(record)
             runtime.saw_unpack_since_pack = True
+            runtime.previous_by_generation[0] = "last_input"
 
             self.assertEqual(runtime.snapshot()["active_records"], 1)
             self.assertEqual(runtime.next_generation_for_pack(), 1)
+            self.assertFalse(runtime.previous_by_generation)
 
             snapshot = runtime.snapshot()
             pool_snapshot = pool.snapshot()

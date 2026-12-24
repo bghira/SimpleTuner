@@ -7,6 +7,7 @@ from diffusers.utils import is_wandb_available
 from torch.version import cuda as cuda_version
 
 from simpletuner.helpers.training.attention_backend import AttentionBackendMode
+from simpletuner.helpers.training.gradient_checkpointing_interval import supports_activation_prefetch
 from simpletuner.helpers.training.multi_process import _get_rank as get_rank
 from simpletuner.helpers.training.offloaded_gradient_checkpointer import normalize_activation_offload_pin_memory_max_buckets
 from simpletuner.helpers.training.reporting import report_to_contains, report_to_is_disabled
@@ -282,9 +283,9 @@ def safety_check(args, accelerator):
                 "--gradient_checkpointing_offload_attention is only supported on model families with a clean "
                 f"attention/FFN checkpointing boundary. Currently supported models: {attention_activation_offload_supported_models}"
             )
-    elif getattr(args, "gradient_checkpointing_offload_prefetch", False):
+    elif getattr(args, "gradient_checkpointing_offload_prefetch", False) and not supports_activation_prefetch(args):
         logger.warning(
-            "Gradient checkpointing activation prefetch requires --gradient_checkpointing_offload_attention; disabling prefetch."
+            "Disabling activation prefetch. Enable attention offload, Qwen4 CPU checkpointing or Qwen4 intermediate offload."
         )
         args.gradient_checkpointing_offload_prefetch = False
     args.gradient_checkpointing_offload_pin_memory_max_buckets = normalize_activation_offload_pin_memory_max_buckets(

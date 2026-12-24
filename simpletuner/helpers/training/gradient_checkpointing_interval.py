@@ -22,6 +22,18 @@ def get_checkpoint_backend_scope(backend: str | None = None) -> str:
     return "layer"
 
 
+def supports_activation_prefetch(config) -> bool:
+    """Only labeled offload sites can learn a backward restore order."""
+    if getattr(config, "gradient_checkpointing_offload_attention", False):
+        return True
+    if getattr(config, "model_family", "") != "qwen4":
+        return False
+    backend = getattr(config, "gradient_checkpointing_backend", None) or "torch"
+    return bool(getattr(config, "qwen4_offload_intermediate_layers", 0)) or (
+        bool(getattr(config, "gradient_checkpointing", False)) and get_checkpoint_backend_base(backend) == "unsloth"
+    )
+
+
 def set_checkpoint_backend(backend: str):
     """Set the gradient checkpointing backend globally."""
     global _checkpoint_backend
@@ -76,7 +88,7 @@ def checkpoint_sequential_state(
     state: tuple[Any, ...] | Any,
     run_block: Callable[..., tuple[Any, ...] | Any],
     checkpoint_fn: Callable[..., Any],
-    checkpoint_kwargs: dict[str, Any] | None = None,
+    checkpoint_kwargs: dict[str, Any] | Callable[[int], dict[str, Any]] | None = None,
     segment_stride: int | None = None,
 ) -> tuple[Any, ...]:
     """Checkpoint contiguous chunks of a stateful block sequence.
@@ -92,7 +104,7 @@ def checkpoint_sequential_state(
         raise ValueError("segment_stride must be at least segment_size")
 
     current_state = state if isinstance(state, tuple) else (state,)
-    checkpoint_kwargs = dict(checkpoint_kwargs or {})
+    checkpoint_kwargs = checkpoint_kwargs or {}
 
     for segment_start in range(0, len(blocks), segment_stride):
         segment_blocks = tuple(blocks[segment_start : segment_start + segment_size])
@@ -106,7 +118,8 @@ def checkpoint_sequential_state(
                 return next_state[0]
             return next_state
 
-        result = checkpoint_fn(run_segment, *current_state, **checkpoint_kwargs)
+        options = checkpoint_kwargs(segment_start) if callable(checkpoint_kwargs) else checkpoint_kwargs
+        result = checkpoint_fn(run_segment, *current_state, **options)
         current_state = result if isinstance(result, tuple) else (result,)
 
         gap_start = segment_start + len(segment_blocks)

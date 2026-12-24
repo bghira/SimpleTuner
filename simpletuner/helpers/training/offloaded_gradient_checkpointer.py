@@ -47,6 +47,7 @@ class _OffloadedActivationRecord:
     prefetch_event: torch.cuda.Event | None = None
     consumed: bool = False
     cpu_released: bool = False
+    checkpoint_input: bool = False
 
 
 @dataclass
@@ -365,7 +366,6 @@ class _ActivationOffloadPrefetchRuntime:
             self._retire_generation(self.current_generation)
             self.current_generation += 1
             self.saw_unpack_since_pack = False
-            self.previous_by_generation.pop(self.current_generation, None)
         return self.current_generation
 
     def register(self, record: _OffloadedActivationRecord) -> None:
@@ -399,10 +399,20 @@ class _ActivationOffloadPrefetchRuntime:
                 return False
             try:
                 copy_stream = _h2d_prefetch_stream_for(candidate.original_device)
+                # Consecutive checkpoint inputs have the same shape. Allocate on the
+                # consumer stream so its allocator can reuse the previous layer's
+                # storage without reserving a full input on every copy stream.
+                if candidate.checkpoint_input:
+                    restored = torch.empty_like(candidate.tensor, device=candidate.original_device)
+                    copy_stream.wait_stream(torch.cuda.current_stream(candidate.original_device))
+                    restored.record_stream(copy_stream)
                 with torch.cuda.stream(copy_stream):
                     if candidate.ready_event is not None:
                         copy_stream.wait_event(candidate.ready_event)
-                    restored = candidate.tensor.to(candidate.original_device, non_blocking=True)
+                    if candidate.checkpoint_input:
+                        restored.copy_(candidate.tensor, non_blocking=True)
+                    else:
+                        restored = candidate.tensor.to(candidate.original_device, non_blocking=True)
                     event = torch.cuda.Event()
                     event.record(copy_stream)
                 candidate.prefetched_tensor = restored
@@ -430,6 +440,7 @@ class _ActivationOffloadPrefetchRuntime:
             self.records.pop(key, None)
 
     def _retire_generation(self, generation: int) -> None:
+        self.previous_by_generation.pop(generation, None)
         stale_keys = [key for key in self.records if key[0] == generation]
         for key in stale_keys:
             entries = self.records.pop(key, ())
@@ -689,11 +700,13 @@ class CPUOffloadHooks:
         pin_memory: bool = True,
         label: str | None = None,
         prefetch: bool | None = None,
+        checkpoint_input: bool = False,
     ):
         self.offload_leaf_tensors = offload_leaf_tensors
         self.pin_memory = pin_memory
         self.label = str(label) if label else None
         self.prefetch = _ACTIVATION_PREFETCH_ENABLED if prefetch is None else bool(prefetch)
+        self.checkpoint_input = checkpoint_input
         self.pack_index = 0
 
     @staticmethod
@@ -759,6 +772,7 @@ class CPUOffloadHooks:
                     pool_key=pool_key,
                     restore_view=restore_view,
                     ready_event=ready_event,
+                    checkpoint_input=self.checkpoint_input,
                 )
                 _ACTIVATION_PREFETCH_RUNTIME.register(record)
                 return record
@@ -877,7 +891,7 @@ def activation_offload(function, *args, **kwargs):
         return function(*args, **kwargs)
 
 
-def offloaded_checkpoint(function, *args, use_reentrant: bool = False, **kwargs):
+def offloaded_checkpoint(function, *args, use_reentrant: bool = False, offload_label: str | None = None, **kwargs):
     """
     Drop-in replacement for torch.utils.checkpoint.checkpoint using CPU offload.
 
@@ -889,6 +903,7 @@ def offloaded_checkpoint(function, *args, use_reentrant: bool = False, **kwargs)
         function: The forward function to checkpoint
         *args: Positional arguments to pass to function
         use_reentrant: Whether to use reentrant checkpointing (passed to torch.checkpoint)
+        offload_label: Stable identifier for learning the order of checkpoint input restores.
         **kwargs: Keyword arguments to pass to torch.checkpoint
 
     Returns:
@@ -898,7 +913,7 @@ def offloaded_checkpoint(function, *args, use_reentrant: bool = False, **kwargs)
         This backend is most effective when PCIe bandwidth is high and can hide
         the CPU<->GPU transfer latency during forward/backward computation.
     """
-    hooks = CPUOffloadHooks()
+    hooks = CPUOffloadHooks(label=offload_label, checkpoint_input=True)
     with torch.autograd.graph.saved_tensors_hooks(hooks.pack, hooks.unpack):
         # Only pass use_reentrant on PyTorch >= 1.11.0
         if is_torch_version(">=", "1.11.0"):

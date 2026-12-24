@@ -1,15 +1,32 @@
 import logging
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 from simpletuner.helpers.training.optimizer_param import available_optimizer_keys as _available_optimizer_keys
 
-from ..types import ConfigField, FieldDependency, FieldType, ImportanceLevel, ValidationRule, ValidationRuleType
+from ..types import ConfigField, FieldDependency, FieldType, ImportanceLevel, ParserType, ValidationRule, ValidationRuleType
 
 if TYPE_CHECKING:
     from ..registry import FieldRegistry
 
 
 logger = logging.getLogger(__name__)
+
+
+def qwen4_offload_field(field: ConfigField) -> ConfigField:
+    """Qwen4 labels checkpoint inputs and saved intermediates independently of attention offload."""
+    if field.name == "gradient_checkpointing_offload_prefetch":
+        description = "Fetch saved inputs during backward with Unsloth checkpointing or Qwen4 intermediate offload."
+        return replace(
+            field,
+            dependencies=[],
+            order=5,
+            help_text=description,
+            tooltip=f"{description} The trainer times both modes and keeps prefetch if it improves step time.",
+        )
+    if field.name == "gradient_checkpointing_offload_pin_memory_max_buckets":
+        return replace(field, dependencies=[], order=5)
+    return field
 
 
 def register_training_fields(registry: "FieldRegistry") -> None:
@@ -357,6 +374,76 @@ def register_training_fields(registry: "FieldRegistry") -> None:
             importance=ImportanceLevel.ADVANCED,
             order=7,
             documentation="OPTIONS.md#--gradient_checkpointing_offload_prefetch",
+        )
+    )
+
+    for order, (name, label, maximum, help_text) in enumerate(
+        (
+            (
+                "qwen4_keep_indexed_layers",
+                "Indexed Attention Layers to Keep",
+                10,
+                "Skip recomputation for the last N indexed attention layers. Requires per-layer checkpointing.",
+            ),
+            (
+                "qwen4_offload_intermediate_layers",
+                "Offload Intermediates Through Layer",
+                40,
+                "Move saved MoE rows and GDN states to CPU through layer N. Use regional Inductor compilation "
+                "with gaps between checkpoints or with checkpointing off.",
+            ),
+            (
+                "qwen4_gdn_budget_layers",
+                "Gated DeltaNet Layers to Budget",
+                28,
+                "Apply the activation budget to the first N GDN layers after the n-gram lookup. "
+                "Enable regional Inductor compilation and turn off gradient checkpointing.",
+            ),
+        ),
+        start=6,
+    ):
+        registry._add_field(
+            ConfigField(
+                name=name,
+                arg_name=f"--{name}",
+                ui_label=label,
+                field_type=FieldType.NUMBER,
+                parser_type=ParserType.INTEGER,
+                tab="model",
+                section="memory_optimization",
+                model_specific=["qwen4"],
+                default_value=0,
+                validation_rules=[
+                    ValidationRule(ValidationRuleType.MIN, value=0, message="Use 0 to disable this setting."),
+                    ValidationRule(ValidationRuleType.MAX, value=maximum, message=f"Select at most {maximum} layers."),
+                ],
+                help_text=help_text,
+                importance=ImportanceLevel.ADVANCED,
+                order=order,
+                documentation=f"OPTIONS.md#--{name}",
+            )
+        )
+    registry._add_field(
+        ConfigField(
+            name="qwen4_gdn_memory_budget",
+            arg_name="--qwen4_gdn_memory_budget",
+            ui_label="Gated DeltaNet Activation Budget",
+            field_type=FieldType.NUMBER,
+            parser_type=ParserType.FLOAT,
+            tab="model",
+            section="memory_optimization",
+            model_specific=["qwen4"],
+            default_value=0.60,
+            step=0.01,
+            dependencies=[FieldDependency(field="qwen4_gdn_budget_layers", operator="greater_than", value=0)],
+            validation_rules=[
+                ValidationRule(ValidationRuleType.MIN, value=0, message="The activation budget must be at least 0."),
+                ValidationRule(ValidationRuleType.MAX, value=1, message="The activation budget cannot exceed 1."),
+            ],
+            help_text="A lower ratio saves fewer intermediate tensors and recomputes more during backward.",
+            importance=ImportanceLevel.ADVANCED,
+            order=9,
+            documentation="OPTIONS.md#--qwen4_gdn_memory_budget",
         )
     )
 

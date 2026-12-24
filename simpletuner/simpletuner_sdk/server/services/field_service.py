@@ -25,6 +25,7 @@ from .dataset_plan import DatasetPlanStore
 from .dataset_service import normalize_dataset_config_value
 from .field_registry import FieldType, ValidationRuleType
 from .field_registry.sections.data import model_tokenizer_length
+from .field_registry.sections.training import qwen4_offload_field
 from .field_registry.sections.validation import model_validation_field
 
 logger = logging.getLogger(__name__)
@@ -1062,6 +1063,8 @@ class FieldService:
                 if selected_family != "qwen4" and not self._is_danger_mode_enabled(combined_config):
                     continue
                 field = model_tokenizer_length(field, selected_family)
+            if selected_family == "qwen4":
+                field = qwen4_offload_field(field)
             if selected_family == "qwen4" and (
                 name.startswith(("scheduled_sampling_", "xm_", "nextlat_"))
                 or name
@@ -1072,7 +1075,6 @@ class FieldService:
                     "quantization_config",
                     "quantize_activations",
                     "gradient_checkpointing_offload_attention",
-                    "gradient_checkpointing_offload_prefetch",
                 }
             ):
                 continue

@@ -8,10 +8,13 @@ from torch import nn
 
 from simpletuner.helpers.training.gradient_checkpointing_interval import (
     checkpoint_sequential_state,
+    get_checkpoint_backend_base,
     get_checkpoint_backend_scope,
     get_checkpoint_function,
     should_checkpoint_block,
 )
+
+from .activations import Qwen4Activations, budgeted_forward, offload_intermediates
 
 
 def _checkpoint(backend, forward, *args, **kwargs):
@@ -40,21 +43,24 @@ def _layer_compile_settings(layer, kwargs):
     return {**kwargs, "mode": None, "options": options}
 
 
-def compile_decoder_layers(layers, **kwargs):
+def compile_decoder_layers(layers, *, activations=Qwen4Activations(), **kwargs):
     # Keep RNG replay and block swap hooks outside the compiled decoder.
     # Each attention/PLE variant needs its own budget as sequence lengths change.
     kwargs.setdefault("isolate_recompiles", True)
     from .experts import packed_compile_options, select_region
     from .memory import _PackedExperts
 
+    budgeted = activations.budget_indices(layers)
     regions = {}
-    for layer in layers:
+    for index, layer in enumerate(layers):
         experts = getattr(getattr(layer, "mlp", None), "experts", None)
         options = packed_compile_options(experts, kwargs) if isinstance(experts, _PackedExperts) else None
         settings = _layer_compile_settings(layer, kwargs)
-        kind = layer.layer_type, layer.ple is not None, options is not None, settings is not kwargs
+        kind = layer.layer_type, layer.ple is not None, options is not None, settings is not kwargs, index in budgeted
         if kind not in regions:
             forward = type(layer).forward.__wrapped__
+            if index in budgeted:
+                forward = partial(budgeted_forward, forward, activations.budget)
             region = torch.compile(forward, **settings)
             if options is not None:
                 settings = {**kwargs, "mode": None, "options": options, "dynamic": False}
@@ -64,19 +70,29 @@ def compile_decoder_layers(layers, **kwargs):
 
 
 class _DecoderSegments(nn.Module):
-    def __init__(self, layers, interval, stride, checkpoint):
+    def __init__(self, layers, interval, stride, checkpoint, offload_prefix):
         super().__init__()
         self.layers = layers
         self.interval = interval
         self.stride = stride
         self.checkpoint = checkpoint
+        self.offload_prefix = offload_prefix
 
     def forward(self, hidden_states, **kwargs):
         def run_layer(index, layer, states):
             return layer(states, **kwargs)
 
+        def segment_options(start):
+            return {"offload_label": f"{self.offload_prefix}.segment.{start}"}
+
         (hidden_states,) = checkpoint_sequential_state(
-            self.layers, self.interval, hidden_states, run_layer, self.checkpoint, segment_stride=self.stride
+            self.layers,
+            self.interval,
+            hidden_states,
+            run_layer,
+            self.checkpoint,
+            checkpoint_kwargs=segment_options if self.offload_prefix else None,
+            segment_stride=self.stride,
         )
         return hidden_states
 
@@ -97,6 +113,7 @@ class Qwen4Checkpointing:
     gradient_checkpointing_interval = None
     gradient_checkpointing_segment_stride = None
     gradient_checkpointing_backend = "torch"
+    activations = Qwen4Activations()
 
     def set_gradient_checkpointing_interval(self, interval):
         self.gradient_checkpointing_interval = interval
@@ -115,7 +132,20 @@ class Qwen4Checkpointing:
                 attention.compile(**kwargs)
                 layer.mlp.forward = torch.compile(layer.mlp.forward, **kwargs)
         else:
-            compile_decoder_layers(layers, **kwargs)
+            compile_decoder_layers(layers, activations=self.activations, **kwargs)
+            for index in range(self.activations.offload_layers):
+                # Trainer preparation can compile before enabling checkpoints. Use the configured
+                # schedule so the offload hook never replaces a checkpoint's saved-tensor hooks.
+                if should_checkpoint_block(
+                    index,
+                    self.activations.checkpointing,
+                    self.gradient_checkpointing_interval,
+                    self.gradient_checkpointing_segment_stride,
+                ):
+                    continue
+                layer = layers[index]
+                label = f"qwen4.{id(self)}.intermediate.{index}"
+                layer.forward = partial(offload_intermediates, layer, layer.forward, self.model.language_model.config, label)
         if self._musubi_block_swap is not None:
             self._musubi_block_swap.compiled_blocks = True
 
@@ -126,19 +156,25 @@ class Qwen4Checkpointing:
         interval = self.gradient_checkpointing_interval
         stride = self.gradient_checkpointing_segment_stride
         ffn_only = get_checkpoint_backend_scope(self.gradient_checkpointing_backend) == "ffn"
+        offload = get_checkpoint_backend_base(self.gradient_checkpointing_backend) == "unsloth"
+        prefix = f"qwen4.{id(self)}" if offload else None
         # Musubi restores weights on the layer's backward hook. Replaying a group
         # would evict them again before checkpoint metadata validation.
         if not ffn_only and interval is not None and interval > 1 and self._musubi_block_swap is None:
-            segments = _DecoderSegments(decoder.layers, interval, stride, checkpoint)
+            segments = _DecoderSegments(decoder.layers, interval, stride, checkpoint, prefix)
             decoder.forward = partial(_segmented_forward, decoder, nn.ModuleList([segments]))
             return
 
+        retained = self.activations.retained_indices(decoder.layers)
         for index, layer in enumerate(decoder.layers):
             target = layer.mlp if ffn_only else layer
             if ffn_only and not hasattr(target, "gradient_checkpointing"):
                 target.forward = partial(_checkpointed_forward, target, target.forward)
-            target.gradient_checkpointing = should_checkpoint_block(index, True, interval, stride)
+            target.gradient_checkpointing = index not in retained and should_checkpoint_block(index, True, interval, stride)
             target._gradient_checkpointing_func = checkpoint
+            if offload:
+                scope = "ffn" if ffn_only else "layer"
+                target._gradient_checkpointing_func = partial(checkpoint, offload_label=f"{prefix}.{scope}.{index}")
 
     def disable_gradient_checkpointing(self):
         self.model.language_model.activation_checkpointing_disable()

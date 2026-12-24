@@ -6,6 +6,8 @@ from torch.nn import functional as F
 from transformers.models.qwen4_moe.modeling_qwen4_moe import l2norm
 from transformers.utils import is_triton_available
 
+CHUNK_SIZE = 64
+
 
 def _scan_buffers(key, value):
     # State and value gradients need FP32. Residuals only feed the autocast matrix products.
@@ -87,7 +89,7 @@ _scan.register_autograd(_backward, setup_context=_save_scan)
 
 def chunk_gated_delta_rule(query, key, value, g, beta, *, kernels=None):
     """Qwen4's normalized, uncached training rule. Keep solves and recurrent state in FP32."""
-    chunk = 64
+    chunk = CHUNK_SIZE
     batch, length, heads, width = value.shape
     group = heads // key.shape[2]
     if group > 1:

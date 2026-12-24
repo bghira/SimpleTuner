@@ -392,10 +392,25 @@ Number of uncached captions encoded per forward pass when precomputing text embe
 
 ### `--gradient_checkpointing_offload_prefetch`
 
-- **Default**: `false`
-- **What**: Learn the backward restore order for labeled offloaded activations and prefetch likely next tensors back to GPU.
-- **Why**: JIT H2D restore usually cannot overlap much. Prefetch can hide some transfer behind backward compute after the order stabilizes.
-- **Note**: Experimental and only active with `--gradient_checkpointing_offload_attention`.
+This experimental option defaults to `false`. The trainer learns when backward needs each saved activation and times a forward and backward pass with and without prefetch. It keeps prefetch if the pass is more than 2% faster. Use pinned memory for asynchronous copies.
+
+On Qwen4, use `unsloth` or `unsloth-ffn` checkpointing, or set `--qwen4_offload_intermediate_layers` above zero. Other models require `--gradient_checkpointing_offload_attention`.
+
+### `--qwen4_keep_indexed_layers`
+
+Keep activations for the last N indexed-attention layers on the GPU. This reduces recomputation and increases peak VRAM. With `4` on Qwen4-35B-A3B, layers 28, 32, 36 and 40 skip replay. Use per-layer `torch` or `unsloth` checkpointing without an interval or stride. The default is `0`.
+
+### `--qwen4_gdn_budget_layers`
+
+Use a separate Inductor graph for the first N eligible Gated DeltaNet layers after the n-gram lookup. Set `--dynamo_backend=inductor` and `--dynamo_use_regional_compilation`, disable gradient checkpointing and leave block swapping off. Requires PyTorch with `torch.autograd.graph.region_activation_memory_budget`. Set `0` (default) to disable this experiment.
+
+### `--qwen4_gdn_memory_budget`
+
+Inductor uses this ratio only in layers selected by `--qwen4_gdn_budget_layers`. Lower values favor recomputation. The range is `0` to `1` and the default is `0.60`. The ratio applies to saved activations within each region. Total GPU memory also includes weights, gradients and workspaces.
+
+### `--qwen4_offload_intermediate_layers`
+
+Offload saved MoE rows and Gated DeltaNet states to CPU through decoder layer N, counting from 1. Only layers outside checkpointed segments qualify. Use regional Inductor compilation on CUDA, leave block swapping off and either disable checkpointing or leave gaps with a stride greater than the interval. Set `0` (default) to disable offload. Try `--gradient_checkpointing_offload_prefetch` to overlap restores with backward.
 
 ### `--refiner_training`
 
