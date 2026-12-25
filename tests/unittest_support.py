@@ -236,6 +236,7 @@ class APITestEnvironmentMixin:
 
         # Reset module-level store singletons
         try:
+            from simpletuner.simpletuner_sdk.server.services import worker_repository
             from simpletuner.simpletuner_sdk.server.services.cloud.storage import (
                 audit_store,
                 idempotency_store,
@@ -243,6 +244,7 @@ class APITestEnvironmentMixin:
                 reservation_store,
             )
 
+            worker_repository._worker_repository = None
             audit_store._audit_store = None
             metrics_store._metrics_store = None
             idempotency_store._idempotency_store = None
