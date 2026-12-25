@@ -110,6 +110,8 @@ curl -fsS http://127.0.0.1:8001/api/training/events
 
 ## 4. 重新加载结果
 
+如果 Cloudflare 的 `load_release_model` 提示缺少 `xgrammar`，请在推理环境中运行 `python -m pip install xgrammar`。使用 SimpleTuner 的 Qwen4 加载器训练时无需安装此软件包。
+
 用同一版本的[模型和加载器](https://huggingface.co/Cloudflare/clef-2#usage)获取 `model` 和 `processor`。将训练好的权重加载到 `model.head`。配套的 `joint_head_config.json` 位于同一目录。
 
 ```python

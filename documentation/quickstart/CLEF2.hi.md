@@ -110,6 +110,8 @@ curl -fsS http://127.0.0.1:8001/api/training/events
 
 ## 4. परिणाम फिर लोड करें
 
+अगर Cloudflare का `load_release_model` बताता है कि `xgrammar` उपलब्ध नहीं है, तो अपने इन्फ़रेंस एनवायरनमेंट में `python -m pip install xgrammar` चलाएँ। SimpleTuner के Qwen4 लोडर से प्रशिक्षण के लिए इस पैकेज की ज़रूरत नहीं है।
+
 उसी [संस्करण और लोडर](https://huggingface.co/Cloudflare/clef-2#usage) से `model` और `processor` प्राप्त करें। हेड के लिए निर्यात किए गए वेट `model.head` में लोड करें। संबंधित `joint_head_config.json` उसी फ़ोल्डर में है।
 
 ```python
