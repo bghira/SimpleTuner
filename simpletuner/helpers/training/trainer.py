@@ -6350,10 +6350,11 @@ class Trainer:
     def _maybe_autotune_activation_offload_prefetch(self, prepared_batch: dict) -> None:
         if not getattr(self.config, "gradient_checkpointing_offload_prefetch", False):
             return
-        if not getattr(self.config, "gradient_checkpointing_offload_attention", False):
-            logger.info("Skipping activation offload prefetch autotune because attention activation offload is disabled.")
-            return
         if getattr(self, "_activation_offload_prefetch_autotuned", False):
+            return
+        from simpletuner.helpers.training.gradient_checkpointing_interval import supports_activation_prefetch
+
+        if not supports_activation_prefetch(self.config):
             return
         if self.config.disable_accelerator or not torch.cuda.is_available():
             logger.info("Skipping activation offload prefetch autotune because CUDA training is unavailable.")
@@ -6381,7 +6382,7 @@ class Trainer:
             torch.set_rng_state(cpu_rng_state)
             torch.cuda.set_rng_state_all(cuda_rng_states)
 
-        logger.info("Autotuning attention activation prefetch with a real model_predict/backward probe.")
+        logger.info("Autotuning activation prefetch with a real model_predict/backward probe.")
         try:
             set_activation_offload_prefetch_enabled(True)
             set_activation_offload_prefetch_autotune_enabled(False)

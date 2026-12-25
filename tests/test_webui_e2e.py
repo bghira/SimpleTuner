@@ -5637,7 +5637,7 @@ class BasicConfigurationFlowTestCase(_TrainerPageMixin, WebUITestCase):
 
         self.for_each_browser("qwen_context", scenario)
 
-    def test_qwen4_checkpointing_and_attention_round_trip(self) -> None:
+    def _qwen4_memory_round_trip(self, label, settings, values, *, check_attention=False):
         self.with_sample_environment()
         path = self.config_dir / "test-config" / "config.json"
         config = {
@@ -5645,9 +5645,8 @@ class BasicConfigurationFlowTestCase(_TrainerPageMixin, WebUITestCase):
             "--model_family": "qwen4",
             "--model_flavour": "35b-a3b",
             "--pretrained_model_name_or_path": "Qwen/Qwen4-35B-A3B",
-            "--gradient_checkpointing": True,
-            "--gradient_checkpointing_backend": "torch",
-            "--attention_mechanism": "native",
+            "--gradient_checkpointing_offload_prefetch": False,
+            **settings,
         }
         path.write_text(json.dumps(config), encoding="utf-8")
 
@@ -5655,57 +5654,82 @@ class BasicConfigurationFlowTestCase(_TrainerPageMixin, WebUITestCase):
             wait = WebDriverWait(driver, 10)
             save = (By.CSS_SELECTOR, "button[aria-label='Save configuration']")
 
-            def click(element):
-                driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", element)
-                element.click()
-
-            def fields():
+            def open_memory():
                 self._trainer_page(driver).wait_for_tab("model")
                 self.dismiss_onboarding(driver)
                 full = driver.find_element(By.CSS_SELECTOR, '#model-tab-content [data-mode="full"]')
                 if full.is_enabled():
-                    click(full)
-                attention = driver.find_element(By.ID, "attention_mechanism")
-                if not attention.is_displayed():
-                    click(
-                        driver.find_element(
-                            By.CSS_SELECTOR, '[data-bs-target="#advanced-content-memory_optimization_advanced"]'
-                        )
+                    full.send_keys(Keys.SPACE)
+                if not driver.find_element(By.ID, "attention_mechanism").is_displayed():
+                    toggle = driver.find_element(
+                        By.CSS_SELECTOR, '[data-bs-target="#advanced-content-memory_optimization_advanced"]'
                     )
-                return [
-                    wait.until(EC.visibility_of_element_located((By.ID, name)))
-                    for name in (
-                        "gradient_checkpointing_backend",
-                        "gradient_checkpointing_interval",
-                        "gradient_checkpointing_segment_stride",
-                        "attention_mechanism",
-                    )
-                ]
+                    toggle.send_keys(Keys.SPACE)
+
+            def field(name):
+                return wait.until(EC.visibility_of_element_located((By.ID, name)))
 
             driver.get(f"{self.base_url}/web/trainer#model")
-            backend, interval, stride, attention = fields()
+            open_memory()
             self.assertFalse(driver.find_elements(By.ID, "gradient_checkpointing_offload_attention"))
-            selection = Select(attention)
-            self.assertIn("kohaku-fa", [option.get_attribute("value") for option in selection.options])
-            sage_usage = (By.ID, "sageattention_usage")
-            selection.select_by_value("sageattention")
-            wait.until(EC.visibility_of_element_located(sage_usage))
-            selection.select_by_value("kohaku-fa-auto")
-            wait.until(EC.invisibility_of_element_located(sage_usage))
-            Select(backend).select_by_value("unsloth-ffn")
-            for element, value in ((interval, "2"), (stride, "4")):
-                click(element)
+            if check_attention:
+                selection = Select(field("attention_mechanism"))
+                self.assertIn("kohaku-fa", [option.get_attribute("value") for option in selection.options])
+                sage_usage = (By.ID, "sageattention_usage")
+                selection.select_by_value("sageattention")
+                wait.until(EC.visibility_of_element_located(sage_usage))
+                selection.select_by_value("kohaku-fa-auto")
+                wait.until(EC.invisibility_of_element_located(sage_usage))
+                Select(field("gradient_checkpointing_backend")).select_by_value("unsloth-ffn")
+            if "qwen4_gdn_budget_layers" in values:
+                self.assertFalse(driver.find_element(By.ID, "qwen4_gdn_memory_budget").is_displayed())
+            for name, value in values.items():
+                element = field(name)
                 element.clear()
                 element.send_keys(value, Keys.TAB)
-            click(wait.until(EC.element_to_be_clickable(save)))
-            click(wait.until(EC.element_to_be_clickable((By.ID, "confirmSaveConfigButton"))))
+            prefetch = "gradient_checkpointing_offload_prefetch"
+            self.assertFalse(field(prefetch).is_selected())
+            field(prefetch).send_keys(Keys.SPACE)
+            wait.until(EC.element_located_to_be_selected((By.ID, prefetch)))
+            wait.until(EC.element_to_be_clickable(save)).click()
+            wait.until(EC.element_to_be_clickable((By.ID, "confirmSaveConfigButton"))).click()
             wait.until(lambda d: not d.find_element(*save).is_enabled())
             driver.refresh()
-            self.assertEqual(
-                [field.get_property("value") for field in fields()], ["unsloth-ffn", "2", "4", "kohaku-fa-auto"]
-            )
+            open_memory()
+            self.assertTrue(field(prefetch).is_selected())
+            for name, value in values.items():
+                self.assertEqual(field(name).get_property("value"), value)
+            if check_attention:
+                self.assertEqual(field("attention_mechanism").get_property("value"), "kohaku-fa-auto")
+                self.assertEqual(field("gradient_checkpointing_backend").get_property("value"), "unsloth-ffn")
 
-        self.for_each_browser("qwen_checkpointing", scenario)
+        self.for_each_browser(label, scenario)
+
+    def test_qwen4_checkpointing_and_attention_round_trip(self) -> None:
+        self._qwen4_memory_round_trip(
+            "qwen_checkpointing",
+            {
+                "--gradient_checkpointing": True,
+                "--gradient_checkpointing_backend": "torch",
+                "--attention_mechanism": "native",
+            },
+            {"gradient_checkpointing_interval": "2", "gradient_checkpointing_segment_stride": "4"},
+            check_attention=True,
+        )
+
+    def test_qwen4_activation_policy_round_trip(self) -> None:
+        self._qwen4_memory_round_trip(
+            "qwen_activation_policy",
+            {"--gradient_checkpointing": False, "--dynamo_backend": "inductor", "--dynamo_use_regional_compilation": True},
+            {"qwen4_gdn_budget_layers": "20", "qwen4_gdn_memory_budget": "0.45", "qwen4_offload_intermediate_layers": "36"},
+        )
+
+    def test_qwen4_indexed_attention_round_trip(self) -> None:
+        self._qwen4_memory_round_trip(
+            "qwen_indexed_attention",
+            {"--gradient_checkpointing": True, "--gradient_checkpointing_backend": "unsloth"},
+            {"qwen4_keep_indexed_layers": "4", "gradient_checkpointing_offload_pin_memory_max_buckets": "6"},
+        )
 
     def test_z_image_environment_model_selection(self) -> None:
         env_dir = self.config_dir / "z-image-turbo"

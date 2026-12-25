@@ -386,10 +386,25 @@ MiniMax-H3 の参照の扱いを選択します。`vanilla`（既定値）は標
 
 ### `--gradient_checkpointing_offload_prefetch`
 
-- **デフォルト**: `false`
-- **内容**: offload された activations の backward restore order を学習し、次に必要になりそうな tensor を GPU に prefetch します。
-- **理由**: JIT H2D restore はほとんど overlap できません。順序が安定すると、prefetch は一部の転送を backward compute の裏に隠せます。
-- **注記**: 実験的機能で、`--gradient_checkpointing_offload_attention` が有効な場合のみ動作します。
+この実験機能の既定値は `false` です。トレーナーは活性値を復元する順序を学習し、先読みの有無で順伝播と逆伝播の合計時間を比較します。時間が 2% を超えて短縮された場合に先読みを続けます。非同期コピーにはピン留めしたメモリを使います。
+
+Qwen4 ではチェックポイントのバックエンドに `unsloth` か `unsloth-ffn` を使うか、`--qwen4_offload_intermediate_layers` に正の値を指定します。他のモデルでは `--gradient_checkpointing_offload_attention` が必要です。
+
+### `--qwen4_keep_indexed_layers`
+
+インデックス付きアテンションを使う最後の N 層の活性値を GPU に残します。再計算が減り、VRAM 使用量のピークが上がります。Qwen4-35B-A3B では `4` を指定すると第 28、32、36、40 層の再計算を省けます。`torch` または `unsloth` を使い、間隔とストライドを指定せずに層ごとのチェックポイントを有効にしてください。既定値は `0` です。
+
+### `--qwen4_gdn_budget_layers`
+
+n-gram 検索後の対象となる Gated DeltaNet 層のうち、先頭の N 層に専用の Inductor グラフを使います。`--dynamo_backend=inductor` と `--dynamo_use_regional_compilation` を指定し、勾配チェックポイントとブロックスワップは無効にします。`torch.autograd.graph.region_activation_memory_budget` を備えた PyTorch が必要です。既定値の `0` でこの実験機能を無効にします。
+
+### `--qwen4_gdn_memory_budget`
+
+Inductor は `--qwen4_gdn_budget_layers` で選んだ層だけにこの比率を適用します。値を下げるほど再計算が増えます。指定範囲は `0` から `1`、既定値は `0.60` です。比率の対象は各領域に保存する活性値です。GPU メモリ全体には重み、勾配、作業領域も含まれます。
+
+### `--qwen4_offload_intermediate_layers`
+
+デコーダーの第 1 層から第 N 層まで、保存した MoE の行と Gated DeltaNet の状態を CPU に退避します。チェックポイントを設定した区間の外にある層だけが対象です。CUDA で Inductor の領域ごとのコンパイルを使い、ブロックスワップは無効にします。チェックポイントを無効にするか、間隔より大きいストライドで区間の間に空きを作ります。既定値の `0` で退避を無効にします。`--gradient_checkpointing_offload_prefetch` で復元と逆伝播の並行処理を試せます。
 
 ### `--refiner_training`
 

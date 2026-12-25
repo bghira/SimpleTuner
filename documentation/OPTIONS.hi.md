@@ -385,10 +385,25 @@ MiniMax-H3 रेफ़रेंस के लिए `vanilla` (डिफ़ॉ�
 
 ### `--gradient_checkpointing_offload_prefetch`
 
-- **Default**: `false`
-- **What**: offloaded activations के backward restore order को learn करके likely next tensor को GPU पर prefetch करता है।
-- **Why**: JIT H2D restore अक्सर overlap नहीं कर पाता। order stable होने के बाद prefetch transfer के कुछ हिस्से को backward compute के पीछे छिपा सकता है।
-- **Note**: Experimental है और केवल `--gradient_checkpointing_offload_attention` के साथ active होता है।
+इस प्रायोगिक विकल्प का डिफ़ॉल्ट मान `false` है। प्रशिक्षक सहेजी गई ऐक्टिवेशन वापस लाने का क्रम सीखता है। वह प्रीफ़ेच के साथ और उसके बिना फ़ॉरवर्ड और बैकवर्ड पास का समय मापता है। समय में 2% से ज़्यादा की कमी आने पर प्रीफ़ेच चालू रहता है। असिंक्रोनस कॉपी के लिए पिन की गई मेमोरी इस्तेमाल करें।
+
+Qwen4 पर चेकपॉइंटिंग के लिए `unsloth` या `unsloth-ffn` इस्तेमाल करें या `--qwen4_offload_intermediate_layers` का मान शून्य से ज़्यादा रखें। दूसरे मॉडलों के लिए `--gradient_checkpointing_offload_attention` ज़रूरी है।
+
+### `--qwen4_keep_indexed_layers`
+
+इंडेक्स्ड अटेंशन वाली आखिरी N लेयर की ऐक्टिवेशन GPU पर रखता है। इससे दोबारा गणना कम होती है और VRAM का अधिकतम उपयोग बढ़ता है। Qwen4-35B-A3B में `4` सेट करने पर लेयर 28, 32, 36 और 40 की गणना दोबारा नहीं होती। `torch` या `unsloth` के साथ हर लेयर पर चेकपॉइंटिंग चालू करें और इंटरवल व स्ट्राइड खाली छोड़ें। डिफ़ॉल्ट मान `0` है।
+
+### `--qwen4_gdn_budget_layers`
+
+n-gram तालिका में खोज के बाद की पहली N उपयुक्त Gated DeltaNet लेयर के लिए Inductor का अलग ग्राफ़ इस्तेमाल करता है। `--dynamo_backend=inductor` और `--dynamo_use_regional_compilation` सेट करें। ग्रेडिएंट चेकपॉइंटिंग और ब्लॉक स्वैपिंग बंद रखें। इसके लिए ऐसा PyTorch संस्करण चाहिए जिसमें `torch.autograd.graph.region_activation_memory_budget` उपलब्ध हो। डिफ़ॉल्ट मान `0` पर यह प्रायोगिक सुविधा बंद रहती है।
+
+### `--qwen4_gdn_memory_budget`
+
+Inductor यह अनुपात सिर्फ़ `--qwen4_gdn_budget_layers` से चुनी गई लेयर पर लागू करता है। मान घटाने से ज़्यादा गणनाएँ दोहराई जाती हैं। मान `0` से `1` के बीच रखें। डिफ़ॉल्ट `0.60` है। यह अनुपात हर क्षेत्र में सहेजी गई ऐक्टिवेशन के लिए है। GPU की कुल मेमोरी में वेट, ग्रेडिएंट और काम के लिए इस्तेमाल होने वाली मेमोरी भी शामिल है।
+
+### `--qwen4_offload_intermediate_layers`
+
+डिकोडर की पहली लेयर से लेयर N तक सहेजी गई MoE की पंक्तियाँ और Gated DeltaNet की अवस्थाएँ CPU पर भेजता है। सिर्फ़ चेकपॉइंट वाले सेगमेंट से बाहर की लेयर शामिल होती हैं। CUDA पर Inductor का रीजनल कम्पाइलेशन इस्तेमाल करें और ब्लॉक स्वैपिंग बंद रखें। चेकपॉइंटिंग बंद करें या सेगमेंट के बीच जगह छोड़ने के लिए स्ट्राइड को इंटरवल से बड़ा रखें। डिफ़ॉल्ट मान `0` पर ऑफ़लोड बंद रहता है। बैकवर्ड पास के साथ-साथ डेटा वापस लाने के लिए `--gradient_checkpointing_offload_prefetch` आज़माएँ।
 
 ### `--refiner_training`
 

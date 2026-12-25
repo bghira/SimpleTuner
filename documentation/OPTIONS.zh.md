@@ -386,10 +386,25 @@ HDiT+ 使用默认的 logit-normal 分布训练时，此选项指定每个样本
 
 ### `--gradient_checkpointing_offload_prefetch`
 
-- **默认值**：`false`
-- **内容**：学习 offloaded activations 的 backward restore 顺序，并把可能下一个需要的 tensor 预取回 GPU。
-- **原因**：JIT H2D restore 通常很难重叠。顺序稳定后，prefetch 可把部分传输隐藏在 backward compute 后面。
-- **说明**：实验性功能，并且只在启用 `--gradient_checkpointing_offload_attention` 时生效。
+这项实验功能默认关闭（`false`）。训练器会学习恢复激活值的顺序，分别测量开启和关闭预取时前向和反向传播的总耗时。预取使耗时缩短超过 2% 时，训练器会保留预取。使用锁页内存进行异步复制。
+
+在 Qwen4 上，使用 `unsloth` 或 `unsloth-ffn` 检查点后端，或者将 `--qwen4_offload_intermediate_layers` 设为正数。其他模型需要 `--gradient_checkpointing_offload_attention`。
+
+### `--qwen4_keep_indexed_layers`
+
+将最后 N 个索引注意力层的激活值保留在 GPU 上。这会减少重算，提高显存峰值。在 Qwen4-35B-A3B 上设为 `4` 可跳过第 28、32、36 和 40 层的重算。使用 `torch` 或 `unsloth` 逐层设置检查点，不设置检查点间隔和分段步幅。默认值为 `0`。
+
+### `--qwen4_gdn_budget_layers`
+
+对 n-gram 查表之后符合条件的前 N 个 Gated DeltaNet 层使用单独的 Inductor 计算图。设置 `--dynamo_backend=inductor` 和 `--dynamo_use_regional_compilation`，关闭梯度检查点和块交换。需要支持 `torch.autograd.graph.region_activation_memory_budget` 的 PyTorch 版本。默认值 `0` 表示关闭这项实验功能。
+
+### `--qwen4_gdn_memory_budget`
+
+Inductor 只对 `--qwen4_gdn_budget_layers` 选中的层应用该比例。值越小，重算越多。取值范围为 `0` 到 `1`，默认值为 `0.60`。该比例针对每个区域内保存的激活值。显存总用量还包括权重、梯度和工作区。
+
+### `--qwen4_offload_intermediate_layers`
+
+将解码器第 1 至第 N 层保存的 MoE 行数据和 Gated DeltaNet 状态卸载到 CPU。只处理检查点分段以外的层。在 CUDA 上使用 Inductor 区域编译，关闭块交换。可以关闭检查点，也可以把分段步幅设为大于检查点间隔的值，在各段之间留出空隙。默认值 `0` 表示关闭卸载。可尝试 `--gradient_checkpointing_offload_prefetch`，使数据恢复与反向传播重叠。
 
 ### `--refiner_training`
 

@@ -418,6 +418,13 @@ class Qwen4VLProcessor:
                     torch.testing.assert_close(run(), expected)
                     self.assertEqual(offloaded.call_count, checkpoints if backend.startswith("unsloth") else 0)
                     self.assertEqual(standard.call_count, checkpoints if backend.startswith("torch") else 0)
+                    if offloaded.called:
+                        labels = [call.kwargs["offload_label"] for call in offloaded.call_args_list]
+                        self.assertEqual(len(set(labels)), checkpoints)
+                        scope = "ffn" if backend.endswith("-ffn") else "segment" if interval else "layer"
+                        self.assertTrue(all(label.startswith(f"qwen4.{id(component)}.{scope}.") for label in labels))
+                        if scope == "segment":
+                            self.assertEqual([label.split(".")[-1] for label in labels], ["0", "4"])
                 self.assertEqual(sorted(mlp[5:]), replay)
                 self.assertEqual(sorted(attention[5:]), [] if backend.endswith("-ffn") else replay)
                 self.assertEqual(list(decoder.state_dict()), keys)
@@ -425,6 +432,219 @@ class Qwen4VLProcessor:
                 torch.testing.assert_close(run(), expected)
                 component.enable_gradient_checkpointing()
                 torch.testing.assert_close(run(), expected)
+
+    def test_decoder_activation_settings_and_prefetch(self):
+        from simpletuner.helpers.configuration.cmd_args import get_argument_parser
+        from simpletuner.helpers.models.qwen4.activations import Qwen4Activations
+        from simpletuner.helpers.training.gradient_checkpointing_interval import supports_activation_prefetch
+
+        parser = get_argument_parser()
+        args = parser.parse_args(
+            [
+                "--model_family=qwen4",
+                "--model_type=lora",
+                "--optimizer=torch-adamw",
+                "--output_dir=output",
+                "--data_backend_config=example.json",
+                "--qwen4_gdn_budget_layers=20",
+                "--qwen4_gdn_memory_budget=0",
+                "--dynamo_backend=inductor",
+                "--dynamo_use_regional_compilation",
+            ]
+        )
+        args.gradient_checkpointing = False
+        self.assertEqual(Qwen4Activations.from_config(args), Qwen4Activations(budget_layers=20, budget=0.0))
+        self.assertFalse(supports_activation_prefetch(args))
+        args.gradient_checkpointing = True
+        with self.assertRaisesRegex(ValueError, "Disable gradient checkpointing"):
+            Qwen4Activations.from_config(args)
+        args.qwen4_gdn_budget_layers = 0
+        args.gradient_checkpointing_backend = "unsloth"
+        self.assertTrue(supports_activation_prefetch(args))
+        args.model_family = "flux"
+        self.assertFalse(supports_activation_prefetch(args))
+        args.model_family = "qwen4"
+        args.gradient_checkpointing_backend = "torch"
+        args.gradient_checkpointing_interval = 3
+        args.gradient_checkpointing_segment_stride = 8
+        args.qwen4_offload_intermediate_layers = 36
+        self.assertTrue(supports_activation_prefetch(args))
+        self.assertEqual(Qwen4Activations.from_config(args).offload_layers, 36)
+        args.gradient_checkpointing_segment_stride = None
+        with self.assertRaisesRegex(ValueError, "gap"):
+            Qwen4Activations.from_config(args)
+        args.qwen4_keep_indexed_layers = 4
+        with self.assertRaisesRegex(ValueError, "per-layer"):
+            Qwen4Activations.from_config(args)
+
+    def test_decoder_activation_policy_rejects_incompatible_modes(self):
+        from simpletuner.helpers.models.qwen4.activations import Qwen4Activations
+
+        regional = dict(dynamo_backend="inductor", dynamo_use_regional_compilation=True)
+        for options, message in (
+            ({"qwen4_gdn_memory_budget": 1.1}, "between 0 and 1"),
+            ({"qwen4_keep_indexed_layers": -1}, "non-negative"),
+            ({"qwen4_keep_indexed_layers": 1}, "per-layer"),
+            ({"qwen4_gdn_budget_layers": 2, "dynamo_backend": "eager"}, "regional Inductor"),
+            ({"qwen4_offload_intermediate_layers": 4, "dynamo_use_regional_compilation": False}, "regional Inductor"),
+            ({"qwen4_offload_intermediate_layers": 4, "musubi_blocks_to_swap": 1}, "resident"),
+            ({"qwen4_offload_intermediate_layers": 4, "gradient_checkpointing_backend": "torch-ffn"}, "whole-layer"),
+        ):
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, message):
+                Qwen4Activations.from_config(SimpleNamespace(**(regional | options)))
+
+    def test_decoder_activation_selection_uses_layer_types(self):
+        from simpletuner.helpers.models.qwen4.activations import Qwen4Activations
+        from simpletuner.helpers.models.qwen4.checkpointing import Qwen4Checkpointing
+
+        layers = [
+            SimpleNamespace(
+                layer_type="indexed_attention" if i % 4 == 3 else "linear_attention",
+                ple=object() if i == 1 else None,
+            )
+            for i in range(40)
+        ]
+        component = Qwen4Checkpointing()
+        component.model = SimpleNamespace(language_model=SimpleNamespace(layers=layers))
+        component.activations = Qwen4Activations(keep_indexed=4)
+        component.enable_gradient_checkpointing()
+        self.assertEqual([i for i, layer in enumerate(layers, 1) if not layer.gradient_checkpointing], [28, 32, 36, 40])
+        budgeted = Qwen4Activations(budget_layers=20).budget_indices(layers)
+        self.assertEqual(len(budgeted), 20)
+        self.assertEqual(min(budgeted), 2)
+        self.assertTrue(all(layers[i].layer_type == "linear_attention" for i in budgeted))
+        with self.assertRaisesRegex(ValueError, "28 eligible"):
+            Qwen4Activations(budget_layers=29).budget_indices(layers)
+        with self.assertRaisesRegex(ValueError, "10 indexed"):
+            Qwen4Activations(keep_indexed=11).retained_indices(layers)
+        with self.assertRaisesRegex(ValueError, "40 decoder"):
+            Qwen4Activations(offload_layers=41).budget_indices(layers)
+
+    def test_intermediate_offload_never_replaces_checkpoint_hooks(self):
+        from transformers.modeling_layers import GradientCheckpointingLayer
+
+        from simpletuner.helpers.models.qwen4 import checkpointing
+        from simpletuner.helpers.models.qwen4.activations import Qwen4Activations
+
+        class Layer(GradientCheckpointingLayer):
+            layer_type = "linear_attention"
+            ple = None
+
+            def forward(self, hidden):
+                return hidden.sin()
+
+        class Decoder(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.layers = torch.nn.ModuleList([Layer() for _ in range(8)])
+                self.gradient_checkpointing = False
+                self.config = SimpleNamespace()
+
+            def forward(self, hidden):
+                for layer in self.layers:
+                    hidden = layer(hidden)
+                return hidden
+
+        for compile_first in (True, False):
+            with self.subTest(compile_first=compile_first):
+                component = checkpointing.Qwen4Checkpointing()
+                decoder = Decoder()
+                component.model = SimpleNamespace(language_model=decoder)
+                component.set_gradient_checkpointing_interval(2)
+                component.set_gradient_checkpointing_segment_stride(4)
+                component.activations = Qwen4Activations(offload_layers=7, checkpointing=True)
+                x = torch.randn(4, requires_grad=True)
+                expected = decoder(x)
+                seen = []
+
+                def offload(layer, forward, config, label, hidden):
+                    seen.append(list(decoder.layers).index(layer))
+                    return forward(hidden)
+
+                with patch.object(checkpointing, "offload_intermediates", offload):
+                    if not compile_first:
+                        component.enable_gradient_checkpointing()
+                    component.compile_repeated_blocks(backend="eager", fullgraph=True)
+                    if compile_first:
+                        component.enable_gradient_checkpointing()
+                    actual = decoder(x)
+                    torch.testing.assert_close(actual, expected)
+                    torch.testing.assert_close(torch.autograd.grad(actual.sum(), x), torch.autograd.grad(expected.sum(), x))
+                self.assertEqual(seen, [2, 3, 6])
+
+    @unittest.skipUnless(torch.cuda.is_available(), "CUDA required for intermediate offload")
+    def test_offload_only_independent_moe_rows_and_gdn_states(self):
+        from simpletuner.helpers.models.qwen4.activations import offload_intermediates
+        from simpletuner.helpers.training import offloaded_gradient_checkpointer as offload
+
+        config = SimpleNamespace(
+            num_experts_per_tok=2, hidden_size=8, linear_num_value_heads=2, linear_key_head_dim=4, linear_value_head_dim=4
+        )
+        layer = torch.nn.Linear(8, 130, bias=False, dtype=torch.bfloat16, device="cuda")
+        layer.register_buffer("state", torch.zeros(1, 2, 2, 4, 4, device="cuda"))
+        hidden = torch.randn(1, 65, 8, requires_grad=True, device="cuda")
+        rows = torch.randn_like(layer.weight)
+        states = torch.randn_like(layer.state)
+        view = torch.zeros(131, 8, device="cuda", dtype=torch.bfloat16)[1:]
+        saved = []
+
+        class Save(torch.autograd.Function):
+            @staticmethod
+            def forward(ctx, x):
+                ctx.save_for_backward(rows, states, layer.weight.detach(), layer.state, view)
+                return x.square()
+
+            @staticmethod
+            def backward(ctx, grad):
+                saved.extend(ctx.saved_tensors)
+                return 2 * grad * hidden
+
+        with (
+            patch.object(offload, "_PINNED_MEMORY_POOL", offload._PinnedMemoryPool()),
+            patch.object(offload, "_ACTIVATION_PREFETCH_ENABLED", False),
+            patch.object(offload.CPUOffloadHooks, "pack", autospec=True, side_effect=offload.CPUOffloadHooks.pack) as pack,
+        ):
+            output = offload_intermediates(layer, Save.apply, config, "test", hidden)
+            output.sum().backward()
+            self.assertEqual(pack.call_count, 2)
+        torch.testing.assert_close(hidden.grad, 2 * hidden)
+        torch.testing.assert_close(saved, [rows, states, layer.weight, layer.state, view])
+
+    @unittest.skipUnless(hasattr(torch.autograd.graph, "region_activation_memory_budget"), "Requires regional budgets")
+    def test_regional_budget_is_local_to_selected_graphs(self):
+        from transformers.modeling_layers import GradientCheckpointingLayer
+
+        from simpletuner.helpers.models.qwen4.activations import Qwen4Activations
+        from simpletuner.helpers.models.qwen4.checkpointing import compile_decoder_layers
+
+        class Layer(GradientCheckpointingLayer):
+            layer_type = "linear_attention"
+            ple = None
+
+            def forward(self, x):
+                return x.sin().square()
+
+        graphs = []
+
+        def backend(graph, inputs):
+            graphs.append(graph)
+            return graph
+
+        layers = [Layer() for _ in range(4)]
+        plan = Qwen4Activations(budget_layers=2, budget=0.45)
+        compile_decoder_layers(layers, backend=backend, fullgraph=True, activations=plan)
+        x = torch.randn(8, 4, requires_grad=True)
+        y = sum(layer(x) for layer in layers)
+        torch.testing.assert_close(y, 4 * x.sin().square())
+        torch.testing.assert_close(torch.autograd.grad(y.sum(), x)[0], 8 * x.sin() * x.cos())
+        self.assertEqual(len(graphs), 2)
+        for graph, expected in zip(graphs, (0.45, None), strict=True):
+            budgets = {
+                node.meta.get("custom", {}).get("_region_activation_memory_budget")
+                for node in graph.graph.nodes
+                if node.op == "call_method"
+            }
+            self.assertEqual(budgets, {expected})
 
     def test_decoder_regions_share_graph_and_replay_dropout_outside_compile(self):
         import logging

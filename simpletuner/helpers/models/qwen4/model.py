@@ -16,6 +16,7 @@ from transformers.utils import is_triton_available
 
 from simpletuner.helpers.acceleration import AccelerationBackend, AccelerationPreset
 from simpletuner.helpers.models.common import ModelFoundation, ModelTypes, PipelineTypes, PredictionTypes
+from simpletuner.helpers.models.qwen4.activations import Qwen4Activations
 from simpletuner.helpers.models.qwen4.lokr import lokr_preset
 from simpletuner.helpers.models.qwen4.memory import offload_ngram_tables, quantize_experts
 from simpletuner.helpers.models.registry import ModelRegistry
@@ -249,6 +250,7 @@ class Qwen4(Qwen4Base):
 
     def check_user_config(self):
         super().check_user_config()
+        Qwen4Activations.from_config(self.config)
         if self.config.model_type != "lora" or self.config.lora_type.lower() not in ("standard", "lycoris"):
             raise ValueError("Select standard LoRA or LyCORIS LoKr for Qwen4.")
         if self.config.lora_type.lower() == "lycoris":
@@ -305,6 +307,7 @@ class Qwen4(Qwen4Base):
             **kwargs,
         )
 
+        self.model.activations = Qwen4Activations.from_config(self.config)
         self.apply_gradient_checkpointing_settings()
         if offload:
             offload_ngram_tables(self.model.model.language_model.layers)

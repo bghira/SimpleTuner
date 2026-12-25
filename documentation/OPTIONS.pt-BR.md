@@ -385,10 +385,25 @@ Número de legendas fora do cache, codificadas a cada passagem durante o pré-c�
 
 ### `--gradient_checkpointing_offload_prefetch`
 
-- **Padrao**: `false`
-- **O que**: Aprende a ordem de restore no backward para activations offloaded e prefetch o provavel proximo tensor para a GPU.
-- **Por que**: Restore H2D just-in-time quase nao consegue overlap. Com ordem estavel, prefetch pode esconder parte da transferencia atras do backward compute.
-- **Nota**: Experimental e ativo apenas com `--gradient_checkpointing_offload_attention`.
+Essa opção experimental vem desativada (`false`). O treinador aprende a ordem de restauração das ativações e mede o tempo da passagem direta e da retropropagação com e sem pré-busca. Mantém a pré-busca se o tempo cair mais de 2%. Use memória fixada para cópias assíncronas.
+
+No Qwen4, use checkpointing com `unsloth` ou `unsloth-ffn` ou defina `--qwen4_offload_intermediate_layers` acima de zero. Os demais modelos exigem `--gradient_checkpointing_offload_attention`.
+
+### `--qwen4_keep_indexed_layers`
+
+Mantém na GPU as ativações das últimas N camadas de atenção indexada. Isso reduz o recálculo e aumenta o pico de VRAM. Com `4` no Qwen4-35B-A3B, as camadas 28, 32, 36 e 40 dispensam o recálculo. Use checkpointing por camada com `torch` ou `unsloth`, sem intervalo nem passo de segmento. O padrão é `0`.
+
+### `--qwen4_gdn_budget_layers`
+
+Usa um grafo separado do Inductor para as primeiras N camadas elegíveis de Gated DeltaNet após a consulta de n-gramas. Ative `--dynamo_backend=inductor` e `--dynamo_use_regional_compilation`, desative o checkpointing e mantenha a troca de blocos desativada. Requer PyTorch com `torch.autograd.graph.region_activation_memory_budget`. O valor `0` (padrão) desativa esse recurso experimental.
+
+### `--qwen4_gdn_memory_budget`
+
+O Inductor usa essa proporção somente nas camadas selecionadas por `--qwen4_gdn_budget_layers`. Valores menores favorecem o recálculo. O intervalo é de `0` a `1` e o padrão é `0.60`. A proporção vale para as ativações salvas em cada região. O total de memória da GPU também inclui pesos, gradientes e buffers de trabalho.
+
+### `--qwen4_offload_intermediate_layers`
+
+Transfere para a CPU as linhas salvas de MoE e os estados de Gated DeltaNet até a camada N do decodificador, contando a partir de 1. Só inclui camadas fora dos segmentos com checkpointing. Use compilação regional do Inductor em CUDA e mantenha a troca de blocos desativada. Desative o checkpointing ou deixe lacunas usando um passo maior que o intervalo. O valor `0` (padrão) desativa a transferência. Experimente `--gradient_checkpointing_offload_prefetch` para sobrepor as restaurações à retropropagação.
 
 ### `--refiner_training`
 

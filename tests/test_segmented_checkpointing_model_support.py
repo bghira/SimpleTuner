@@ -342,8 +342,15 @@ class SegmentedCheckpointingSettingsTests(unittest.TestCase):
         )
         for family in ("flux3_image", "hdit_plus", "qwen4"):
             with self.subTest(family=family):
-                config = SimpleNamespace(**vars(args), model_family=family)
+                config = SimpleNamespace(
+                    **vars(args),
+                    model_family=family,
+                    gradient_checkpointing=True,
+                    gradient_checkpointing_backend="unsloth",
+                    gradient_checkpointing_offload_prefetch=True,
+                )
                 safety_check(config, accelerator=None)
+                self.assertEqual(config.gradient_checkpointing_offload_prefetch, family == "qwen4")
                 self.assertEqual(config.gradient_checkpointing_interval, 2)
                 self.assertEqual(config.gradient_checkpointing_segment_stride, 4)
                 config.gradient_checkpointing_segment_stride = 1

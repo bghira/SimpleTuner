@@ -117,6 +117,13 @@ def _software_signature() -> dict[str, str | None]:
 
 def _config_signature(config: Any) -> tuple[str, dict[str, Any]]:
     values = {field: _json_value(getattr(config, field, None)) for field in _CONFIG_SIGNATURE_FIELDS}
+    # Preserve existing cache keys unless a Qwen4 activation policy is in use.
+    if values["model_family"] == "qwen4":
+        for field in ("qwen4_keep_indexed_layers", "qwen4_gdn_budget_layers", "qwen4_offload_intermediate_layers"):
+            if count := getattr(config, field, 0):
+                values[field] = count
+        if "qwen4_gdn_budget_layers" in values:
+            values["qwen4_gdn_memory_budget"] = getattr(config, "qwen4_gdn_memory_budget", 0.60)
     values["torchinductor_cpp_wrapper"] = os.environ.get("TORCHINDUCTOR_CPP_WRAPPER")
     serialized = json.dumps(values, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(serialized).hexdigest(), values

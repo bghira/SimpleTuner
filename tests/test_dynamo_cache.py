@@ -25,6 +25,27 @@ def _cache_info(**artifacts):
 
 
 class DynamoCacheManagerTests(unittest.TestCase):
+    def test_only_active_qwen4_policies_change_the_cache_key(self):
+        def signature(**options):
+            return dynamo_cache._config_signature(_config(None, **options))
+
+        for family in ("qwen4", "flux"):
+            default = signature(model_family=family)
+            self.assertFalse(any(key.startswith("qwen4_") for key in default[1]))
+            self.assertEqual(
+                signature(model_family=family, qwen4_gdn_budget_layers=0, qwen4_gdn_memory_budget=0.45), default
+            )
+        budget = signature(model_family="qwen4", qwen4_gdn_budget_layers=20)
+        self.assertEqual(budget, signature(model_family="qwen4", qwen4_gdn_budget_layers=20, qwen4_gdn_memory_budget=0.60))
+        variants = [
+            signature(model_family="qwen4"),
+            signature(model_family="qwen4", qwen4_keep_indexed_layers=4),
+            signature(model_family="qwen4", qwen4_offload_intermediate_layers=36),
+            budget,
+            signature(model_family="qwen4", qwen4_gdn_budget_layers=20, qwen4_gdn_memory_budget=0.0),
+        ]
+        self.assertEqual(len({key for key, _ in variants}), len(variants))
+
     def test_hub_repo_requires_cache_path(self):
         with self.assertRaisesRegex(ValueError, "requires --dynamo_cache_export"):
             dynamo_cache.DynamoCacheManager(_config(None, "owner/cache"))
