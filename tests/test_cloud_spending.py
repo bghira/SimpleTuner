@@ -145,8 +145,42 @@ class SpendingTests(unittest.IsolatedAsyncioTestCase):
                 combined = await route.get_metrics(days=30)
                 self.assertEqual(combined.total_runtime_hours, 7.25)
 
+    async def test_gpu_hours_use_the_launched_devices_and_only_the_selected_interval(self):
+        await self.add_run(
+            "group",
+            "worker",
+            170,
+            167,
+            worker_launch={"workers": ["a", "b"], "topology": {"nnodes": 2, "nproc_per_node": 4}, "gpu_ids": [None, None]},
+        )
+        await self.add_run("single", "worker", 2, None, "running", worker_launch={"workers": ["c"], "gpu_ids": [[1, 3]]})
+        await self.add_run("local", "local", 2, 1)
+        await self.store.update_job("local", {"allocated_gpus": "[0, 2, 4]"})
+        await self.add_run("cpu", "local", 2, 1)
+        await self.store.update_job("cpu", {"hardware_type": "CPU"})
+        await self.add_run("imported", "replicate", 3, 2.5, model="simpletuner/advanced-trainer-l40s-x4")
+        await self.add_run("check", "worker", 5, 4, group_check=True)
+        await self.add_run("queued", "local", None, None, "queued")
+        await self.add_run("invalid", "local", 3, None, "failed")
+
+        async def check():
+            week = await self.store._metrics.runtime_by_source(self.now, 7)
+            self.assertEqual(week.hours_by_source, {"worker": 3, "local": 2, "cloud": 0.5})
+            self.assertEqual(week.gpu_hours_by_source, {"worker": 12, "local": 3, "cloud": 2})
+            self.assertFalse(week.gpu_hours_incomplete)
+            lifetime = await self.store._metrics.runtime_by_source(self.now, 0)
+            self.assertEqual(lifetime.gpu_hours_by_source, {"worker": 28, "local": 3, "cloud": 2})
+
+        await check()
+        self.assertEqual(await self.store.cleanup_old_jobs(7), 1)
+        for key in ("local", "cpu", "imported"):
+            self.assertTrue(await self.store.clear_job_history(await self.store.get_job(key), clear_logs=False))
+        await check()
+        later = await self.store._metrics.runtime_by_source(self.now + timedelta(hours=1), 0, status="running")
+        self.assertEqual(later.gpu_hours_by_source, {"worker": 6})
+
     async def test_provider_runtime_survives_clear_restart_and_prediction_reimport(self):
-        await self.add_run("upload", "replicate", 4, 2.5, prediction_id="prediction")
+        await self.add_run("upload", "replicate", 4, 2.5, prediction_id="prediction", hardware_profile="h100-x8")
         job = await self.store.get_job("upload")
         await self.store.update_job(job.job_id, {"user_id": 7})
         self.assertTrue(await self.store.clear_job_history(job, clear_logs=False))
@@ -163,6 +197,8 @@ class SpendingTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((result.total_runtime_hours, result.lifetime_runtime_hours), (1.5, 1.5))
             self.assertEqual(await reopened.get_job_runtime(0, None, None, 7, None), {"cloud": 1.5})
             self.assertEqual(await reopened.get_job_runtime(0, None, None, 8, None), {})
+            runtime = await reopened.get_job_runtime_summary(0, None, None, 7, None)
+            self.assertEqual(runtime.gpu_hours_by_source, {"cloud": 12})
 
         await check_runtime(0)
         job.job_id = "prediction"
@@ -171,6 +207,36 @@ class SpendingTests(unittest.IsolatedAsyncioTestCase):
         await check_runtime(1)
         await reopened.delete_job(job.job_id)
         await check_runtime(0)
+
+    async def test_upgrade_preserves_old_wall_time_and_tracks_new_clears(self):
+        await self.add_run("recent", "local", 2, 1)
+        await self.store.update_job("recent", {"num_processes": 4})
+        await self.store.close()
+        BaseSQLiteStore._instances.clear()
+        conn = sqlite3.connect(self.store.get_database_path())
+        self.addCleanup(conn.close)
+        with conn:
+            conn.executescript(
+                """
+                DROP TRIGGER preserve_job_runtime;
+                ALTER TABLE job_runtime_history DROP COLUMN gpu_count;
+                CREATE TRIGGER preserve_job_runtime BEFORE DELETE ON jobs BEGIN SELECT 1; END;
+                INSERT INTO job_runtime_history(provider, resource, job_type, status, start, finish)
+                VALUES ('local', 'old', 'local', 'completed', julianday('now', '-10 days'), julianday('now', '-9 days'));
+                """
+            )
+        reopened = AsyncJobStore(self.root)
+        await reopened._ensure_initialized()
+        self.addAsyncCleanup(reopened.close)
+        self.assertTrue(await reopened.delete_job("recent"))
+        all_time = await reopened.get_job_runtime_summary(0, None, None, None, None)
+        self.assertEqual(all_time.hours_by_source, {"local": 25})
+        self.assertEqual(all_time.gpu_hours_by_source, {"local": 4})
+        self.assertTrue(all_time.gpu_hours_incomplete)
+        week = await reopened.get_job_runtime_summary(7, None, None, None, None)
+        self.assertEqual(week.hours_by_source, {"local": 1})
+        self.assertEqual(week.gpu_hours_by_source, {"local": 4})
+        self.assertFalse(week.gpu_hours_incomplete)
 
     async def test_auto_cleanup_keeps_lifetime_without_extending_the_selected_period(self):
         await self.add_run("old", "local", 4000, 3995, "failed")
@@ -183,6 +249,7 @@ class SpendingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_direct_deletion_freezes_active_runtime_only_on_commit(self):
         await self.add_run("running", "local", 2, None, "running")
+        await self.store.update_job("running", {"num_processes": 3})
         await self.add_run("pending", "local", None, None, "pending")
         await self.add_run("invalid", "local", 1, None, "failed")
         conn = sqlite3.connect(self.store.get_database_path())
@@ -201,6 +268,8 @@ class SpendingTests(unittest.IsolatedAsyncioTestCase):
             later = await self.store.get_metrics_summary(days=7, provider="local")
         self.assertEqual(later["total_runtime_hours"], 0)
         self.assertEqual(later["lifetime_runtime_hours"], summary["lifetime_runtime_hours"])
+        frozen = await self.store._metrics.runtime_by_source(self.now + timedelta(days=10), 0)
+        self.assertAlmostEqual(frozen.gpu_hours_by_source["local"], 3 * summary["lifetime_runtime_hours"])
 
     async def test_runtime_keeps_assigned_providers_without_a_rental_record(self):
         await self.add_run("group", "worker", 4, 2, worker_providers=["vast", "vast", "replicate"])
@@ -238,6 +307,8 @@ class SpendingTests(unittest.IsolatedAsyncioTestCase):
             gauges = await CloudMetricsCollector()._collect_jobs_metrics()
         runtime = next(metric for metric in gauges if metric.name == "simpletuner_job_runtime_hours")
         self.assertEqual(runtime.values[0].value, 7)
+        runtime = await self.store.get_job_runtime_summary(0, None, None, None, None)
+        self.assertEqual(runtime.gpu_hours_by_source, {"worker": 11})
         for key in ("hosting-prediction", "check", "single", "distributed", "replica"):
             self.assertTrue(await self.store.delete_job(key))
         conn = sqlite3.connect(self.store.get_database_path())

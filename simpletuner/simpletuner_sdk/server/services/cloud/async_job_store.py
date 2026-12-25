@@ -40,6 +40,7 @@ from .storage import (
     UploadProgressStore,
     get_default_db_path,
 )
+from .storage.job_runtime import JobRuntime
 
 logger = logging.getLogger(__name__)
 
@@ -259,10 +260,15 @@ class AsyncJobStore:
     async def get_job_runtime(
         self, days: int, job_type: JobType | None, status: str | None, user_id: int | None, provider: str | None
     ) -> dict[str, float]:
-        runtime, _ = await self._metrics.runtime_by_source(
+        runtime = await self.get_job_runtime_summary(days, job_type, status, user_id, provider)
+        return runtime.hours_by_source
+
+    async def get_job_runtime_summary(
+        self, days: int, job_type: JobType | None, status: str | None, user_id: int | None, provider: str | None
+    ) -> JobRuntime:
+        return await self._metrics.runtime_by_source(
             datetime.now(timezone.utc), days, job_type=job_type, status=status, user_id=user_id, provider=provider
         )
-        return runtime
 
     async def finished_job_ids(
         self, job_type: JobType | None, status: str | None, user_id: int | None, provider: str | None

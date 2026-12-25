@@ -131,6 +131,9 @@ window.jobQueueManager = function jobQueueManager() {
         runtimeDays: 0,
         totalRuntimeHours: null,
         runtimeBySource: {},
+        totalGpuHours: null,
+        gpuHoursBySource: {},
+        gpuHoursIncomplete: false,
         datasetHistory: null,
         datasetRequest: 0,
         loading: false,
@@ -290,6 +293,9 @@ window.jobQueueManager = function jobQueueManager() {
                     }
                     this.totalRuntimeHours = data.total_runtime_hours;
                     this.runtimeBySource = data.runtime_by_source;
+                    this.totalGpuHours = data.total_gpu_hours;
+                    this.gpuHoursBySource = data.gpu_hours_by_source;
+                    this.gpuHoursIncomplete = data.gpu_hours_incomplete;
                 }
             } catch (error) {
                 if (request === this.jobsRequest) this.jobsError = true;
@@ -297,6 +303,9 @@ window.jobQueueManager = function jobQueueManager() {
                     this.jobs = [];
                     this.totalRuntimeHours = null;
                     this.runtimeBySource = {};
+                    this.totalGpuHours = null;
+                    this.gpuHoursBySource = {};
+                    this.gpuHoursIncomplete = false;
                     this.selectJob(null);
                 }
                 console.error('Failed to load jobs:', error);

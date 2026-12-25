@@ -64,6 +64,8 @@ GET /api/training/jobs/{job_id}/runtime-config/changes/{request_id}
 
 Open **Job Queue** and choose **Queued** for pending jobs or **Approvals** to review requests. Administrators can change concurrency under **Scheduler → Limits** and manage polling, dispatch and cleanup under **Scheduler → Operations**. The runtime chart on **Job Queue** follows the selected source, status, and period.
 
+**Job runtime** includes only time spent running within the selected period. A job that runs for two hours on four GPUs adds 2 to **Hours** and 8 to **GPU-Hours**. Both totals update while jobs run and survive **Clear visible jobs**. Jobs cleared before GPU counts were recorded contribute only to **Hours**. The bar flags incomplete GPU totals for affected periods.
+
 | Metric | Description |
 |--------|-------------|
 | **Queued** | Jobs waiting to run |

@@ -10166,6 +10166,12 @@ class JobQueueHeroTestCase(WebUITestCase):
         self.for_each_browser("job_queue_hero_dismissal", scenario)
 
 
+def _wait_for_queue_runtime(wait, hours, gpu_hours):
+    for label, expected in (("Hours", hours), ("GPU-Hours", gpu_hours)):
+        selector = f".queue-runtime [aria-label='{label}'] .queue-runtime-total strong"
+        wait.until(lambda d: d.find_element(By.CSS_SELECTOR, selector).text == expected, f"{label} should be {expected}")
+
+
 class LocalJobQueueTestCase(WebUITestCase):
     SERVER_MODE = ServerMode.UNIFIED
     MAX_BROWSERS = 1
@@ -10180,7 +10186,11 @@ class LocalJobQueueTestCase(WebUITestCase):
 
         with patch.dict(JobRepository._instances, clear=True):
             repo = JobRepository(self.home_path / ".simpletuner" / "cloud" / "jobs.db")
-        for key, provider, age, hours in (("old", None, 15, 1), ("here", "local", 1, 2), ("remote", "worker", 2, 3.5)):
+        for key, provider, age, hours, gpus in (
+            ("old", None, 15, 1, 2),
+            ("here", "local", 1, 2, 3),
+            ("remote", "worker", 2, 3.5, 4),
+        ):
             start = datetime.now(timezone.utc) - timedelta(days=age)
             job = UnifiedJob(
                 key,
@@ -10190,6 +10200,7 @@ class LocalJobQueueTestCase(WebUITestCase):
                 key,
                 start.isoformat(),
                 user_id=5102,
+                num_processes=gpus,
                 started_at=start.isoformat(),
                 completed_at=(start + timedelta(hours=hours)).isoformat(),
             )
@@ -10199,15 +10210,16 @@ class LocalJobQueueTestCase(WebUITestCase):
         def scenario(driver, _):
             driver.get(f"{self.base_url}/web/trainer#job_queue")
             wait = WebDriverWait(driver, 15)
-            total = (By.CSS_SELECTOR, ".queue-runtime-total strong")
-            wait.until(EC.visibility_of_element_located(total))
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".queue-runtime")))
             self.dismiss_onboarding(driver)
             wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".job-queue-filters .queue-icon"))).click()
             user_filter = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, 'input[placeholder="User ID"]')))
             user_filter.send_keys("5102")
-            wait.until(EC.text_to_be_present_in_element(total, "6.50 h"))
-            for source, hours in (("local", "3.00 h"), ("worker", "3.50 h")):
-                self.assertIn(hours, driver.find_element(By.CSS_SELECTOR, f".queue-runtime [data-source='{source}']").text)
+            _wait_for_queue_runtime(wait, "6.50 h", "22.00 h")
+            for source, hours, gpu_hours in (("local", "3.00 h", "8.00 h"), ("worker", "3.50 h", "14.00 h")):
+                for label, expected in (("Hours", hours), ("GPU-Hours", gpu_hours)):
+                    selector = f".queue-runtime [aria-label='{label}'] [data-source='{source}'] strong"
+                    self.assertEqual(driver.find_element(By.CSS_SELECTOR, selector).text, expected)
 
             def click(selector):
                 el = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, selector)))
@@ -10216,16 +10228,16 @@ class LocalJobQueueTestCase(WebUITestCase):
 
             click(".job-queue-filters .queue-icon")
             Select(driver.find_element(By.CSS_SELECTOR, ".queue-runtime select")).select_by_value("7")
-            wait.until(EC.text_to_be_present_in_element(total, "5.50 h"))
+            _wait_for_queue_runtime(wait, "5.50 h", "20.00 h")
             click(".job-queue-filters .queue-icon")
             Select(driver.find_element(By.ID, "queue-source")).select_by_value("local")
             execution = Select(wait.until(EC.visibility_of_element_located((By.ID, "queue-execution-filter"))))
             execution.select_by_value("local")
-            wait.until(EC.text_to_be_present_in_element(total, "2.00 h"))
+            _wait_for_queue_runtime(wait, "2.00 h", "6.00 h")
             execution.select_by_value("worker")
-            wait.until(EC.text_to_be_present_in_element(total, "3.50 h"))
+            _wait_for_queue_runtime(wait, "3.50 h", "14.00 h")
             Select(driver.find_element(By.ID, "queue-status")).select_by_value("failed")
-            wait.until(EC.text_to_be_present_in_element(total, "0.00 h"))
+            _wait_for_queue_runtime(wait, "0.00 h", "0.00 h")
 
         self.for_each_browser("queue_runtime", scenario)
 
@@ -10313,7 +10325,16 @@ class ClearVisibleJobsTestCase(WebUITestCase):
 
         for index in range(203):
             add(f"older-{index}", "cancelled", "worker")
-        asyncio.run(repo.update("older-0", {"started_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T01:30:00Z"}))
+        asyncio.run(
+            repo.update(
+                "older-0",
+                {
+                    "started_at": "2026-01-01T00:00:00Z",
+                    "completed_at": "2026-01-01T01:30:00Z",
+                    "metadata": {"worker_launch": {"topology": {"nnodes": 2, "nproc_per_node": 4}}},
+                },
+            )
+        )
         add("finished-local", "completed")
         add("failed-worker", "failed", "worker")
         asyncio.run(repo.update("failed-worker", {"status": "failed"}, worker_log_tail="worker output"))
@@ -10348,8 +10369,7 @@ class ClearVisibleJobsTestCase(WebUITestCase):
                 lambda _: len(queue.find_elements(*rows)) == 100
                 and len(queue.find_elements(By.CSS_SELECTOR, ".job-type-icon[title='GPU worker']")) == 100
             )
-            runtime = (By.CSS_SELECTOR, ".queue-runtime-total strong")
-            wait.until(EC.text_to_be_present_in_element(runtime, "1.50 h"))
+            _wait_for_queue_runtime(wait, "1.50 h", "12.00 h")
             execution.select_by_value("")
             wait.until(lambda _: len(queue.find_elements(*rows)) == 100)
             filtered = requests.get(
@@ -10380,7 +10400,7 @@ class ClearVisibleJobsTestCase(WebUITestCase):
                 lambda _: {r.find_element(By.CLASS_NAME, "job-name").text for r in queue.find_elements(*rows)}
                 == {"new-arrival", "active-worker"}
             )
-            wait.until(EC.text_to_be_present_in_element(runtime, "1.50 h"))
+            _wait_for_queue_runtime(wait, "1.50 h", "12.00 h")
             self.assertIsNotNone(asyncio.run(repo.get("hidden-cloud")))
             self.assertIsNone(asyncio.run(repo.get("finished-local")))
             self.assertIsNone(asyncio.run(repo.get("failed-worker")))
@@ -10396,7 +10416,7 @@ class ClearVisibleJobsTestCase(WebUITestCase):
             self.assertEqual(tab_counts(), ["2", "1", "0"])
             queue.find_element(By.CSS_SELECTOR, ".filter-running").click()
             wait.until(lambda _: len(queue.find_elements(*rows)) == 1)
-            wait.until(EC.text_to_be_present_in_element(runtime, "0.00 h"))
+            _wait_for_queue_runtime(wait, "0.00 h", "0.00 h")
             self.assertEqual(tab_counts(), ["2", "1", "0"])
             self.assertFalse(clear.is_enabled())
 
@@ -10409,7 +10429,9 @@ class ClearVisibleJobsTestCase(WebUITestCase):
             driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", tabs)
             self.assertLessEqual(tabs.get_property("scrollWidth"), tabs.get_property("clientWidth"))
             queue.find_element(By.CSS_SELECTOR, ".filter-all").click()
-            wait.until(EC.text_to_be_present_in_element(runtime, "1.50 h"))
+            _wait_for_queue_runtime(wait, "1.50 h", "12.00 h")
+            bar = queue.find_element(By.CLASS_NAME, "queue-runtime")
+            self.assertLessEqual(bar.get_property("scrollWidth"), bar.get_property("clientWidth"))
             self.assertEqual(tab_counts(), ["2", "1", "0"])
 
         self.for_each_browser("clear_visible_jobs", scenario)

@@ -64,6 +64,8 @@ GET /api/training/jobs/{job_id}/runtime-config/changes/{request_id}
 
 **Job Queue** の **Queued** で待機中のジョブを確認し、**Approvals** でリクエストを審査します。管理者は **Scheduler → Limits** で同時実行数を設定し、**Scheduler → Operations** でポーリング、ジョブの実行、クリーンアップを管理できます。 **Job Queue** の実行時間グラフには、選択した実行元、ステータス、期間が反映されます。
 
+**Job runtime** は、選択した期間内にジョブが実行された時間だけを集計します。たとえば、4 基の GPU で 2 時間実行すると、**Hours** に 2、**GPU-Hours** に 8 が加算されます。どちらの合計も実行中に更新され、**Clear visible jobs** で履歴を消去しても保持されます。GPU 数の記録開始前に消去したジョブは **Hours** にのみ含まれます。該当する期間を選択すると、GPU 時間の集計が不完全であることがバーに表示されます。
+
 | 指標 | 説明 |
 |--------|-------------|
 | **Queued** | 実行待ちのジョブ |

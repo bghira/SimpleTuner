@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional
 from ..base import JobType
 from .async_base import AsyncSQLiteStore
 from .job_repository import JobRepository
-from .job_runtime import RUN_INTERVALS, TRAINING_JOBS
+from .job_runtime import RUN_INTERVALS, TRAINING_JOBS, JobRuntime
 
 logger = logging.getLogger(__name__)
 
@@ -78,13 +78,13 @@ class MetricsStore(AsyncSQLiteStore):
         status_counts = {row["status"]: row["count"] for row in status_rows}
         avg_duration = next((row["avg_duration"] for row in status_rows if row["status"] == "completed"), None)
 
-        runtime, lifetime = await self.runtime_by_source(now, days, cloud_provider=provider)
+        runtime = await self.runtime_by_source(now, days, cloud_provider=provider)
 
         return {
             "total_cost_usd": sum(row["cost"] for row in status_rows),
             "job_count": sum(status_counts.values()),
-            "total_runtime_hours": sum(runtime.values()),
-            "lifetime_runtime_hours": lifetime,
+            "total_runtime_hours": sum(runtime.hours_by_source.values()),
+            "lifetime_runtime_hours": runtime.lifetime_hours,
             "avg_job_duration_seconds": avg_duration,
             "jobs_by_status": status_counts,
             "period_days": days,
@@ -100,8 +100,8 @@ class MetricsStore(AsyncSQLiteStore):
         status: str | None = None,
         user_id: int | None = None,
         provider: str | None = None,
-    ) -> tuple[dict[str, float], float]:
-        """Return hours in the window by source and lifetime hours for the same scope."""
+    ) -> JobRuntime:
+        """Aggregate elapsed hours and GPU-hours over the same filtered intervals."""
         where, params = JobRepository.list_filters(job_type, status, user_id, provider)
         cutoff = (now - timedelta(days=days)).isoformat() if days else None
         # A reimported prediction must not add a second interval or change its original owner.
@@ -109,29 +109,35 @@ class MetricsStore(AsyncSQLiteStore):
             f"""
             WITH training_jobs AS ({TRAINING_JOBS}), live AS ({RUN_INTERVALS}),
             intervals AS (
-                SELECT job_type, provider, user_id, status, start,
+                SELECT job_type, provider, user_id, status, gpu_count, start,
                        MIN(COALESCE(finish, julianday(?3)), julianday(?3)) AS finish
                 FROM live WHERE ({_PROVIDER_FILTER}) AND NOT EXISTS (
                     SELECT 1 FROM job_runtime_history h
                     WHERE h.provider = live.provider AND h.resource = live.resource
                 )
                 UNION ALL
-                SELECT job_type, provider, user_id, status, start, finish
+                SELECT job_type, provider, user_id, status, gpu_count, start, finish
                 FROM job_runtime_history WHERE {_PROVIDER_FILTER}
             ), runs AS (
                 SELECT CASE WHEN job_type = 'cloud' THEN 'cloud'
                             WHEN provider IN ('worker', 'kubeflow') THEN provider
                             ELSE 'local' END AS source,
-                       start, finish, MAX(start, COALESCE(julianday(?2), 0)) AS period_start
+                       gpu_count, ROUND((finish - start) * 86400, 3) AS lifetime_seconds,
+                       ROUND(MAX(0, finish - MAX(start, COALESCE(julianday(?2), 0))) * 86400, 3) AS seconds
                 FROM intervals {where} AND finish > start
             )
-            SELECT source, TOTAL(ROUND(MAX(0, finish - period_start) * 86400, 3)) / 3600 AS hours,
-                   TOTAL(ROUND((finish - start) * 86400, 3)) / 3600 AS lifetime
+            SELECT source, TOTAL(seconds) / 3600 AS hours, TOTAL(seconds * gpu_count) / 3600 AS gpu_hours,
+                   MAX(gpu_count IS NULL AND seconds > 0) AS incomplete, TOTAL(lifetime_seconds) / 3600 AS lifetime
             FROM runs GROUP BY source
             """,
             (cloud_provider, cutoff, now.isoformat(), *params),
         )
-        return {row["source"]: row["hours"] for row in rows if row["hours"]}, sum(row["lifetime"] for row in rows)
+        return JobRuntime(
+            hours_by_source={row["source"]: row["hours"] for row in rows if row["hours"]},
+            gpu_hours_by_source={row["source"]: row["gpu_hours"] for row in rows if row["gpu_hours"]},
+            gpu_hours_incomplete=any(row["incomplete"] for row in rows),
+            lifetime_hours=sum(row["lifetime"] for row in rows),
+        )
 
     async def get_daily_breakdown(self, days: int = 30, provider: str | None = None) -> List[Dict[str, Any]]:
         """Get job statistics aggregated by day.
