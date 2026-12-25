@@ -93,6 +93,25 @@ Salve estes dois arquivos. Na WebUI, selecione **Clef-2 → Decision head only**
 }
 ```
 
+### Velocidade de treinamento
+
+Cada passo do otimizador em BF16 processou um chamado sintético com duas perguntas rotuladas, lote de tamanho 1 e checkpointing de gradientes. Cada coluna mostra a média de segundos por passo. Após dois passos de aquecimento por comprimento, medimos 10, 8 e 6 passos, respectivamente, sem avaliação nem salvamento. Esses tempos medem apenas a velocidade.
+
+| Dispositivo | Treinamento | 209–210 tokens | 1024 tokens | 2048 tokens | Pico de VRAM |
+| --- | --- | ---: | ---: | ---: | ---: |
+| H100 SXM 80 GB | Apenas a cabeça | 0.228 | 0.278 | 0.359 | 68.17 GiB |
+| H100 SXM 80 GB | LoRA (r=16, α=16) | 0.704 | 0.730 | 0.751 | 70.98 GiB |
+| H100 SXM 80 GB | LoKr (dim=2, α=2, factor=4, ×0.5) | 0.936 | 0.781 | 0.963 | 70.91 GiB |
+| M3 Max 128 GiB | Apenas a cabeça | 1.871 | 1.970 | 2.589 | — |
+| M3 Max 128 GiB | LoRA (r=16, α=16) | 1.257 | 3.371 | 6.714 | — |
+| M3 Max 128 GiB | LoKr (dim=2, α=2, factor=4, ×0.5) | 3.309 | 5.688 | 9.468 | — |
+
+Nos dois testes apenas da cabeça, usamos `musubi_blocks_to_swap` em `0`, o que mantém automaticamente a tabela de n-gramas na RAM do host. Para adaptadores na H100, mantivemos esse valor e definimos `ramtorch` como `true` e `ramtorch_transformer_percent` como `0`. Com isso, apenas a tabela fica na CPU e o modo bypass do LoKr é ativado. Medimos a memória da GPU a cada 0,5 s, então picos breves podem ser maiores.
+
+No M3 Max, trocamos um bloco ao treinar adaptadores. No modo eager, o Qwen4 usa shaders Metal para os especialistas congelados compatíveis e a RMSNorm por grupos. O treinamento da base também acelera a atenção Gated DeltaNet e a convolução causal. A ordem diferente das operações de ponto flutuante pode alterar os gradientes dos adaptadores. Com `bypass_mode` definido como `true` no JSON do LoKr, o M3 Max levou 1,425, 4,421 e 8,047 segundos por passo para os mesmos comprimentos.
+
+Com 8.192 tokens, a H100 registrou médias de **0,823 s** para a cabeça, **1,184 s** para LoRA e **1,406 s** para LoKr em 16 passos após três de aquecimento. Os dois adaptadores usaram as [configurações do Qwen4 para H100](QWEN4.pt-BR.md#performance-tuning) com transferência das ativações para a CPU via `unsloth`, pré-carregamento ativado e compilação regional do Inductor. O LoRA manteve rank e alfa em 16. O primeiro passo do LoRA terminou 268 segundos após o início do servidor, incluindo carregamento e compilação.
+
 ## 3. Execute e avalie
 
 Inicie o servidor na raiz do repositório. Acompanhe o progresso na WebUI ou execute as duas requisições em outro terminal.

@@ -93,6 +93,25 @@ Save these two files. In the WebUI, choose **Clef-2 → Decision head only**, ad
 }
 ```
 
+### Training speed
+
+We timed one BF16 optimizer step per synthetic ticket, with two labelled questions, batch size 1 and gradient checkpointing. Each column shows mean seconds per step. After two warm-up steps per length we measured 10, 8 and 6 steps respectively, without evaluation or saves. These timings measure throughput only.
+
+| Device | Training | 209–210 tokens | 1024 tokens | 2048 tokens | Peak VRAM |
+| --- | --- | ---: | ---: | ---: | ---: |
+| H100 SXM 80 GB | Head only | 0.228 | 0.278 | 0.359 | 68.17 GiB |
+| H100 SXM 80 GB | LoRA (r=16, α=16) | 0.704 | 0.730 | 0.751 | 70.98 GiB |
+| H100 SXM 80 GB | LoKr (dim=2, α=2, factor=4, ×0.5) | 0.936 | 0.781 | 0.963 | 70.91 GiB |
+| M3 Max 128 GiB | Head only | 1.871 | 1.970 | 2.589 | — |
+| M3 Max 128 GiB | LoRA (r=16, α=16) | 1.257 | 3.371 | 6.714 | — |
+| M3 Max 128 GiB | LoKr (dim=2, α=2, factor=4, ×0.5) | 3.309 | 5.688 | 9.468 | — |
+
+Both head-only runs used `musubi_blocks_to_swap` set to `0`, which automatically keeps the n-gram table in host memory. For H100 adapters we kept that setting and set `ramtorch` to `true` and `ramtorch_transformer_percent` to `0`. This keeps only the table on the CPU and enables LoKr bypass. We sampled GPU memory every 0.5 s, so brief peaks can be higher.
+
+The M3 Max used one swapped block for adapters. In eager mode, Qwen4 uses Metal shaders for supported frozen experts and grouped RMSNorm. Backbone training also accelerates gated delta attention and causal convolution. The different order of floating-point operations can change adapter gradients. With `bypass_mode` set to `true` in the LoKr JSON, the M3 Max took 1.425, 4.421 and 8.047 seconds per step at the same lengths.
+
+At 8,192 tokens, the H100 averaged **0.823 s** for the head, **1.184 s** for LoRA and **1.406 s** for LoKr over 16 steps after three warm-ups. Both adapter runs used the [Qwen4 H100 settings](QWEN4.md#performance-tuning) with `unsloth` checkpoint offload, prefetch enabled and regional Inductor compilation. LoRA kept rank and alpha 16. The first LoRA step finished 268 seconds after server launch, including loading and compilation.
+
 ## 3. Run and evaluate
 
 Start the server from the repository root. Check progress in the WebUI or run the two requests in another terminal.
