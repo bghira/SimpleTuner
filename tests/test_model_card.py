@@ -2,7 +2,7 @@ import json
 import os
 import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -987,6 +987,20 @@ class TestMetadataFunctions(unittest.TestCase):
         self.assertNotIn("webhook_config", payload)
         self.assertEqual(payload["nested"], {"safe": "keep", "tokenizer_max_length": 77})
         self.assertEqual(payload["dtype"], "torch.bfloat16")
+
+    def test_public_config_omits_home_paths_from_other_hosts(self):
+        config = {
+            "pretrained_model_name_or_path": "Cloudflare/clef-2",
+            "output_dir": "output/clef2",
+            "data_backend_config": "data/home/examples.json",
+            "cache_dir": str(PurePosixPath("/", "home", "trainer", "cache")),
+            "lycoris_config": str(PurePosixPath("/", "Users", "trainer", "lokr.json")),
+            "accelerator_project_config": {"logging_dir": str(PureWindowsPath("C:/", "Users", "trainer", "logs"))},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            save_training_config(repo_folder=directory, config=config)
+            public = json.loads(Path(directory, "simpletuner_config.json").read_text())
+        self.assertEqual(set(public), {"pretrained_model_name_or_path", "output_dir", "data_backend_config"})
 
     def test_adapter_download_fn(self):
         with patch("huggingface_hub.hf_hub_download", return_value="path/to/adapter"):

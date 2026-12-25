@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from typing import TYPE_CHECKING, Any, Optional, Union
 
 import numpy as np
@@ -1075,8 +1076,10 @@ def save_training_config(repo_folder: str = None, config: dict = None):
     config_path = os.path.join(repo_folder, "simpletuner_config.json")
     serializable_config = make_public_config_serializable(config)
     if isinstance(serializable_config, dict):
+        # A worker can receive paths from a different home directory or operating system.
         home = os.path.expanduser("~") + os.sep
-        serializable_config = {key: value for key, value in serializable_config.items() if home not in str(value)}
+        home_path = re.compile(rf"{re.escape(home)}|(?<![\w./-])(?:/(?:home|Users)/|[a-z]:[\\/]+Users[\\/]+)", re.I)
+        serializable_config = {key: value for key, value in serializable_config.items() if not home_path.search(str(value))}
     with open(config_path, "w", encoding="utf-8") as f:
         json.dump(serializable_config, f, indent=4)
     logger.debug(f"Saved model config to {config_path}")
