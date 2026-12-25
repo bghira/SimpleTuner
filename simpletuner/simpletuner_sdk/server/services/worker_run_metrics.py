@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field, FiniteFloat
 
 from simpletuner.helpers.training.iteration_tracker import IterationTracker
-from simpletuner.worker_protocol import WORKER_JOB_ACTIVE_STATUSES, WORKER_JOB_PROVIDERS
+from simpletuner.worker_protocol import HDIT_ENDPOINT_GRID_METRICS, WORKER_JOB_ACTIVE_STATUSES, WORKER_JOB_PROVIDERS
 
 from .callback_events import ProgressData, parse_number
 from .cloud.base import UnifiedJob
@@ -20,6 +20,7 @@ _METRIC_NAMES = (
     "loss",
     "parent_loss",
     "hdit_grid_loss",
+    *HDIT_ENDPOINT_GRID_METRICS,
     "learning_rate",
     "epoch",
     "steps_per_second",

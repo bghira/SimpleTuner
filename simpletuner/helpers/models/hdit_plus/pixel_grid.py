@@ -2,6 +2,8 @@
 
 import torch
 
+from simpletuner.worker_protocol import HDIT_ENDPOINT_GRID_METRICS, HDIT_GRID_METRIC_SIZES
+
 
 def validate_pixel_size(size, height=None, width=None):
     if type(size) is not int or size < 1:
@@ -57,3 +59,18 @@ def pixel_grid_variance(predictions, pixel_size):
         indices = torch.tensor(rows, device=result.device)
         result.index_copy_(0, indices, per_exit(size, indices))
     return result
+
+
+def endpoint_grid_loss(image, velocity, sigma, r_sigma, pixel_size):
+    """Measure the RGB endpoint seen by the solver, including the near-clean velocity floor."""
+    endpoint = (r_sigma.reshape(-1) == 0) & (sigma > 0)
+    rgb = image.float() - sigma.float()[:, None, None, None] * velocity
+    variance = pixel_grid_variance((rgb,), pixel_size)
+    penalty = variance.masked_fill(~endpoint, 0).mean()
+
+    sizes = torch.as_tensor(pixel_size, device=image.device).expand_as(endpoint)
+    bins = sizes.new_tensor(HDIT_GRID_METRIC_SIZES)
+    masks = torch.cat((endpoint[:, None], endpoint[:, None] & (sizes[:, None] == bins)), dim=1)
+    sums = variance.detach()[:, None].masked_fill(~masks, 0).sum(dim=0)
+    counts = masks.sum(dim=0, dtype=torch.float32)
+    return penalty, dict(zip(HDIT_ENDPOINT_GRID_METRICS, zip(sums, counts, strict=True), strict=True))

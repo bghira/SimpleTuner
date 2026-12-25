@@ -351,12 +351,18 @@ def gather_sample_weighted_scalar(value: torch.Tensor, local_batch_size: int, ac
 
 
 def reduce_accumulated_losses(
-    window: list[tuple[int, dict[str, torch.Tensor | None]]], accumulation_steps: int, accelerator
+    window: list[tuple[int, dict[str, torch.Tensor | tuple[torch.Tensor, torch.Tensor] | None]]],
+    accumulation_steps: int,
+    accelerator,
 ) -> dict[str, float]:
-    """Reduce sample-weighted loss columns together, including partial accumulation windows."""
+    """Reduce batch means and optional subset (sum, count) pairs in one collective.
+
+    Each rank supplies the same columns, including zero counts for empty subsets.
+    """
     if any(size < 1 for size, _ in window):
         raise ValueError("local_batch_size must be greater than 0.")
-    keys = tuple(window[0][1])
+    keys = tuple(key for key, value in window[0][1].items() if not isinstance(value, tuple))
+    subsets = sorted(key for key, value in window[0][1].items() if isinstance(value, tuple))
     values = (
         torch.stack([(row[key] if row[key] is not None else row["loss"]).reshape(()) for _, row in window for key in keys])
         .reshape(len(window), len(keys))
@@ -366,13 +372,19 @@ def reduce_accumulated_losses(
     counts = torch.tensor(
         [[size if row[key] is not None else 0 for key in keys] for size, row in window], dtype=torch.float32, device="cpu"
     ).to(values.device, non_blocking=True)
-    totals = torch.cat((values * counts, counts), dim=1)
+    totals = torch.stack((values * counts, counts), dim=2)
+    if subsets:
+        extra = torch.stack([v for _, row in window for key in subsets for v in row[key]])
+        totals = torch.cat((totals, extra.reshape(len(window), len(subsets), 2)), dim=1)
     if accelerator.num_processes > 1:
         totals = accelerator.reduce(totals, reduction="sum")
-    weighted, counts = totals.chunk(2, dim=1)
+    weighted, counts = totals[:, : len(keys)].unbind(dim=2)
     means = (weighted / counts.clamp_min(1)).sum(dim=0) / accumulation_steps
-    summary = torch.stack((means, counts.sum(dim=0)), dim=1).tolist()
-    return {key: value for key, (value, count) in zip(keys, summary, strict=True) if count}
+    summary = torch.stack((means, counts.sum(dim=0)), dim=1)
+    if subsets:
+        sums, sizes = totals[:, len(keys) :].sum(dim=0).unbind(dim=1)
+        summary = torch.cat((summary, torch.stack((sums / sizes.clamp_min(1), sizes), dim=1)))
+    return {key: value for key, (value, count) in zip((*keys, *subsets), summary.tolist(), strict=True) if count}
 
 
 class ContextParallelBatchSynchronizer:

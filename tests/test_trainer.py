@@ -1950,6 +1950,27 @@ class TestTrainer(unittest.TestCase):
         trainer._record_accumulated_losses([(2, trainer._loss_metrics(loss, None, None))])
         self.assertNotIn("hdit_grid_loss", trainer._compose_training_progress_metrics())
 
+    def test_endpoint_grid_progress_weights_only_matching_samples(self):
+        trainer = self._build_trainer_for_progress_metrics("norm", False, None)
+        trainer.model = SimpleNamespace(PROGRESS_LOSS_KEYS=("hdit_grid_loss",))
+        trainer.accelerator = SimpleNamespace(num_processes=1)
+        trainer.config.gradient_accumulation_steps = 2
+        trainer.train_loss = trainer.train_diffusion_loss = 0.0
+        window = []
+        for count in (0, 2):
+            logs = {
+                "progress_loss_totals": {
+                    "hdit_endpoint_grid_loss_4px": (torch.tensor(count * 0.25), torch.tensor(float(count))),
+                    "hdit_endpoint_grid_loss_8px": (torch.tensor(0.0), torch.tensor(0.0)),
+                }
+            }
+            window.append((4, trainer._loss_metrics(torch.tensor(1.0), None, logs)))
+            self.assertNotIn("progress_loss_totals", logs)
+        trainer._record_accumulated_losses(window)
+        payload, _ = trainer._prepare_training_progress_payload()
+        self.assertEqual(payload["metrics"]["hdit_endpoint_grid_loss_4px"], 0.25)
+        self.assertNotIn("hdit_endpoint_grid_loss_8px", payload["metrics"])
+
     def test_compose_training_progress_metrics_includes_grad_norm(self):
         """Test that _compose_training_progress_metrics includes grad_norm when using norm clipping."""
         trainer = self._build_trainer_for_progress_metrics(
