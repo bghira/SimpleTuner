@@ -344,7 +344,11 @@ class HDiTPlusTests(unittest.TestCase):
             ema.save_pretrained(directory)
             restored = HDiTPlusTransformer2DModel.from_pretrained(directory)
             self.assertEqual(list(dict(model.named_parameters())), list(dict(restored.named_parameters())))
-            torch.testing.assert_close(restored(image, sigma, r_timestep=endpoint), prediction)
+            torch.testing.assert_close(restored.state_dict(), model.state_dict(), atol=0, rtol=0)
+            # Compare inference separately from the exact FP32 export check.
+            with torch.no_grad():
+                expected = model.eval().double()(image, sigma, r_timestep=endpoint)
+                torch.testing.assert_close(restored.double()(image, sigma, r_timestep=endpoint), expected)
 
     def test_anyflow_unconditional_and_derivative_use_correct_streams_and_expert(self):
         from simpletuner.helpers.distillation.anyflow.distiller import AnyFlowDistiller
