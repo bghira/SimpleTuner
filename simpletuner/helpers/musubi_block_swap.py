@@ -738,11 +738,22 @@ class MusubiBlockSwapManager:
     def _move_module(self, module: nn.Module, device: torch.device):
         if _module_on_device(module, device):
             return
+        source = self._backward_hook_device
         with torch.no_grad():
             if _module_has_quanto_tensor(module) or _module_has_sdnq_payload(module) or _module_has_torchao_tensor(module):
                 _move_module_without_swapping_quantized_params(module, device)
             elif device.type == "cpu" and any(_module_has_trainable_local_state(child) for child in module.modules()):
                 _move_module_without_swapping_quantized_params(module, device)
+            elif (
+                device.type == "cpu"
+                and self._hooked_block_ids == (id(module),)
+                and source is not None
+                and source.type == "cuda"
+                and _module_on_device(module, source)
+            ):
+                # Bound pinned host memory to one frozen block. Wait once before exposing CPU weights.
+                module.to(device, non_blocking=True)
+                torch.cuda.current_stream(source).synchronize()
             else:
                 module.to(device)
 
