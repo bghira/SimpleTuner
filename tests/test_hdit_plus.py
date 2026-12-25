@@ -192,6 +192,118 @@ class HDiTPlusTests(unittest.TestCase):
                     expected = model.experts[expert](rows[indices], sigma[indices])
                     torch.testing.assert_close(result[indices], expected, atol=0, rtol=0)
 
+    def test_anyflow_fixed_groups_preserve_ordered_uniform_intervals_and_branch_counts(self):
+        from simpletuner.helpers.data_backend.runtime.context_parallel_sync import DistributedBatchLayout
+        from simpletuner.helpers.distillation.anyflow.distiller import AnyFlowDistiller
+
+        family = HDiTPlus.__new__(HDiTPlus)
+        family.config = SimpleNamespace(hdit_expert_routing="fixed")
+        family.accelerator = Accelerator(cpu=True)
+        boundaries = (0.25, 0.65, 0.8, 0.92, 0.97)
+        family.model = HDiTPlusTransformer2DModel(
+            width_multiplier=1, local_depth=1, coarse_depth=1, expert_sigma_boundaries=boundaries, expert_routing="fixed"
+        )
+        d = AnyFlowDistiller(family, config={"schedule_shift": 3, "seed": 123})
+        values, ratios = [], []
+        layout_path = "simpletuner.helpers.distillation.anyflow.distiller.resolve_distributed_batch_layout"
+        with patch(layout_path) as layout:
+            for rank in range(4):
+                layout.return_value = DistributedBatchLayout(32, 128, 32 * rank, rank, 4, 1, 4, (32,) * 4)
+                for step in range(128):
+                    batch = {"latents": torch.zeros(32, 1), "noise": torch.ones(32, 1), "timesteps": torch.ones(32)}
+                    t, r = d._prepare_meanflow_pair(batch, family, step=step)
+                    self.assertEqual(batch["_anyflow_probe_start"], 16)
+                    self.assertTrue(torch.equal(t[:16], r[:16]))
+                    self.assertTrue((r[16:24] == 0).all())
+                    self.assertTrue(((0 < r[24:]) & (r[24:] < t[24:])).all())
+                    self.assertLessEqual(family.model.router.fixed_ids(t).unique().numel(), 2)
+                    values.append(batch["anyflow_t_base"])
+                    ratios.append(batch["anyflow_r_base"][24:] / batch["anyflow_t_base"][24:])
+        # The maximum of two uniforms has CDF x**2, separately for each branch.
+        draws = torch.stack(values)
+        for section in (draws[:, :16], draws[:, 16:24], draws[:, 24:]):
+            for x in (0.25, 0.5, 0.75):
+                self.assertAlmostEqual((section < x).float().mean().item(), x**2, delta=0.025)
+
+        for x in (0.25, 0.5, 0.75):
+            self.assertAlmostEqual((torch.cat(ratios) < x).float().mean().item(), x, delta=0.025)
+
+    def test_anyflow_uses_separate_probes_when_packing_would_overfill_a_rank(self):
+        from simpletuner.helpers.data_backend.runtime.context_parallel_sync import DistributedBatchLayout
+        from simpletuner.helpers.distillation.anyflow.distiller import AnyFlowDistiller
+
+        family = HDiTPlus.__new__(HDiTPlus)
+        family.config = SimpleNamespace()
+        family.accelerator = Accelerator(cpu=True)
+        family.model = self.make_model()
+        d = AnyFlowDistiller(family, config={"seed": 9})
+        layout_path = "simpletuner.helpers.distillation.anyflow.distiller.resolve_distributed_batch_layout"
+        with patch(layout_path) as layout:
+            for sizes in ((1, 3), (3, 3)):
+                for rank, count in enumerate(sizes):
+                    layout.return_value = DistributedBatchLayout(count, sum(sizes), sum(sizes[:rank]), rank, 2, 1, 2, sizes)
+                    batch = {"latents": torch.zeros(count, 1), "noise": torch.ones(count, 1), "timesteps": torch.ones(count)}
+                    d._prepare_meanflow_pair(batch, family)
+                    self.assertNotIn("_anyflow_probe_start", batch)
+
+    def test_anyflow_packed_probes_match_full_targets_and_gradients(self):
+        from simpletuner.helpers.distillation.anyflow.distiller import AnyFlowDistiller
+
+        family = HDiTPlus.__new__(HDiTPlus)
+        family.config = SimpleNamespace(xm_enabled=False, controlnet=False)
+        family.accelerator = Accelerator(cpu=True)
+        family.crepa_regularizer = None
+        with (
+            torch.random.fork_rng(devices=[]),
+            patch("simpletuner.helpers.models.hdit_plus.transformer.neighborhood_attention", reference_neighborhood),
+        ):
+            torch.manual_seed(17)
+            model = family.model = HDiTPlusTransformer2DModel(
+                width_multiplier=1,
+                local_depth=1,
+                coarse_depth=1,
+                expert_sigma_boundaries=(0.5,),
+                expert_routing="fixed",
+                pixel_size=2,
+                coarse_loops=2,
+            )
+            for expert in model.experts:
+                nn.init.normal_(expert.rgb_out.weight, std=0.02)
+            d = AnyFlowDistiller(family, config={"fuse_guidance_scale": 4, "central_difference_boundary_mode": "clamp"})
+            text = tuple(v[:, :5] for v in self.conditioning(4))
+            batch = {
+                "latents": torch.randn(4, 3, 24, 24),
+                "noise": torch.randn(4, 3, 24, 24),
+                "timesteps": torch.zeros(4),
+                "sigmas": torch.zeros(4, 1, 1, 1),
+                "noisy_latents": torch.zeros(4, 3, 24, 24),
+                "pixel_size": torch.tensor([4, 2, 2, 4]),
+                "hdit_conditioning": text,
+                "negative_text_encoder_output": dict(zip(TEXT_FIELDS, (torch.zeros_like(x) for x in text), strict=True)),
+                "text_conditioning_mask": torch.tensor([True, False, False, True]),
+            }
+            draws = [torch.tensor([0.2, 0.9, 0.499, 0.999]), torch.tensor([0.1, 0.7, 0.1, 0.4])]
+
+            def run(packed):
+                model.zero_grad(set_to_none=True)
+                select = family.anyflow_probe_batch if packed else None
+                with (
+                    patch.object(family, "anyflow_probe_batch", select),
+                    patch.object(d, "_rand", side_effect=draws),
+                    patch.object(family, "model_predict", wraps=family.model_predict) as predict,
+                ):
+                    ready = d.prepare_batch(dict(batch), family, {})
+                    self.assertEqual(predict.call_count, 1 if packed else 2)
+                pred = family.model_predict(ready)
+                loss = d._meanflow_loss(ready, pred)
+                loss.backward()
+                return ready["target"], loss.detach(), [p.grad.clone() for p in model.parameters() if p.grad is not None]
+
+            expected = run(False)
+            actual = run(True)
+            self.assertTrue(actual[2])
+            torch.testing.assert_close(actual, expected, atol=2e-4, rtol=2e-4)
+
     def test_anyflow_endpoints_follow_fixed_experts_and_reload(self):
         with (
             torch.random.fork_rng(devices=[]),

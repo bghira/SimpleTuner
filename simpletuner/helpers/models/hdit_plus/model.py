@@ -15,7 +15,7 @@ from simpletuner.helpers.image_manipulation.pixel_grid import PixelAnalysis
 from simpletuner.helpers.models.common import ImageModelFoundation, ModelTypes, PipelineTypes, PredictionTypes
 from simpletuner.helpers.models.hdit_plus.pipeline import HDiTPlusPipeline
 from simpletuner.helpers.models.hdit_plus.pixel_grid import pixel_grid_variance
-from simpletuner.helpers.models.hdit_plus.router import sample_expert_sigmas
+from simpletuner.helpers.models.hdit_plus.router import group_anyflow_intervals, sample_expert_sigmas
 from simpletuner.helpers.models.hdit_plus.text import (
     SIGLIP_LENGTH,
     SIGLIP_REPO,
@@ -182,6 +182,35 @@ class HDiTPlus(ImageModelFoundation):
             near = torch.rand_like(sigmas) * cfg["expert_sigma_boundaries"][0]
             sigmas = torch.where(torch.rand_like(sigmas) < extra, near, sigmas)
         return sigmas
+
+    def group_anyflow_intervals(self, t, r, *, shift, layout, step):
+        if self._expert_routing != "fixed":
+            return t, r
+        return group_anyflow_intervals(
+            t, r, self._expert_config["expert_sigma_boundaries"], shift=shift, layout=layout, step=step
+        )
+
+    def anyflow_probe_batch(self, batch, start):
+        """Pair the positive and negative probes for the non-diffusion rows."""
+
+        def pair(value):
+            if torch.is_tensor(value) and value.ndim and value.shape[0] == len(batch["latents"]):
+                return torch.cat((value[start:], value[start:]))
+            return value
+
+        fields = (
+            "latents",
+            "noise",
+            "sigmas",
+            "timesteps",
+            "anyflow_t_sigmas",
+            self.FLOWMAP_R_TIMESTEP_BATCH_KEY,
+            "pixel_size",
+            "conditioning_latents",
+        )
+        probes = {key: pair(batch[key]) for key in fields if key in batch}
+        probes["hdit_conditioning"] = tuple(pair(value) for value in batch["hdit_conditioning"])
+        return probes
 
     def _mix_cosmap(self, batch, sigmas, probability):
         # The unshifted CosMap quantile has odds tan(pi * u / 2).
