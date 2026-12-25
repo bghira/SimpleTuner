@@ -159,8 +159,12 @@ async def list_jobs(
         job_dicts = await enrich_jobs_with_queue_info(jobs)
     result = JobListResponse(jobs=job_dicts, total=len(jobs))
     if runtime_days is not None:
-        result.runtime_by_source = await store.get_job_runtime(runtime_days, **filters)
-        result.total_runtime_hours = sum(result.runtime_by_source.values())
+        runtime = await store.get_job_runtime_summary(runtime_days, **filters)
+        result.runtime_by_source = runtime.hours_by_source
+        result.total_runtime_hours = sum(runtime.hours_by_source.values())
+        result.gpu_hours_by_source = runtime.gpu_hours_by_source
+        result.total_gpu_hours = sum(runtime.gpu_hours_by_source.values())
+        result.gpu_hours_incomplete = runtime.gpu_hours_incomplete
     return result
 
 

@@ -64,6 +64,8 @@ GET /api/training/jobs/{job_id}/runtime-config/changes/{request_id}
 
 打开 **Job Queue**，选择 **Queued** 查看排队中的任务，或选择 **Approvals** 审核请求。管理员可在 **Scheduler → Limits** 中设置并发限制，在 **Scheduler → Operations** 中管理轮询、调度和清理。**Job Queue** 上的运行时间图表会随所选来源、状态和时间范围更新。
 
+**Job runtime** 只统计所选时间范围内的实际运行时间。例如，任务使用 4 块 GPU 运行 2 小时，**Hours** 增加 2，**GPU-Hours** 增加 8。两项合计都会在任务运行时更新，执行 **Clear visible jobs** 后仍会保留。在系统开始记录 GPU 数量之前清除的任务只计入 **Hours**。如果所选时段包含这类任务，统计栏会提示 GPU 小时数不完整。
+
 | 指标 | 说明 |
 |--------|-------------|
 | **Queued** | 等待运行的任务 |

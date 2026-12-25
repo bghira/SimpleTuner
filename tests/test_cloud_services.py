@@ -213,13 +213,21 @@ class TestJobStore(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(result.jobs), 1)
             self.assertEqual(result.total_runtime_hours, 7.5)
             self.assertEqual(result.runtime_by_source, {"local": 3, "worker": 0.5, "kubeflow": 4})
-            self.assertEqual((await page(7, "local")).total_runtime_hours, 2)
+            self.assertEqual(result.total_gpu_hours, 30)
+            self.assertEqual(result.gpu_hours_by_source, {"local": 12, "worker": 2, "kubeflow": 16})
+            self.assertFalse(result.gpu_hours_incomplete)
+            week = await page(7, "local")
+            self.assertEqual((week.total_runtime_hours, week.total_gpu_hours), (2, 8))
             self.assertEqual((await page(provider="local")).total_runtime_hours, 3)
-            self.assertEqual((await page(provider="worker", status="completed")).total_runtime_hours, 0)
+            empty = await page(provider="worker", status="completed")
+            self.assertEqual((empty.total_runtime_hours, empty.total_gpu_hours, empty.gpu_hours_by_source), (0, 0, {}))
+            self.assertEqual((await page(None)).model_dump(exclude_unset=True).keys(), {"jobs", "total"})
             with self.assertRaises(PermissionDeniedError):
                 await page(owner=2)
             user.has_permission.return_value = True
-            self.assertEqual((await page(owner=2)).runtime_by_source, {"worker": 8})
+            other = await page(owner=2)
+            self.assertEqual(other.runtime_by_source, {"worker": 8})
+            self.assertEqual(other.gpu_hours_by_source, {"worker": 32})
 
     async def test_list_jobs(self) -> None:
         """Test listing jobs."""

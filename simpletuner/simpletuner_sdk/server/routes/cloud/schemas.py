@@ -17,6 +17,9 @@ class JobListResponse(BaseModel):
     total: int
     total_runtime_hours: float | None = None
     runtime_by_source: dict[str, float] | None = None
+    total_gpu_hours: float | None = None
+    gpu_hours_by_source: dict[str, float] | None = None
+    gpu_hours_incomplete: bool | None = None
 
 
 class JobResponse(BaseModel):

@@ -34,7 +34,11 @@ test('a late poll cannot replace runtime for a new execution filter and period',
     queue.runtimeDays = 7;
     const result = (source, hours) => ({
         ok: true,
-        json: async () => ({jobs: [], total_runtime_hours: hours, runtime_by_source: {[source]: hours}}),
+        json: async () => ({
+            jobs: [], total_runtime_hours: hours, runtime_by_source: {[source]: hours},
+            total_gpu_hours: hours * 4, gpu_hours_by_source: {[source]: hours * 4},
+            gpu_hours_incomplete: source === 'local',
+        }),
     });
     fetch.mockResolvedValueOnce(result('worker', 2.5));
     await queue.loadJobs();
@@ -45,6 +49,9 @@ test('a late poll cannot replace runtime for a new execution filter and period',
     await poll;
     expect(queue.totalRuntimeHours).toBe(2.5);
     expect(queue.runtimeBySource).toEqual({worker: 2.5});
+    expect(queue.totalGpuHours).toBe(10);
+    expect(queue.gpuHoursBySource).toEqual({worker: 10});
+    expect(queue.gpuHoursIncomplete).toBe(false);
 });
 
 test('Running keeps queue badges live across search, polling and jobs older than the history page', async () => {
@@ -64,18 +71,21 @@ test('Running keeps queue badges live across search, polling and jobs older than
         return {ok: true, json: async () => ({
             jobs: running ? active : history,
             total_runtime_hours: running ? active.length : 12,
+            total_gpu_hours: running ? active.length * 2 : 42,
         })};
     });
     const counts = () => ['all', 'running', 'queued', 'approval'].map(view => queue.jobsForView(view).length);
     await queue.loadJobs();
     expect(counts()).toEqual([5, 1, 1, 1]);
     expect(queue.totalRuntimeHours).toBe(12);
+    expect(queue.totalGpuHours).toBe(42);
 
     queue.queueView = 'running';
     await queue.loadJobs();
     expect(counts()).toEqual([5, 1, 1, 1]);
     expect(queue.filteredJobs).toEqual(active);
     expect(queue.totalRuntimeHours).toBe(1);
+    expect(queue.totalGpuHours).toBe(2);
     for (const [url] of fetch.mock.calls) {
         const params = new URL(url, window.location.origin).searchParams;
         expect(Object.fromEntries(params)).toMatchObject({job_type: 'local', provider: 'worker', user_id: '7', limit: '2'});
@@ -87,6 +97,7 @@ test('Running keeps queue badges live across search, polling and jobs older than
     expect(queue.filteredJobs).toEqual([]);
     expect(counts()).toEqual([2, 0, 1, 0]);
     expect(queue.totalRuntimeHours).toBe(0);
+    expect(queue.totalGpuHours).toBe(0);
 });
 
 test('copy skips loading, empty and failed log responses', async () => {

@@ -356,22 +356,47 @@
 #job-queue-tab-content dialog::backdrop { background: #05071399; backdrop-filter: blur(4px); }
 .queue-runtime {
     width: 100%;
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: auto repeat(2, minmax(0, 1fr));
     align-items: center;
     gap: 0.875rem 1.5rem;
-    padding-top: 0.875rem;
+    padding: 1rem 1.45rem;
     border-top: 1px solid var(--panel-border);
     font-variant-numeric: tabular-nums;
 }
 
-.queue-runtime-total {
+.queue-runtime-period, .queue-runtime-metric {
     display: grid;
-    font-size: 1.25rem;
+    gap: .4rem;
+}
+
+.queue-runtime-metric {
+    align-self: stretch;
+    grid-template-rows: auto 1fr;
 }
 
 .queue-runtime-breakdown {
-    flex: 1 1 22rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+}
+
+.queue-runtime .filter-label { color: var(--text-secondary); font-size: .7rem; text-transform: uppercase; letter-spacing: .06em; }
+.queue-runtime select { width: auto; font-size: .8rem; }
+.queue-runtime-note { grid-column: 1 / -1; color: var(--text-secondary); }
+
+.queue-runtime-total {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 .65rem;
+    color: var(--text-secondary);
+    font-size: .85rem;
+}
+
+.queue-runtime-total strong {
+    color: var(--text-primary);
+    font-size: 1.25rem;
 }
 
 .queue-runtime-source {
@@ -392,6 +417,7 @@
 
 .queue-runtime-source strong {
     color: var(--text-primary);
+    white-space: nowrap;
 }
 
 .queue-runtime-track {
@@ -430,9 +456,6 @@
 }
 
 
-.queue-runtime { padding: 1rem 1.45rem; }
-.queue-runtime .filter-label { color: var(--text-secondary); font-size: .7rem; text-transform: uppercase; letter-spacing: .06em; }
-.queue-runtime select { width: auto; margin-left: auto; font-size: .8rem; }
 @container (max-width: 65rem) {
     .job-queue-item, .job-queue-filters { gap: .7rem; padding-inline: .9rem; }
     .queue-inspector { padding: 1.1rem; }
@@ -463,12 +486,14 @@
     .queue-surface > .queue-heading { padding: .75rem; gap: .25rem; }
     .queue-heading h1 { font-size: 1.1rem; }
     .queue-heading .btn { padding-inline: .5rem; font-size: .78rem; }
-    .queue-runtime { padding: .85rem; display: grid; grid-template-columns: 1fr auto; }
-    .queue-runtime-breakdown { grid-column: 1 / -1; grid-row: 2; }
-    .queue-runtime-source { font-size: .72rem; }
+    .queue-runtime { padding: .85rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .queue-runtime-period { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; }
+    .queue-runtime-source { font-size: .72rem; gap: .2rem; }
 }
 
 @container (max-width: 32rem) {
+    .queue-runtime-total { display: grid; }
+    .queue-runtime-source { flex-wrap: wrap; row-gap: 0; }
     .job-item-right .status-badge, .queue-mark { display: none; }
     .queue-tab { font-size: .75rem; }
     .queue-menu::backdrop { background: var(--modal-backdrop); }

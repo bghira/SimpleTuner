@@ -465,39 +465,51 @@
                 <p class="queue-empty" x-show="!showQueuePanel && !selectedJob">Select a job to see its details.</p>
             </aside>
         </div>
-        {% set sources = [('local', 'Local', 'var(--colors-indigo-400)'), ('worker', 'GPU workers', 'var(--success-text)'),
+        {% set sources = [('local', 'Local', 'var(--colors-indigo-400)'), ('worker', 'Workers', 'var(--success-text)'),
                           ('kubeflow', 'Kubeflow', 'var(--warning-text)'), ('cloud', 'Cloud', 'var(--info-text)')] %}
         <template x-if="totalRuntimeHours != null && !['approval', 'queued'].includes(queueView)">
             <section class="queue-runtime" aria-label="Job runtime">
-                <div class="queue-runtime-total"
-                     title="Runtime includes active runs and cleared jobs that match these filters. Each job counts once regardless of GPU count.">
-                    <span class="filter-label"><i class="fas fa-stopwatch me-1" aria-hidden="true"></i>Job runtime</span>
-                    <strong x-text="UIHelpers.formatRuntimeHours(totalRuntimeHours)"></strong>
-                </div>
-                <div class="queue-runtime-breakdown" x-show="totalRuntimeHours > 0">
-                    <div class="d-flex flex-wrap column-gap-3 row-gap-1">
-                        {% for source, label, color in sources %}
-                        <span class="queue-runtime-source" data-source="{{ source }}" style="--source-color: {{ color }}"
-                              x-show="runtimeBySource.{{ source }}">
-                            {{ label }}
-                            <strong x-text="runtimeBySource.{{ source }} && UIHelpers.formatRuntimeHours(runtimeBySource.{{ source }})"></strong>
-                        </span>
+                <div class="queue-runtime-period">
+                    <span class="filter-label" title="Includes active runs and cleared jobs matching these filters.">
+                        <i class="fas fa-stopwatch me-1" aria-hidden="true"></i>Job runtime
+                    </span>
+                    <select class="form-select form-select-sm" aria-label="Runtime period" x-model.number="runtimeDays" @change.stop="loadJobs()" @input.stop>
+                        {% for days in [7, 30, 90, 0] %}
+                        <option value="{{ days }}">{{ days ~ ' days' if days else 'All time' }}</option>
                         {% endfor %}
+                    </select>
+                </div>
+                {% for label, total, by_source, explanation in [
+                    ('GPU-Hours', 'totalGpuHours', 'gpuHoursBySource', 'Each job’s running time multiplied by its GPU count.'),
+                    ('Hours', 'totalRuntimeHours', 'runtimeBySource', 'Elapsed running time summed across jobs. Each job counts once.')
+                ] %}
+                <div class="queue-runtime-metric" role="group" aria-label="{{ label }}">
+                    <div class="queue-runtime-total" title="{{ explanation }}">
+                        <span>{{ label }}</span>
+                        <strong x-text="UIHelpers.formatRuntimeHours({{ total }})"></strong>
                     </div>
-                    <div class="queue-runtime-track" aria-hidden="true">
-                        {% for source, label, color in sources %}
-                        <template x-if="runtimeBySource.{{ source }}">
-                            <span style="background: {{ color }}"
-                                  :style="{ flexGrow: runtimeBySource.{{ source }} / totalRuntimeHours }"></span>
-                        </template>
-                        {% endfor %}
+                    <div class="queue-runtime-breakdown" x-show="{{ total }} > 0">
+                        <div class="d-flex flex-wrap column-gap-2 row-gap-1">
+                            {% for source, name, color in sources %}
+                            <span class="queue-runtime-source" data-source="{{ source }}" style="--source-color: {{ color }}"
+                                  x-show="{{ by_source }}.{{ source }}">
+                                {{ name }}
+                                <strong x-text="{{ by_source }}.{{ source }} && UIHelpers.formatRuntimeHours({{ by_source }}.{{ source }})"></strong>
+                            </span>
+                            {% endfor %}
+                        </div>
+                        <div class="queue-runtime-track" aria-hidden="true">
+                            {% for source, name, color in sources %}
+                            <template x-if="{{ by_source }}.{{ source }}">
+                                <span style="background: {{ color }}"
+                                      :style="{ flexGrow: {{ by_source }}.{{ source }} / {{ total }} }"></span>
+                            </template>
+                            {% endfor %}
+                        </div>
                     </div>
                 </div>
-                <select class="form-select form-select-sm" aria-label="Runtime period" x-model.number="runtimeDays" @change.stop="loadJobs()" @input.stop>
-                    {% for days in [7, 30, 90, 0] %}
-                    <option value="{{ days }}">{{ days ~ ' days' if days else 'All time' }}</option>
-                    {% endfor %}
-                </select>
+                {% endfor %}
+                <small class="queue-runtime-note" x-show="gpuHoursIncomplete">GPU-Hours exclude jobs cleared before GPU counts were recorded.</small>
             </section>
         </template>
     </div>

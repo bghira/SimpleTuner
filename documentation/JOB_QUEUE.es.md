@@ -64,6 +64,8 @@ GET /api/training/jobs/{job_id}/runtime-config/changes/{request_id}
 
 En **Job Queue**, selecciona **Queued** para ver los trabajos pendientes o **Approvals** para revisar las solicitudes. Los administradores pueden ajustar la concurrencia en **Scheduler → Limits** y gestionar el sondeo, el envío y la limpieza en **Scheduler → Operations**. El gráfico de tiempo de ejecución de **Job Queue** refleja el origen, el estado y el período seleccionados.
 
+**Job runtime** solo suma el tiempo de ejecución dentro del período seleccionado. Un trabajo que se ejecuta dos horas en cuatro GPU suma 2 a **Hours** y 8 a **GPU-Hours**. Ambos totales se actualizan durante la ejecución y se conservan al usar **Clear visible jobs**. Los trabajos borrados antes de que se registrara el número de GPU solo cuentan para **Hours**. La barra indica si el total de horas de GPU del período está incompleto.
+
 | Métrica | Descripción |
 |--------|-------------|
 | **Queued** | Trabajos en espera de ejecución |
