@@ -15,6 +15,8 @@ from typing import Any
 import torch
 from huggingface_hub import CommitOperationAdd, HfApi, hf_hub_download
 
+from simpletuner.helpers.models.qwen4 import QWEN4_FAMILIES
+
 logger = logging.getLogger(__name__)
 
 _SCHEMA_VERSION = 2
@@ -118,7 +120,7 @@ def _software_signature() -> dict[str, str | None]:
 def _config_signature(config: Any) -> tuple[str, dict[str, Any]]:
     values = {field: _json_value(getattr(config, field, None)) for field in _CONFIG_SIGNATURE_FIELDS}
     # Preserve existing cache keys unless a Qwen4 activation policy is in use.
-    if values["model_family"] == "qwen4":
+    if values["model_family"] in QWEN4_FAMILIES:
         for field in ("qwen4_keep_indexed_layers", "qwen4_gdn_budget_layers", "qwen4_offload_intermediate_layers"):
             if count := getattr(config, field, 0):
                 values[field] = count

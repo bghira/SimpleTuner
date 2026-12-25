@@ -17,7 +17,7 @@ MEDIA_EXTENSIONS = {
 }
 
 
-RECORD_FAMILIES = {"qwen4": DatasetType.TEXT}
+RECORD_FAMILIES = {"qwen4": DatasetType.TEXT, "clef2": DatasetType.DECISION}
 RECORD_TYPES = frozenset(RECORD_FAMILIES.values())
 
 
@@ -35,14 +35,14 @@ def validate_record_datasets(datasets, family, eval_dataset_id=None):
         or any(d.get("dataset_type") not in (expected, DatasetType.TEXT_EMBEDS) for d in active)
     ):
         raise ValueError(
-            "Select the matching text dataset for the model family. Include media in the records and disable separate media and caption datasets."
+            "Select the matching record dataset for the model family. Include media in the records and disable separate media and caption datasets."
         )
     ids = {dataset.get("id") for dataset in records}
     selected = selected_dataset_ids(eval_dataset_id)
     if missing := selected - ids:
-        raise ValueError(f"Unknown or disabled text eval_dataset_id: {', '.join(sorted(missing))}")
+        raise ValueError(f"Unknown or disabled eval_dataset_id: {', '.join(sorted(missing))}")
     if not ids - selected:
-        raise ValueError("Leave at least one enabled text dataset for training.")
+        raise ValueError("Leave at least one enabled record dataset for training.")
     for dataset in records:
         validate_record_source(dataset)
     return True
@@ -51,13 +51,13 @@ def validate_record_datasets(datasets, family, eval_dataset_id=None):
 def validate_record_source(dataset):
     root = dataset.get("instance_data_dir")
     if dataset.get("type", "local") != "local" or not isinstance(root, str) or not root.strip():
-        raise ValueError(f"Text dataset {dataset.get('id')} requires a local instance_data_dir containing records.")
+        raise ValueError(f"Dataset {dataset.get('id')} requires a local instance_data_dir containing records.")
     if dataset.get("train_batch_size") not in (None, ""):
         parse_positive_train_batch_size(dataset["train_batch_size"], dataset.get("id"))
     if not isinstance(dataset.get("shuffle", True), bool):
         raise ValueError("Record shuffle must be a boolean.")
     if dataset.get("is_regularisation_data"):
-        raise ValueError("Text datasets require supervised records.")
+        raise ValueError("Record datasets require supervised examples.")
     repeats = dataset.get("repeats", 0)
     if type(repeats) is not int or repeats < 0:
         raise ValueError("Record repeats must be a nonnegative integer.")
@@ -131,13 +131,57 @@ def parse_record(line, *, kind, root):
     record = json.loads(line) if isinstance(line, (str, bytes)) else line
     if not isinstance(record, dict):
         raise ValueError("Expected a JSON object.")
-    if kind != DatasetType.TEXT:
+    if kind == DatasetType.DECISION:
+        record = _parse_decision(record)
+    elif kind == DatasetType.TEXT:
+        record = _parse_text(record)
+    else:
         raise ValueError(f"Unsupported record type: {kind}")
-    record = _parse_text(record)
     if {"images", "videos", "media_kwargs"}.intersection(record):
         record.update(_resolve_media(record, root))
         _validate_media_kwargs(record)
     return record
+
+
+def _parse_decision(record):
+    if "state" not in record:
+        raise ValueError("Each decision needs a state.")
+    questions, targets = record.get("questions"), record.get("targets")
+    if not isinstance(questions, dict) or not questions:
+        raise ValueError("Expected a nonempty questions object.")
+    if not isinstance(targets, dict) or not targets or targets.keys() - questions.keys():
+        raise ValueError("Supply at least one target and use only question IDs in targets.")
+    labels = {}
+    for key, question in questions.items():
+        if not _nonempty(key) or not isinstance(question, dict):
+            raise ValueError("Each question needs a nonempty ID and a question object.")
+        if isinstance(question.get("instructions"), str) and not question["instructions"].strip():
+            raise ValueError(f"{key} needs nonempty instructions or omit the field.")
+        kind, criteria = question.get("type"), question.get("criteria")
+        if kind == "choice":
+            if not isinstance(criteria, dict) or len(criteria) < 2 or not all(_nonempty(k) for k in criteria):
+                raise ValueError(f"{key} needs at least two named choices.")
+            options = criteria.keys()
+        elif kind == "score":
+            if not isinstance(criteria, list) or len(criteria) < 2:
+                raise ValueError(f"{key} needs at least two ordered score levels.")
+            options = range(len(criteria))
+        elif kind == "noul":
+            if criteria is not None and (not isinstance(criteria, dict) or criteria.keys() - {"true", "false"}):
+                raise ValueError(f"{key} only accepts true and false criteria.")
+            options = ("true", "false")
+        else:
+            raise ValueError(f"{key} must be a choice, score or noul question.")
+        if key not in targets:
+            continue
+        label = targets[key]
+        if kind == "noul" and isinstance(label, bool):
+            label = str(label).lower()
+        expected = int if kind == "score" else str
+        if type(label) is not expected or label not in options:
+            raise ValueError(f"Invalid target for {key}. Use a choice ID, zero-based score index or boolean.")
+        labels[key] = str(label)
+    return {**record, "targets": labels}
 
 
 def record_schema(record):
@@ -321,7 +365,12 @@ def _table_rows(path):
 
         with pq.ParquetFile(path) as table:
             for batch in table.iter_batches(batch_size=256):
-                yield from batch.to_pylist()
+                for row in batch.to_pylist():
+                    # Arrow represents omitted fields in a struct as nulls.
+                    for field in ("questions", "targets"):
+                        if isinstance(row.get(field), dict):
+                            row[field] = {k: v for k, v in row[field].items() if v is not None}
+                    yield row
     elif suffix == ".csv":
         with path.open(encoding="utf-8-sig", newline="") as stream:
             yield from csv.DictReader(stream)
@@ -352,7 +401,8 @@ def record_lines(path, *, preview=False):
         for number, row in enumerate(_table_rows(path), 1):
             if not isinstance(row, dict):
                 raise ValueError("Each row must be an object.")
-            line = json.dumps({k: v for k, v in row.items() if v is not None}, ensure_ascii=False).encode() + b"\n"
+            values = {k: v for k, v in row.items() if v is not None or k == "state"}
+            line = json.dumps(values, ensure_ascii=False).encode() + b"\n"
             if preview and len(line) > limit:
                 raise ValueError("Preview supports records up to 1 MiB.")
             yield number, None, line
@@ -408,7 +458,7 @@ class RecordDataset:
                 else:
                     self.rows.append((path, offset))
         if not self.rows:
-            raise ValueError(f"Text dataset {self.id} has no records.")
+            raise ValueError(f"{self.kind.value.capitalize()} dataset {self.id} has no records.")
         self.revision = digest.hexdigest()
 
     def list_metadata_ids(self):
@@ -430,7 +480,10 @@ class RecordDataset:
                     line = stream.readline()
             row = parse_record(line, kind=self.kind, root=self.root)
             records.append(load_record_media(row))
-        return {"dataset_type": self.kind, "data_backend_id": self.id, "records": records}
+        batch = {"dataset_type": self.kind, "data_backend_id": self.id, "records": records}
+        if self.kind == DatasetType.DECISION:
+            batch["targets"] = [record.pop("targets") for record in records]
+        return batch
 
     def refresh_epoch_geometry(self, epoch, **kwargs):
         return False

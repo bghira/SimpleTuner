@@ -114,6 +114,7 @@ Train large language models (LLMs) such as [Qwen4](quickstart/QWEN4.md) alongsid
 | Type | Models |
 |------|--------|
 | **Language models** | [Qwen4-35B-A3B](quickstart/QWEN4.md) · [Tune performance](quickstart/QWEN4.md#performance-tuning) · [8K on H100 and H200](quickstart/QWEN4.md#checkpointing-8k) · [Checkpointing benchmarks](experimental/SEGMENTED_CHECKPOINTING.md#qwen4) |
+| **Decision models** | [Clef-2](quickstart/CLEF2.md) |
 | **Image** | [HDiT+](quickstart/HDIT_PLUS.md), [MiniMax H3 Image](quickstart/MINIMAX_H3.md), Flux.1/2, [FLUX.3 Image Klein](quickstart/FLUX3_IMAGE.md), [MOSS-Image](quickstart/MOSS_IMAGE.md), SD3, SDXL, Chroma, Auraflow, PixArt, Sana, Lumina2, HiDream, and more |
 | **Video** | Wan, LTX Video, Hunyuan Video, Kandinsky 5, [Kandinsky 6](quickstart/KANDINSKY6_VIDEO.md), LongCat |
 | **Audio** | ACE-Step |

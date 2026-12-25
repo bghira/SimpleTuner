@@ -59,7 +59,7 @@ Datasets जोड़ने, संपादित करने या हटा
 
 ### `dataset_type`
 
-- **Values:** `image` | `video` | `audio` | `caption` | `text` | `text_embeds` | `image_embeds` | `conditioning_image_embeds` | `conditioning`
+- **Values:** `image` | `video` | `audio` | `caption` | `text` | `decision` | `text_embeds` | `image_embeds` | `conditioning_image_embeds` | `conditioning`
 - **Description:** `image`, `video`, और `audio` datasets मुख्य training samples रखते हैं। `text_embeds` में text encoder cache के outputs होते हैं, `image_embeds` में VAE latents (जब मॉडल VAE उपयोग करता है) होते हैं, और `conditioning_image_embeds` cached conditioning image embeddings (जैसे Wan 2.2 I2V के लिए CLIP vision features) स्टोर करते हैं। जब किसी dataset को `conditioning` के रूप में चिन्हित किया जाता है, तो उसे [conditioning_data option](#conditioning_data) के जरिए `image` dataset से जोड़ा जा सकता है।
 - **Note:** Text और image embed datasets की परिभाषा image datasets से अलग होती है। Text embed dataset केवल text embed objects स्टोर करता है। Image dataset training data स्टोर करता है।
 - **Note:** images और video को **एक ही** dataset में न मिलाएं। इन्हें अलग करें।
@@ -102,6 +102,42 @@ Hub से एक स्प्लिट आयात करें और प्�
 simpletuner text import tatsu-lab/alpaca data/chat/train.jsonl --column instruction=instruction --column input=input --column output=output --limit 100
 simpletuner text inspect data/chat --trust-remote-code --context-length 16384
 ```
+
+### `decision`
+
+डेटासेट पेज पर **Add decision dataset** चुनें। स्थानीय फ़ोल्डर चुनकर **Preview first record** से प्रश्नों की आईडी और लेबल जाँचें। SimpleTuner उपफ़ोल्डरों सहित सभी `.jsonl` फ़ाइलें पढ़ता है। सिर्फ़ एक फ़ाइल पढ़ने के लिए `record_file` में JSONL फ़ाइल, JSON ऐरे या नेस्ट किए गए प्रश्नों वाली Parquet फ़ाइल का सापेक्ष पथ दें। अलग मीडिया डेटासेट बंद रखें। एम्बेडिंग कैश की ज़रूरत नहीं है।
+
+```json
+[
+  {
+    "id": "tickets",
+    "type": "local",
+    "dataset_type": "decision",
+    "instance_data_dir": "data/tickets",
+    "train_batch_size": 1,
+    "shuffle": true
+  }
+]
+```
+
+हर पंक्ति में टेक्स्ट या JSON के रूप में एक स्थिति दें। प्रश्न में `instructions` जोड़ सकते हैं। हर पंक्ति में कम से कम एक लेबल दें। `choice` के लिए विकल्प की कुंजी, `noul` के लिए बूलियन और `score` के लिए शून्य से शुरू होने वाला पूर्णांक इंडेक्स दें। बिना लेबल वाले प्रश्न भी इनपुट में रहते हैं। पहले हर रिकॉर्ड में लेबल वाले प्रश्नों की औसत हानि और फिर सभी रिकॉर्ड की औसत हानि निकाली जाती है।
+
+```jsonl
+{"state":{"error":"GPU out of memory"},"questions":{"route":{"type":"choice","criteria":{"compute":"GPU issue","storage":"Disk issue"}},"urgent":{"type":"noul","instructions":"Is the job blocked?"}},"targets":{"route":"compute","urgent":true}}
+{"state":"Feature request","questions":{"priority":{"type":"score","criteria":["Low","Medium","High"]}},"targets":{"priority":0}}
+```
+
+`shuffle` का डिफ़ॉल्ट मान `true` है। क्रम बनाए रखने के लिए `false` चुनें। मॉडल `--tokenizer_max_length` (डिफ़ॉल्ट 16,384) के अनुसार स्थिति को छोटा करता है। यदि स्कीमा ही सीमा से बड़ा है तो त्रुटि आती है। प्रशिक्षण फिर शुरू करते समय फ़ाइलें और सैंपलिंग सेटिंग न बदलें।
+
+`eval_dataset_id` से एक अलग निर्णय डेटासेट आरक्षित करें। केवल लेबल वाले प्रश्नों से हानि और सटीकता की गणना होती है। मूल्यांकन बंद होने पर भी ये रिकॉर्ड प्रशिक्षण में शामिल नहीं होते। [Clef-2](quickstart/CLEF2.hi.md)
+
+`images` और `videos` में `instance_data_dir` से सापेक्ष स्थानीय पथों की सूची दें। यह नियम उपफ़ोल्डर की JSONL फ़ाइलों पर भी लागू होता है। फ़ोल्डर के अंदर दिखने वाली फ़ाइलें चुनें। URL, सिंबॉलिक लिंक और पैरेंट पथ स्वीकार नहीं होते। पूर्वावलोकन पथ जाँचकर संख्या दिखाता है। एक बैच में चित्र या वीडियो वाले रिकॉर्ड और केवल टेक्स्ट वाले रिकॉर्ड रख सकते हैं। वर्कर को JSONL और उनमें संदर्भित मीडिया की प्रतियाँ मिलती हैं।
+
+```jsonl
+{"state":"Inspect the delivery","images":["photos/box.jpg"],"videos":["clips/drop.mp4"],"media_kwargs":{"fps":2},"questions":{"damaged":{"type":"noul"}},"targets":{"damaged":true}}
+```
+
+वीडियो सैंपलिंग के लिए `media_kwargs.fps` या `media_kwargs.num_frames` चुनें। सभी फ़्रेम के लिए `do_sample_frames` को `false` करें। `media_kwargs` के अंदर `images_kwargs` और `videos_kwargs` में `size` और `do_resize` का उपयोग कर सकते हैं। वीडियो के लिए TorchCodec और संगत FFmpeg लाइब्रेरी चाहिए। मीडिया और प्रश्नों का कुल आकार `--tokenizer_max_length` में समाना चाहिए। प्रशिक्षण फिर शुरू करते समय संदर्भित फ़ाइलें न बदलें।
 
 ### `caption_file_extensions`
 
@@ -152,7 +188,7 @@ simpletuner text inspect data/chat --trust-remote-code --context-length 16384
 
 इमेज और वीडियो डेटासेट में एक धनात्मक पूर्णांक देने पर वही बैच आकार सभी रिज़ॉल्यूशन पर लागू होता है। ज़्यादा रिज़ॉल्यूशन पर छोटा बैच इस्तेमाल करने के लिए `"resolution": [512, 1024]` के साथ `"train_batch_size": [8, 2]` दें। इससे 512 पर 8 और 1024 पर 2 सैंपल प्रति बैच मिलते हैं। दोनों सूचियों की लंबाई और क्रम समान होने चाहिए। दोहराए गए रिज़ॉल्यूशन भी गिनें और उनके लिए वही बैच आकार दें। WebUI में **Sampling → Batch Size** के तहत `8, 2` दर्ज करें।
 
-- **Training behavior:** Independently sampled primary datasets (`image`, `video`, `audio`, `caption`, `text`) resolved value को training microbatch size के रूप में उपयोग करते हैं। `conditioning` paired auxiliary data है; उसका resolved value metadata buckets का आकार तय कर सकता है, लेकिन अलग training microbatch नहीं बनाता और optimizer update की sample count में अलग से नहीं जुड़ता।
+- **Training behavior:** Independently sampled primary datasets (`image`, `video`, `audio`, `caption`, `text`, `decision`) resolved value को training microbatch size के रूप में उपयोग करते हैं। `conditioning` paired auxiliary data है; उसका resolved value metadata buckets का आकार तय कर सकता है, लेकिन अलग training microbatch नहीं बनाता और optimizer update की sample count में अलग से नहीं जुड़ता।
 - **Description:** इस dataset के लिए global `--train_batch_size` को override करता है। Primary datasets के लिए resolved value sampler microbatch size, bucket sizing, और selected होने पर instantaneous sample count नियंत्रित करता है। `conditioning` के लिए यह केवल metadata और bucket preparation को प्रभावित करता है। Global value उपयोग करने के लिए unset छोड़ें।
 - **Gradient accumulation:** एक accumulation window अलग resolved microbatch sizes वाले datasets चुन सकती है। एक optimizer update का global sample total सभी accumulation microsteps और data-parallel ranks के actual local microbatch sizes का योग है; बिना override वाला selected dataset उस rank पर global default उपयोग करता है।
 - **Global reference:** Trainer-level learning-rate scaling और अन्य static configuration या reporting, जहाँ एक fixed batch size चाहिए, global `--train_batch_size` का ही उपयोग करते हैं। इसलिए mixed dataset overrides के साथ सामान्य global/effective batch-size formula configured reference है, हर optimizer update का exact sample count नहीं।

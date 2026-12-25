@@ -21,6 +21,7 @@ class DatasetType(str, Enum):
     DISTILLATION_CACHE = "distillation_cache"
     CAPTION = "caption"
     TEXT = "text"
+    DECISION = "decision"
     GROUNDING = "grounding"
 
     @classmethod

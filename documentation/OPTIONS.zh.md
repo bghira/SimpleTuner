@@ -78,6 +78,8 @@ Qwen4 的 LoRA 和 LoKr 支持将 `--base_model_precision` (`int8-quanto`, `int8
 
 使用 `--dynamo_backend=inductor --dynamo_use_regional_compilation --dynamo_wrapper=cpp` 编译 Qwen4 解码器中重复的层。视觉编码器和语言模型输出层仍以即时模式运行。如果不同批次的序列长度不同，可启用 `--dynamo_dynamic` 减少重新编译。使用 RamTorch 时，请关闭 `--dynamo_fullgraph`，以便在编译后的图之外运行预取钩子。
 
+`--model_family=clef2` — 设置 `--model_type=full` 仅训练联合决策头，或设置 `--model_type=lora` 训练 Qwen4 主干适配器。PEFT LoRA 使用 `--lora_type=standard`，LoKr 使用 `--lora_type=lycoris` 并提供 LoKr 配置。启用 `--trust_remote_code` 前，请检查 `Cloudflare/clef-2` 固定版本的代码。 [Clef-2](quickstart/CLEF2.zh.md) · [决策记录](DATALOADER.zh.md#decision)
+
 ### `--model_flavour`
 
 选择 `--model_family` 中的检查点变体。`qwen_image` 的默认值是 `v2.1`（`Qwen/Qwen-Image-2.1`）。若要训练旧架构，请明确设置 `v1.0`、`v2.0` 或现有的 `edit-*` 版本；适配器、嵌入缓存和潜变量缓存不能与 2.1 互换。参阅 [Qwen Image 快速入门](quickstart/QWEN_IMAGE_2-1.zh.md)。
@@ -1135,6 +1137,7 @@ TRAINING_DYNAMO_BACKEND=inductor
 
 ### `--evaluation_type`
 
+- Clef-2 保留 `--evaluation_type=none`。设置 `--eval_dataset_id` 和评估间隔以按记录计算损失和准确率。评估不生成文本。
 - 图像模型可使用 `clip` 衡量生成图像与提示词的一致性。建议使用多个提示词进行比较。
 - Qwen4 选择 `text` 时会报告下一词元准确率、受监督词元数和困惑度（平均交叉熵的指数）。选择 `none` 时仅计算损失。每个受监督词元权重相同，跳过被屏蔽的提示词和填充。默认同时显示各数据集和汇总结果。启用 `--eval_dataset_pooling` 可仅显示汇总结果。
 - **调度**：使用 `--eval_steps_interval` 进行步数调度，或 `--eval_epoch_interval` 进行 epoch 调度（如 `0.5` 表示每个 epoch 多次）。若两者都设定，训练器会记录警告并同时运行。

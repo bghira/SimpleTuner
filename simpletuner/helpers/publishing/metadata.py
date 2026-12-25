@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from typing import TYPE_CHECKING, Any, Optional, Union
 
 import numpy as np
@@ -15,6 +16,7 @@ from PIL import Image
 from simpletuner.helpers.configuration.sanitization import make_public_config_serializable
 from simpletuner.helpers.data_backend.dataset_types import DatasetType, ensure_dataset_type
 from simpletuner.helpers.models.common import AudioModelFoundation, ModelFoundation
+from simpletuner.helpers.models.qwen4 import QWEN4_FAMILIES
 from simpletuner.helpers.training.state_tracker import StateTracker
 from simpletuner.helpers.training.validation_images import save_image_with_validation_format
 
@@ -804,11 +806,41 @@ def save_model_card(
     args = StateTracker.get_args()
     model_family = StateTracker.get_model_family()
     base_model = _model_card_base_model(args, base_model)
-    if model_family == "qwen4":
+    if model_family == "clef2" and args.model_type == "full":
+        with open(os.path.join(repo_folder, "README.md"), "w", encoding="utf-8") as card:
+            card.write(
+                f"""---
+license: apache-2.0
+tags: [clef2, qwen4, decision-model, simpletuner]
+inference: false
+---
+
+# Clef-2 decision head
+
+SimpleTuner trained this joint schema head for {global_step} steps with the backbone frozen.
+Use the matching base model ({base_model}). Load its release model and replace the head weights.
+
+```python
+from safetensors.torch import load_file
+
+model.head.load_state_dict(load_file("joint_head.safetensors"), strict=True)
+```
+"""
+            )
+        return
+    if model_family in QWEN4_FAMILIES:
+        decision = model_family == "clef2"
+        title = "Clef-2 backbone" if decision else "Qwen4"
+        tags = "clef2, qwen4, decision-model" if decision else "qwen4"
+        setup = (
+            f"Load the matching Clef-2 release ({base_model}) as `model` and set `base_model = model.language_model`. Keep the released joint head."
+            if decision
+            else "Load the matching Qwen4 checkpoint as `base_model`."
+        )
         if args.lora_type.lower() == "lycoris":
             adapter = "LyCORIS LoKr"
-            metadata = "tags: [qwen4, lycoris, lokr, simpletuner]"
-            usage = """Load the matching Qwen4 checkpoint as `base_model`, then run this from the adapter directory.
+            metadata = f"tags: [{tags}, lycoris, lokr, simpletuner]"
+            usage = """Run this from the adapter directory.
 
 ```python
 import json
@@ -818,12 +850,17 @@ from lycoris import create_lycoris_from_weights
 config = json.loads(Path("lycoris_config.json").read_text())
 network, _ = create_lycoris_from_weights(config["multiplier"], "pytorch_lora_weights.safetensors", base_model)
 network.apply_to()
+network.to(base_model.get_output_embeddings().weight)
 network.eval()
 ```"""
         else:
             adapter = "LoRA"
-            metadata = "library_name: peft\ntags: [qwen4, lora, simpletuner]"
-            usage = "Use `PeftModel.from_pretrained(base_model, adapter_directory)` with the matching Qwen4 checkpoint."
+            metadata = f"library_name: peft\ntags: [{tags}, lora, simpletuner]"
+            usage = (
+                "Use `base_model.load_adapter(adapter_directory)` before scoring decisions."
+                if decision
+                else "Use `PeftModel.from_pretrained(base_model, adapter_directory)`."
+            )
         with open(os.path.join(repo_folder, "README.md"), "w", encoding="utf-8") as card:
             card.write(
                 f"""---
@@ -831,9 +868,9 @@ network.eval()
 inference: false
 ---
 
-# Qwen4 {adapter}
+# {title} {adapter}
 
-SimpleTuner trained this adapter for {global_step} steps. {usage}
+SimpleTuner trained this adapter for {global_step} steps. {setup} {usage}
 """
             )
         return
@@ -1039,8 +1076,10 @@ def save_training_config(repo_folder: str = None, config: dict = None):
     config_path = os.path.join(repo_folder, "simpletuner_config.json")
     serializable_config = make_public_config_serializable(config)
     if isinstance(serializable_config, dict):
+        # A worker can receive paths from a different home directory or operating system.
         home = os.path.expanduser("~") + os.sep
-        serializable_config = {key: value for key, value in serializable_config.items() if home not in str(value)}
+        home_path = re.compile(rf"{re.escape(home)}|(?<![\w./-])(?:/(?:home|Users)/|[a-z]:[\\/]+Users[\\/]+)", re.I)
+        serializable_config = {key: value for key, value in serializable_config.items() if not home_path.search(str(value))}
     with open(config_path, "w", encoding="utf-8") as f:
         json.dump(serializable_config, f, indent=4)
     logger.debug(f"Saved model config to {config_path}")

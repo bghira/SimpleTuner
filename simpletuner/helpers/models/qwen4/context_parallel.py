@@ -8,7 +8,7 @@ from torch.nn import functional as F
 from transformers.models.qwen4_moe.modeling_qwen4_moe import apply_mask_to_padding_states, causal_conv1d_fn
 
 from .gated_delta import chunk_gated_delta_rule
-from .kernels import layer_kernels
+from .kernels import layer_kernels, metal_conv_kernel
 from .model import next_token_loss
 
 
@@ -45,6 +45,12 @@ class Qwen4Context:
         send = heads.unflatten(1, (self.size, -1)).transpose(0, 1).contiguous()
         received = collectives.all_to_all_single(send, None, None, self.collective_group)
         return received.movedim(0, 2).flatten(2, 3)
+
+    def gather_hidden(self, hidden, length):
+        # Every rank scores the full schema. DDP combines gradients from the local sequence shards.
+        shards = list(self.gather(hidden.detach(), 1).chunk(self.size, dim=1))
+        shards[self.rank] = hidden
+        return torch.cat(shards, dim=1)[:, :length]
 
     def loss(self, hidden, weight, labels):
         length = hidden.shape[1]
@@ -116,8 +122,9 @@ def _linear_attention(module, hidden_states, cache=None, attention_mask=None, qw
         dims = tuple(d // cp.size for d in dims)
     weight = weight.squeeze(1)
     kernels = layer_kernels(mixed, weight)
-    if kernels is not None and module.activation == "silu" and weight.shape[-1] == 4:
-        mixed = kernels.causal_conv1d_silu(mixed, weight)
+    conv = kernels or metal_conv_kernel(mixed, weight)
+    if conv is not None and module.activation == "silu" and weight.shape[-1] == 4:
+        mixed = conv.causal_conv1d_silu(mixed, weight)
     else:
         mixed = causal_conv1d_fn(mixed.transpose(1, 2), weight, activation=module.activation, **kwargs).transpose(1, 2)
     query, key, value = mixed.split(dims, dim=-1)

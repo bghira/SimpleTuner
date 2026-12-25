@@ -4533,7 +4533,7 @@ class TestTrainer(unittest.TestCase):
         self.assertIs(primary_model.lycoris_wrapped_network, trainer.lycoris_wrapped_network)
 
     def test_training_and_inference_prepare_use_model_compilation_context(self):
-        for stage in ("training", "inference"):
+        for stage in ("training", "decision_head", "inference"):
             with self.subTest(stage=stage):
                 trainer = object.__new__(Trainer)
                 trainer.config = SimpleNamespace(
@@ -4541,10 +4541,15 @@ class TestTrainer(unittest.TestCase):
                     base_model_precision="no_change",
                     model_type="full",
                     train_text_encoder=False,
+                    musubi_blocks_to_swap=1 if stage == "decision_head" else 0,
                 )
                 primary_model = torch.nn.Linear(2, 2)
                 trainer.model = Mock()
                 trainer.model.get_trained_component.return_value = primary_model
+                trainer.model.get_offload_component.return_value = (
+                    torch.nn.Linear(2, 2) if stage == "decision_head" else primary_model
+                )
+                trainer._move_model_with_block_swap = Mock()
                 events = []
 
                 @contextmanager
@@ -4560,7 +4565,10 @@ class TestTrainer(unittest.TestCase):
                 def prepare(*objects, **kwargs):
                     self.assertEqual(events, ["enter"])
                     events.append("prepare")
-                    return objects if stage == "training" else objects[0]
+                    if stage == "inference":
+                        return objects[0]
+                    self.assertTrue(kwargs["device_placement"][0])
+                    return objects
 
                 trainer.accelerator = Mock(distributed_type=DistributedType.NO, state=SimpleNamespace())
                 trainer.accelerator.prepare.side_effect = prepare
@@ -4580,13 +4588,14 @@ class TestTrainer(unittest.TestCase):
                 trainer.job_id = None
                 with patch("simpletuner.helpers.training.trainer.StateTracker") as tracker:
                     tracker.get_datasets.return_value = {"images": SimpleNamespace(training_dataloader=Mock())}
-                    if stage == "training":
+                    if stage != "inference":
                         trainer.init_prepare_models(lr_scheduler=None)
                     else:
                         trainer.prepare_model_for_inference()
 
                 self.assertEqual(events, ["enter", "prepare", "exit"])
                 trainer.model.set_prepared_model.assert_called_once_with(primary_model)
+                trainer._move_model_with_block_swap.assert_not_called()
 
     def test_init_trackers_is_idempotent(self):
         trainer = object.__new__(Trainer)

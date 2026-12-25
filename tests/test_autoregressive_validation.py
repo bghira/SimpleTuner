@@ -13,6 +13,7 @@ from simpletuner.helpers.configuration.cmd_args import get_argument_parser
 from simpletuner.helpers.configuration.json_file import normalize_args
 from simpletuner.helpers.data_backend.factory import FactoryRegistry
 from simpletuner.helpers.data_backend.records import validate_record_datasets
+from simpletuner.helpers.models.clef2.model import Clef2
 from simpletuner.helpers.models.qwen4.model import Qwen4, next_token_loss
 from simpletuner.helpers.training.autoregressive import AutoregressiveEvaluation, TextStreamer, TextValidation
 from simpletuner.helpers.training.evaluation import ModelEvaluator, TextModelEvaluator
@@ -137,6 +138,41 @@ class AutoregressiveValidationTests(unittest.TestCase):
         torch.testing.assert_close(loss, expected)
         self.assertEqual(correct.item(), (logits.argmax(-1) == targets).sum().item())
         torch.testing.assert_close(loss / targets.ne(-100).sum(), next_token_loss(states, weight, labels))
+
+    def test_decisions_score_held_out_records_without_prompt_generation(self):
+        self.args.model_family = "clef2"
+        self.args.evaluation_type = "none"
+        self.trainer.model = model = object.__new__(Clef2)
+        model.get_trained_component = self.model.get_trained_component
+        row = dict(state="New order", questions={"rush": {"type": "noul"}}, targets={"rush": True})
+        backend = self.backend("dev", 3)
+        backend["dataset_type"] = "decision"
+        (self.root / "dev" / "records.jsonl").write_text((json.dumps(row) + "\n") * 3)
+        self.register(backend)
+        self.trainer.init_validation_prompts()
+        self.trainer.init_validations()
+        self.assertIsNone(self.trainer.validation)
+        question = SimpleNamespace(question_id="rush", option_ids=("false", "true"))
+        record = SimpleNamespace(questions=[question])
+        self.trainer.prepare_batch = lambda batch: dict(batch, records=[record] * len(batch["records"]))
+
+        def predict(batch):
+            self.assertFalse(self.component.training)
+            self.assertFalse(torch.is_grad_enabled())
+            count = len(batch["records"])
+            scores = torch.tensor([0.0, 1.0]) if count == 2 else torch.tensor([1.0, 0.0])
+            return {"logits": [[scores]] * count}
+
+        model.model_predict = predict
+        metrics = self.trainer.evaluation.generate_tracker_table(self.trainer._execute_eval_loss())
+        self.assertTrue(self.component.training)
+        self.assertEqual(metrics["eval/records/pooled"], 3)
+        self.assertAlmostEqual(metrics["eval/decision_accuracy/dev"], 2 / 3)
+        self.assertAlmostEqual(metrics["loss/val/pooled"], math.log1p(math.exp(-1)) + 1 / 3, places=6)
+        self.assertNotIn("eval/perplexity/dev", metrics)
+        self.args.evaluation_type = "text"
+        with self.assertRaisesRegex(ValueError, "evaluation_type"):
+            self.trainer.init_validations()
 
     def test_scheduled_eval_pools_by_token_and_restores_training_and_rng(self):
         self.register(self.backend("dev", 3), self.backend("other", 1))

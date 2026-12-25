@@ -9,6 +9,8 @@ from typing import Any
 
 import torch
 
+from simpletuner.helpers.models.qwen4 import QWEN4_FAMILIES
+
 logger = logging.getLogger(__name__)
 
 _REGIONAL_CHECKPOINT_PATCHES = contextvars.ContextVar("regional_checkpoint_dynamo_patches", default=None)
@@ -42,7 +44,7 @@ def dynamo_config_patches(config: Any) -> dict[str, Any]:
         patches["capture_dynamic_output_shape_ops"] = True
         patches["force_parameter_static_shapes"] = False
     if (
-        getattr(config, "model_family", None) in {"hdit_plus", "qwen4"}
+        getattr(config, "model_family", None) in {"hdit_plus", *QWEN4_FAMILIES}
         and _coerce_flag(getattr(config, "dynamo_use_regional_compilation", False))
         and _effective_dynamo_backend(config) != "no"
     ):

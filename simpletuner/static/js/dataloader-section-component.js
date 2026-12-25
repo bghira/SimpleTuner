@@ -85,7 +85,7 @@ const SKIP_DISCOVERY_OPTIONS = [
     }
 ];
 
-const TRAIN_BATCH_SIZE_DATASET_TYPES = new Set(['image', 'video', 'audio', 'caption', 'text']);
+const TRAIN_BATCH_SIZE_DATASET_TYPES = new Set(['image', 'video', 'audio', 'caption', 'text', 'decision']);
 
 const batchSize = {
     supported(dataset) {
@@ -324,6 +324,9 @@ function dataloaderSectionComponent() {
         const context = this.modelContext || {};
         return this.normalizeBoolean(context.isVideoModel) || this.normalizeBoolean(context.supportsVideo);
     },
+    isRecordDataset(dataset) {
+        return ['text', 'decision'].includes(dataset.dataset_type);
+    },
     recordInputs({images, videos, tool_calls}) {
         const parts = [];
         if (images) parts.push(images + (images === 1 ? ' image' : ' images'));
@@ -527,7 +530,7 @@ function dataloaderSectionComponent() {
         dataset._editedSections ||= {};
         if (!this.supportsTrainBatchSize(dataset)) delete dataset.train_batch_size;
         if (dataset.dataset_type !== 'audio') delete dataset.data_transforms;
-        if (dataset.dataset_type === 'text') dataset.type = 'local';
+        if (this.isRecordDataset(dataset)) dataset.type = 'local';
         if ((dataset.type === 'webshart' && dataset.dataset_type !== 'image') ||
             (dataset.type === 'memory' && !this.isEmbed(dataset)) ||
             (dataset.type === 'huggingface' && this.isEmbed(dataset)) ||
@@ -587,15 +590,15 @@ function dataloaderSectionComponent() {
         add('storage', web ? 'Source & format' : 'Storage', 'database',
             web ? 'WebShart · ' + (shard.format === 'parquet' ? 'Parquet' : 'Tar') : dataset.type);
         if (this.isEmbed(dataset)) return sections;
-        if (!['audio', 'text'].includes(type)) add('basic', 'Basic', 'sliders-h', [dataset.resolution, dataset.crop ? 'Crop' : 'No crop'].join(' · '));
-        if (!['conditioning', 'text'].includes(type)) add('captions', web ? 'Captions & mapping' : 'Captions & Metadata', 'comment-alt', dataset.caption_strategy);
+        if (!this.isRecordDataset(dataset) && type !== 'audio') add('basic', 'Basic', 'sliders-h', [dataset.resolution, dataset.crop ? 'Crop' : 'No crop'].join(' · '));
+        if (!this.isRecordDataset(dataset) && type !== 'conditioning') add('captions', web ? 'Captions & mapping' : 'Captions & Metadata', 'comment-alt', dataset.caption_strategy);
         add('sampling', 'Sampling', 'random', 'Batch ' + (dataset.train_batch_size || 'inherited') + ' · ' + (dataset.repeats || 0) + ' repeats');
         if (web) add('filters', 'Filters', 'filter', Object.keys(dataset.filter_func || {}).length + ' limits');
         if (type === 'video') add('video', 'Video', 'film');
         if (['audio', 'video'].includes(type)) add('audio', 'Audio', 'music');
         if (['image', 'video', 'conditioning'].includes(type) && this.shouldShowConditioningSection(dataset)) add('conditioning', 'Conditioning', 'project-diagram', dataset.conditioning_type);
         if (['image', 'video'].includes(type)) add('grounding', 'Grounding', 'crosshairs', dataset.grounding?.enabled ? 'Enabled' : 'Off');
-        if (type !== 'text') add('advanced', web ? 'Cache & downloads' : 'Caching', 'database', web
+        if (!this.isRecordDataset(dataset)) add('advanced', web ? 'Cache & downloads' : 'Caching', 'database', web
             ? (shard.shard_cache_gb === 0 ? 'Range reads' : (shard.shard_cache_gb ?? 'Default') + ' GiB') + ' · ' + (shard.parallel_downloads ?? 4) + ' parallel' : '');
         add('scheduling', 'Scheduling', 'clock', dataset.start_step ? 'Step ' + dataset.start_step : 'Epoch ' + (dataset.start_epoch || 1));
         return sections;

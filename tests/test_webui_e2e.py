@@ -5550,6 +5550,83 @@ class BasicConfigurationFlowTestCase(_TrainerPageMixin, WebUITestCase):
 
     MAX_BROWSERS = 1
 
+    def test_clef2_training_mode_and_held_out_decisions(self) -> None:
+        self.with_sample_environment()
+        path = self.config_dir / "test-config" / "config.json"
+        plan = path.with_name("multidatabackend.json")
+        plan.write_text(
+            json.dumps(
+                [
+                    dict(id=name, type="local", dataset_type="decision", instance_data_dir=f"data/{name}")
+                    for name in ("train", "dev")
+                ]
+            )
+        )
+        path.write_text(
+            json.dumps(
+                {
+                    **json.loads(path.read_text()),
+                    "--model_family": "clef2",
+                    "--model_flavour": "base",
+                    "--model_type": "full",
+                    "--pretrained_model_name_or_path": "Cloudflare/clef-2",
+                    "--data_backend_config": str(plan),
+                    "--trust_remote_code": False,
+                }
+            )
+        )
+
+        def scenario(driver, _browser):
+            wait = WebDriverWait(driver, 12)
+            save = (By.CSS_SELECTOR, "button[aria-label='Save configuration']")
+
+            def open_mode(tab, mode):
+                self._trainer_page(driver).wait_for_tab(tab)
+                self.dismiss_onboarding(driver)
+                button = driver.find_element(By.CSS_SELECTOR, f'#{tab}-tab-content [data-mode="{mode}"]')
+                if button.get_attribute("aria-pressed") != "true":
+                    button.send_keys(Keys.ENTER)
+
+            def save_config():
+                wait.until(EC.element_to_be_clickable(save)).click()
+                wait.until(EC.element_to_be_clickable((By.ID, "confirmSaveConfigButton"))).click()
+                wait.until(lambda d: not d.find_element(*save).is_enabled())
+
+            driver.get(f"{self.base_url}/web/trainer#model")
+            open_mode("model", "easy")
+            trust = wait.until(EC.visibility_of_element_located((By.ID, "trust_remote_code")))
+            self.assertFalse(trust.is_selected())
+            trust.send_keys(Keys.SPACE)
+            adapter = wait.until(
+                EC.visibility_of_element_located((By.XPATH, "//button[.//span[text()='Backbone adapters']]"))
+            )
+            self.assertIn("Decision head only", driver.find_element(By.ID, "model-tab-content").text)
+            self.assertEqual(adapter.get_attribute("aria-pressed"), "false")
+            adapter.send_keys(Keys.ENTER)
+            wait.until(lambda d: d.find_element(By.ID, "model_type").get_property("value") == "lora")
+            save_config()
+            driver.refresh()
+            open_mode("model", "full")
+            self.assertTrue(driver.find_element(By.ID, "trust_remote_code").is_selected())
+            selected = Select(driver.find_element(By.ID, "model_type")).first_selected_option
+            self.assertEqual(selected.text, "Qwen4 backbone adapters")
+            driver.get(f"{self.base_url}/web/trainer#validation")
+            open_mode("validation", "easy")
+            dataset = Select(wait.until(EC.visibility_of_element_located((By.ID, "eval_dataset_id"))))
+            self.assertEqual({item.get_attribute("value") for item in dataset.options}, {"train", "dev"})
+            self.assertFalse(driver.find_elements(By.ID, "validation_prompt"))
+            self.assertFalse(driver.find_elements(By.ID, "evaluation_type"))
+            dataset.select_by_value("dev")
+            driver.find_element(By.ID, "eval_steps_interval").send_keys("5", Keys.TAB)
+            save_config()
+            driver.refresh()
+            open_mode("validation", "full")
+            selected = Select(wait.until(EC.visibility_of_element_located((By.ID, "eval_dataset_id"))))
+            self.assertEqual([item.get_attribute("value") for item in selected.all_selected_options], ["dev"])
+            self.assertEqual(driver.find_element(By.ID, "eval_steps_interval").get_property("value"), "5")
+
+        self.for_each_browser("clef2_training_mode_and_held_out_decisions", scenario)
+
     def test_qwen4_precision_and_decoder_offload(self) -> None:
         self.with_sample_environment()
         path = self.config_dir / "test-config" / "config.json"
@@ -11559,27 +11636,39 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
         self.for_each_browser("dataset_resolution_list", scenario)
 
     def test_text_dataset_preview_and_save(self) -> None:
-        root = self.config_dir / "texts"
+        self._record_dataset_preview_and_save("text")
+
+    def test_decision_dataset_preview_and_save(self) -> None:
+        self._record_dataset_preview_and_save("decision")
+
+    def _record_dataset_preview_and_save(self, kind):
+        decision = kind == "decision"
+        root = self.config_dir / kind
         root.mkdir()
         self.seed_defaults(datasets_dir=root)
-        row = {
-            "prompt": "Describe what happened.",
-            "completion": "A training job failed.",
-            "images": ["screenshot.png"],
-            "videos": ["video.mp4"],
-        }
+        row = {"images": ["screenshot.png"], "videos": ["video.mp4"]}
+        if decision:
+            row.update(state="A training job failed", questions={"urgent": {"type": "noul"}}, targets={"urgent": True})
+        else:
+            row.update(prompt="Describe what happened.", completion="A training job failed.")
         (root / "screenshot.png").touch()
         (root / "video.mp4").touch()
         (root / "tickets.jsonl").write_text(json.dumps(row) + "\n")
-        (root / "alpaca.json").write_text(json.dumps([{"instruction": "Summarize", "input": "Steps", "output": "OK"}]))
+        filename = "decisions.json" if decision else "alpaca.json"
+        selected = (
+            dict(row, targets={"urgent": False})
+            if decision
+            else {"instruction": "Summarize", "input": "Steps", "output": "OK"}
+        )
+        (root / filename).write_text(json.dumps([selected]))
         config_path = self.config_dir / "default" / "config.json"
         config = json.loads(config_path.read_text())
         config.update(
             {
-                "--model_family": "qwen4",
-                "--model_flavour": "35b-a3b",
-                "--model_type": "lora",
-                "--pretrained_model_name_or_path": "Qwen/Qwen4-35B-A3B",
+                "--model_family": "clef2" if decision else "qwen4",
+                "--model_flavour": "base" if decision else "35b-a3b",
+                "--model_type": "full" if decision else "lora",
+                "--pretrained_model_name_or_path": "Cloudflare/clef-2" if decision else "Qwen/Qwen4-35B-A3B",
                 "--trust_remote_code": True,
             }
         )
@@ -11609,25 +11698,32 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             page.switch_to_datasets_tab()
             page.wait_for_tab("datasets")
             add = visible(".dataset-setup-actions .btn-primary")
-            self.assertIn("Add text dataset", add.text)
+            self.assertIn(f"Add {kind} dataset", add.text)
             add.click()
             directory = open_editor()
             directory.send_keys(str(root), Keys.TAB)
             visible("[data-preview-record]:enabled").click()
-            self.assertIn("Conversation 1 response", visible(".dataset-list-item-expanded table tbody tr").text)
+            self.assertIn(
+                "urgent noul true" if decision else "Conversation 1 response",
+                visible(".dataset-list-item-expanded table tbody tr").text,
+            )
             self.assertEqual(visible("[data-record-inputs]").text, "1 image · 1 video")
             record_file = visible(".dataset-list-item-expanded [data-setting=record_file]")
-            record_file.send_keys("alpaca.json", Keys.TAB)
+            record_file.send_keys(filename, Keys.TAB)
             visible("[data-preview-record]:enabled").click()
-            self.assertIn("Alpaca 1 response", visible(".dataset-list-item-expanded table tbody tr").text)
+            self.assertIn(
+                "urgent noul false" if decision else "Alpaca 1 response",
+                visible(".dataset-list-item-expanded table tbody tr").text,
+            )
             visible(".dataset-list-item-expanded [data-editor-tab=sampling]").click()
             self.assertFalse(driver.find_elements(By.CSS_SELECTOR, ".dataset-list-item-expanded [id^=regularisation-]"))
             visible(".dataset-list-item-expanded input[data-setting=shuffle]").click()
             visible(".dataset-list-item-expanded input[data-setting=train_batch_size]").send_keys("3", Keys.TAB)
             datasets_tab.save_datasets()
             (persisted,) = json.loads(config_path.with_name("multidatabackend.json").read_text())
-            self.assertEqual(persisted["dataset_type"], "text")
-            self.assertEqual(persisted["record_file"], "alpaca.json")
+            self.assertEqual(persisted["dataset_type"], kind)
+            self.assertNotIn("is_regularisation_data", persisted)
+            self.assertEqual(persisted["record_file"], filename)
             self.assertEqual(persisted["train_batch_size"], 3)
             self.assertFalse(persisted["shuffle"])
             self.assertNotIn("resolution", persisted)
@@ -11638,14 +11734,17 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             page.wait_for_tab("datasets")
             self.assertEqual(open_editor().get_attribute("value"), str(root))
             self.assertEqual(
-                visible(".dataset-list-item-expanded [data-setting=record_file]").get_property("value"), "alpaca.json"
+                visible(".dataset-list-item-expanded [data-setting=record_file]").get_property("value"), filename
             )
             visible("[data-preview-record]:enabled").click()
-            self.assertIn("Alpaca 1 response", visible(".dataset-list-item-expanded table tbody tr").text)
+            self.assertIn(
+                "urgent noul false" if decision else "Alpaca 1 response",
+                visible(".dataset-list-item-expanded table tbody tr").text,
+            )
             visible(".dataset-list-item-expanded [data-editor-tab=sampling]").click()
             self.assertFalse(visible(".dataset-list-item-expanded input[data-setting=shuffle]").is_selected())
 
-        self.for_each_browser("test_text_dataset_preview_and_save", scenario)
+        self.for_each_browser(f"test_{kind}_dataset_preview_and_save", scenario)
 
     def test_dataset_train_batch_size_marks_unsaved_and_saves_clean_json(self) -> None:
         """Dataset train_batch_size should only render and serialize for supported dataset types."""
@@ -12739,7 +12838,7 @@ class DatasetWizardUiSmokeTestCase(_TrainerPageMixin, WebUITestCase):
 
     def open_guided_setup(self, driver):
         wait = WebDriverWait(driver, 15)
-        launch = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".dataset-setup-actions .btn-primary")))
+        launch = wait.until(EC.element_to_be_clickable((By.ID, "launch-dataset-wizard")))
         driver.execute_script("arguments[0].scrollIntoView({block: 'center', behavior: 'instant'})", launch)
         launch.click()
         wait.until(EC.element_to_be_clickable((By.ID, "dataset-guided-setup"))).click()
@@ -17637,8 +17736,14 @@ class EnvironmentExampleFilterTestCase(_TrainerPageMixin, WebUITestCase):
         WebDriverWait(driver, 20).until(lambda _: len(family().options) > 1 and len(examples().options) > 1)
         if examples().first_selected_option.get_attribute("value"):
             examples().select_by_value("")
+        family().select_by_value("clef2")
+        training_modes = self._select(driver, form, "model_type")
+        WebDriverWait(driver, 10).until(
+            lambda _: [opt.text for opt in training_modes.options] == ["Qwen4 backbone adapters", "Decision head only"]
+        )
         for selected_family in ("flux3_image", "moss_image"):
             family().select_by_value(selected_family)
+            WebDriverWait(driver, 10).until(lambda _: training_modes.options[1].text == "Full Model")
             WebDriverWait(driver, 10).until(
                 lambda _: len(examples().options) > 1
                 and all(opt.get_attribute("value").startswith(selected_family + "/") for opt in examples().options[1:])
@@ -17679,6 +17784,10 @@ class EnvironmentExampleFilterTestCase(_TrainerPageMixin, WebUITestCase):
             button.click()
             form = "[x-ref='createEnvironmentForm']"
             WebDriverWait(driver, 10).until(EC.visibility_of_element_located((By.CSS_SELECTOR, form)))
+            modal = driver.find_element(By.CSS_SELECTOR, '[x-show="createEnvironmentModal"]')
+            self.assert_theme_styles(
+                driver, modal, {".modal-dialog": {"backgroundColor": "var(--colors-modal-surface)"}}, themes=("light",)
+            )
             driver.find_element(By.CSS_SELECTOR, f'{form} input[placeholder="my-environment"]').send_keys("filtered-modal")
             self._exercise_filter(driver, form)
 

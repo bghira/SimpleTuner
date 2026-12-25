@@ -189,6 +189,17 @@ class DatasetCopyTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(DatasetInventory(self.data, self.root).plan())
         self.assertIsNone(DatasetInventory(self.data, self.root / "different", unrestricted=True).plan())
 
+    def test_decision_copy_validates_targets_and_includes_only_referenced_media(self):
+        row = {"state": {"load": 1}, "questions": {"accepted": {"type": "noul"}}, "images": ["image.jpg"]}
+        path = self.folder / "decisions.jsonl"
+        path.write_text(json.dumps(dict(row, targets={"accepted": False})))
+        data = dict(self.data[0], dataset_type="decision")
+        inventory = DatasetInventory([data], self.root)
+        self.assertEqual(set(inventory.files), {"0/decisions.jsonl", "0/image.jpg"})
+        self.assertEqual(inventory.plan()["count"], 2)
+        path.write_text(json.dumps(row))
+        self.assertIsNone(DatasetInventory([data], self.root).plan())
+
     def test_text_copy_includes_only_jsonl_and_referenced_media(self):
         shard = self.folder / "records"
         shard.mkdir()

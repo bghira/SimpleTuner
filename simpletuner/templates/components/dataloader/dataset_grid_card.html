@@ -32,7 +32,7 @@
             <span class="editor-badge" x-show="dataset._editedSections || dataset._new">Edited</span>
             <span class="text-danger small" x-show="duplicateId(dataset)">Duplicate ID</span>
             <span class="badge grid-card-type-badge" :class="{
-                'bg-primary': ['image', 'text'].includes(dataset.dataset_type),
+                'bg-primary': ['image', 'text', 'decision'].includes(dataset.dataset_type),
                 'bg-info': dataset.dataset_type === 'video',
                 'bg-success': dataset.dataset_type === 'audio',
                 'bg-secondary': dataset.dataset_type === 'text_embeds' || dataset.dataset_type === 'image_embeds',

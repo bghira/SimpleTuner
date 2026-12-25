@@ -26,6 +26,7 @@ from simpletuner.helpers.configuration.platform_validation import validate_mps_t
 from simpletuner.helpers.configuration.template_vars import render_modelspec_comment
 from simpletuner.helpers.distillation.common import validate_distillation_text_encoder_training
 from simpletuner.helpers.logging import get_logger
+from simpletuner.helpers.models.qwen4 import QWEN4_FAMILIES
 from simpletuner.helpers.training.attention_backend import (
     AttentionBackendMode,
     get_kohaku_fa_unavailable_reason,
@@ -1014,7 +1015,7 @@ def parse_cmdline_args(input_args=None, exit_on_error: bool = False):
             warning_log("MPS may benefit from the use of --unet_attention_slice for memory savings at the cost of speed.")
         validate_mps_train_batch_size(args.train_batch_size)
 
-        if args.quantize_via == "accelerator" and args.model_family != "qwen4":
+        if args.quantize_via == "accelerator" and args.model_family not in QWEN4_FAMILIES:
             args.quantize_via = "cpu"
 
     if args.max_train_steps is not None and args.max_train_steps > 0 and args.num_train_epochs > 0:

@@ -7,6 +7,7 @@
         <option value="image">Image</option>
         <option value="video">Video</option>
         <option value="text" :disabled="$store.trainer.recordDatasetType !== 'text' && {{ row }}.dataset_type !== 'text'">Text</option>
+        <option value="decision" :disabled="$store.trainer.recordDatasetType !== 'decision' && {{ row }}.dataset_type !== 'decision'">Decision</option>
         <option value="audio">Audio</option>
         <option value="conditioning" :disabled="!conditioningSupported && {{ row }}.dataset_type !== 'conditioning'">Conditioning</option>
         <option value="text_embeds">Text Embeds</option>

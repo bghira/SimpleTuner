@@ -934,7 +934,7 @@ function trainerComponent() {
         },
         configValues: {},
         get recordDatasetType() {
-            return ({qwen4: 'text'})[this.configValues.model_family || this.configValues['--model_family']];
+            return ({qwen4: 'text', clef2: 'decision'})[this.configValues.model_family || this.configValues['--model_family']];
         },
         showConfigJsonModal: false,
         configJsonDraft: '',
@@ -1793,7 +1793,7 @@ function trainerComponent() {
             }
             const working = datasets.map((dataset) => ({ ...dataset }));
             const hasText = working.some((dataset) => (dataset?.dataset_type || '').toLowerCase() === 'text_embeds');
-            if (hasText || this.recordDatasetType || working.some(d => d.dataset_type === 'text' && !d.disabled)) {
+            if (hasText || this.recordDatasetType || working.some(d => ['text', 'decision'].includes(d.dataset_type) && !d.disabled)) {
                 return working;
             }
             const existingIds = new Set(working.map((d) => d.id).filter(Boolean));
@@ -1883,7 +1883,7 @@ function trainerComponent() {
                     return;
                 }
 
-                if (type === 'local' && ['image', 'video', 'audio', 'conditioning', 'text'].includes(datasetType)) {
+                if (type === 'local' && ['image', 'video', 'audio', 'conditioning', 'text', 'decision'].includes(datasetType)) {
                     if (!dataset.instance_data_dir || !dataset.instance_data_dir.trim()) {
                         validations.push({
                             field: `${id}.instance_data_dir`,
@@ -2818,7 +2818,7 @@ function trainerComponent() {
                 const batchError = window.datasetBatchSize.error(cleaned);
                 if (batchError) validationErrors[datasetId + '.train_batch_size'] = batchError;
 
-                if (normalizedDatasetType === 'text') {
+                if (['text', 'decision'].includes(normalizedDatasetType)) {
                     if (!cleaned.record_file) delete cleaned.record_file;
                     const keys = ['id', 'type', 'dataset_type', 'instance_data_dir', 'record_file', 'disabled', 'shuffle', 'repeats',
                                   'probability', 'train_batch_size', 'start_step', 'start_epoch', 'end_step', 'end_epoch'];
@@ -5230,6 +5230,7 @@ function trainerComponent() {
                 'image': '🖼️',
                 'caption': '💬',
                 'text': '📝',
+                'decision': '☑️',
                 'audio': '🎵',
                 'video': '🎬',
                 'conditioning': '🎨',

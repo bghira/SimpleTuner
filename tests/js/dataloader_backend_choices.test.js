@@ -43,8 +43,8 @@ describe('Dataset backend changes', () => {
         expect(editor.recordInputs({images: 0, videos: 2})).toBe('2 videos');
     });
 
-    test('text records only expose the local record and scheduling controls', () => {
-        const row = {dataset_type: 'text', type: 'aws', _backend: 'aws', aws_bucket_name: 'images'};
+    test.each(['text', 'decision'])('%s records only expose local storage, sampling and scheduling', kind => {
+        const row = {dataset_type: kind, type: 'aws', _backend: 'aws', aws_bucket_name: 'images'};
         editor.onDatasetTypeChange(row);
         expect(row.type).toBe('local');
         expect(row).not.toHaveProperty('aws_bucket_name');

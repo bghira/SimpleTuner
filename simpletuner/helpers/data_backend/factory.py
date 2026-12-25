@@ -77,7 +77,7 @@ from simpletuner.helpers.data_backend.filters import resolve_filter_config
 from simpletuner.helpers.data_backend.huggingface import HuggingfaceDatasetsBackend
 from simpletuner.helpers.data_backend.local import LocalDataBackend
 from simpletuner.helpers.data_backend.memory import MemoryDataBackend
-from simpletuner.helpers.data_backend.records import RecordDataset, validate_record_datasets
+from simpletuner.helpers.data_backend.records import RECORD_TYPES, RecordDataset, validate_record_datasets
 from simpletuner.helpers.data_backend.resolutions import expand_dataset_resolutions, validate_unique_dataset_ids
 from simpletuner.helpers.data_backend.runtime.schedule import (
     normalize_end_epoch,
@@ -213,7 +213,7 @@ def _is_primary_training_backend(backend: Dict[str, Any]) -> bool:
         DatasetType.EVAL,
         DatasetType.VIDEO,
         DatasetType.CAPTION,
-        DatasetType.TEXT,
+        *RECORD_TYPES,
         DatasetType.GROUNDING,
     }
     raw_type = backend.get("dataset_type")
@@ -234,7 +234,7 @@ def init_backend_config(backend: dict, args: dict, accelerator) -> dict:
     if "disable_vae_cache" in backend:
         raise ValueError(f"(id={backend.get('id')}) disable_vae_cache has been removed. Use vae_cache_disable instead.")
     dataset_type = _backend_dataset_type(backend)
-    if dataset_type is DatasetType.TEXT:
+    if dataset_type in RECORD_TYPES:
         return create_backend_config(backend, args).to_dict()
     output = {"id": backend["id"], "config": {}, "dataset_type": dataset_type.value}
     if backend.get("slider_strength") is not None:
@@ -1528,7 +1528,7 @@ class FactoryRegistry:
         metrics_logger.info(f"Factory metrics: {self.metrics}")
 
     def _training_dataset_types(self):
-        types = {DatasetType.IMAGE, DatasetType.VIDEO, DatasetType.AUDIO, DatasetType.TEXT, DatasetType.CONDITIONING}
+        types = {DatasetType.IMAGE, DatasetType.VIDEO, DatasetType.AUDIO, *RECORD_TYPES, DatasetType.CONDITIONING}
         if self._caption_batches_supported():
             types.add(DatasetType.CAPTION)
         return types
@@ -1548,7 +1548,7 @@ class FactoryRegistry:
                 dataset_type = _backend_dataset_type(backend, default=DatasetType.IMAGE)
             except ValueError:
                 continue
-            if dataset_type is DatasetType.TEXT and backend.get("id") in eval_ids:
+            if dataset_type in RECORD_TYPES and backend.get("id") in eval_ids:
                 continue
             if dataset_type is DatasetType.EVAL or dataset_type not in training_types:
                 continue
@@ -2518,7 +2518,7 @@ class FactoryRegistry:
             DatasetType.EVAL,
             DatasetType.VIDEO,
             DatasetType.DISTILLATION_CACHE,
-            DatasetType.TEXT,
+            *RECORD_TYPES,
             DatasetType.CAPTION,
         }
         for backend in data_backend_config:
@@ -2582,7 +2582,7 @@ class FactoryRegistry:
                 DatasetType.CONDITIONING,
                 DatasetType.EVAL,
                 DatasetType.VIDEO,
-                DatasetType.TEXT,
+                *RECORD_TYPES,
                 DatasetType.CAPTION,
             }:
                 continue
@@ -2592,7 +2592,7 @@ class FactoryRegistry:
                 continue
 
             data_backend_count += 1
-            if dataset_type is DatasetType.TEXT:
+            if dataset_type in RECORD_TYPES:
                 self._configure_record_backend(backend)
                 continue
             self._configure_single_data_backend(

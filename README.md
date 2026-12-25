@@ -92,6 +92,7 @@ SimpleTuner supports the following model families. Detailed training feature sup
 | **Auraflow** | 6B | Apache-2.0 | Yes |
 | **Boogu-Image** | Not specified | Apache-2.0 | Yes |
 | **Chroma 1** | 8.9B | Apache-2.0 | Yes |
+| **[Clef-2](/documentation/quickstart/CLEF2.md)** | 35B + 20.5B PLE + 109M | Apache-2.0 | Yes |
 | **Cosmos2** | 2B-14B | NVIDIA Open Model License | Yes |
 | **Cosmos3** | 16B-65B | OpenMDW-1.1 | Yes |
 | **DeepFloyd IF** | 0.4B-4.3B stages | DeepFloyd IF License | Abandonware |
@@ -189,6 +190,7 @@ Detailed quickstart guides are available for all supported models:
 - **[Cosmos2 Guide](/documentation/quickstart/COSMOS2IMAGE.md)** - Multi-modal image generation
 - **[OmniGen Guide](/documentation/quickstart/OMNIGEN.md)** - Unified image generation model
 - **[Qwen4 LoRA](/documentation/quickstart/QWEN4.md)** — Fine-tune a LoRA, evaluate held-out text and run inference with the exported PEFT adapter
+- **[Clef-2](/documentation/quickstart/CLEF2.md)** — Train the joint decision head or Qwen4 backbone adapters and score held-out records.
 - **[Qwen Image Guide](/documentation/quickstart/QWEN_IMAGE.md)** - 20B parameter large-scale training
 - **[Stable Cascade Stage C Guide](/documentation/quickstart/STABLE_CASCADE_C.md)** - Prior LoRAs with combined prior+decoder validation
 - **[Kandinsky 5.0 Image Guide](/documentation/quickstart/KANDINSKY5_IMAGE.md)** - Image generation with Qwen2.5-VL + Flux VAE

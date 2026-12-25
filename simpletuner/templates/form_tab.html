@@ -467,6 +467,7 @@ window.sharedFormMode = function(tab) {
                 {% endif %}
             {% elif tab_name == 'validation' %}
                 {% set text_validation = config_values.get('model_family') == 'qwen4' %}
+                {% set decision_validation = config_values.get('model_family') == 'clef2' %}
                 <div class="ez-step">
                     <div class="ez-step-header">
                         <span class="ez-step-number">1</span>
@@ -477,9 +478,11 @@ window.sharedFormMode = function(tab) {
                         <div class="row">
                             {{ easy_mode_field('validation_disable') }}
                             <div class="col-md-6 form-text" x-show="validation_disable">
-                                Samples are off. You can edit the schedule and prompts now and turn validation on later.
+                                {% if decision_validation %}Held-out scoring is off. You can set a schedule now and turn evaluation on later.
+                                {% else %}Samples are off. You can edit the schedule and prompts now and turn validation on later.{% endif %}
                             </div>
                         </div>
+                        {% if not decision_validation %}
                         <div class="row">
                             {{ easy_mode_field('validation_step_interval') }}
                             {{ easy_mode_field('validation_epoch_interval') }}
@@ -489,9 +492,11 @@ window.sharedFormMode = function(tab) {
                             {{ easy_mode_field('validation_resolution') }}
                             {% if text_validation %}{{ easy_mode_field('validation_preview') }}{% endif %}
                         </div>
+                        {% endif %}
                     </div>
                 </div>
 
+                {% if not decision_validation %}
                 <div class="ez-step">
                     <div class="ez-step-header">
                         <span class="ez-step-number">2</span>
@@ -517,16 +522,17 @@ window.sharedFormMode = function(tab) {
                     </div>
                 </div>
 
+                {% endif %}
                 <div class="ez-step">
                     <div class="ez-step-header">
-                        <span class="ez-step-number">3</span>
-                        <span class="ez-step-title">{{ 'Held-out evaluation' if text_validation else 'Generation settings' }}</span>
+                        <span class="ez-step-number">{{ 2 if decision_validation else 3 }}</span>
+                        <span class="ez-step-title">{{ 'Held-out evaluation' if text_validation or decision_validation else 'Generation settings' }}</span>
                     </div>
                     <div class="ez-step-content">
-                        {% if text_validation %}
+                        {% if text_validation or decision_validation %}
                         <div class="row">
                             {{ easy_mode_field('eval_dataset_id') }}
-                            {{ easy_mode_field('evaluation_type') }}
+                            {{ easy_mode_field('eval_epoch_interval' if decision_validation else 'evaluation_type') }}
                             {{ easy_mode_field('eval_steps_interval') }}
                             {{ easy_mode_field('num_eval_images') }}
                         </div>
@@ -556,6 +562,9 @@ window.sharedFormMode = function(tab) {
                         <div class="row">
                             {{ easy_mode_field('pretrained_model_name_or_path', reset=false) }}
                         </div>
+                        <div class="row" x-show="['clef2', 'qwen4'].includes(model_family)">
+                            {{ easy_mode_field('trust_remote_code', reset=false) }}
+                        </div>
                     </div>
                 </div>
 
@@ -573,30 +582,34 @@ window.sharedFormMode = function(tab) {
                                     :aria-pressed="model_type === 'lora'"
                                     @click="updateFormField('model_type', 'lora')">
                                 <i class="fas fa-feather ez-compact-icon"></i>
-                                <span class="ez-compact-label">LoRA</span>
-                                <span class="ez-compact-badge">Recommended</span>
+                                <span class="ez-compact-label" x-text="model_family === 'clef2' ? 'Backbone adapters' : 'LoRA'"></span>
+                                <span class="ez-compact-badge" x-show="model_family !== 'clef2'">Recommended</span>
                             </button>
                             <button type="button" class="ez-compact-choice"
                                     :class="{ 'selected': model_type === 'full' }"
                                     :aria-pressed="model_type === 'full'"
                                     @click="updateFormField('model_type', 'full')">
                                 <i class="fas fa-cube ez-compact-icon"></i>
-                                <span class="ez-compact-label">Full Model</span>
-                                <span class="ez-compact-badge warning">Advanced</span>
+                                <span class="ez-compact-label" x-text="model_family === 'clef2' ? 'Decision head only' : 'Full Model'"></span>
+                                <span class="ez-compact-badge warning" x-show="model_family !== 'clef2'">Advanced</span>
                             </button>
                         </div>
                         <div class="ez-choice-explanation" x-show="model_type === 'lora'" x-cloak>
                             <i class="fas fa-info-circle text-info me-1"></i>
-                            Train a small adapter that modifies the base model. Uses far less memory and is ideal for most use cases.
+                            <span x-show="model_family === 'clef2'">Train Qwen4 LoRA or LoKr adapters with the joint decision head frozen.</span>
+                            <span x-show="model_family !== 'clef2'">Train a small adapter that modifies the base model. Uses far less memory and is ideal for most use cases.</span>
                         </div>
                         <div class="ez-choice-explanation" x-show="model_type === 'full'" x-cloak>
-                            <i class="fas fa-exclamation-triangle text-warning me-1"></i>
-                            Train all model weights. Requires significant VRAM and aggressive memory optimization. Very costly on cloud.
+                            <span x-show="model_family === 'clef2'">Train the joint decision head with the Qwen4 backbone frozen.</span>
+                            <span x-show="model_family !== 'clef2'">
+                                <i class="fas fa-exclamation-triangle text-warning me-1"></i>
+                                Train all model weights. Requires significant VRAM and aggressive memory optimization. Very costly on cloud.
+                            </span>
                         </div>
 
                         <div class="row mt-3" x-show="isLoraMode">
                             {{ easy_mode_field('lora_rank') }}
-                            <div class="col-md-6 form-text">Higher ranks increase adapter capacity and file size. Try 4–32 for style and 64–128 for more complex concepts.</div>
+                            <div class="col-md-6 form-text">Higher ranks increase adapter capacity and file size. <span x-show="!['clef2', 'qwen4'].includes(model_family)">Try 4–32 for style and 64–128 for more complex concepts.</span></div>
                         </div>
                     </div>
                 </div>

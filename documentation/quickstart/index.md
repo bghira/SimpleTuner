@@ -11,6 +11,10 @@ Step-by-step guides for training each supported model architecture.
 
 - **[Qwen4-35B-A3B](QWEN4.md)** — Fine-tune a LoRA, evaluate held-out text and run inference with the exported PEFT adapter · [Tune performance](QWEN4.md#performance-tuning) · [8K on H100 and H200](QWEN4.md#checkpointing-8k)
 
+## Decision models
+
+- **[Clef-2](CLEF2.md)** — Train the joint decision head or Qwen4 backbone adapters and score held-out records.
+
 ## Image Models
 
 ### Flow Matching
