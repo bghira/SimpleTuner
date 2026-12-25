@@ -1027,12 +1027,11 @@ class SaveHookManager:
                 logger.error(f"Error saving EMA model: {e}")
             logger.info("Saving EMA safetensors variant.")
             component = _get_trained_component_for_save(self.model)
-            parameters = dict(component.named_parameters())
-            inference_parameters = _inference_state_dict(parameters)
+            parameters = {strip_compile_wrapper(name): param for name, param in component.named_parameters()}
             self.ema_model.save_pretrained(
                 os.path.join(temporary_dir, self.ema_model_subdir),
                 max_shard_size="10GB",
-                source_parameters=inference_parameters if len(inference_parameters) != len(parameters) else None,
+                source_parameters=_inference_state_dict(parameters),
             )
 
         sub_dir = "controlnet" if self.args.controlnet else self.model.MODEL_SUBFOLDER
