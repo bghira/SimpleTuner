@@ -907,6 +907,7 @@ class TestMetadataFunctions(unittest.TestCase):
                 card = Path(tmpdir, "README.md").read_text()
                 self.assertIn(usage, card)
                 self.assertEqual("model.language_model" in card, mode == "lora")
+                self.assertEqual("network.to(base_model.get_output_embeddings().weight)" in card, adapter == "lycoris")
                 self.assertNotIn(tmpdir, card)
 
     def test_qwen4_upload_requires_a_complete_adapter(self):

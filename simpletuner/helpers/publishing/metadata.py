@@ -849,6 +849,7 @@ from lycoris import create_lycoris_from_weights
 config = json.loads(Path("lycoris_config.json").read_text())
 network, _ = create_lycoris_from_weights(config["multiplier"], "pytorch_lora_weights.safetensors", base_model)
 network.apply_to()
+network.to(base_model.get_output_embeddings().weight)
 network.eval()
 ```"""
         else:
