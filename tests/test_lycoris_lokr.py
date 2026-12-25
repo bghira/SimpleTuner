@@ -64,6 +64,20 @@ class LoKrBypassTests(unittest.TestCase):
     )
 
     @requires_cuda
+    def test_inductor_cpp_wrapper_group_gradient(self):
+        from torch._inductor import config
+
+        x = torch.randn(32, 4, 128, device="cuda", dtype=torch.bfloat16, requires_grad=True)
+        w = torch.randn(4, 4, device="cuda", dtype=torch.bfloat16, requires_grad=True)
+        dy = torch.randn_like(x.mT)
+        with config.patch(cpp_wrapper=True):
+            mix = torch.compile(lycoris_lokr._KronMix.apply, fullgraph=True)
+            dx, dw = torch.autograd.grad(mix(x.mT, w), (x, w), dy)
+        torch.testing.assert_close(dx, (dy @ w).mT)
+        expected = (dy.mT.double() @ x.mT.double()).sum(0)
+        torch.testing.assert_close(dw, expected.bfloat16())
+
+    @requires_cuda
     def test_factorized_adapter_keeps_forward_and_projection_gradients(self):
         adapter = LokrModule(
             "test", torch.nn.Linear(64, 512), factor=4, lora_dim=1, decompose_both=True, bypass_mode=True
