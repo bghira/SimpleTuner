@@ -26,6 +26,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set
 
+from simpletuner.worker_protocol import HDIT_ENDPOINT_GRID_METRICS
+
 if TYPE_CHECKING:
     from .auth.models import User
 
@@ -63,7 +65,11 @@ _WORKER_GPU_METRICS = {
 _WORKER_TRAINING_METRICS = {
     "loss": ("training_loss", "Latest worker training loss"),
     "parent_loss": ("training_parent_loss", "Latest worker training parent loss"),
-    "hdit_grid_loss": ("training_hdit_grid_loss", "HDiT+ within-cell RGB loss included in the training objective"),
+    "hdit_grid_loss": ("training_hdit_grid_loss", "HDiT+ sigma-normalized within-cell RGB variance across loop exits"),
+    **{
+        name: (f"training_{name}", "HDiT+ within-cell RGB variance at clean AnyFlow endpoints")
+        for name in HDIT_ENDPOINT_GRID_METRICS
+    },
     "learning_rate": ("training_learning_rate", "Latest worker training learning rate"),
     "epoch": ("training_epoch", "Current worker training epoch"),
     "steps_per_second": ("training_steps_per_second", "Worker training steps per second"),

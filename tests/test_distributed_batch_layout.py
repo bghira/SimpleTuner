@@ -76,13 +76,29 @@ def _check_batch_windows(rank, accelerator):
                 value = torch.tensor(float(2 + 2 * rank))
                 # Only one rank reports auxiliary loss on even microbatches.
                 aux = value if rank == 0 or step % 2 else None
-                window.append((count, {"loss": value, "diffusion_loss": aux, "hdit_grid_loss": value / 8, "absent": None}))
+                selected = count if step % 2 or rank else 0
+                window.append(
+                    (
+                        count,
+                        {
+                            "loss": value,
+                            "diffusion_loss": aux,
+                            "hdit_grid_loss": value / 8,
+                            "absent": None,
+                            "subset": (value * selected, value.new_tensor(selected)),
+                            "empty": (value * 0, value * 0),
+                        },
+                    )
+                )
                 if step % accumulation == 0 or step == 5:
                     metrics = reduce_accumulated_losses(window, accumulation, accelerator)
                     mean, diffusion = metrics["loss"], metrics["diffusion_loss"]
                     assert metrics["hdit_grid_loss"] == mean / 8
                     assert "absent" not in metrics
                     steps = range(step - len(window) + 1, step + 1)
+                    assert "empty" not in metrics
+                    expected = sum(14 if i % 2 else 4 for i in steps) / sum(4 if i % 2 else 1 for i in steps)
+                    assert abs(metrics["subset"] - expected) < 1e-6
                     assert mean == sum(3.5 if i % 2 else 2.5 for i in steps) / accumulation
                     assert diffusion == sum(3.5 if i % 2 else 2.0 for i in steps) / accumulation
                     window.clear()

@@ -190,14 +190,21 @@ class AnyFlowDistiller(DistillationBase):
         original_loss: torch.Tensor,
     ):
         del original_loss
-        forward_loss = self._meanflow_loss(prepared_batch, model_output)
-        forward_loss = forward_loss * float(self.config["loss_weight"])
-        total_loss = forward_loss
+        weight = float(self.config["loss_weight"])
+        forward_loss = self._meanflow_loss(prepared_batch, model_output) * weight
         logs = self._forward_logs(prepared_batch, forward_loss)
+        onpolicy = self.config["stage"] == "onpolicy"
+        if onpolicy and not self.config["cotrain_forward"]:
+            total_loss = forward_loss.new_zeros(())
+        else:
+            total_loss = forward_loss
+            # Only model terms explicitly defined for flow maps survive replacement of the native loss.
+            if "anyflow_auxiliary_loss" in model_output:
+                auxiliary = model_output["anyflow_auxiliary_loss"] * weight
+                total_loss = total_loss + auxiliary
+                logs["anyflow_auxiliary_loss"] = float(auxiliary.detach())
 
-        if self.config["stage"] == "onpolicy":
-            if not bool(self.config["cotrain_forward"]):
-                total_loss = forward_loss.new_zeros(())
+        if onpolicy:
             dmd_loss, dmd_logs = self._onpolicy_generator_loss(prepared_batch)
             total_loss = total_loss + dmd_loss
             logs.update(dmd_logs)

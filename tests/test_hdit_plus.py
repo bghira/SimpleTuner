@@ -22,7 +22,7 @@ from torch import nn
 
 from simpletuner.helpers.models.hdit_plus.model import TEXT_FIELDS, HDiTPlus
 from simpletuner.helpers.models.hdit_plus.pipeline import HDiTPlusPipeline
-from simpletuner.helpers.models.hdit_plus.pixel_grid import pixel_grid_variance, project_grid
+from simpletuner.helpers.models.hdit_plus.pixel_grid import endpoint_grid_loss, pixel_grid_variance, project_grid
 from simpletuner.helpers.models.hdit_plus.router import sample_expert_sigmas
 from simpletuner.helpers.models.hdit_plus.text import encode_stream
 from simpletuner.helpers.models.hdit_plus.transformer import DepthResidualMixer, HDiTPlusTransformer2DModel
@@ -297,7 +297,13 @@ class HDiTPlusTests(unittest.TestCase):
                     ready = d.prepare_batch(dict(batch), family, {})
                     self.assertEqual(predict.call_count, 1 if packed else 2)
                 pred = family.model_predict(ready)
-                loss = d._meanflow_loss(ready, pred)
+                native, logs = family.loss_with_logs(ready, pred)
+                loss, distill = d.compute_distill_loss(ready, pred, native)
+                self.assertGreater(distill["anyflow_auxiliary_loss"], 0)
+                self.assertAlmostEqual(
+                    loss.item(), distill["anyflow_forward_loss"] + distill["anyflow_auxiliary_loss"], places=5
+                )
+                self.assertEqual(logs["progress_loss_totals"]["hdit_endpoint_grid_loss_2px"][1], 1)
                 loss.backward()
                 return ready["target"], loss.detach(), [p.grad.clone() for p in model.parameters() if p.grad is not None]
 
@@ -844,6 +850,66 @@ class HDiTPlusTests(unittest.TestCase):
         loss.backward()
         self.assertTrue(torch.isfinite(clean.grad).all())
         self.assertTrue((clean.grad * clean > 0).all())
+
+    def test_anyflow_grid_supervises_only_final_clean_endpoints(self):
+        from simpletuner.helpers.distillation.anyflow.distiller import AnyFlowDistiller
+
+        family = HDiTPlus.__new__(HDiTPlus)
+        family.config = SimpleNamespace(xm_enabled=False, controlnet=False)
+        family.accelerator = Accelerator(cpu=True)
+        family.crepa_regularizer = None
+        family.model = HDiTPlusTransformer2DModel(width_multiplier=1, local_depth=1, coarse_depth=1, pixel_size=4)
+        distiller = AnyFlowDistiller(family, config={"loss_weight": 0.5, "fuse_guidance_scale": 1.0})
+        clean = torch.tensor([-1.0, 1.0]).repeat(4, 3, 24, 16).requires_grad_()
+        early = clean.detach().clone().requires_grad_()
+        sigma = torch.tensor([0.5, 0.5, 0.5, 0.01])
+        end = torch.tensor([0.5, 0.2, 0.0, 0.0])
+        batch = dict(
+            latents=torch.zeros_like(clean),
+            noisy_latents=torch.zeros_like(clean),
+            sigmas=sigma,
+            timesteps=sigma * 1000,
+            anyflow_r_sigmas=end,
+            hdit_conditioning=self.conditioning(4),
+        )
+        with patch.object(family.model, "forward", return_value=(early, clean)):
+            output = family.model_predict(batch)
+        native, logs = family.loss_with_logs(batch, output)
+        # Isolate the regularizer from the MeanFlow gradient.
+        with (
+            patch.object(distiller, "_meanflow_loss", return_value=torch.tensor(1.0)),
+            patch.object(distiller, "_forward_logs", return_value={}),
+        ):
+            loss, _ = distiller.compute_distill_loss(batch, output, native)
+        # At sigma 0.01 the solver integrates only 0.01/0.05 of the model's clean output.
+        expected = 0.5 * (1 + 0.1 * (1 + 0.2**2) / 4)
+        self.assertAlmostEqual(loss.item(), expected)
+        totals = logs["progress_loss_totals"]
+        self.assertEqual(totals["hdit_endpoint_grid_loss_4px"][1], 2)
+        self.assertEqual(totals["hdit_endpoint_grid_loss_2px"][1], 0)
+        self.assertFalse(totals["hdit_endpoint_grid_loss"][0].requires_grad)
+        loss.backward()
+        self.assertIsNone(early.grad)
+        self.assertFalse(clean.grad[:2].any())
+        self.assertTrue((clean.grad[2:] * clean[2:] > 0).all())
+        torch.testing.assert_close(clean.grad[3], clean.grad[2] * 0.04)
+
+    def test_anyflow_grid_empty_and_mixed_endpoint_groups(self):
+        image = torch.zeros(3, 3, 8, 8)
+        velocity = torch.tensor([-1.0, 1.0]).repeat(3, 3, 8, 4).requires_grad_()
+        sizes = torch.tensor([2, 4, 8])
+        sigma = torch.tensor([0.8, 0.4, 0.6])
+        penalty, totals = endpoint_grid_loss(image, velocity, sigma, sigma, sizes)
+        self.assertEqual(penalty.item(), 0)
+        self.assertTrue(all(count == 0 for _, count in totals.values()))
+        penalty.backward()
+        self.assertFalse(velocity.grad.any())
+        penalty, totals = endpoint_grid_loss(image, velocity, sigma, torch.tensor([0.0, 0.1, 0.0]), sizes)
+        self.assertAlmostEqual(penalty.item(), 1 / 3)
+        for key, expected in [("", (1.0, 2)), ("_2px", (0.64, 1)), ("_4px", (0, 0)), ("_8px", (0.36, 1))]:
+            total, count = totals["hdit_endpoint_grid_loss" + key]
+            self.assertAlmostEqual(total.item(), expected[0])
+            self.assertEqual(count.item(), expected[1])
 
     def test_pixel_size_cfg_projects_only_after_the_last_callback(self):
         model = HDiTPlusTransformer2DModel(width_multiplier=1, local_depth=1, coarse_depth=1, pixel_size=2)

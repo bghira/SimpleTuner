@@ -265,10 +265,25 @@ class WorkerTrainingMetricsTests(unittest.IsolatedAsyncioTestCase):
             history.record(job, "Worker", report)
             history.record(job, "Worker", {**report, "current": 3})
             clock.return_value = 6
-            history.record(job, "Worker", {"current": 2, "metrics": {"loss": 0.2, "hdit_grid_loss": 0.0}})
+            history.record(
+                job,
+                "Worker",
+                {
+                    "current": 2,
+                    "metrics": {
+                        "loss": 0.2,
+                        "hdit_grid_loss": 0.0,
+                        "hdit_endpoint_grid_loss": 0.02,
+                        "hdit_endpoint_grid_loss_4px": 0.0,
+                    },
+                },
+            )
             result = await TRAINING_METRICS_SERVICE.get_worker_run(job.job_id, owner)
             self.assertEqual([row["step"] for row in result["records"]], [1, 2])
-            self.assertEqual(result["available_metrics"], ["hdit_grid_loss", "learning_rate", "loss"])
+            self.assertEqual(
+                result["available_metrics"],
+                ["hdit_endpoint_grid_loss", "hdit_endpoint_grid_loss_4px", "hdit_grid_loss", "learning_rate", "loss"],
+            )
             self.assertNotIn("hdit_grid_loss", result["records"][0]["metrics"])
             self.assertEqual(result["records"][1]["metrics"]["hdit_grid_loss"], 0.0)
             self.assertEqual(result["run"]["workers"], [{"id": "worker", "name": "Worker"}])

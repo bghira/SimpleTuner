@@ -7016,6 +7016,8 @@ class Trainer:
         for key in self.model.PROGRESS_LOSS_KEYS:
             value = (loss_logs or {}).get(key)
             metrics[key] = value.detach() if value is not None else None
+        if loss_logs:
+            metrics.update(loss_logs.pop("progress_loss_totals", {}))
         return metrics
 
     def _record_accumulated_losses(self, loss_window):

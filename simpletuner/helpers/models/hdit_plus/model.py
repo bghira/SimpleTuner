@@ -14,7 +14,7 @@ from simpletuner.helpers.data_backend.runtime.context_parallel_sync import get_m
 from simpletuner.helpers.image_manipulation.pixel_grid import PixelAnalysis
 from simpletuner.helpers.models.common import ImageModelFoundation, ModelTypes, PipelineTypes, PredictionTypes
 from simpletuner.helpers.models.hdit_plus.pipeline import HDiTPlusPipeline
-from simpletuner.helpers.models.hdit_plus.pixel_grid import pixel_grid_variance
+from simpletuner.helpers.models.hdit_plus.pixel_grid import endpoint_grid_loss, pixel_grid_variance
 from simpletuner.helpers.models.hdit_plus.router import group_anyflow_intervals, sample_expert_sigmas
 from simpletuner.helpers.models.hdit_plus.text import (
     SIGLIP_LENGTH,
@@ -36,6 +36,7 @@ PIPELINE_FIELDS = ("prompt_embeds", "prompt_attention_mask", "prompt_embeds_2", 
 class HDiTPlus(ImageModelFoundation):
     NAME = "HDiT+"
     PROGRESS_LOSS_KEYS = ("hdit_grid_loss",)
+    ANYFLOW_ENDPOINT_GRID_WEIGHT = 0.1
     MODEL_DESCRIPTION = "Pixel-space hourglass flow transformer"
     PREDICTION_TYPE = PredictionTypes.FLOW_MATCHING
     MODEL_TYPE = ModelTypes.TRANSFORMER
@@ -471,6 +472,12 @@ class HDiTPlus(ImageModelFoundation):
         if supervise and pixel_size is not None:
             # Keep one value per noise draw so XM gathers only the winning penalty.
             output["hdit_grid_variance"] = pixel_grid_variance(clean, pixel_size)
+            if "anyflow_r_sigmas" in prepared_batch:
+                penalty, totals = endpoint_grid_loss(
+                    image, output["model_prediction"], sigma, prepared_batch["anyflow_r_sigmas"], pixel_size
+                )
+                output["anyflow_auxiliary_loss"] = self.ANYFLOW_ENDPOINT_GRID_WEIGHT * penalty
+                output["hdit_endpoint_grid_totals"] = totals
         if "routing_target" in router_kwargs:
             output["hdit_router_loss"] = router_loss
         if supervise and len(clean) > 1:
@@ -486,6 +493,8 @@ class HDiTPlus(ImageModelFoundation):
             grid_loss = (model_output["hdit_grid_variance"] / scale.square()).mean()
             loss = loss + grid_loss
             logs = {**(logs or {}), "hdit_grid_loss": grid_loss.detach()}
+        if "hdit_endpoint_grid_totals" in model_output:
+            logs["progress_loss_totals"] = model_output["hdit_endpoint_grid_totals"]
         if "hdit_router_loss" in model_output:
             router_loss = model_output["hdit_router_loss"]
             loss = loss + 0.01 * router_loss

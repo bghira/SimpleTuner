@@ -1128,6 +1128,24 @@ class AnyFlowDistillerTests(unittest.TestCase):
         self.assertEqual(len(model.teacher_timesteps), 2)
         self.assertEqual(model.component.active_adapter, "default")
 
+    def test_onpolicy_model_penalty_follows_forward_cotraining(self):
+        distiller = AnyFlowDistiller(
+            teacher_model=_FlowModel(),
+            config={"model_type": "lora", "stage": "onpolicy", "rollout_step_counts": [2]},
+        )
+        aux = torch.tensor(0.25, requires_grad=True)
+        with (
+            patch.object(distiller, "_meanflow_loss", return_value=torch.tensor(1.0)),
+            patch.object(distiller, "_forward_logs", side_effect=lambda *args: {}),
+            patch.object(distiller, "_onpolicy_generator_loss", return_value=(torch.tensor(2.0), {})),
+        ):
+            for cotrain in (True, False):
+                distiller.config["cotrain_forward"] = cotrain
+                loss, logs = distiller.compute_distill_loss({}, {"anyflow_auxiliary_loss": aux}, torch.tensor(99.0))
+                self.assertEqual(loss.item(), 3.25 if cotrain else 2.0)
+                self.assertEqual("anyflow_auxiliary_loss" in logs, cotrain)
+                self.assertEqual(loss.requires_grad, cotrain)
+
     def test_onpolicy_generator_loss_backpropagates_only_to_student_adapter(self):
         model = _FlowModel()
         distiller = AnyFlowDistiller(

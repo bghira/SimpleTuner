@@ -5,6 +5,11 @@ from argparse import ArgumentTypeError
 from decimal import Decimal
 from ipaddress import ip_address
 
+HDIT_GRID_METRIC_SIZES = (2, 4, 8, 16)
+HDIT_ENDPOINT_GRID_METRICS = (
+    "hdit_endpoint_grid_loss",
+    *(f"hdit_endpoint_grid_loss_{size}px" for size in HDIT_GRID_METRIC_SIZES),
+)
 WORKER_UI_FIELDS = frozenset({"vast_image_tag", "delete_stopped", "worker_removal_text", "worker_removal_acknowledged"})
 WORKER_JSON_INPUTS = ("lycoris_config", "user_prompt_library", "deepspeed_config")
 WORKER_LOG_TAIL_SIZE = 50_000
