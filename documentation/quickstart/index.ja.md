@@ -11,6 +11,10 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 
 - **[Qwen4-35B-A3B](QWEN4.ja.md)** — LoRA を学習し、評価用テキストで検証してから、出力した PEFT アダプターで推論する · [性能を調整する](QWEN4.ja.md#performance-tuning) · [H100・H200 での 8K 学習](QWEN4.ja.md#checkpointing-8k)
 
+## 意思決定モデル
+
+- **[Clef-2](CLEF2.ja.md)** — 共同判定ヘッドまたは Qwen4 バックボーンのアダプターを学習し、評価用レコードを採点します。
+
 ## 画像モデル
 
 ### Flow Matching

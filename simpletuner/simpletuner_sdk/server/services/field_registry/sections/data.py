@@ -3,6 +3,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 from simpletuner.helpers.image_manipulation.nsfw_classifier import DEFAULT_NSFW_CHECK_MODELS_CSV
+from simpletuner.helpers.models.qwen4 import QWEN4_FAMILIES
 
 from ..types import ConfigField, FieldDependency, FieldType, ImportanceLevel, ValidationRule, ValidationRuleType
 
@@ -14,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 
 def model_tokenizer_length(field: ConfigField, model_family: str) -> ConfigField:
-    if model_family != "qwen4":
+    if model_family not in QWEN4_FAMILIES:
         return field
     return replace(
         field,
@@ -23,7 +24,11 @@ def model_tokenizer_length(field: ConfigField, model_family: str) -> ConfigField
         importance=ImportanceLevel.ESSENTIAL,
         order=4,
         placeholder="16384",
-        help_text="Default 16,384 including media. An example over your limit stops training.",
+        help_text=(
+            "Default 16,384 including media. Clef-2 truncates the state to fit the questions."
+            if model_family == "clef2"
+            else "Default 16,384 including media. An example over your limit stops training."
+        ),
         tooltip="A higher limit uses more memory when long examples occur. Shorter batches pad to their longest example.",
         validation_rules=[
             ValidationRule(ValidationRuleType.MIN, value=2, message="A prediction needs at least two tokens"),

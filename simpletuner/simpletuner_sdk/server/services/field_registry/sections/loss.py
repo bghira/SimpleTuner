@@ -1048,7 +1048,8 @@ def register_loss_fields(registry: "FieldRegistry") -> None:
                 name
                 for name, cls in ModelRegistry.model_families().items()
                 if getattr(getattr(cls, "MODEL_TYPE", None), "value", None) == "transformer"
-                and getattr(getattr(cls, "PREDICTION_TYPE", None), "value", None) != "autoregressive_next_token"
+                and getattr(getattr(cls, "PREDICTION_TYPE", None), "value", None)
+                not in ("autoregressive_next_token", "decision")
             ],
             help_text="Train an auxiliary denoising head from an early transformer block.",
             tooltip="The auxiliary head predicts the same diffusion target as the final head and is saved with the adapter.",

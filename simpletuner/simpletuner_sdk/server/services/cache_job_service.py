@@ -13,12 +13,14 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Callable, Dict, Iterator, List, Optional
 
+from simpletuner.helpers.models.qwen4 import QWEN4_FAMILIES
+
 from .dataset_worker import dataset_worker
 
 logger = logging.getLogger(__name__)
 
 # Model families that do not use text embedding caches.
-_NO_TEXT_EMBED_MODELS = frozenset({"qwen4", "heartmula", "omnigen"})
+_NO_TEXT_EMBED_MODELS = frozenset({*QWEN4_FAMILIES, "heartmula", "omnigen"})
 
 
 class CacheType(str, Enum):

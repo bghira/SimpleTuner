@@ -131,6 +131,23 @@ def _compare(rank, size, rendezvous):
                     torch.testing.assert_close(model.eval()(**inputs), expected)
                 model.train()
             dist.barrier()
+
+        # The Clef-2 head uses spans across the entire sequence, including both sides of a shard boundary.
+        reference.zero_grad()
+        model.zero_grad()
+        ids = torch.randint(3, 120, (2, 37))
+        inputs = dict(input_ids=ids, attention_mask=torch.ones_like(ids), hidden_states_only=True)
+        expected = reference(**inputs)
+        actual = wrapped(**inputs)
+        torch.testing.assert_close(actual, expected)
+
+        def score(states):
+            return (states[:, :12].mean(1) * states[:, 12:].mean(1)).sum(-1).mean()
+
+        score(expected).backward()
+        scale_standalone_context_parallel_loss(score(actual), topology).backward()
+        for (name, x), y in zip(reference.named_parameters(), model.parameters(), strict=True):
+            torch.testing.assert_close(x.grad, y.grad, atol=3e-6, rtol=2e-4, msg=lambda msg: f"{name}: {msg}")
     finally:
         dist.destroy_process_group()
 

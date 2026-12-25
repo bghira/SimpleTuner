@@ -64,13 +64,13 @@
     </div>
 
     <!-- Resolution Info -->
-    <div class="list-item-resolution" x-show="!['text_embeds', 'image_embeds', 'audio', 'text'].includes(dataset.dataset_type)">
+    <div class="list-item-resolution" x-show="!['text_embeds', 'image_embeds', 'audio', 'text', 'decision'].includes(dataset.dataset_type)">
         <i class="fas fa-ruler-combined resolution-icon" title="Resolution"></i>
         <span x-text="resolutionSummary(dataset)" :title="dataset.resolution"></span>
     </div>
 
     <!-- Cropping Status -->
-    <div class="list-item-crop" x-show="!['text_embeds', 'image_embeds', 'audio', 'text'].includes(dataset.dataset_type)">
+    <div class="list-item-crop" x-show="!['text_embeds', 'image_embeds', 'audio', 'text', 'decision'].includes(dataset.dataset_type)">
         <span x-show="dataset.crop" class="text-success" title="Cropping enabled">
             <i class="fas fa-crop-alt"></i>
         </span>

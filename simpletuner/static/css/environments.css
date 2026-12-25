@@ -578,16 +578,16 @@ body[data-theme="tron"] #promptLibraryModal .prompt-library-column-heading {
     color: #cffafe !important;
 }
 
-body[data-theme="light"] #promptLibraryModal .modal-dialog,
-body[data-theme="light"] #promptLibraryModal .modal-footer {
+body[data-theme="light"] .environment-modal-backdrop .modal-dialog,
+body[data-theme="light"] .environment-modal-backdrop .modal-footer {
     background: var(--colors-modal-surface) !important;
 }
 
-body[data-theme="light"] #promptLibraryModal .modal-header {
+body[data-theme="light"] .environment-modal-backdrop .modal-header {
     background: var(--colors-modal-header-bg) !important;
 }
 
-body[data-theme="light"] #promptLibraryModal .modal-title {
+body[data-theme="light"] .environment-modal-backdrop .modal-title {
     color: white !important;
 }
 

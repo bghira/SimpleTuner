@@ -78,6 +78,8 @@ Em CUDA com Triton, o treinamento do Qwen4 com a camada de saída BF16 congelada
 
 Use `--dynamo_backend=inductor --dynamo_use_regional_compilation --dynamo_wrapper=cpp` para compilar as camadas repetidas do decodificador do Qwen4. O codificador visual e a camada de saída do modelo de linguagem são executados sem compilação. Se o comprimento das sequências variar entre lotes, ative `--dynamo_dynamic` para reduzir as recompilações. Com o RamTorch, mantenha `--dynamo_fullgraph` desativado para que as funções de pré-carregamento sejam executadas fora dos grafos compilados.
 
+`--model_family=clef2` — Use `--model_type=full` para treinar só a cabeça conjunta ou `--model_type=lora` para treinar adaptadores do Qwen4. Escolha `--lora_type=standard` para PEFT LoRA ou `--lora_type=lycoris` com uma configuração LoKr. Revise o código da versão fixada de `Cloudflare/clef-2` antes de ativar `--trust_remote_code`. [Clef-2](quickstart/CLEF2.pt-BR.md) · [registros de decisão](DATALOADER.pt-BR.md#decision)
+
 ### `--model_flavour`
 
 Seleciona uma variante de checkpoint dentro de `--model_family`. Para `qwen_image`, o padrão é `v2.1` (`Qwen/Qwen-Image-2.1`). Defina explicitamente `v1.0`, `v2.0` ou uma variante `edit-*` existente para treinar uma arquitetura anterior; adapters e caches de embeddings/latentes não são intercambiáveis com 2.1. Veja o [guia do Qwen Image](quickstart/QWEN_IMAGE_2-1.pt-BR.md).
@@ -1130,6 +1132,7 @@ Use nomes de argumentos aceitos pelo pipeline. Objetos aninhados permanecem inta
 
 ### `--evaluation_type`
 
+- Para Clef-2, mantenha `--evaluation_type=none`. Defina `--eval_dataset_id` e um intervalo para medir a perda e a acurácia por registro. Não há geração de texto.
 - Para imagens, `clip` mede a correspondência entre imagens geradas e prompts. Use vários prompts para uma comparação representativa.
 - No Qwen4, `text` informa a acurácia do próximo token, o número de tokens supervisionados e a perplexidade (a exponencial da entropia cruzada média). Use `none` para calcular apenas a perda. Cada token supervisionado recebe o mesmo peso. O preenchimento e os prompts mascarados são excluídos. Os resultados são individuais e agregados. Ative `--eval_dataset_pooling` para ver apenas o agregado.
 - **Agendamento**: Use `--eval_steps_interval` para agendamento por passos ou `--eval_epoch_interval` para agendamento por epocas (fracoes como `0.5` rodam varias vezes por epoca). Se ambos estiverem definidos, o trainer avisa e executa ambos.

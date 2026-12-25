@@ -46,6 +46,12 @@ class Qwen4Context:
         received = collectives.all_to_all_single(send, None, None, self.collective_group)
         return received.movedim(0, 2).flatten(2, 3)
 
+    def gather_hidden(self, hidden, length):
+        # Every rank scores the full schema. DDP combines gradients from the local sequence shards.
+        shards = list(self.gather(hidden.detach(), 1).chunk(self.size, dim=1))
+        shards[self.rank] = hidden
+        return torch.cat(shards, dim=1)[:, :length]
+
     def loss(self, hidden, weight, labels):
         length = hidden.shape[1]
         start = self.rank * length

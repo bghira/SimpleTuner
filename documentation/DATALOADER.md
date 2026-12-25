@@ -59,7 +59,7 @@ Use **Dataset Plan** in `simpletuner config [CONFIG_FILE]` to add, edit, or remo
 
 ### `dataset_type`
 
-- **Values:** `image` | `video` | `audio` | `caption` | `text` | `text_embeds` | `image_embeds` | `conditioning_image_embeds` | `conditioning`
+- **Values:** `image` | `video` | `audio` | `caption` | `text` | `decision` | `text_embeds` | `image_embeds` | `conditioning_image_embeds` | `conditioning`
 - **Description:** `image`, `video`, and `audio` datasets contain primary training samples. `text_embeds` contain the outputs of the text encoder cache, `image_embeds` contain the VAE latents (when a model uses one), and `conditioning_image_embeds` store cached conditioning image embeddings (such as CLIP vision features). When a dataset is marked as `conditioning`, it is possible to pair it to your `image` dataset via [the conditioning_data option](#conditioning_data)
 - **Note:** Text and image embed datasets are defined differently than image datasets are. A text embed dataset stores ONLY the text embed objects. An image dataset stores the training data.
 - **Note:** Don't combine images and video in a **single** dataset. Split them out.
@@ -102,6 +102,42 @@ Import a Hub split once and check the token budget before training. Each `--colu
 simpletuner text import tatsu-lab/alpaca data/chat/train.jsonl --column instruction=instruction --column input=input --column output=output --limit 100
 simpletuner text inspect data/chat --trust-remote-code --context-length 16384
 ```
+
+### `decision`
+
+On the Dataset page, choose **Add decision dataset**. Select a local folder and use **Preview first record** to check the question IDs and labels. SimpleTuner reads all `.jsonl` files recursively. To read a single file, set `record_file` to the relative path of a JSONL file, a JSON array or a Parquet file with nested questions. Keep separate media datasets disabled. No embedding cache is needed.
+
+```json
+[
+  {
+    "id": "tickets",
+    "type": "local",
+    "dataset_type": "decision",
+    "instance_data_dir": "data/tickets",
+    "train_batch_size": 1,
+    "shuffle": true
+  }
+]
+```
+
+Each line holds one text or JSON state. Questions can include `instructions`. Supply at least one target per line. Use a criterion ID for `choice`, a boolean for `noul`, and a zero-based integer for `score`. Unlabelled questions stay in the input. The loss averages labelled questions within each record, then averages records.
+
+```jsonl
+{"state":{"error":"GPU out of memory"},"questions":{"route":{"type":"choice","criteria":{"compute":"GPU issue","storage":"Disk issue"}},"urgent":{"type":"noul","instructions":"Is the job blocked?"}},"targets":{"route":"compute","urgent":true}}
+{"state":"Feature request","questions":{"priority":{"type":"score","criteria":["Low","Medium","High"]}},"targets":{"priority":0}}
+```
+
+Set `shuffle` to `false` to preserve order. The default is `true`. The model truncates the state to fit `--tokenizer_max_length` (default 16,384) and rejects a schema that cannot fit. Keep the files and sampler settings unchanged when resuming.
+
+Reserve a separate decision dataset with `eval_dataset_id`. Only labelled questions contribute to loss and accuracy. The selected dataset stays out of training even when evaluation is off. [Clef-2](quickstart/CLEF2.md)
+
+Add `images` and `videos` as lists of local paths relative to `instance_data_dir`, even in nested JSONL files. Use visible files inside that folder. URLs, symbolic links and parent paths are rejected. The preview checks paths and shows counts. A batch can mix visual and text-only records. Worker copies include the JSONL files and their referenced media.
+
+```jsonl
+{"state":"Inspect the delivery","images":["photos/box.jpg"],"videos":["clips/drop.mp4"],"media_kwargs":{"fps":2},"questions":{"damaged":{"type":"noul"}},"targets":{"damaged":true}}
+```
+
+Use `media_kwargs.fps` or `media_kwargs.num_frames` to limit video sampling. Set `do_sample_frames` to `false` to use all frames. `images_kwargs` and `videos_kwargs` support `size` and `do_resize` inside `media_kwargs`. Video decoding requires TorchCodec and compatible FFmpeg libraries. Media and questions must fit `--tokenizer_max_length` together. Keep referenced files unchanged when resuming.
 
 ### `caption_file_extensions`
 
@@ -152,7 +188,7 @@ For local caption discovery, the generated output directory must be outside the 
 
 For image and video datasets, a single positive integer applies to every resolution. To use a smaller batch at higher resolutions, pair `"resolution": [512, 1024]` with `"train_batch_size": [8, 2]`. This gives 8 samples at 512 and 2 at 1024. The lists must have the same length and order. Count repeated resolutions before deduplication and give them the same batch size. In the WebUI, enter `8, 2` under **Sampling → Batch Size**.
 
-- **Training behavior:** Independently sampled primary datasets (`image`, `video`, `audio`, `caption`, `text`) use the resolved value as their training microbatch size. `conditioning` is paired auxiliary data; its resolved value can still size metadata buckets, but it does not create an independent training microbatch or contribute separately to optimizer-update sample accounting.
+- **Training behavior:** Independently sampled primary datasets (`image`, `video`, `audio`, `caption`, `text`, `decision`) use the resolved value as their training microbatch size. `conditioning` is paired auxiliary data; its resolved value can still size metadata buckets, but it does not create an independent training microbatch or contribute separately to optimizer-update sample accounting.
 - **Description:** Overrides the global `--train_batch_size` for this dataset. For primary datasets, the resolved value controls sampler microbatch size, bucket sizing, and instantaneous sample count whenever selected. For `conditioning`, it only affects metadata and bucket preparation. Leave unset to use the global value.
 - **Gradient accumulation:** An accumulation window can select datasets with different resolved microbatch sizes. The optimizer update's global sample total is the sum of the actual local microbatch sizes across every accumulation microstep and data-parallel rank; a selected dataset without an override uses the global default on that rank.
 - **Global reference:** Trainer-level learning-rate scaling and other static configuration or reporting that require one fixed batch size continue to use the global `--train_batch_size`. Therefore, the usual global/effective batch-size formula is a configured reference when dataset overrides are mixed, not an exact sample count for every optimizer update.

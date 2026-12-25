@@ -93,6 +93,7 @@ SimpleTunerは以下のモデルファミリーをサポートしています。
 | **Auraflow** | 6B | Apache-2.0 | 可 |
 | **Boogu-Image** | 未指定 | Apache-2.0 | 可 |
 | **Chroma 1** | 8.9B | Apache-2.0 | 可 |
+| **[Clef-2](/documentation/quickstart/CLEF2.ja.md)** | 35B + 20.5B PLE + 109M | Apache-2.0 | 可 |
 | **Cosmos2** | 2B-14B | NVIDIA Open Model License | 可 |
 | **Cosmos3** | 16B-65B | OpenMDW-1.1 | 可 |
 | **DeepFloyd IF** | 0.4B-4.3B stages | DeepFloyd IF License | Abandonware |
@@ -189,6 +190,7 @@ SimpleTunerは以下のモデルファミリーをサポートしています。
 - **[Cosmos2ガイド](/documentation/quickstart/COSMOS2IMAGE.md)** - マルチモーダル画像生成
 - **[OmniGenガイド](/documentation/quickstart/OMNIGEN.md)** - 統合画像生成モデル
 - **[Qwen4 LoRA](/documentation/quickstart/QWEN4.ja.md)** — LoRA を学習し、評価用テキストで検証してから、出力した PEFT アダプターで推論する
+- **[Clef-2](/documentation/quickstart/CLEF2.ja.md)** — 共同判定ヘッドまたは Qwen4 バックボーンのアダプターを学習し、評価用レコードを採点します。
 - **[Qwen Imageガイド](/documentation/quickstart/QWEN_IMAGE.md)** - 20Bパラメータ大規模トレーニング
 - **[Stable Cascade Stage Cガイド](/documentation/quickstart/STABLE_CASCADE_C.ja.md)** - 結合されたprior+decoder検証を備えたPrior LoRA
 - **[Kandinsky 5.0 Imageガイド](/documentation/quickstart/KANDINSKY5_IMAGE.md)** - Qwen2.5-VL + Flux VAEを使用した画像生成
