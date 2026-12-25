@@ -303,7 +303,7 @@ class EMAModel:
         return ema_model
 
     def save_pretrained(self, path, max_shard_size: str = "10GB", *, source_parameters=None):
-        """Export inference weights. Supply the live inference parameters when training tracks extra heads."""
+        """Match EMA weights by parameter name and identity when supplied. Otherwise both orders must agree."""
         if self.model_cls is None:
             raise ValueError("`save_pretrained` can only be used if `model_cls` was defined at __init__.")
 

@@ -432,6 +432,32 @@ class HDiTPlusTests(unittest.TestCase):
                 loss.backward()
                 self.assertGreater(family.model.coarse[0].attention.to_q.weight.grad.abs().sum().item(), 0)
 
+    def test_ema_export_matches_late_registered_time_embedding_by_name(self):
+        family = HDiTPlus.__new__(HDiTPlus)
+        family.config = SimpleNamespace(model_type="full", controlnet=False, use_ema=True, validation_using_datasets=False)
+        family.accelerator = Accelerator(cpu=True)
+        model = family.model = HDiTPlusTransformer2DModel(
+            width_multiplier=3, local_depth=1, coarse_depth=1, base_widths=(64, 64, 192)
+        )
+        # Simulate adding conditioning after loading. The constructor builds it before the encoder.
+        embedding = model.time_embed
+        del model.time_embed
+        model.time_embed = embedding
+        ema = EMAModel(
+            family.config, family.accelerator, model.parameters(), model_cls=type(model), model_config=model.config
+        )
+        expected = {name: param.detach().clone() for name, param in model.named_parameters()}
+        with torch.no_grad():
+            model.time_embed.linear_1.weight.add_(1)
+
+        manager = SaveHookManager(family.config, family, ema, family.accelerator, use_deepspeed_optimizer=False)
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "checkpoint-1"
+            output.mkdir()
+            manager._save_full_model([model], [model.state_dict()], str(output), distributed_type=DistributedType.NO)
+            exported = type(model).from_pretrained(output / manager.ema_model_subdir)
+            torch.testing.assert_close(dict(exported.named_parameters()), expected, rtol=0, atol=0)
+
     def test_looped_checkpoint_resume_and_ema_export(self):
         manager = SaveHookManager.__new__(SaveHookManager)
         manager.denoiser_class = HDiTPlusTransformer2DModel
