@@ -531,6 +531,86 @@ Também recarregamos os dois adaptadores de cenas com o script SDPA da seção 6
 
 </details>
 
+<a id="checkpointing-8k"></a>
+
+**8K em BF16 com uma GPU.** Em uma H100 de 80 GB, economize VRAM guardando na CPU as entradas usadas pelo checkpointing. Em uma H200 de 141 GB, aplicar checkpointing a três de cada oito camadas aumentou a vazão em **19,2%** em relação ao uso em todas as camadas. O pico de memória alocada subiu **53,29 GiB**.
+
+<details markdown="1">
+<summary>Escolha uma estratégia de checkpointing para 8.192 tokens</summary>
+
+Medimos diretamente o modelo de treino do Qwen4 com um trecho de 8.192 tokens do [WikiText-2](https://huggingface.co/datasets/Salesforce/wikitext/tree/b08601e04326c79dfdd32d625aee71d232d685c3/wikitext-2-raw-v1) por atualização. Usamos LoRA em BF16 (rank e alfa 8), AdamW fundido e compilação regional do Inductor com `kohaku-fa-auto`. Após três atualizações de aquecimento, cronometramos 16 atualizações consecutivas com trechos diferentes. As tabelas mostram o tempo médio por atualização, o total de tokens de entrada dividido pelo tempo decorrido e os picos de memória do PyTorch. Excluímos carregamento, compilação, avaliação e salvamento.
+
+| GPU e checkpointing | ms/atualização | Tokens de entrada/s | Alocada (GiB) | Reservada (GiB) |
+| --- | ---: | ---: | ---: | ---: |
+| H100 · `unsloth`, todas as camadas | 1.321,4 | 6.199 | 70,72 | 71,90 |
+| H200 · `torch`, todas as camadas | 1.012,8 | 8.088 | 79,43 | 79,77 |
+| H200 · `torch`, as 3 primeiras de cada 8 camadas | 849,7 | 9.641 | 132,72 | 132,99 |
+
+Para **uma H200**, incorpore estes campos à configuração da seção 4. Use um novo diretório de saída e exemplos longos o suficiente para preencher o contexto.
+
+```json
+{
+  "lora_rank": 8,
+  "lora_alpha": 8,
+  "tokenizer_max_length": 8192,
+  "attention_mechanism": "kohaku-fa-auto",
+  "ramtorch": true,
+  "ramtorch_target_modules": "model.language_model.layers.*",
+  "ramtorch_transformer_percent": 0,
+  "musubi_blocks_to_swap": 0,
+  "gradient_checkpointing": true,
+  "gradient_checkpointing_backend": "torch",
+  "gradient_checkpointing_interval": 3,
+  "gradient_checkpointing_segment_stride": 8,
+  "dynamo_backend": "inductor",
+  "dynamo_use_regional_compilation": true,
+  "dynamo_fullgraph": true,
+  "dynamo_wrapper": "cpp"
+}
+```
+
+Para **uma H100**, defina `gradient_checkpointing_backend` como `unsloth` e remova `gradient_checkpointing_interval` e `gradient_checkpointing_segment_stride`. Assim, o próprio SimpleTuner transfere as ativações para a CPU. Na H200, se faltar memória com a estratégia de 3 a cada 8 camadas, remova os mesmos dois campos e mantenha `torch`.
+
+**Por que três a cada oito?** O Qwen4 usa atenção indexada a cada quatro camadas. Com checkpointing nas camadas 1–3, 9–11 e assim por diante, o modelo recalcula 15 das 40 camadas e mantém as ativações de todas as camadas de atenção indexada. Em um perfil separado, o número de lançamentos de kernels permaneceu em 4.558 na passagem direta e caiu de 7.572 para 4.507 na retropropagação.
+
+**Qual foi o ganho com a compilação regional?** Em outro teste na H200 com os pesos do adaptador fixos e checkpointing em todas as camadas, a mediana de oito atualizações caiu de 1.863 ms no modo eager para 1.005 ms com a compilação regional. A estratégia de 3 a cada 8 camadas esgotou a memória no modo eager. Veja [outras estratégias testadas com SDPA nativo](../experimental/SEGMENTED_CHECKPOINTING.pt-BR.md#qwen4).
+
+**Quais tensores são transferidos?** A tabela congelada de n-gramas de 38,15 GiB fica na CPU. Em 8K, a camada 2 lê 32 MiB de linhas na passagem direta e as lê de novo no recálculo. Os demais pesos do decodificador ficam na GPU. As transferências maiores na H100 trazem de volta as entradas das camadas salvas para a retropropagação. O Dynamo não registrou quebras de grafo nas regiões compiladas do decodificador, incluindo a consulta na CPU.
+
+Usamos PyTorch 2.15.0+cu132, Transformers 5.27.1 e PEFT 0.22.0 com `TORCH_BLAS_PREFER_CUBLASLT=1` e `PYTORCH_ALLOC_CONF=expandable_segments:True`.
+
+</details>
+
+<details markdown="1">
+<summary>Teste a pré-busca, o recálculo seletivo ou a transferência de ativações intermediárias para a CPU</summary>
+
+**Configurações do treinador.** Estas opções exigem as [mudanças nas ativações do Qwen4](https://github.com/bghira/SimpleTuner/pull/4035). Comece com a configuração acima para sua GPU. Com o código integrado ao modelo, cronometramos mais 16 atualizações por configuração. Ao iniciar, o treinador testa a pré-busca e a mantém se o tempo total das passagens de ida e volta cair mais de 2%.
+
+- **H100.** Defina `gradient_checkpointing_offload_prefetch` como `true`. A vazão subiu de 6.126 para 7.179 tokens de entrada/s com 70,72 GiB alocados. Se houver VRAM disponível, experimente `4` em `qwen4_keep_indexed_layers`. Com `5`, medimos 7.285 tokens/s e 77,27 GiB reservados, com pouca margem livre.
+- **H200, maior vazão.** Remova `gradient_checkpointing_interval` e `gradient_checkpointing_segment_stride`. Defina `gradient_checkpointing` como `false`, `qwen4_gdn_budget_layers` como `20` e `qwen4_gdn_memory_budget` como `0.60`. Medimos 10.041 tokens/s com 133,11 GiB alocados, ante 9.666 tokens/s com checkpointing em 3 de cada 8 camadas.
+- **H200, menos VRAM.** Mantenha o esquema de 3 a cada 8 camadas. Defina `qwen4_offload_intermediate_layers` como `36` e `gradient_checkpointing_offload_prefetch` como `true`. Transferir algumas ativações entre segmentos para a CPU reduziu o pico de memória alocada de 132,72 para 124,47 GiB com 9.538 tokens/s.
+
+**Experimentos originais.** A tabela mostra as 16 atualizações medidas com cada protótipo original. Agora o treinador deixa o PyTorch reutilizar memória no fluxo CUDA que consome os dados, o que permite variar o tamanho dos buffers de restauração.
+
+| GPU e protótipo | ms/atualização | Tokens de entrada/s | Alocada (GiB) | Reservada (GiB) |
+| --- | ---: | ---: | ---: | ---: |
+| H100 · Pré-busca das entradas de checkpointing | 1.143,2 | 7.166 | 70,72 | 73,93 |
+| H100 · Pré-busca e ativações salvas de 4 camadas | 1.109,0 | 7.387 | 74,96 | 77,84 |
+| H100 · Dois buffers de restauração e ativações salvas de 5 camadas | 1.094,4 | 7.485 | 76,81 | 77,86 |
+| H200 · Orçamento de memória em 20 camadas de Gated DeltaNet | 818,6 | 10.007 | 133,11 | 133,40 |
+
+**H100.** Com um identificador estável para cada ponto de checkpointing, o SimpleTuner aprendeu qual entrada buscar em seguida. Em um perfil separado, a parcela do tempo de transferência de volta à GPU que coincidiu com o processamento na GPU passou de 0% para **93,3%**. Foram 38 transferências de 256 MiB cada (9,5 GiB). As duas execuções lançaram 12.132 kernels. Só a pré-busca aumentou a vazão em **15,6%** com o mesmo pico de memória alocada.
+
+Mantivemos as ativações das camadas de atenção indexada 28, 32, 36 e 40. Outro protótipo incluiu a camada 24 e alternou entre dois buffers na GPU ao restaurar as entradas. Essa versão superou a vazão de referência da H100 em **20,7%**. Em oito atualizações nas mesmas condições, a reutilização dos buffers eliminou 16 novas tentativas de alocação. Incluir uma sexta camada esgotou a memória.
+
+**H200.** Desativamos o checkpointing de camadas inteiras e deixamos o Inductor escolher quais tensores intermediários recalcular em 20 camadas de Gated DeltaNet. Com um [orçamento regional de memória para ativações](https://github.com/pytorch/pytorch/blob/v2.15.0/torch/autograd/graph.py#L574-L644) de `0.60`, os tensores intermediários salvos por camada afetada passaram de 3.105 para 671 MiB. A vazão aumentou **3,8%** em relação à estratégia de 3 a cada 8 camadas.
+
+Outro protótipo na H200 manteve a estratégia de 3 a cada 8 camadas e transferiu algumas ativações de MoE e Gated DeltaNet para a CPU. Na comparação com as mesmas oito entradas, o pico de memória alocada caiu **8,06 GiB** e a mediana do tempo por atualização subiu de 841 para 849 ms.
+
+Fixamos os pesos do adaptador e comparamos cada variante com o checkpointing em todas as camadas na mesma GPU. A perda coincidiu nas oito entradas. Os gradientes variaram ligeiramente. Antes de um treino mais longo, compare a perda em dados reservados e os textos gerados com seus próprios exemplos.
+
+</details>
+
 **Testes com contexto longo.** As tabelas mostram **tokens de entrada/s somados em todas as GPUs** e **pico de memória em GiB na GPU de maior consumo**. Os testes curtos de LoRA de rank 8 usaram texto sintético repetido. Use-os como ponto de partida e meça a velocidade e a perda em dados reservados do seu conjunto. A seção 9 usa outro teste, com rank 16.
 
 <details markdown="1">
@@ -703,13 +783,13 @@ O treino sempre usa estado em FP32. A quantização apenas dos pesos para INT8 p
 </details>
 
 <details markdown="1">
-<summary>Como reproduzir e interpretar as medições</summary>
+<summary>Como reproduzir os testes de contexto longo com SDPA nativo</summary>
 
 Os testes usaram `Qwen/Qwen4-35B-A3B`, cálculo BF16, LoRA com rank e alfa 8, AdamW, SDPA nativo do PyTorch, um exemplo por réplica e um passo de acumulação. Usamos checkpointing completo das ativações salvo indicação em contrário. Os exemplos repetem um trecho curto até atingir o comprimento exato. 32K equivale a 32.768 tokens, incluindo o prompt.
 
 **Hardware e software dos testes de contexto longo** · H100 80 GB · H200 141 GB · PyTorch 2.15.0+cu132 · Transformers 5.27.1 · PEFT 0.22.0
 
-Os exemplos desta seção definem `attention_mechanism` como `diffusers` para medir sempre o SDPA nativo. Com CP, `kohaku-fa-auto` também seleciona o SDPA nativo. A comparação entre treinadores em 8K da seção 9 usa seleção automática de CuTe.
+Os exemplos de contexto longo definem `attention_mechanism` como `diffusers` para medir sempre o SDPA nativo. Com CP, `kohaku-fa-auto` também seleciona o SDPA nativo. A comparação entre treinadores em 8K da seção 9 usa seleção automática de CuTe.
 
 Descarte o primeiro passo e divida o total de tokens de entrada pelo tempo total dos passos medidos. Conte cada sequência apenas uma vez entre os processos de CP. Medimos mais dois ou três passos e coletamos o uso de memória a cada um ou dois segundos. Picos breves podem ser maiores. Excluímos carregamento, salvamento e avaliação. Repita com exemplos reais, pois o texto influencia a seleção dos especialistas.
 

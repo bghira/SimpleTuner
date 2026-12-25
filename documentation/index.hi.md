@@ -113,7 +113,7 @@
 
 | प्रकार | मॉडल |
 |------|--------|
-| **भाषा मॉडल** | [Qwen4-35B-A3B](quickstart/QWEN4.hi.md) · [प्रदर्शन सुधारें](quickstart/QWEN4.hi.md#performance-tuning) |
+| **भाषा मॉडल** | [Qwen4-35B-A3B](quickstart/QWEN4.hi.md) · [प्रदर्शन सुधारें](quickstart/QWEN4.hi.md#performance-tuning) · [H100 और H200 पर 8K प्रशिक्षण](quickstart/QWEN4.hi.md#checkpointing-8k) · [चेकपॉइंटिंग के बेंचमार्क](experimental/SEGMENTED_CHECKPOINTING.hi.md#qwen4) |
 | **छवि** | [HDiT+](quickstart/HDIT_PLUS.hi.md), [MiniMax H3 Image](quickstart/MINIMAX_H3.md), Flux.1/2, [FLUX.3 Image Klein](quickstart/FLUX3_IMAGE.hi.md), [MOSS-Image](quickstart/MOSS_IMAGE.hi.md), SD3, SDXL, Chroma, Auraflow, PixArt, Sana, Lumina2, HiDream, और अधिक |
 | **वीडियो** | Wan, LTX Video, Hunyuan Video, Kandinsky 5, [Kandinsky 6](quickstart/KANDINSKY6_VIDEO.hi.md), LongCat |
 | **ऑडियो** | ACE-Step |

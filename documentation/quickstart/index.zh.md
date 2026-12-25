@@ -9,7 +9,7 @@
 
 ## 语言模型
 
-- **[Qwen4-35B-A3B](QWEN4.zh.md)** — 微调 LoRA，评估留出的文本，并用导出的 PEFT 适配器进行推理 · [性能调优](QWEN4.zh.md#performance-tuning)
+- **[Qwen4-35B-A3B](QWEN4.zh.md)** — 微调 LoRA，评估留出的文本，并用导出的 PEFT 适配器进行推理 · [性能调优](QWEN4.zh.md#performance-tuning) · [H100 和 H200 上的 8K 训练](QWEN4.zh.md#checkpointing-8k)
 
 ## 图像模型
 

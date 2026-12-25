@@ -9,7 +9,7 @@ Guias passo a passo para treinar cada arquitetura de modelo suportada.
 
 ## Modelos de linguagem
 
-- **[Qwen4-35B-A3B](QWEN4.pt-BR.md)** — Treine uma LoRA, avalie textos reservados e faça inferência com o adaptador PEFT exportado · [Otimize o desempenho](QWEN4.pt-BR.md#performance-tuning)
+- **[Qwen4-35B-A3B](QWEN4.pt-BR.md)** — Treine uma LoRA, avalie textos reservados e faça inferência com o adaptador PEFT exportado · [Otimize o desempenho](QWEN4.pt-BR.md#performance-tuning) · [8K em H100 e H200](QWEN4.pt-BR.md#checkpointing-8k)
 
 ## Modelos de Imagem
 

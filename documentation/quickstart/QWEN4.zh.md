@@ -531,6 +531,86 @@ INT8 也有前期量化开销。在 RTX A6000 上，计入加载、量化、保�
 
 </details>
 
+<a id="checkpointing-8k"></a>
+
+**单卡 8K BF16 训练。** 在 H100 80 GB 上，把用于重算的层输入卸载到 CPU 可节省显存。在 H200 141 GB 上，将逐层检查点改为每 8 层只对其中 3 层设置检查点，吞吐量提高了 **19.2%**，已分配显存的峰值增加了 **53.29 GiB**。
+
+<details markdown="1">
+<summary>为 8,192 个 token 选择检查点策略</summary>
+
+我们直接测量了 Qwen4 训练模型，每次更新使用一段来自 [WikiText-2](https://huggingface.co/datasets/Salesforce/wikitext/tree/b08601e04326c79dfdd32d625aee71d232d685c3/wikitext-2-raw-v1) 的文本，长度为 8,192 个 token。测试使用 BF16 LoRA（秩和 alpha 均为 8）、融合版 AdamW、`kohaku-fa-auto` 和 Inductor 区域编译。预热 3 次后，用不同的文本连续测量 16 次更新。表中列出每次更新的平均耗时、输入 token 总数除以总耗时得到的吞吐量，以及 PyTorch 的显存峰值。计时不包括加载、编译、评估和保存。
+
+| GPU 和检查点策略 | 毫秒/更新 | 输入 token/s | 已分配 (GiB) | 已预留 (GiB) |
+| --- | ---: | ---: | ---: | ---: |
+| H100 · `unsloth`，逐层 | 1,321.4 | 6,199 | 70.72 | 71.90 |
+| H200 · `torch`，逐层 | 1,012.8 | 8,088 | 79.43 | 79.77 |
+| H200 · `torch`，每 8 层中的前 3 层 | 849.7 | 9,641 | 132.72 | 132.99 |
+
+使用**一张 H200** 时，将以下字段合并到第 4 节的配置中。请使用新的输出目录，并选择足以填满上下文的长样本。
+
+```json
+{
+  "lora_rank": 8,
+  "lora_alpha": 8,
+  "tokenizer_max_length": 8192,
+  "attention_mechanism": "kohaku-fa-auto",
+  "ramtorch": true,
+  "ramtorch_target_modules": "model.language_model.layers.*",
+  "ramtorch_transformer_percent": 0,
+  "musubi_blocks_to_swap": 0,
+  "gradient_checkpointing": true,
+  "gradient_checkpointing_backend": "torch",
+  "gradient_checkpointing_interval": 3,
+  "gradient_checkpointing_segment_stride": 8,
+  "dynamo_backend": "inductor",
+  "dynamo_use_regional_compilation": true,
+  "dynamo_fullgraph": true,
+  "dynamo_wrapper": "cpp"
+}
+```
+
+使用**一张 H100** 时，将 `gradient_checkpointing_backend` 设为 `unsloth`，并删除 `gradient_checkpointing_interval` 和 `gradient_checkpointing_segment_stride`。这样会启用 SimpleTuner 自带的 CPU 卸载功能。如果在 H200 上每 8 层选 3 层仍然显存不足，也可以删除这两个字段，后端保留 `torch`。
+
+**为什么每 8 层选 3 层？** Qwen4 每隔 4 层使用一次索引注意力。给第 1–3 层、第 9–11 层等设置检查点，只需重算 40 层中的 15 层，还能保留所有索引注意力层的激活值。单独采集的性能跟踪记录显示，前向传播的内核启动次数保持在 4,558 次，反向传播则从 7,572 次降到 4,507 次。
+
+**区域编译能带来多大提升？** 我们在 H200 上另做了一组测试，固定适配器权重，逐层设置检查点。8 次更新的耗时中位数从 eager 模式的 1,863 毫秒降至区域编译后的 1,005 毫秒。在 eager 模式下，每 8 层选 3 层会耗尽显存。另见[使用原生 SDPA 测试的其他策略](../experimental/SEGMENTED_CHECKPOINTING.zh.md#qwen4)。
+
+**传输的是哪些张量？** 冻结的 n-gram 表（38.15 GiB）常驻 CPU。上下文为 8K 时，第 2 层在前向传播和重算时各读取 32 MiB 的行数据。解码器的其他权重常驻 GPU。H100 上的大量传输发生在反向传播时，需要把之前保存的层输入传回 GPU。在编译过的解码器区域中，包括在 CPU 上查表的部分，Dynamo 没有记录到计算图中断。
+
+测试使用 PyTorch 2.15.0+cu132、Transformers 5.27.1 和 PEFT 0.22.0，设置了 `TORCH_BLAS_PREFER_CUBLASLT=1` 和 `PYTORCH_ALLOC_CONF=expandable_segments:True`。
+
+</details>
+
+<details markdown="1">
+<summary>尝试预取、选择性重算或卸载中间激活值</summary>
+
+**训练器设置。** 这些选项需要 [Qwen4 激活值管理改动](https://github.com/bghira/SimpleTuner/pull/4035)。从上文对应 GPU 的配置开始修改。将改动集成到模型后，我们又为每种配置计时了 16 次更新。训练器启动时会测试预取功能，只有前向和反向传播的总耗时减少超过 2% 时才会继续使用预取。
+
+- **H100。** 将 `gradient_checkpointing_offload_prefetch` 设为 `true`。在已分配显存保持为 70.72 GiB 的情况下，吞吐量从每秒 6,126 个输入 token 提高到 7,179 个。显存充足时，可尝试将 `qwen4_keep_indexed_layers` 设为 `4`。设为 `5` 时达到 7,285 token/s，但预留显存达到 77.27 GiB，剩余空间很小。
+- **H200，优先考虑吞吐量。** 删除 `gradient_checkpointing_interval` 和 `gradient_checkpointing_segment_stride`。将 `gradient_checkpointing` 设为 `false`，将 `qwen4_gdn_budget_layers` 设为 `20`，将 `qwen4_gdn_memory_budget` 设为 `0.60`。已分配显存为 133.11 GiB，吞吐量从每 8 层选 3 层时的 9,666 token/s 提高到 10,041 token/s。
+- **H200，优先节省显存。** 保持每 8 层选 3 层。将 `qwen4_offload_intermediate_layers` 设为 `36`，将 `gradient_checkpointing_offload_prefetch` 设为 `true`。将检查点分段之间的部分激活值卸载到 CPU 后，已分配显存峰值从 132.72 GiB 降至 124.47 GiB，吞吐量为 9,538 token/s。
+
+**早期实验。** 下表列出每个原型更新 16 次的结果。现在训练器让 PyTorch 在使用数据的 CUDA 流上复用显存，以便根据张量大小调整恢复缓冲区。
+
+| GPU 和实验方案 | 毫秒/更新 | 输入 token/s | 已分配 (GiB) | 已预留 (GiB) |
+| --- | ---: | ---: | ---: | ---: |
+| H100 · 预取检查点输入 | 1,143.2 | 7,166 | 70.72 | 73.93 |
+| H100 · 预取并保留 4 层的激活值 | 1,109.0 | 7,387 | 74.96 | 77.84 |
+| H100 · 交替使用两个恢复缓冲区，保留 5 层的激活值 | 1,094.4 | 7,485 | 76.81 | 77.86 |
+| H200 · 为 20 个 Gated DeltaNet 层设置内存预算 | 818.6 | 10,007 | 133.11 | 133.40 |
+
+**H100。** 为每个检查点分配固定标识后，SimpleTuner 就能学会下一步该预取哪个输入。在单独的性能跟踪中，传回 GPU 的 38 次数据传输每次为 256 MiB（共 9.5 GiB），其中与 GPU 计算重叠的时间占比从 0% 升至 **93.3%**。两次测试都启动了 12,132 个内核。仅启用预取就将吞吐量提高了 **15.6%**，已分配显存的峰值保持不变。
+
+我们保留了第 28、32、36 和 40 层这 4 个索引注意力层的激活值。另一个原型还保留了第 24 层的激活值，并交替使用两个 GPU 缓冲区恢复输入。该版本的吞吐量比 H100 基线高 **20.7%**。在相同条件下进行的 8 次更新中，重用缓冲区使显存分配重试次数从 16 次降至 0 次。再保留第 6 个索引注意力层就会耗尽显存。
+
+**H200。** 我们关闭了整层检查点，让 Inductor 决定在 20 个 Gated DeltaNet 层内重算哪些中间张量。将[区域激活值内存预算](https://github.com/pytorch/pytorch/blob/v2.15.0/torch/autograd/graph.py#L574-L644)设为 `0.60` 后，每个目标层保存的中间张量从 3,105 MiB 降至 671 MiB。与每 8 层选 3 层的策略相比，吞吐量提高了 **3.8%**。
+
+另一个 H200 原型保持每 8 层选 3 层的策略，将部分 MoE 和 Gated DeltaNet 激活值卸载到 CPU。在相同的 8 个输入上，已分配显存的峰值降低了 **8.06 GiB**，每次更新的耗时中位数从 841 毫秒增至 849 毫秒。
+
+我们另行固定适配器权重进行了检查。在全部 8 个输入上，各方案的损失都与同一 GPU 上逐层设置检查点时的损失一致。梯度仍有细微差异。开始长时间训练前，请用自己的数据比较留出集损失和生成效果。
+
+</details>
+
 **长上下文基准测试。** 表中给出**所有 GPU 合计的输入 token/s** 和**显存占用最高的 GPU 的峰值（GiB）**。这些短测使用秩为 8 的 LoRA 和重复的合成文本。可据此选择初始配置，然后用自己的数据测量速度和留出集损失。第 9 节另用秩为 16 的基准测试。
 
 <details markdown="1">
@@ -703,13 +783,13 @@ INT8 测试设置了 `base_model_precision` = `int8-torchao` 和 `quantize_via` 
 </details>
 
 <details markdown="1">
-<summary>如何复现和解读这些数据</summary>
+<summary>如何复现使用原生 SDPA 的长上下文基准测试</summary>
 
 计时测试使用 `Qwen/Qwen4-35B-A3B`、BF16 计算、秩和 alpha 均为 8 的 LoRA、AdamW 和 PyTorch 原生 SDPA。每个副本处理 1 个样本，梯度累积步数为 1。除非另有说明，均采用完整激活检查点。样本重复一小段文字以达到准确的输入长度。32K 表示含提示词在内的 32,768 个 token。
 
 **长上下文测试的软硬件环境** · H100 80 GB · H200 141 GB · PyTorch 2.15.0+cu132 · Transformers 5.27.1 · PEFT 0.22.0
 
-本节示例将 `attention_mechanism` 设为 `diffusers`，统一使用原生 SDPA 测速。在 CP 模式下，`kohaku-fa-auto` 也会选择原生 SDPA。第 9 节的 8K 训练器对比单独使用 CuTe 自动调度。
+长上下文示例将 `attention_mechanism` 设为 `diffusers`，统一使用原生 SDPA 测速。在 CP 模式下，`kohaku-fa-auto` 也会选择原生 SDPA。第 9 节的 8K 训练器对比单独使用 CuTe 自动调度。
 
 跳过第一步，用后续计时步的输入 token 总数除以这些步的总耗时。跨 CP 进程的同一条序列只计一次。我们记录了后续 2 或 3 步，每隔 1 或 2 秒采样一次显存，短时峰值可能更高。耗时不含加载、保存和评估。文本会影响专家路由，请用真实样本复测。
 
