@@ -188,7 +188,7 @@
                                               :aria-label="'Training progress for ' + (job.config_name || job.job_id)"
                                               :aria-valuenow="percent" :title="percent + '% complete'"
                                               :style="{'--progress': percent + '%'}">
-                                            <span x-show="job.status === 'running'" x-text="Math.round(percent) + '%'"></span>
+                                            <span x-show="job.status === 'running'" x-text="Math.floor(percent) + '%'"></span>
                                             <i class="fas" x-show="job.status !== 'running'" aria-hidden="true"
                                                :class="job.status === 'approval' ? 'fa-user-clock' : statusIcon(job.status)"></i>
                                         </span>
@@ -229,7 +229,7 @@
                                     <circle r="41" cx="50" cy="50" stroke="currentColor" stroke-width="4" stroke-linecap="round"
                                             pathLength="100" :stroke-dasharray="trainingPercent(selectedJob) + ' 100'" transform="rotate(-90 50 50)"/>
                                 </svg>
-                                <strong x-text="Math.round(trainingPercent(selectedJob)) + '%'"></strong>
+                                <strong x-text="trainingPercent(selectedJob) + '%'"></strong>
                                 <small x-show="selectedProgress?.total_steps"
                                        x-text="selectedProgress?.step?.toLocaleString() + ' of ' + selectedProgress?.total_steps?.toLocaleString()"></small>
                             </div>

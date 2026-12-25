@@ -2767,15 +2767,15 @@ class TrainingProgressRestoreTestCase(_TrainingWorkerFixture, WebUITestCase):
                 group={"worker_providers": ["vast"]} if status == "completed" else None,
             )
 
-        def report(step):
+        def report(**payload):
             requests.post(
                 f"{self.base_url}/api/workers/job/circle-running/status",
-                json={"progress": {"current": step, "total": 200}},
+                json=payload,
                 headers={"X-Worker-Token": "circle-running-token"},
                 timeout=10,
             ).raise_for_status()
 
-        report(50)
+        report(progress={"current": 50, "total": 200})
 
         def scenario(driver, _):
             driver.get(f"{self.base_url}/web/trainer#job_queue")
@@ -2784,7 +2784,7 @@ class TrainingProgressRestoreTestCase(_TrainingWorkerFixture, WebUITestCase):
             wait.until(EC.visibility_of_element_located(meter))
             self.dismiss_onboarding(driver)
             wait.until(EC.text_to_be_present_in_element_attribute(meter, "aria-valuenow", "25"))
-            report(125)
+            report(progress={"current": 125, "total": 200})
             wait.until(EC.text_to_be_present_in_element_attribute(meter, "aria-valuenow", "62.5"))
             panel = driver.find_element(By.CSS_SELECTOR, "#job-queue-tab-content > .card")
             self.assertTrue(panel.find_element(By.CLASS_NAME, "job-queue-filters").is_displayed())
@@ -2798,6 +2798,11 @@ class TrainingProgressRestoreTestCase(_TrainingWorkerFixture, WebUITestCase):
                 [bar.get_attribute("aria-valuenow") for bar in queue.find_elements(By.CSS_SELECTOR, '[role="progressbar"]')],
                 ["0", "62.5", "100"],
             )
+            report(progress={"current": 49999, "total": 50000})
+            wait.until(EC.text_to_be_present_in_element_attribute(meter, "aria-valuenow", "99.99"))
+            self.assertEqual(driver.find_element(*meter).text, "99%")
+            card = (By.CSS_SELECTOR, '.training-run[aria-label="circle-running"]')
+            wait.until(EC.text_to_be_present_in_element(card, "99.99%"))
             (stop,) = queue.find_elements(By.CSS_SELECTOR, 'button[aria-label="Stop training run"]')
             for width in (1280, 390):
                 driver.set_window_size(width, 950)
@@ -2823,8 +2828,12 @@ class TrainingProgressRestoreTestCase(_TrainingWorkerFixture, WebUITestCase):
             details = (By.CSS_SELECTOR, ".job-details-body")
             wait.until(EC.text_to_be_present_in_element(details, "Vast.ai"))
             self.assertIn("GPU worker", driver.find_element(*details).text)
+            report(status="completed")
+            report(status="completed")  # Retry after a lost acknowledgement.
+            wait.until(EC.invisibility_of_element_located(card))
             driver.refresh()
             wait.until(EC.text_to_be_present_in_element(provider, "Vast.ai"))
+            self.assertFalse(driver.find_elements(*meter))
 
         self.for_each_browser("job_queue_circles", scenario)
 
@@ -3805,6 +3814,44 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
             wait.until(EC.invisibility_of_element_located(section))
 
         self.for_each_browser("active_training_runs", scenario)
+
+    def test_idle_worker_reconnect_removes_unconfirmed_run_from_progress_and_running_queue(self):
+        job_id = "lost-result"
+        self.register_job(job_id, "Remote worker", "L40S", config_name="lost-result-run")
+        headers = {"X-Worker-Token": f"{job_id}-token"}
+        status_url = f"{self.base_url}/api/workers/job/{job_id}/status"
+        requests.post(
+            status_url, headers=headers, json={"progress": {"current": 997, "total": 1000}}, timeout=5
+        ).raise_for_status()
+        validation = {
+            "key": "validation",
+            "status": "running",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "progress": {"current": 973, "total": 1000},
+        }
+        requests.post(status_url, headers=headers, json={"stage": validation}, timeout=5).raise_for_status()
+
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer#job_queue")
+            wait = WebDriverWait(driver, 20)
+            row = (By.CSS_SELECTOR, f'.training-run[aria-label="{job_id}"]')
+            wait.until(EC.text_to_be_present_in_element(row, "97.3%"))
+            self.dismiss_onboarding(driver)
+            meter = (By.CSS_SELECTOR, '.job-running [role="progressbar"]')
+            wait.until(EC.text_to_be_present_in_element_attribute(meter, "aria-valuenow", "99.7"))
+            requests.post(
+                f"{self.base_url}/api/workers/register",
+                headers=headers,
+                json={"name": "Remote worker", "persistent": True},
+                timeout=5,
+            ).raise_for_status()
+            wait.until(EC.invisibility_of_element_located(row))
+            wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, ".job-failed"), "lost-result-run"))
+            driver.refresh()
+            wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, ".job-failed"), "lost-result-run"))
+            self.assertFalse(driver.find_elements(*row))
+
+        self.for_each_browser("worker_lost_result", scenario)
 
     def test_job_queue_failure_removes_a_run_without_a_final_callback(self):
         import asyncio

@@ -15,7 +15,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from simpletuner.worker_protocol import bundled_dataloader
+from simpletuner.worker_protocol import WORKER_JOB_ACTIVE_STATUSES, bundled_dataloader
 
 from ..models.worker import WorkerType
 from .cloud.spending import BudgetDenied
@@ -342,6 +342,43 @@ class WorkerManager:
         logger.info(f"Job {job.job_id} requeued for retry (attempt {retry_count})")
 
         await self.dispatch_pending_jobs()
+
+    async def reconcile_released_job(self, job, worker):
+        """Close a single-worker assignment the worker has already released, without launching a retry."""
+        metadata = job.metadata or {}
+        if (
+            job.provider != "worker"
+            or job.status not in WORKER_JOB_ACTIVE_STATUSES
+            or metadata.get("worker_id") != worker.worker_id
+            or metadata.get("worker_ids")
+            or worker.is_job_bound
+            or worker.worker_type == WorkerType.PEER
+        ):
+            return
+
+        completed = await self._check_job_outputs_exist(job)
+        status = "completed" if completed else "failed"
+        error = (
+            None
+            if completed
+            else "The worker released this job without reporting its final status. Training outcome unknown."
+        )
+        updated = await self.job_store.update_job(
+            job.job_id,
+            {
+                "status": status,
+                "completed_at": datetime.now(timezone.utc).isoformat(),
+                "error_message": error,
+                "metadata": {"needs_reconciliation": None},
+            },
+            worker_id=worker.worker_id,
+            expected_status=job.status,
+            expected_attempt=job.attempt,
+        )
+        if updated:
+            from ..routes.workers import _record_worker_stats
+
+            await _record_worker_stats(job, worker, status, None)
 
     async def _check_job_outputs_exist(self, job) -> bool:
         """Recover a successful run if the worker disconnected after returning its archive."""
@@ -911,15 +948,22 @@ class WorkerManager:
 
         logger.info("Reconciling worker state on startup")
 
-        workers = await self.worker_repository.list_workers()
+        active = tuple(sorted(WORKER_JOB_ACTIVE_STATUSES))
+        try:
+            running_jobs = await self.job_store.list_jobs(status=active, provider="worker", limit=-1)
+        except TypeError:
+            running_jobs = await self.job_store.list_jobs(status=active)
+            running_jobs = [j for j in running_jobs if getattr(j, "provider", None) == "worker"]
 
+        workers = await self.worker_repository.list_workers(limit=-1)
+        by_id = {worker.worker_id: worker for worker in workers}
         for worker in workers:
             if not worker.is_job_bound and worker.status in (WorkerStatus.IDLE, WorkerStatus.BUSY):
                 if worker.current_job_id:
                     assigned = await self.job_store.get_job(worker.current_job_id)
                     if (
                         assigned
-                        and assigned.status in {"running", "starting", "training"}
+                        and assigned.status in WORKER_JOB_ACTIVE_STATUSES
                         and (
                             worker.worker_id == (assigned.metadata or {}).get("worker_id")
                             or worker.worker_id in ((assigned.metadata or {}).get("worker_ids") or [])
@@ -936,23 +980,23 @@ class WorkerManager:
                     expected_job_id=worker.current_job_id,
                 )
 
-        try:
-            running_jobs = await self.job_store.list_jobs(
-                status="running",
-                provider="worker",
-            )
-        except TypeError:
-            running_jobs = await self.job_store.list_jobs(status="running")
-            running_jobs = [j for j in running_jobs if getattr(j, "provider", None) == "worker"]
-
         for job in running_jobs:
+            worker = by_id.get((job.metadata or {}).get("worker_id"))
+            if (
+                worker
+                and (worker.status == WorkerStatus.IDLE or worker.current_job_id)
+                and worker.current_job_id != job.job_id
+                and not job.metadata.get("worker_ids")
+            ):
+                await self.reconcile_released_job(job, worker)
+                continue
             await self.job_store.update_job(
                 job.job_id,
                 {"metadata": {"needs_reconciliation": True}},
-                expected_status="running",
+                expected_status=job.status,
             )
 
-        logger.info(f"Reconciled {len(workers)} workers, {len(running_jobs)} jobs marked for reconciliation")
+        logger.info("Checked %d workers and %d active jobs on startup", len(workers), len(running_jobs))
 
 
 _worker_manager_instance: Optional[WorkerManager] = None

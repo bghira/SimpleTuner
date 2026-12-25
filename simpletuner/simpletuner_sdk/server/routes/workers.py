@@ -763,6 +763,7 @@ async def register_worker(
     # Handle reconnection reconciliation
     resume_job = None
     abandon_job = None
+    released_job = None
 
     if not request.current_job_id and worker.current_job_id and not worker.is_job_bound:
         from ..services.cloud.storage.job_repository import get_job_repository
@@ -799,6 +800,8 @@ async def register_worker(
             manager = get_worker_manager()
             if manager:
                 await manager._handle_orphaned_job(worker.current_job_id, worker)
+        elif assigned and assigned.status in WORKER_JOB_ACTIVE_STATUSES:
+            released_job = assigned
 
     if request.current_job_id:
         # Worker thinks it's running a job - verify if it should continue
@@ -836,6 +839,9 @@ async def register_worker(
         worker.worker_id, updates, expected_job_id=worker.current_job_id, expected_session_id=worker.session_id
     ):
         raise HTTPException(409, "Worker assignment or process session changed. Reconnect to register.")
+
+    if released_job and (manager := get_worker_manager()):
+        await manager.reconcile_released_job(released_job, worker)
 
     # Build SSE URL
     sse_url = f"/api/workers/stream?worker_id={worker.worker_id}"

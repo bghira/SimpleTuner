@@ -7842,7 +7842,7 @@ function trainerComponent() {
                                         <progress max="100"
                                                   x-effect="if (run.displayPercent == null) { $el.removeAttribute('value') } else { $el.value = run.displayPercent }"
                                                   :aria-label="(run.validation ? 'Validation progress for ' : run.stage ? run.stage.label + ' for ' : 'Training progress for ') + run.job_id"></progress>
-                                        <b x-show="run.displayPercent != null" x-text="Math.round(run.displayPercent * 100) / 100 + '%'"></b>
+                                        <b x-show="run.displayPercent != null" x-text="UIHelpers.progressPercent(run.displayPercent) + '%'"></b>
                                     </dd>
                                     <dd x-show="!run.validation && !run.stage && run.status !== 'running'" x-text="run.status"></dd>
                                 </div>

@@ -424,8 +424,9 @@ async def lifespan(app: FastAPI):
 
     agent_dispatch = chat_dispatch = pool_dispatch = None
     if app.state.mode in (ServerMode.TRAINER, ServerMode.UNIFIED):
-        app.state.agent_store = AgentStore(get_job_store().get_database_path())
-        app.state.agent_interact_store = InteractStore(app.state.agent_store.get_database_path())
+        # Schema writes can wait on a background writer that needs this event loop to commit.
+        app.state.agent_store = await asyncio.to_thread(AgentStore, get_job_store().get_database_path())
+        app.state.agent_interact_store = await asyncio.to_thread(InteractStore, app.state.agent_store.get_database_path())
         origin = getattr(app.state, "remote_access_origin", "http://localhost:8001")
         agent_dispatch = asyncio.create_task(dispatch_agents(app.state.agent_store, origin))
         chat_dispatch = asyncio.create_task(dispatch_chat_waits(app.state.agent_interact_store, app.state.agent_store))

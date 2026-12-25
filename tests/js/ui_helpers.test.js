@@ -250,6 +250,12 @@ describe('UIHelpers', () => {
         });
     });
 
+    test('progress stays below 100 until the last step', () => {
+        expect(window.UIHelpers.progressPercent(97.316)).toBe(97.32);
+        expect(window.UIHelpers.progressPercent(99.998)).toBe(99.99);
+        expect(window.UIHelpers.progressPercent(100)).toBe(100);
+    });
+
     describe('formatRelativeTime', () => {
         beforeEach(() => {
             // Mock Date.now to a fixed time

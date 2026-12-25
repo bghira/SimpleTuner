@@ -6,16 +6,20 @@ Covers trainer, callback, and unified server configurations.
 
 from __future__ import annotations
 
+import asyncio
 import os
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
 from simpletuner.simpletuner_sdk.server import ServerMode, create_app
 from simpletuner.simpletuner_sdk.server.app import create_unified_app
+from tests.unittest_support import APITestCase
 
 try:
     import sse_starlette  # type: ignore  # noqa: F401
@@ -23,6 +27,27 @@ try:
     SSE_AVAILABLE = True
 except ImportError:  # pragma: no cover - optional dependency
     SSE_AVAILABLE = False
+
+
+class AgentStartupTestCase(APITestCase, unittest.TestCase):
+    def test_agent_schema_allows_pending_writer_to_commit(self) -> None:
+        from simpletuner.simpletuner_sdk.server.services import kubeflow_job_service
+        from simpletuner.simpletuner_sdk.server.services.cloud.container import get_job_store
+
+        async def start_writer():
+            self.writer = sqlite3.connect(get_job_store().get_database_path(), check_same_thread=False)
+            self.addCleanup(self.writer.close)
+            await asyncio.to_thread(self.writer.execute, "BEGIN IMMEDIATE")
+            # Simulate a background writer whose commit needs the next event loop turn.
+            asyncio.get_running_loop().call_soon(self.writer.commit)
+
+        with (
+            patch.object(kubeflow_job_service, "initialize_kubeflow_job_service", start_writer),
+            self.client_session(ServerMode.TRAINER) as client,
+        ):
+            self.assertFalse(self.writer.in_transaction)
+            self.assertIsNotNone(client.app.state.agent_store)
+            self.assertIsNotNone(client.app.state.agent_interact_store)
 
 
 class ServerCreationTestCase(unittest.TestCase):

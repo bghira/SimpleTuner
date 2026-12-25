@@ -997,6 +997,60 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
             job_id, updates = call[0]
             self.assertTrue(updates["metadata"]["needs_reconciliation"])
 
+    async def test_startup_closes_only_the_detached_run_on_a_reused_worker(self):
+        worker = self._create_worker(status=WorkerStatus.BUSY, current_job_id="new")
+        self.mock_worker_repository.list_workers.return_value = [worker]
+        assigned = {"worker_id": worker.worker_id}
+        active = self._create_job("new", "running", metadata=assigned)
+        self.mock_job_store.get_job.return_value = active
+        self.mock_job_store.list_jobs.return_value = [
+            active,
+            self._create_job("old", "running", metadata=assigned),
+            self._create_job("group", "running", metadata={**assigned, "worker_ids": [worker.worker_id, "other"]}),
+        ]
+        with patch("simpletuner.simpletuner_sdk.server.routes.workers._record_worker_stats") as record:
+            await self.worker_manager.reconcile_on_startup()
+        record.assert_awaited_once_with(self.mock_job_store.list_jobs.return_value[1], worker, "failed", None)
+        updates = {call.args[0]: call.args[1] for call in self.mock_job_store.update_job.await_args_list}
+        self.assertEqual(updates["old"]["status"], "failed")
+        self.assertIn("final status", updates["old"]["error_message"])
+        self.assertTrue(updates["old"]["completed_at"])
+        self.assertNotIn("status", updates["new"])
+        self.assertNotIn("status", updates["group"])
+        self.assertFalse(self.mock_job_store.add_job.called)
+
+    async def test_released_job_recovers_archive_only_for_the_original_active_attempt(self):
+        from simpletuner.simpletuner_sdk.server.services.cloud.async_job_store import AsyncJobStore
+        from simpletuner.simpletuner_sdk.server.services.cloud.storage.base import BaseSQLiteStore
+
+        self.enterContext(patch.object(BaseSQLiteStore, "_instances", {}))
+        store = AsyncJobStore(Path(self.enterContext(TemporaryDirectory())))
+        await store._ensure_initialized()
+        self.addAsyncCleanup(store.close)
+        manager = WorkerManager(self.mock_worker_repository, store, self.mock_sse_manager)
+        worker = self._create_worker()
+        with (
+            patch.object(manager, "_check_job_outputs_exist", return_value=True),
+            patch("simpletuner.simpletuner_sdk.server.routes.workers._record_worker_stats") as record,
+        ):
+            for job_id, change in (
+                ("archived", {}),
+                ("cancelled", {"status": "cancelled"}),
+                ("reassigned", {"metadata": {"worker_id": "other"}}),
+                ("retried", {"attempt": 2}),
+            ):
+                with self.subTest(job_id=job_id):
+                    job = self._create_job(job_id, "running", metadata={"worker_id": worker.worker_id})
+                    await store.add_job(job)
+                    if change:
+                        await store.update_job(job_id, change)
+                    await manager.reconcile_released_job(job, worker)
+                    saved = await store.get_job(job_id)
+                    self.assertEqual(saved.status, change.get("status", "running") if change else "completed")
+                    self.assertEqual(bool(saved.completed_at), not change)
+        record.assert_awaited_once()
+        self.assertEqual(record.await_args.args[0].job_id, "archived")
+
     async def test_startup_releases_worker_reservation_when_the_job_was_never_claimed(self):
         worker = self._create_worker(worker_id="drained", status=WorkerStatus.BUSY, current_job_id="queued")
         worker.drain_requested = True
