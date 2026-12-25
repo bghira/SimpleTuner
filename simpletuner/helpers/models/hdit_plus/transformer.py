@@ -8,6 +8,15 @@ from diffusers.models.modeling_utils import ModelMixin
 from mup import MuReadout, set_base_shapes
 from torch import nn
 
+from simpletuner.helpers.models.flowmap import (
+    blend_flowmap_embeddings,
+    clone_flowmap_embedder,
+    prepare_flowmap_delta_timestep,
+    register_flowmap_config,
+    register_flowmap_gate_buffer,
+    set_flowmap_gate,
+    validate_flowmap_deltatime_type,
+)
 from simpletuner.helpers.models.hdit_plus.pixel_grid import validate_pixel_batch, validate_pixel_size
 from simpletuner.helpers.models.hdit_plus.router import HDiTPlusRouter, route_batch
 from simpletuner.helpers.training.gradient_checkpointing_interval import checkpoint_sequential_state
@@ -163,6 +172,8 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
         near_clean_probability: float = 0.0,
         expert_routing: str = "learned",
         pixel_size: int | None = None,
+        gate_value: float = 0.25,
+        deltatime_type: str | None = None,
     ):
         super().__init__()
         self._validate_loops(coarse_loops)
@@ -198,6 +209,8 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
                     base_widths=base_widths,
                     reference_conditioning=reference_conditioning,
                     pixel_size=pixel_size,
+                    gate_value=gate_value,
+                    deltatime_type=deltatime_type,
                     deep_cross_attention=deep_cross_attention,
                     coarse_loops=coarse_loops,
                 )
@@ -210,6 +223,10 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
         self.patch_in = nn.Linear(rgb_width, local_width, bias=False)
         self.time_proj = Timesteps(192, flip_sin_to_cos=True, downscale_freq_shift=0)
         self.time_embed = TimestepEmbedding(192, time_width)
+        # EMA restores by parameter order, including when FlowMap is enabled after loading.
+        self.add_module("delta_time_embed", None)
+        if deltatime_type is not None:
+            self.enable_flowmap_time_conditioning(gate_value, deltatime_type)
         # An explicit interval identifies the original coarse-only checkpoints.
         local_text_width = width if text_attention_interval is None else None
         self.encoder = nn.ModuleList(
@@ -266,6 +283,22 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
         model.set_mup_shapes(rescale_params=False)
         return result
 
+    def enable_flowmap_time_conditioning(self, gate_value=0.25, deltatime_type="r"):
+        validate_flowmap_deltatime_type(deltatime_type, model_name="HDiT+")
+        register_flowmap_config(self, gate_value, deltatime_type)
+        if self.config.expert_sigma_boundaries is not None:
+            for expert in self.experts:
+                expert.enable_flowmap_time_conditioning(gate_value, deltatime_type)
+        elif self.delta_time_embed is None:
+            self.delta_time_embed = clone_flowmap_embedder(self.time_embed)
+            register_flowmap_gate_buffer(self, gate_value)
+            # Dynamically added parameters also need the loaded model's µP shapes.
+            for source, delta in zip(self.time_embed.parameters(), self.delta_time_embed.parameters(), strict=True):
+                if hasattr(source, "infshape"):
+                    delta.infshape = source.infshape
+        else:
+            set_flowmap_gate(self, gate_value)
+
     def set_mup_shapes(self, *, rescale_params):
         if self.config.expert_sigma_boundaries is not None:
             set_base_shapes(self.router, None, rescale_params=False)
@@ -282,6 +315,7 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
             "reference_conditioning",
             "pixel_size",
             "deep_cross_attention",
+            "deltatime_type",
         )
         config = {key: self.config[key] for key in shape_keys}
         with torch.device("meta"):
@@ -372,8 +406,13 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
         return_loop_predictions=False,
         routing_target=None,
         expert_ids=None,
+        r_timestep=None,
         pixel_size=None,
     ):
+        if r_timestep is not None:
+            if self.config.deltatime_type is None:
+                raise ValueError("Enable HDiT+ FlowMap conditioning before passing r_timestep.")
+            r_timestep = r_timestep.expand_as(sigma)
         if pixel_size is None:
             pixel_size = self.config.pixel_size
         elif self.config.pixel_size is None:
@@ -393,6 +432,7 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
                 routing_target,
                 expert_ids,
                 fixed=fixed,
+                r_timestep=r_timestep,
                 pixel_size=pixel_size,
             )
             if self.training and torch.is_grad_enabled() and hasattr(self, "crepa_projector"):
@@ -415,7 +455,7 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
         height, width = height // patch, width // patch
         if min(height, width) < self.config.window_size:
             raise ValueError("HDiT+ image is too small for its local attention window.")
-        hidden = self.patch_in(_patchify(image, patch))
+        hidden = self.patch_in(_patchify(image.to(self.patch_in.weight.dtype), patch))
         if reference is not None:
             if self.reference_patch_in is None:
                 raise ValueError("This HDiT+ checkpoint has no reference-image projection.")
@@ -425,7 +465,14 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
         elif self.reference_patch_in is not None and self.training:
             # DDP also reduces this parameter on text-only steps.
             hidden = hidden + self.reference_patch_in.weight[0, 0] * 0
-        time = self.time_embed(self.time_proj(sigma.reshape(-1).float() * 1000).to(hidden))
+        timestep = sigma.reshape(-1).float() * 1000
+        time = self.time_embed(self.time_proj(timestep).to(hidden))
+        if r_timestep is not None:
+            delta = prepare_flowmap_delta_timestep(
+                timestep, r_timestep.reshape(-1).float() * 1000, self.config.deltatime_type, model_name="HDiT+"
+            )
+            endpoint = self.delta_time_embed(self.time_proj(delta).to(hidden))
+            time = blend_flowmap_embeddings(time.float(), endpoint.float(), self.flowmap_delta_emb_gate).to(time)
         if self.pixel_embed is not None:
             validate_pixel_batch(image, pixel_size)
             sizes = torch.as_tensor(pixel_size, device=image.device, dtype=torch.float32).expand(len(image))

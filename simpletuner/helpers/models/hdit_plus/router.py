@@ -99,11 +99,13 @@ def route_batch(
     expert_ids,
     *,
     fixed=False,
+    r_timestep=None,
     pixel_size=None,
 ):
     if fixed:
         routing_target = None
-        expert_ids = router.fixed_ids(sigma)
+        if expert_ids is None:
+            expert_ids = router.fixed_ids(sigma)
         first = expert_ids[0]
         if torch.all(expert_ids == first):
             return experts[int(first)](
@@ -113,6 +115,7 @@ def route_batch(
                 hidden_states_buffer=hidden_states_buffer,
                 reference=reference,
                 pixel_size=pixel_size,
+                r_timestep=r_timestep,
                 coarse_loops=loops,
                 return_loop_predictions=intermediate,
             )
@@ -130,6 +133,7 @@ def route_batch(
             sigma[rows],
             *(x[rows] if x is not None else None for x in conditioning),
             hidden_states_buffer=states,
+            r_timestep=r_timestep[rows] if r_timestep is not None else None,
             reference=reference[rows] if reference is not None else None,
             pixel_size=pixel_size[rows] if torch.is_tensor(pixel_size) else pixel_size,
             coarse_loops=loops,

@@ -192,6 +192,103 @@ class HDiTPlusTests(unittest.TestCase):
                     expected = model.experts[expert](rows[indices], sigma[indices])
                     torch.testing.assert_close(result[indices], expected, atol=0, rtol=0)
 
+    def test_anyflow_endpoints_follow_fixed_experts_and_reload(self):
+        with (
+            torch.random.fork_rng(devices=[]),
+            patch("simpletuner.helpers.models.hdit_plus.transformer.neighborhood_attention", reference_neighborhood),
+            tempfile.TemporaryDirectory() as directory,
+        ):
+            torch.manual_seed(35)
+            model = HDiTPlusTransformer2DModel(
+                width_multiplier=1, local_depth=1, coarse_depth=1, expert_sigma_boundaries=(0.5,), expert_routing="fixed"
+            )
+            for expert in model.experts:
+                nn.init.normal_(expert.rgb_out.weight, std=0.02)
+            image = torch.randn(3, 3, 24, 24)
+            sigma = torch.tensor([0.75, 0.31, 0.85])
+            endpoint = torch.tensor([0.3, 0.1, 0.6])
+            initial = model(image, sigma)
+            model.enable_flowmap_time_conditioning()
+            torch.testing.assert_close(model(image, sigma, r_timestep=sigma), initial, rtol=0, atol=0)
+            prediction = model(image, sigma, r_timestep=endpoint)
+            self.assertFalse(torch.equal(initial, prediction))
+            for index, rows in ((0, [1]), (1, [0, 2])):
+                expected = model.experts[index](image[rows], sigma[rows], r_timestep=endpoint[rows])
+                torch.testing.assert_close(prediction[rows], expected)
+            prediction.square().mean().backward()
+            for expert in model.experts:
+                weight = expert.delta_time_embed.linear_2.weight
+                self.assertTrue(hasattr(weight, "infshape"))
+                self.assertGreater(weight.grad.norm().item(), 0)
+            ema = EMAModel(
+                SimpleNamespace(ema_device="cpu", ema_cpu_only=True),
+                Accelerator(cpu=True),
+                model.parameters(),
+                model_cls=type(model),
+                model_config=model.config,
+            )
+            ema.save_pretrained(directory)
+            restored = HDiTPlusTransformer2DModel.from_pretrained(directory)
+            self.assertEqual(list(dict(model.named_parameters())), list(dict(restored.named_parameters())))
+            torch.testing.assert_close(restored(image, sigma, r_timestep=endpoint), prediction)
+
+    def test_anyflow_unconditional_and_derivative_use_correct_streams_and_expert(self):
+        from simpletuner.helpers.distillation.anyflow.distiller import AnyFlowDistiller
+
+        family = HDiTPlus.__new__(HDiTPlus)
+        family.config = SimpleNamespace(xm_enabled=False, controlnet=False)
+        family.accelerator = Accelerator(cpu=True)
+        family.crepa_regularizer = None
+        model = family.model = HDiTPlusTransformer2DModel(
+            width_multiplier=1,
+            local_depth=1,
+            coarse_depth=1,
+            expert_sigma_boundaries=(0.5,),
+            expert_routing="fixed",
+            deltatime_type="r",
+        )
+        positive = self.conditioning(1)
+        negative = tuple(torch.zeros_like(value) for value in positive)
+        batch = dict(
+            noisy_latents=torch.randn(1, 3, 24, 24),
+            sigmas=torch.tensor([0.501]),
+            anyflow_t_sigmas=torch.tensor([0.496]),
+            flowmap_r_timesteps=torch.tensor([250.0]),
+            hdit_conditioning=positive,
+            negative_text_encoder_output=dict(zip(TEXT_FIELDS, negative, strict=True)),
+        )
+        with (
+            torch.no_grad(),
+            patch("simpletuner.helpers.models.hdit_plus.transformer.neighborhood_attention", reference_neighborhood),
+            patch.object(model.experts[0], "forward", wraps=model.experts[0].forward) as forward,
+        ):
+            family.model_predict(batch)
+            family.model_predict(AnyFlowDistiller._unconditional_batch(batch))
+            self.assertEqual(forward.call_count, 2)
+            for call, streams in zip(forward.call_args_list, (positive, negative), strict=True):
+                for actual, expected in zip(call.args[2:], streams, strict=True):
+                    torch.testing.assert_close(actual, expected)
+                torch.testing.assert_close(call.kwargs["r_timestep"], torch.tensor([0.25]))
+
+    def test_anyflow_validation_and_standalone_use_the_next_sigma(self):
+        from simpletuner.helpers.distillation.anyflow.scheduler import AnyFlowValidationScheduler
+
+        model = self.make_model()
+        model.enable_flowmap_time_conditioning()
+        pipe = HDiTPlusPipeline(model, FlowMatchEulerDiscreteScheduler(shift=3.0))
+        for wrapped in (False, True):
+            if wrapped:
+                scheduler = AnyFlowValidationScheduler(pipe.scheduler, num_train_timesteps=1000)
+                scheduler.install_pipeline_hooks(pipe, component_names=["transformer"])
+                pipe.scheduler = scheduler
+            with (
+                patch("simpletuner.helpers.models.hdit_plus.transformer.neighborhood_attention", reference_neighborhood),
+                patch.object(model, "forward", wraps=model.forward) as forward,
+            ):
+                pipe(height=24, width=24, num_inference_steps=3, output_type="latent")
+                endpoints = torch.cat([call.kwargs["r_timestep"] for call in forward.call_args_list])
+                torch.testing.assert_close(endpoints, pipe.scheduler.sigmas[1:])
+
     def make_model(self):
         return HDiTPlusTransformer2DModel(width_multiplier=1, local_depth=1, coarse_depth=2)
 

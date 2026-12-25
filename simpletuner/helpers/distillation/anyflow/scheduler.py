@@ -6,7 +6,7 @@ from typing import Any, Iterable, Optional, Sequence
 
 import torch
 
-_TIMESTEP_PARAMETER_NAMES = ("timestep", "timesteps", "t")
+_TIMESTEP_PARAMETER_NAMES = ("timestep", "timesteps", "t", "sigma")
 _FLOWMAP_PARAMETER_NAMES = ("r_timestep", "timestep_r")
 
 
@@ -67,7 +67,7 @@ class _AnyFlowValidationComponent(torch.nn.Module):
             elif parameter.kind is inspect.Parameter.VAR_KEYWORD:
                 return "timestep", None
         raise ValueError(
-            "AnyFlow validation requires a FlowMap-capable component with a `timestep`, `timesteps`, or `t` "
+            "AnyFlow validation requires a FlowMap-capable component with a `timestep`, `timesteps`, `t`, or `sigma` "
             "forward parameter."
         )
 
