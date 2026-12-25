@@ -78,6 +78,8 @@ CUDA पर Triton के साथ Qwen4 के BF16 आउटपुट हे�
 
 Qwen4 के डिकोडर की दोहराई जाने वाली परतों को कंपाइल करने के लिए `--dynamo_backend=inductor --dynamo_use_regional_compilation --dynamo_wrapper=cpp` का उपयोग करें। विज़न एनकोडर और भाषा मॉडल की आउटपुट परत बिना कंपाइल किए चलती हैं। अगर बैचों के बीच अनुक्रमों की लंबाई बदलती है, तो बार-बार कंपाइल करने की ज़रूरत घटाने के लिए `--dynamo_dynamic` सक्षम करें। RamTorch के साथ `--dynamo_fullgraph` बंद रखें ताकि प्रीफ़ेच हुक कंपाइल किए गए ग्राफ़ के बाहर चल सकें।
 
+`--model_family=clef2` — केवल संयुक्त निर्णय हेड के लिए `--model_type=full` और Qwen4 बैकबोन अडैप्टर के लिए `--model_type=lora` चुनें। PEFT LoRA के लिए `--lora_type=standard` या LoKr कॉन्फ़िगरेशन के साथ `--lora_type=lycoris` सेट करें। `--trust_remote_code` चालू करने से पहले `Cloudflare/clef-2` के तय संस्करण का कोड जाँचें। [Clef-2](quickstart/CLEF2.hi.md) · [निर्णय रिकॉर्ड](DATALOADER.hi.md#decision)
+
 ### `--model_flavour`
 
 `--model_family` के भीतर checkpoint का प्रकार चुनता है। `qwen_image` के लिए डिफ़ॉल्ट `v2.1` (`Qwen/Qwen-Image-2.1`) है। पुराने आर्किटेक्चर को प्रशिक्षित करने के लिए `v1.0`, `v2.0` या मौजूदा `edit-*` प्रकार स्पष्ट रूप से सेट करें; adapters और embedding/latent कैश 2.1 के साथ अदला-बदली नहीं किए जा सकते। [Qwen Image quickstart](quickstart/QWEN_IMAGE_2-1.hi.md) देखें।
@@ -1132,6 +1134,7 @@ Webshart के नेटिव सैम्पलर के साथ `round-ro
 
 ### `--evaluation_type`
 
+- Clef-2 में `--evaluation_type=none` रखें। हर रिकॉर्ड की हानि और सटीकता मापने के लिए `--eval_dataset_id` और मूल्यांकन अंतराल तय करें। कोई टेक्स्ट उत्पन्न नहीं होता।
 - इमेज के लिए `clip` मापता है कि बनी हुई इमेज प्रॉम्प्ट से कितनी मेल खाती है। तुलना के लिए कई प्रॉम्प्ट इस्तेमाल करें।
 - Qwen4 में `text` चुनने पर अगले टोकन की सटीकता, पर्यवेक्षित टोकन की संख्या और परप्लेक्सिटी (औसत क्रॉस-एंट्रॉपी का घातांक) मिलती है। केवल लॉस के लिए `none` चुनें। मास्क किए गए प्रॉम्प्ट और पैडिंग को छोड़कर हर पर्यवेक्षित टोकन को बराबर भार मिलता है। हर डेटासेट और उनके संयुक्त परिणाम दिखते हैं। केवल संयुक्त परिणाम के लिए `--eval_dataset_pooling` चालू करें।
 - **Scheduling**: step‑based scheduling के लिए `--eval_steps_interval` या epoch‑based scheduling के लिए `--eval_epoch_interval` उपयोग करें (fractions जैसे `0.5` प्रति epoch कई बार चलेंगे)। यदि दोनों सेट हों, trainer warning लॉग करेगा और दोनों schedules चलाएगा।

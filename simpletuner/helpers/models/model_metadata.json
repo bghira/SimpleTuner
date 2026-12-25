@@ -62,6 +62,15 @@
         "name": "Chroma 1",
         "prediction_type": "flow_matching"
     },
+    "clef2": {
+        "class_name": "Clef2",
+        "flavour_choices": [
+            "base"
+        ],
+        "module_path": "simpletuner.helpers.models.clef2.model",
+        "name": "Clef-2",
+        "prediction_type": "decision"
+    },
     "cosmos": {
         "class_name": "Cosmos2Image",
         "flavour_choices": [

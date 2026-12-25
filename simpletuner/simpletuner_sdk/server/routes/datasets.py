@@ -462,11 +462,23 @@ def preview_record(path: str, kind: str, record_file: str | None = None, _user: 
                     continue
                 raw = json.loads(line)
                 record = parse_record(raw, kind=kind, root=root)
+                media = {"images": len(record.get("images", [])), "videos": len(record.get("videos", []))}
+                if kind == "decision":
+                    return {
+                        **media,
+                        "questions": [
+                            {
+                                "id": key,
+                                "type": question["type"],
+                                "target": record["targets"].get(key),
+                            }
+                            for key, question in record["questions"].items()
+                        ],
+                    }
                 messages = record.get("messages", [])
                 targets = messages[-record["completion_turns"] :] if "completion_turns" in record else messages
                 return {
-                    "images": len(record.get("images", [])),
-                    "videos": len(record.get("videos", [])),
+                    **media,
                     "format": {
                         "text": "Plain text",
                         "prompt": "Conversation",
@@ -479,7 +491,7 @@ def preview_record(path: str, kind: str, record_file: str | None = None, _user: 
                 }
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    raise HTTPException(status_code=422, detail="No text records found. Select a file or add JSONL files to the folder.")
+    raise HTTPException(status_code=422, detail="No records found. Select a file or add JSONL files to the folder.")
 
 
 @router.get("/browse")

@@ -1,5 +1,5 @@
 site_name: SimpleTuner
-site_description: Train language, image, video and audio models with SimpleTuner
+site_description: Train language, decision, image, video and audio models with SimpleTuner
 site_url: https://bghira.github.io/SimpleTuner/
 repo_url: https://github.com/bghira/SimpleTuner
 repo_name: bghira/SimpleTuner
@@ -74,6 +74,7 @@ plugins:
             Tutorials: 教程
             Model Guides: 模型指南
             Language Models: 语言模型
+            Decision Models: 决策模型
             Image Models: 图像模型
             Video Models: 视频模型
             Audio Models: 音频模型
@@ -95,6 +96,7 @@ plugins:
             Tutorials: チュートリアル
             Model Guides: モデルガイド
             Language Models: 言語モデル
+            Decision Models: 意思決定モデル
             Image Models: 画像モデル
             Video Models: 動画モデル
             Audio Models: 音声モデル
@@ -116,6 +118,7 @@ plugins:
             Tutorials: ट्यूटोरियल
             Model Guides: मॉडल गाइड
             Language Models: भाषा मॉडल
+            Decision Models: निर्णय मॉडल
             Image Models: इमेज मॉडल
             Video Models: वीडियो मॉडल
             Audio Models: ऑडियो मॉडल
@@ -139,6 +142,7 @@ plugins:
             Tutorials: 튜토리얼
             Model Guides: 모델 가이드
             Language Models: 언어 모델
+            Decision Models: 의사 결정 모델
             Image Models: 이미지 모델
             Video Models: 비디오 모델
             Audio Models: 오디오 모델
@@ -157,6 +161,7 @@ plugins:
             Tutorials: Tutoriais
             Model Guides: Guias de modelos
             Language Models: Modelos de linguagem
+            Decision Models: Modelos de decisão
             Image Models: Modelos de imagem
             Video Models: Modelos de video
             Audio Models: Modelos de audio
@@ -182,6 +187,7 @@ plugins:
             Tutorials: Tutoriales
             Model Guides: Guías de modelos
             Language Models: Modelos de lenguaje
+            Decision Models: Modelos de decisión
             Image Models: Modelos de imagen
             Video Models: Modelos de video
             Audio Models: Modelos de audio
@@ -265,6 +271,8 @@ nav:
     - quickstart/index.md
     - Language Models:
       - Qwen4-35B-A3B: quickstart/QWEN4.md
+    - Decision Models:
+      - Clef-2: quickstart/CLEF2.md
     - Image Models:
       - Flux.1: quickstart/FLUX.md
       - Flux.2: quickstart/FLUX2.md

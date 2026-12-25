@@ -93,6 +93,7 @@ SimpleTuner 支持以下模型系列。详细的训练功能支持请参阅[快�
 | **Auraflow** | 6B | Apache-2.0 | 是 |
 | **Boogu-Image** | 未指定 | Apache-2.0 | 是 |
 | **Chroma 1** | 8.9B | Apache-2.0 | 是 |
+| **[Clef-2](/documentation/quickstart/CLEF2.zh.md)** | 35B + 20.5B PLE + 109M | Apache-2.0 | 是 |
 | **Cosmos2** | 2B-14B | NVIDIA Open Model License | 是 |
 | **Cosmos3** | 16B-65B | OpenMDW-1.1 | 是 |
 | **DeepFloyd IF** | 0.4B-4.3B stages | DeepFloyd IF License | Abandonware |
@@ -189,6 +190,7 @@ SimpleTuner 支持以下模型系列。详细的训练功能支持请参阅[快�
 - **[Cosmos2 指南](/documentation/quickstart/COSMOS2IMAGE.md)** - 多模态图像生成
 - **[OmniGen 指南](/documentation/quickstart/OMNIGEN.md)** - 统一图像生成模型
 - **[Qwen4 LoRA](/documentation/quickstart/QWEN4.zh.md)** — 微调 LoRA，评估留出的文本，并用导出的 PEFT 适配器进行推理
+- **[Clef-2](/documentation/quickstart/CLEF2.zh.md)** — 训练联合决策头或 Qwen4 主干适配器，并评估留出的记录。
 - **[Qwen Image 指南](/documentation/quickstart/QWEN_IMAGE.md)** - 20B 参数大规模训练
 - **[Stable Cascade Stage C 指南](/documentation/quickstart/STABLE_CASCADE_C.zh.md)** - 带先验+解码器联合验证的先验 LoRA
 - **[Kandinsky 5.0 Image 指南](/documentation/quickstart/KANDINSKY5_IMAGE.md)** - 使用 Qwen2.5-VL + Flux VAE 的图像生成

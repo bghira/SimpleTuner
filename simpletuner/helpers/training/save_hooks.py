@@ -22,6 +22,7 @@ from safetensors.torch import save_file
 from tqdm import tqdm
 
 from simpletuner.helpers.configuration.template_vars import build_modelspec_template_values, render_modelspec_comment
+from simpletuner.helpers.data_backend.records import RECORD_TYPES
 from simpletuner.helpers.models.common import PipelineTypes, PredictionTypes
 from simpletuner.helpers.prompts import PromptHandler
 from simpletuner.helpers.training.ema import EMAModel
@@ -553,7 +554,7 @@ class SaveHookManager:
         from collections import Counter
 
         if any(
-            dataset.config.get("dataset_type") == "text"
+            dataset.config.get("dataset_type") in RECORD_TYPES
             or dataset.uses_native_schedule
             or dataset.requires_complete_preparation
             or dataset.config.get("caption_strategy") == "webshart"

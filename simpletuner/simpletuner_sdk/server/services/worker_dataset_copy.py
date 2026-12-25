@@ -62,7 +62,13 @@ class DatasetInventory:
             path = Path(directory).expanduser()
             self.slots[str(index)] = self.paths.setdefault(path, len(self.paths))
             if kind in RECORD_TYPES:
-                record_slots.setdefault(self.slots[str(index)], []).append(dataset.get("record_file"))
+                slot = self.slots[str(index)]
+                record_type, files = record_slots.setdefault(slot, (kind, []))
+                if record_type != kind:
+                    self.error = "Use a single record type per dataset folder."
+                    self.complete = False
+                    continue
+                files.append(dataset.get("record_file"))
 
         self.remaining = 20000
         self.deadline = time.monotonic() + 1
@@ -81,8 +87,8 @@ class DatasetInventory:
                     or any(name.startswith(".") for name in path.relative_to(root).parts)
                 ):
                     self.error = "Choose a visible dataset subfolder without symbolic links."
-                files = record_slots.get(slot, [])
-                self._scan(path, slot, sources={selected_file(path, name) for name in files})
+                record_type, files = record_slots.get(slot, (None, []))
+                self._scan(path, slot, record_type, sources={selected_file(path, name) for name in files})
             except ValueError as exc:
                 self.error = str(exc)
             except (OSError, RuntimeError):
@@ -91,7 +97,7 @@ class DatasetInventory:
             self.error = "Copy unavailable. The folder scan was incomplete or found a link or inaccessible path."
         self.size = sum(identity[2] for _, identity in self.files.values())
 
-    def _scan(self, directory, slot, *, sources):
+    def _scan(self, directory, slot, record_type, *, sources):
         pending = [directory]
         media = set()
         count = 0
@@ -121,7 +127,7 @@ class DatasetInventory:
                         if path not in sources and not (None in sources and path.suffix == ".jsonl"):
                             continue
                         self.files[name] = path, _identity(info)
-                        count += self._scan_records(path, directory, slot)
+                        count += self._scan_records(path, directory, slot, record_type)
                         if not self.complete or self.error:
                             return
                     elif extension in image_file_extensions:
@@ -134,7 +140,7 @@ class DatasetInventory:
             self.media_counts[slot] = count
         if sources:
             if not count:
-                self.error = "No text records found in the dataset folder."
+                self.error = "No records found in the dataset folder."
             return
         if not media:
             self.error = "No supported media found in one or more local dataset folders."
@@ -142,7 +148,7 @@ class DatasetInventory:
             if path.with_suffix("") in media:
                 self.files[name] = path, identity
 
-    def _scan_records(self, path, directory, slot):
+    def _scan_records(self, path, directory, slot, record_type):
         count = 0
         try:
             for _, _, line in record_lines(path):
@@ -151,14 +157,14 @@ class DatasetInventory:
                     break
                 if not line.strip():
                     continue
-                record = parse_record(line, kind="text", root=directory)
+                record = parse_record(line, kind=record_type, root=directory)
                 for asset in referenced_media(record):
                     key = f"{slot}/{asset.relative_to(directory).as_posix()}"
                     if key not in self.files:
                         self.files[key] = asset, _identity(asset.stat())
                 count += 1
         except ValueError:
-            self.error = "Invalid text record or unavailable media. Check the dataset preview."
+            self.error = "Invalid record or unavailable media. Check the dataset preview."
         return count
 
     def plan(self):

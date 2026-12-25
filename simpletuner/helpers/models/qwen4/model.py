@@ -1,4 +1,4 @@
-"""Qwen4 instruction and language model tuning."""
+"""Shared Qwen4 MoE backbone and autoregressive training."""
 
 import json
 import logging
@@ -140,11 +140,19 @@ def collate_records(rows, pad_id, device):
 
 class Qwen4Base(ModelFoundation):
     MODEL_TYPE = ModelTypes.TRANSFORMER
+    MODEL_SUBFOLDER = "transformer"
     TEXT_ENCODER_CONFIGURATION = {}
     AUTOENCODER_CLASS = None
     ENABLED_IN_WIZARD = False
     SUPPORTS_CONTROLNET = False
-    SUPPORTED_BASE_PRECISIONS = frozenset({"no_change"})
+    MODEL_LICENSE = "apache-2.0"
+    REGIONAL_COMPILE_REPEATED_BLOCKS = True
+    SUPPORTED_BASE_PRECISIONS = QWEN4_INT8_PRESETS | {"no_change"}
+    DEFAULT_LORA_TARGET = ["q_proj", "k_proj", "v_proj", "o_proj", "in_proj_qkv", "out_proj"]
+    DEFAULT_LYCORIS_TARGET = ["Attention"]
+    DEFAULT_LORA_EXCLUDE_TARGETS = r"model\.visual\..*"
+    SUPPORTS_LORA = True
+    lycoris_preset = staticmethod(lokr_preset)
 
     def __init__(self, config, accelerator):
         super().__init__(config, accelerator)
@@ -155,6 +163,8 @@ class Qwen4Base(ModelFoundation):
             self.config, "scheduled_sampling_reflexflow", False
         ):
             raise ValueError(f"{self.NAME} does not support scheduled sampling or ReflexFlow.")
+        if self.xm_config.enabled or nextlat_enabled_from_config(self.config):
+            raise ValueError(f"{self.NAME} does not support XM or NextLat.")
         if self.config.trust_remote_code is not True:
             raise ValueError(
                 f"{self.NAME} requires --trust_remote_code for the model and tokenizer. Only enable it for trusted sources."
@@ -167,7 +177,7 @@ class Qwen4Base(ModelFoundation):
             raise ValueError(f"{self.NAME} supports weight-only quantization.")
         if self.config.quantization_config is not None:
             raise ValueError(f"{self.NAME} does not support a custom quantization_config.")
-        supported = self.SUPPORTED_BASE_PRECISIONS
+        supported = self.SUPPORTED_BASE_PRECISIONS if self.config.model_type == "lora" else {"no_change"}
         if self.config.base_model_precision not in supported:
             raise ValueError(f"{self.NAME} supports these base_model_precision values: {', '.join(sorted(supported))}.")
         if self.config.tokenizer_max_length is not None and not 2 <= self.config.tokenizer_max_length <= 1048576:
@@ -204,28 +214,6 @@ class Qwen4Base(ModelFoundation):
 
     convert_negative_text_embed_for_pipeline = convert_text_embed_for_pipeline
 
-
-class Qwen4(Qwen4Base):
-    NAME = "Qwen4"
-    REGIONAL_COMPILE_REPEATED_BLOCKS = True
-    SUPPORTED_BASE_PRECISIONS = QWEN4_INT8_PRESETS | {"no_change"}
-    MODEL_DESCRIPTION = "Tune Qwen4 on text and conversations with optional images and videos."
-    MODEL_LICENSE = "apache-2.0"
-    RELEASE = REPO
-    REVISION = REVISION
-    MODEL_SUBFOLDER = "transformer"
-    PREDICTION_TYPE = PredictionTypes.AUTOREGRESSIVE_NEXT_TOKEN
-    DEFAULT_MODEL_FLAVOUR = "35b-a3b"
-    HUGGINGFACE_PATHS = {DEFAULT_MODEL_FLAVOUR: REPO}
-    DEFAULT_PIPELINE_TYPE = PipelineTypes.LANGUAGE
-    PIPELINE_CLASSES = {PipelineTypes.LANGUAGE: PeftModel}
-    DEFAULT_LORA_TARGET = ["q_proj", "k_proj", "v_proj", "o_proj", "in_proj_qkv", "out_proj"]
-    DEFAULT_LYCORIS_TARGET = ["Attention"]
-    DEFAULT_LORA_EXCLUDE_TARGETS = r"model\.visual\..*"
-    SUPPORTS_LORA = True
-    collate_records = staticmethod(collate_records)
-    lycoris_preset = staticmethod(lokr_preset)
-
     @classmethod
     def max_swappable_blocks(cls, config=None):
         # The 35B-A3B decoder has 40 layers. Musubi keeps one resident.
@@ -248,11 +236,10 @@ class Qwen4(Qwen4Base):
             )
         ]
 
-    def check_user_config(self):
-        super().check_user_config()
+    def _check_adapter_config(self):
         Qwen4Activations.from_config(self.config)
         if self.config.model_type != "lora" or self.config.lora_type.lower() not in ("standard", "lycoris"):
-            raise ValueError("Select standard LoRA or LyCORIS LoKr for Qwen4.")
+            raise ValueError(f"Select standard LoRA or LyCORIS LoKr for {self.NAME}.")
         if self.config.lora_type.lower() == "lycoris":
             if not getattr(self.config, "lycoris_config", None):
                 raise ValueError("Qwen4 LoKr requires a LyCORIS configuration file.")
@@ -261,8 +248,6 @@ class Qwen4(Qwen4Base):
             strategy = normalize_context_parallel_strategy(getattr(self.config, "context_parallel_comm_strategy", None))
             if strategy != "allgather":
                 raise ValueError("Qwen4 context parallelism requires context_parallel_comm_strategy=allgather.")
-        if self.xm_config.enabled or nextlat_enabled_from_config(self.config):
-            raise ValueError("Qwen4 next-token training does not support XM or NextLat.")
 
     def before_accelerator_prepare(self):
         # Each rank loads the same frozen table. DDP would allocate another 38 GiB to broadcast it.
@@ -275,13 +260,21 @@ class Qwen4(Qwen4Base):
         if tables:
             model._ddp_params_and_buffers_to_ignore = set(getattr(model, "_ddp_params_and_buffers_to_ignore", ())) | tables
 
-    def load_model(self, move_to_device=True):
-        path = self.resolve_source()
+    def _load_backbone(self, path, **kwargs):
         from .training import Qwen4TrainingModel
 
-        self.MODEL_CLASS = Qwen4TrainingModel
         self.processor, self.encoder = load_processor(path)
         self.tokenizer = self.processor.tokenizer
+        return Qwen4TrainingModel.from_pretrained(
+            path,
+            dtype=self.config.weight_dtype,
+            attn_implementation="sdpa",
+            use_kernels=False,
+            local_files_only=True,
+            **kwargs,
+        )
+
+    def _load_training_backbone(self, path):
         offload = self.config.musubi_blocks_to_swap or self._ramtorch_enabled()
         kwargs = {}
         if self.config.quantize_via == "pipeline" and self.config.base_model_precision != "no_change":
@@ -298,17 +291,12 @@ class Qwen4(Qwen4Base):
                     self.config.weight_dtype, {"modules_to_not_convert": ["lm_head", "model.visual"]}, "transformers"
                 )
             kwargs["device_map"] = {"": "cpu" if offload else self.accelerator.device}
-        self.model = Qwen4TrainingModel.from_pretrained(
-            path,
-            dtype=self.config.weight_dtype,
-            attn_implementation="sdpa",
-            use_kernels=False,
-            local_files_only=True,
-            **kwargs,
-        )
+        self.model = self._load_backbone(path, **kwargs)
+        self.MODEL_CLASS = type(self.model)
 
-        self.model.activations = Qwen4Activations.from_config(self.config)
-        self.apply_gradient_checkpointing_settings()
+        if self.config.model_type == "lora":
+            self.model.activations = Qwen4Activations.from_config(self.config)
+            self.apply_gradient_checkpointing_settings()
         if offload:
             offload_ngram_tables(self.model.model.language_model.layers)
         if "quantization_config" in kwargs:
@@ -339,18 +327,6 @@ class Qwen4(Qwen4Base):
             prefetch_root=self.model.model.language_model,
         )
 
-    def _encode_record(self, record, max_length):
-        return encode_record(record, self.encoder, self.processor, max_length)
-
-    @staticmethod
-    def _model_inputs(prepared_batch):
-        return {
-            key: value for key, value in prepared_batch.items() if key not in ("data_backend_id", "is_regularisation_data")
-        }
-
-    def model_predict(self, prepared_batch, custom_timesteps=None):
-        return {"loss": self.model(**self._model_inputs(prepared_batch))}
-
     @contextmanager
     def training_step_context(self):
         if self.accelerator.device.type != "cuda" or torch.version.cuda is None:
@@ -365,6 +341,60 @@ class Qwen4(Qwen4Base):
             yield
         finally:
             matmul.allow_bf16_reduced_precision_reduction = previous
+
+    def save_lora_weights(self, save_directory, transformer_lora_layers, **kwargs):
+        directory = Path(save_directory)
+        directory.mkdir(parents=True, exist_ok=True)
+        source = self.config.pretrained_model_name_or_path
+        self.lora_config.base_model_name_or_path = None if Path(source).is_dir() else source
+        self.lora_config.revision = self.config.revision
+        self.lora_config.save_pretrained(directory)
+        weights = {"base_model.model." + key: value for key, value in transformer_lora_layers.items()}
+        save_file(weights, directory / "adapter_model.safetensors", metadata={"format": "pt"})
+
+    def load_lora_weights(self, models, input_dir):
+        from peft import get_peft_model_state_dict, set_peft_model_state_dict
+
+        model = self.accelerator.unwrap_model(models.pop())
+        state = {
+            k.removeprefix("base_model.model."): v
+            for k, v in load_file(Path(input_dir) / "adapter_model.safetensors").items()
+        }
+        if state.keys() != get_peft_model_state_dict(model).keys():
+            raise ValueError("Qwen4 checkpoint adapter targets do not match this run.")
+        set_peft_model_state_dict(model, state)
+
+
+class Qwen4(Qwen4Base):
+    NAME = "Qwen4"
+    MODEL_DESCRIPTION = "Tune Qwen4 on text and conversations with optional images and videos."
+    RELEASE = REPO
+    REVISION = REVISION
+    PREDICTION_TYPE = PredictionTypes.AUTOREGRESSIVE_NEXT_TOKEN
+    DEFAULT_MODEL_FLAVOUR = "35b-a3b"
+    HUGGINGFACE_PATHS = {DEFAULT_MODEL_FLAVOUR: REPO}
+    DEFAULT_PIPELINE_TYPE = PipelineTypes.LANGUAGE
+    PIPELINE_CLASSES = {PipelineTypes.LANGUAGE: PeftModel}
+    collate_records = staticmethod(collate_records)
+
+    def check_user_config(self):
+        super().check_user_config()
+        self._check_adapter_config()
+
+    def load_model(self, move_to_device=True):
+        self._load_training_backbone(self.resolve_source())
+
+    def _encode_record(self, record, max_length):
+        return encode_record(record, self.encoder, self.processor, max_length)
+
+    @staticmethod
+    def _model_inputs(prepared_batch):
+        return {
+            key: value for key, value in prepared_batch.items() if key not in ("data_backend_id", "is_regularisation_data")
+        }
+
+    def model_predict(self, prepared_batch, custom_timesteps=None):
+        return {"loss": self.model(**self._model_inputs(prepared_batch))}
 
     def evaluate_tokens(self, batch, evaluator):
         count = batch["labels"][:, 1:].ne(-100).sum().item()
@@ -395,28 +425,6 @@ class Qwen4(Qwen4Base):
     def loss_with_logs(self, prepared_batch, model_output, apply_conditioning_mask=True):
         loss = model_output["loss"]
         return loss, {"language/cross_entropy": loss.detach()}
-
-    def save_lora_weights(self, save_directory, transformer_lora_layers, **kwargs):
-        directory = Path(save_directory)
-        directory.mkdir(parents=True, exist_ok=True)
-        source = self.config.pretrained_model_name_or_path
-        self.lora_config.base_model_name_or_path = None if Path(source).is_dir() else source
-        self.lora_config.revision = self.config.revision
-        self.lora_config.save_pretrained(directory)
-        weights = {"base_model.model." + key: value for key, value in transformer_lora_layers.items()}
-        save_file(weights, directory / "adapter_model.safetensors", metadata={"format": "pt"})
-
-    def load_lora_weights(self, models, input_dir):
-        from peft import get_peft_model_state_dict, set_peft_model_state_dict
-
-        model = self.accelerator.unwrap_model(models.pop())
-        state = {
-            k.removeprefix("base_model.model."): v
-            for k, v in load_file(Path(input_dir) / "adapter_model.safetensors").items()
-        }
-        if state.keys() != get_peft_model_state_dict(model).keys():
-            raise ValueError("Qwen4 checkpoint adapter targets do not match this run.")
-        set_peft_model_state_dict(model, state)
 
 
 ModelRegistry.register("qwen4", Qwen4)

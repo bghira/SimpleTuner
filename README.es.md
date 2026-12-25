@@ -93,6 +93,7 @@ SimpleTuner es compatible con las siguientes familias de modelos. El soporte det
 | **Auraflow** | 6B | Apache-2.0 | Sí |
 | **Boogu-Image** | No especificado | Apache-2.0 | Sí |
 | **Chroma 1** | 8.9B | Apache-2.0 | Sí |
+| **[Clef-2](/documentation/quickstart/CLEF2.es.md)** | 35B + 20.5B PLE + 109M | Apache-2.0 | Sí |
 | **Cosmos2** | 2B-14B | NVIDIA Open Model License | Sí |
 | **Cosmos3** | 16B-65B | OpenMDW-1.1 | Sí |
 | **DeepFloyd IF** | 0.4B-4.3B stages | DeepFloyd IF License | Abandonware |
@@ -189,6 +190,7 @@ Hay guías detalladas de inicio rápido disponibles para todos los modelos sopor
 - **[Guía de Cosmos2](/documentation/quickstart/COSMOS2IMAGE.md)** - Generación de imagen multimodal
 - **[Guía de OmniGen](/documentation/quickstart/OMNIGEN.md)** - Modelo unificado de generación de imagen
 - **[Qwen4 LoRA](/documentation/quickstart/QWEN4.es.md)** — Entrena una LoRA, evalúa texto reservado y ejecuta inferencia con el adaptador PEFT exportado
+- **[Clef-2](/documentation/quickstart/CLEF2.es.md)** — Entrena la cabeza de decisión conjunta o adaptadores de Qwen4 y evalúa los registros reservados.
 - **[Guía de Qwen Image](/documentation/quickstart/QWEN_IMAGE.md)** - Entrenamiento a gran escala de 20B parámetros
 - **[Guía de Stable Cascade Stage C](/documentation/quickstart/STABLE_CASCADE_C.es.md)** - LoRAs de prior con validación combinada prior+decoder
 - **[Guía de Kandinsky 5.0 Image](/documentation/quickstart/KANDINSKY5_IMAGE.md)** - Generación de imagen con Qwen2.5-VL + Flux VAE

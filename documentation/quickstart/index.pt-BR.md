@@ -11,6 +11,10 @@ Guias passo a passo para treinar cada arquitetura de modelo suportada.
 
 - **[Qwen4-35B-A3B](QWEN4.pt-BR.md)** — Treine uma LoRA, avalie textos reservados e faça inferência com o adaptador PEFT exportado · [Otimize o desempenho](QWEN4.pt-BR.md#performance-tuning) · [8K em H100 e H200](QWEN4.pt-BR.md#checkpointing-8k)
 
+## Modelos de decisão
+
+- **[Clef-2](CLEF2.pt-BR.md)** — Treine a cabeça de decisão conjunta ou adaptadores do Qwen4 e avalie os registros reservados.
+
 ## Modelos de Imagem
 
 ### Flow Matching

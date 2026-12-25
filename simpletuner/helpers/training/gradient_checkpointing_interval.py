@@ -3,6 +3,8 @@
 from collections.abc import Callable, Sequence
 from typing import Any
 
+from simpletuner.helpers.models.qwen4 import QWEN4_FAMILIES
+
 _checkpoint_backend = "torch"  # "torch", "unsloth", "torch-ffn", or "unsloth-ffn"
 
 _VALID_BACKENDS = ("torch", "unsloth", "torch-ffn", "unsloth-ffn")
@@ -26,7 +28,7 @@ def supports_activation_prefetch(config) -> bool:
     """Only labeled offload sites can learn a backward restore order."""
     if getattr(config, "gradient_checkpointing_offload_attention", False):
         return True
-    if getattr(config, "model_family", "") != "qwen4":
+    if getattr(config, "model_family", "") not in QWEN4_FAMILIES:
         return False
     backend = getattr(config, "gradient_checkpointing_backend", None) or "torch"
     return bool(getattr(config, "qwen4_offload_intermediate_layers", 0)) or (

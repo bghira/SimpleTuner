@@ -7,6 +7,7 @@ from typing import Any, Callable, Mapping, Optional
 
 import torch
 
+from simpletuner.helpers.models.qwen4 import QWEN4_FAMILIES
 from simpletuner.helpers.training.multi_process import should_log
 from simpletuner.helpers.training.quantisation.fp8_native import mark_fp8_native_ddp_ignore_params
 from simpletuner.helpers.training.sdnq_compile import configure_sdnq_compile_mode
@@ -366,7 +367,7 @@ QWEN4_INT8_PRESETS = frozenset({"int8-quanto", "int8-torchao", "int8-sdnq"})
 
 
 def pipeline_quantization_presets(model_family):
-    if model_family == "qwen4":
+    if model_family in QWEN4_FAMILIES:
         return QWEN4_INT8_PRESETS
     return PIPELINE_QUANTIZATION_PRESETS
 
@@ -489,7 +490,7 @@ def _quanto_model(
     logger.info(f"Quantising {model.__class__.__name__}. Using {model_precision}.")
     weight_quant = _quanto_type_map(model_precision)
     extra_quanto_args = {}
-    if getattr(StateTracker.get_args(), "model_family", None) == "qwen4":
+    if getattr(StateTracker.get_args(), "model_family", None) in QWEN4_FAMILIES:
         extra_quanto_args["include"] = ["model.language_model.layers.*"]
     elif StateTracker.get_args().model_family in ["sd3", "ltxvideo", "wan", "wan_s2v", "infinitetalk"]:
         extra_quanto_args["exclude"] = [
@@ -716,7 +717,7 @@ def _torchao_model(
 
     if model_precision == "int8-torchao":
         options = {}
-        if getattr(StateTracker.get_args(), "model_family", None) == "qwen4":
+        if getattr(StateTracker.get_args(), "model_family", None) in QWEN4_FAMILIES:
             options["filter_fn"] = lambda mod, name: isinstance(mod, torch.nn.Linear) and name.startswith(
                 "model.language_model.layers."
             )
@@ -1088,7 +1089,7 @@ def sdnq_training_options(args, model_precision, model=None):
     # Only add custom exclusions if needed
     # Use "." prefix for root-level modules (per Disty0's recommendation)
     modules_to_not_convert = []
-    if args.model_family == "qwen4":
+    if args.model_family in QWEN4_FAMILIES:
         modules_to_not_convert.extend([".lm_head", ".model.visual"])
     elif args.model_family == "flux":
         # Use ".proj_out" for root level proj_out in Flux (inner layers also have proj_out)

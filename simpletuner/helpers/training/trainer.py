@@ -45,6 +45,7 @@ from simpletuner.helpers.configuration.cli_utils import mapping_to_cli_args
 from simpletuner.helpers.configuration.loader import load_config
 from simpletuner.helpers.data_backend.dataset_types import DatasetType, ensure_dataset_type, selected_dataset_ids
 from simpletuner.helpers.data_backend.factory import configure_multi_databackend, run_distillation_cache_generation
+from simpletuner.helpers.data_backend.records import RECORD_TYPES
 from simpletuner.helpers.data_backend.runtime import BatchFetcher, random_dataloader_iterator
 from simpletuner.helpers.data_backend.runtime.context_parallel_sync import (
     ContextParallelBatchSynchronizer,
@@ -60,6 +61,7 @@ from simpletuner.helpers.data_backend.runtime.schedule import (
 from simpletuner.helpers.data_backend.runtime.shard_availability import DistributedShardReaders
 from simpletuner.helpers.distillation.composition import resolve_configured_distiller_requirement_profile
 from simpletuner.helpers.distillation.requirements import EMPTY_PROFILE, DistillerRequirementProfile
+from simpletuner.helpers.models.qwen4 import QWEN4_FAMILIES
 from simpletuner.helpers.models.registry import ModelRegistry
 from simpletuner.helpers.musubi_block_swap import move_musubi_trainable_parameters, prepare_musubi_model_for_ddp
 from simpletuner.helpers.publishing import PublishingManager
@@ -69,7 +71,12 @@ from simpletuner.helpers.ramtorch import profiling as ramtorch_profile
 from simpletuner.helpers.scheduled_sampling.rollout import apply_scheduled_sampling_rollout
 from simpletuner.helpers.training import _flatten_parameters, trainable_parameter_count
 from simpletuner.helpers.training.attention_backend import AttentionBackendController, AttentionPhase
-from simpletuner.helpers.training.autoregressive import AutoregressiveEvaluation, TextValidation
+from simpletuner.helpers.training.autoregressive import (
+    AutoregressiveEvaluation,
+    DecisionEvaluation,
+    RecordEvaluation,
+    TextValidation,
+)
 from simpletuner.helpers.training.custom_schedule import PeRFlowScheduler, get_lr_scheduler
 from simpletuner.helpers.training.deepspeed import prepare_model_for_deepspeed
 from simpletuner.helpers.training.deepspeed_optimizers import DEFAULT_OPTIMIZER as DS_DEFAULT_OPTIMIZER
@@ -2855,7 +2862,7 @@ class Trainer:
             logger.warning("Cannot run validations with DeepSpeed ZeRO stage 3. Disabling validation.")
             self.config.validation_disable = True
 
-        if self.config.validation_disable:
+        if self.config.validation_disable or getattr(self.model, "PREDICTION_TYPE", None) is PredictionTypes.DECISION:
             self.validation_prompt_metadata = None
             self.validation_shortnames = None
             self.validation_negative_prompt_embeds = None
@@ -3565,7 +3572,7 @@ class Trainer:
 
             if not self.lycoris_wrapped_network.loras:
                 raise ValueError("No LyCORIS modules matched the model. Check the target modules and names in apply_preset.")
-            if getattr(self.config, "model_family", None) == "qwen4" and (
+            if getattr(self.config, "model_family", None) in QWEN4_FAMILIES and (
                 self.config.is_quantized or self._ramtorch_enabled()
             ):
                 # Loading existing LoKr weights ignores the network constructor options.
@@ -4537,8 +4544,10 @@ class Trainer:
             self.model.before_accelerator_prepare()
         self.model_hooks.validate_fsdp2_pipeline_export()
         apply_standalone_context_parallel(self.accelerator, primary_model, self._context_parallel_topology)
+        # A decision head can train on the accelerator while its frozen backbone streams blocks.
+        offload_primary = self.model.get_offload_component() is primary_model
         attach_shared_ramtorch_parameters = None
-        if self._ramtorch_distributed() and primary_model is not None:
+        if self._ramtorch_distributed() and primary_model is not None and offload_primary:
             ramtorch_utils.ensure_available()
             if self._ramtorch_shared_parameters_enabled():
                 from simpletuner.helpers.ramtorch.utils import (
@@ -4613,8 +4622,8 @@ class Trainer:
         # Determine if we should skip automatic device placement for the model.
         # This is necessary when using memory optimization techniques that keep
         # parts of the model on CPU (block swap and RamTorch).
-        musubi_block_swap_active = (getattr(self.config, "musubi_blocks_to_swap", 0) or 0) > 0
-        ramtorch_enabled = getattr(self.config, "ramtorch", False)
+        musubi_block_swap_active = offload_primary and (getattr(self.config, "musubi_blocks_to_swap", 0) or 0) > 0
+        ramtorch_enabled = offload_primary and getattr(self.config, "ramtorch", False)
         skip_model_device_placement = musubi_block_swap_active or ramtorch_enabled
         if musubi_block_swap_active and self.accelerator.distributed_type == DistributedType.MULTI_GPU:
             self._move_model_with_block_swap(primary_model)
@@ -4782,7 +4791,16 @@ class Trainer:
         )
         language = getattr(self.model, "DEFAULT_PIPELINE_TYPE", None) is PipelineTypes.LANGUAGE
         metric = getattr(self.config, "evaluation_type", None)
-        autoregressive = getattr(self.model, "PREDICTION_TYPE", None) is PredictionTypes.AUTOREGRESSIVE_NEXT_TOKEN
+        prediction = getattr(self.model, "PREDICTION_TYPE", None)
+        if prediction is PredictionTypes.DECISION:
+            if metric not in (None, "none"):
+                raise ValueError("Decision models use held-out loss and accuracy. Set evaluation_type=none.")
+            if has_eval_schedule:
+                self.evaluation = DecisionEvaluation(self.accelerator)
+            self.validation = None
+            self.accelerator.wait_for_everyone()
+            return
+        autoregressive = prediction is PredictionTypes.AUTOREGRESSIVE_NEXT_TOKEN
         if (autoregressive and metric == "clip") or (not language and metric == "text"):
             raise ValueError("Use evaluation_type=text for language models and clip for image models.")
         model_evaluator = ModelEvaluator.from_config(args=self.config)
@@ -5215,7 +5233,7 @@ class Trainer:
         # (checkpoint may have restored model to GPU, overwriting our block swap setup)
         musubi_block_swap_active = (getattr(self.config, "musubi_blocks_to_swap", 0) or 0) > 0
         if musubi_block_swap_active:
-            prepared_model = self.model.get_trained_component(unwrap_model=False)
+            prepared_model = self.model.get_offload_component()
             if prepared_model is not None:
                 logger.info("Re-applying block swap device placement after checkpoint load")
                 self._move_model_with_block_swap(prepared_model)
@@ -5700,13 +5718,13 @@ class Trainer:
                     self.model.get_trained_component(unwrap_model=False).to(target_device, dtype=move_dtype)
                 self._report_cuda_usage_if_requested("after_move_trained_component")
             elif musubi_block_swap_active and is_accelerator_target:
-                self._move_model_with_block_swap(self.model.get_trained_component(unwrap_model=False))
+                self._move_model_with_block_swap(self.model.get_offload_component())
             elif ramtorch_enabled and is_accelerator_target:
                 # RamTorch is applied before PEFT adapters are injected. Refresh
                 # accelerator residency here so untargeted layers and newly-created
                 # adapter weights do not remain on CPU when the root .to() is skipped.
                 moved = ramtorch_utils.move_embeddings_to_device(
-                    self.model.get_trained_component(unwrap_model=False),
+                    self.model.get_offload_component(),
                     target_device,
                 )
                 if moved:
@@ -6243,7 +6261,7 @@ class Trainer:
             else:
                 # Dummy model prediction for debugging.
                 if not self.model.uses_noise_schedule():
-                    raise ValueError("disable_accelerator debug path is not supported for autoregressive models.")
+                    raise ValueError("disable_accelerator debug path requires a diffusion model.")
                 model_pred = torch.randn_like(prepared_batch["noisy_latents"])
         finally:
             if self._tlora_active:
@@ -7000,7 +7018,7 @@ class Trainer:
     @staticmethod
     def _registered_training_datasets():
         return StateTracker.get_datasets(
-            DatasetType.IMAGE, DatasetType.VIDEO, DatasetType.AUDIO, DatasetType.CAPTION, DatasetType.TEXT
+            DatasetType.IMAGE, DatasetType.VIDEO, DatasetType.AUDIO, DatasetType.CAPTION, *RECORD_TYPES
         )
 
     def _training_datasets(self):
@@ -7042,7 +7060,7 @@ class Trainer:
                     # Evaluation runs on the main process. Its forward must not broadcast DDP buffers.
                     self.model.set_prepared_model(model.module)
                     stack.callback(self.model.set_prepared_model, model)
-            if isinstance(self.evaluation, AutoregressiveEvaluation):
+            if isinstance(self.evaluation, RecordEvaluation):
                 return self.evaluation.execute_eval(model=self.model, prepare_batch=self.prepare_batch)
             return self.evaluation.execute_eval(
                 prepare_batch=self.prepare_batch,
@@ -7775,11 +7793,11 @@ class Trainer:
                             )
                             logger.debug(f"Tracking information: {tracker_table}")
                             wandb_logs.update(tracker_table)
-                            if isinstance(self.evaluation, AutoregressiveEvaluation):
+                            if isinstance(self.evaluation, RecordEvaluation):
                                 self._emit_event(
                                     {
                                         "type": "training.metric",
-                                        "title": "Next-token evaluation",
+                                        "title": self.evaluation.title,
                                         "message": f"Held-out loss {tracker_table['loss/val/pooled']:.4f}",
                                         "data": {"global_step": self.state["global_step"], "metrics": tracker_table},
                                     }

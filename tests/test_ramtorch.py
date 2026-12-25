@@ -408,6 +408,7 @@ class RamTorchUtilsTests(unittest.TestCase):
         component[1].bias.is_ramtorch = True
         model = SimpleNamespace(
             get_trained_component=lambda unwrap_model=False: component,
+            get_offload_component=lambda: component,
         )
         trainer = Trainer.__new__(Trainer)
         trainer.model = model

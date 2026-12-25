@@ -18,6 +18,16 @@ def model_validation_field(field: ConfigField, family: str) -> ConfigField | Non
         "pretrained_evaluation_model_name_or_path",
     }:
         return None
+    decision = family == "clef2"
+    if decision and field.name not in {
+        "validation_disable",
+        "eval_dataset_id",
+        "num_eval_images",
+        "eval_steps_interval",
+        "eval_epoch_interval",
+        "eval_dataset_pooling",
+    }:
+        return None
     language = family == "qwen4"
     if field.name == "evaluation_type":
         if not language:
@@ -31,7 +41,7 @@ def model_validation_field(field: ConfigField, family: str) -> ConfigField | Non
             help_text="Score supervised next tokens on the held-out dataset.",
             tooltip="Perplexity is the exponential of mean token loss. Accuracy counts exact top predictions.",
         )
-    if not language:
+    if not (language or decision):
         return field
 
     labels = {
@@ -59,6 +69,12 @@ def model_validation_field(field: ConfigField, family: str) -> ConfigField | Non
         "num_eval_images": ("Records per dataset", "Score this many records in file order, or all if fewer are available."),
         "eval_loss_disable": ("Skip held-out evaluation", "Keep generating replies without scoring the held-out records."),
     }
+    if decision:
+        labels["validation_disable"] = ("Disable evaluation", "Skip held-out decision loss and accuracy.")
+        labels["eval_dataset_id"] = (
+            "Held-out decision datasets",
+            "Score these records at the chosen interval. Keep at least one dataset for training.",
+        )
     if field.name in labels:
         label, description = labels[field.name]
         changes = dict(ui_label=label, help_text=description, tooltip=description, warning=None)
