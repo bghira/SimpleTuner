@@ -1,37 +1,41 @@
-"""Select the local Hopper expert implementation without changing parameter paths."""
+"""Select local Qwen4 expert implementations without changing parameter paths."""
 
 from contextvars import ContextVar
 from functools import partial
 
 import torch
 
-from .kernels import kohaku_enabled
+from .kernels import kohaku_enabled, use_metal
 
 _compiled_int8 = ContextVar("qwen4_compiled_int8", default=False)
 
 
+def _grouped(module):
+    return (
+        module.config._experts_implementation in ("auto", "grouped_mm")
+        and not module._is_expert_parallel
+        and module.config.hidden_act == "silu"
+    )
+
+
 def _eligible(module, hidden_states):
-    if (
-        not hidden_states.is_cuda
-        or module.config._experts_implementation not in ("auto", "grouped_mm")
-        or module._is_expert_parallel
-        or module.config.hidden_act != "silu"
-    ):
-        return False
-    return kohaku_enabled()
+    return hidden_states.is_cuda and _grouped(module) and kohaku_enabled()
 
 
 def _forward(module, hidden_states, top_k_index, top_k_weights):
-    if (
-        isinstance(module.gate_up_proj, torch.nn.Parameter)
-        and isinstance(module.down_proj, torch.nn.Parameter)
-        and _eligible(module, hidden_states)
-    ):
-        from simpletuner.helpers.training.kohaku_fa_cute.qwen4_moe import qwen4_moe, supports_qwen4_moe
+    gate, down = module.gate_up_proj, module.down_proj
+    if isinstance(gate, torch.nn.Parameter) and isinstance(down, torch.nn.Parameter):
+        args = hidden_states, top_k_index, top_k_weights, gate, down
+        if _eligible(module, hidden_states):
+            from simpletuner.helpers.training.kohaku_fa_cute.qwen4_moe import qwen4_moe, supports_qwen4_moe
 
-        args = hidden_states, top_k_index, top_k_weights, module.gate_up_proj, module.down_proj
-        if supports_qwen4_moe(*args):
-            return qwen4_moe(*args)
+            if supports_qwen4_moe(*args):
+                return qwen4_moe(*args)
+        elif use_metal(hidden_states) and _grouped(module):
+            from . import metal_experts
+
+            if metal_experts.supports(*args):
+                return metal_experts.forward(*args)
     return type(module).forward(module, hidden_states, top_k_index, top_k_weights)
 
 
@@ -136,7 +140,7 @@ def packed_forward(packed, x, ids, weights):
     return None
 
 
-def install_hopper_experts(layers):
+def install_expert_kernels(layers):
     for layer in layers:
         experts = layer.mlp.experts
         if experts.config.hidden_act == "silu" and "forward" not in vars(experts):

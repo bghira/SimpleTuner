@@ -4,7 +4,7 @@ from unittest.mock import Mock, patch
 
 import torch
 
-from simpletuner.helpers.models.qwen4.experts import install_hopper_experts
+from simpletuner.helpers.models.qwen4.experts import install_expert_kernels
 from simpletuner.helpers.training import kohaku_fa_cute as cute
 from simpletuner.helpers.training.kohaku_fa_cute import qwen4_moe as moe
 
@@ -27,7 +27,7 @@ class Qwen4HopperDispatchTests(unittest.TestCase):
 
     def test_cpu_keeps_original_dispatch_and_parameter_paths(self):
         parameters = dict(self.experts.named_parameters())
-        install_hopper_experts([self.layer])
+        install_expert_kernels([self.layer])
         args = torch.randn(1), torch.zeros(1, dtype=torch.long), torch.ones(1)
         with patch.object(moe, "_extension") as build:
             self.assertIs(self.experts(*args), self.original.return_value)
@@ -36,8 +36,8 @@ class Qwen4HopperDispatchTests(unittest.TestCase):
         self.assertEqual(dict(self.experts.named_parameters()), parameters)
 
     def test_only_eligible_kohaku_calls_use_hopper(self):
-        install_hopper_experts([self.layer])
-        args = SimpleNamespace(is_cuda=True), object(), object()
+        install_expert_kernels([self.layer])
+        args = SimpleNamespace(is_cuda=True, is_mps=False), object(), object()
         with (
             patch.object(moe, "supports_qwen4_moe", return_value=True) as eligible,
             patch.object(moe, "qwen4_moe") as kernel,
@@ -58,7 +58,7 @@ class Qwen4HopperDispatchTests(unittest.TestCase):
 
     def test_other_activations_keep_original(self):
         self.experts.config.hidden_act = "gelu"
-        install_hopper_experts([self.layer])
+        install_expert_kernels([self.layer])
         self.assertNotIn("forward", vars(self.experts))
 
     def test_compiled_experts_share_a_graph(self):
@@ -67,7 +67,7 @@ class Qwen4HopperDispatchTests(unittest.TestCase):
         config = Qwen4MoeTextConfig(hidden_size=16, moe_intermediate_size=16, num_experts=4, num_experts_per_tok=2)
         config._experts_implementation = "batched_mm"
         modules = [Qwen4MoeTextExperts(config) for _ in range(10)]
-        install_hopper_experts([SimpleNamespace(mlp=SimpleNamespace(experts=m)) for m in modules])
+        install_expert_kernels([SimpleNamespace(mlp=SimpleNamespace(experts=m)) for m in modules])
         graphs = []
 
         def record(graph, inputs):
