@@ -269,6 +269,8 @@ class HDiTPlusTests(unittest.TestCase):
             )
             for expert in model.experts:
                 nn.init.normal_(expert.rgb_out.weight, std=0.02)
+            # Finite differences amplify CPU rounding changes when packing reorders rows within an expert.
+            model.double()
             d = AnyFlowDistiller(family, config={"fuse_guidance_scale": 4, "central_difference_boundary_mode": "clamp"})
             text = tuple(v[:, :5] for v in self.conditioning(4))
             batch = {
