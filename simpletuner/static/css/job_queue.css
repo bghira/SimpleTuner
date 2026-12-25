@@ -237,7 +237,13 @@
     mask: radial-gradient(closest-side, transparent calc(100% - 3px), black calc(100% - 2px));
 }
 
-.job-stop { color: transparent; }
+@media (hover: hover) {
+    #job-queue-tab-content .job-running .job-stop:not(:hover, :focus-visible) {
+        background: transparent;
+        box-shadow: none;
+    }
+    .job-running .job-stop:not(:hover, :focus-visible) i { visibility: hidden; }
+}
 .job-queue-item:not(.job-running) .job-stop { color: var(--text-primary); background: var(--field-bg); }
 .job-queue-item:not(.job-running) .job-stop:hover { background: var(--error); }
 .job-queue-item:not(.job-running) .job-stop:focus-visible { background: var(--error); }
@@ -284,7 +290,7 @@
 }
 
 .queue-dial svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-.queue-dial strong { color: var(--text-primary); font-size: 2rem; line-height: 1.25; }
+.queue-dial strong { color: var(--text-primary); font-size: 1.625rem; line-height: 1.25; }
 .queue-dial small { color: var(--text-secondary); font-size: .75rem; }
 .queue-highlights { border-block: var(--queue-line); padding-block: .9rem; margin-bottom: .6rem; }
 .queue-highlights > div:last-child { text-align: right; }
@@ -493,7 +499,7 @@
     .queue-runtime { padding-block: .7rem; }
     .job-queue-item { min-height: 4.35rem; }
     .queue-inspector { padding-block: 1rem; }
-    .queue-dial { width: 8.5rem; }
+    .queue-dial { width: 9.25rem; }
     .detail-row { padding-block: .28rem; }
     #queue-controls, .job-details-card { gap: .75rem; }
     .scheduler-setting { padding-block: .6rem; }

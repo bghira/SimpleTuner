@@ -248,6 +248,11 @@ window.UIHelpers = {
             .replace(/\b\w/g, l => l.toUpperCase());
     },
 
+    progressPercent(value) {
+        // Leave 100% for a full step count, even on runs longer than 20,000 steps.
+        return value >= 100 ? 100 : Math.min(99.99, Math.round(Math.max(0, value) * 100) / 100);
+    },
+
     // ==================== Date/Time Formatters ====================
 
     /**

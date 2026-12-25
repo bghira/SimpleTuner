@@ -15,6 +15,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, Mock, patch
 
+import httpx
+
 from simpletuner.worker_agent import WorkerAgent, WorkerConfig
 from simpletuner.worker_protocol import GPU_CIRCUIT_BREAKER_ENABLED_ENV, GPU_SLOWDOWN_POLLS_ENV, WORKER_LOG_TAIL_SIZE
 
@@ -739,6 +741,58 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(final_update.get("status"), "completed")
         self.assertEqual(final_update.get("log_tail"), "training output after reconnect\n")
         self.assertIsNone(agent.current_job)
+
+    async def test_single_worker_keeps_its_result_until_acknowledged(self):
+        agent = WorkerAgent(WorkerConfig("https://orchestrator.example", "token", "node", persistent=True))
+        request = httpx.Request("POST", "https://orchestrator.example")
+        for exit_code, status in ((0, "completed"), (1, "failed")):
+            with self.subTest(status=status):
+                job = agent.current_job = {"job_id": "run", "attempt": 2}
+                agent.training_process = Mock(stdout=StringIO("last message"))
+                agent.training_process.wait.return_value = exit_code
+                agent._log_tail = ""
+
+                async def reconnect(_delay):
+                    self.assertIs(agent.current_job, job)
+                    await agent._register()
+
+                unavailable = httpx.Response(503, request=request)
+                with (
+                    patch.object(agent.transport, "register", return_value={"worker_id": "node"}) as register,
+                    patch.object(agent.transport, "report_job_status") as report,
+                    patch("simpletuner.worker_agent.detect_gpu_info", return_value={}),
+                    patch("simpletuner.worker_agent.asyncio.sleep", side_effect=reconnect),
+                ):
+                    report.side_effect = [
+                        None,
+                        httpx.ReadTimeout("lost response"),
+                        httpx.HTTPStatusError("offline", request=request, response=unavailable),
+                        None,
+                    ]
+                    await agent._monitor_training(Path.cwd())
+                self.assertEqual(register.await_count, 2)
+                self.assertEqual(register.await_args.kwargs["current_job_id"], "run")
+                self.assertEqual(report.await_count, 4)
+                self.assertEqual(report.await_args_list[1:], [report.await_args] * 3)
+                result = report.await_args.args[1]
+                self.assertEqual((result["status"], result["attempt"], result["log_tail"]), (status, 2, "last message"))
+                self.assertIsNone(agent.current_job)
+
+    async def test_terminal_report_stops_on_rejection_or_shutdown(self):
+        agent = WorkerAgent(WorkerConfig("https://orchestrator.example", "token", "node"))
+        agent.current_job = {"job_id": "run"}
+        request = httpx.Request("POST", "https://orchestrator.example")
+        conflict = httpx.HTTPStatusError("stale", request=request, response=httpx.Response(409, request=request))
+        with (
+            patch.object(agent.transport, "report_job_status") as report,
+            patch("simpletuner.worker_agent.asyncio.sleep") as wait,
+        ):
+            report.side_effect = [conflict, httpx.ReadTimeout("offline"), httpx.ReadTimeout("offline")]
+            await agent._report_job_status("completed")
+            await agent._report_job_status("running")
+            agent.shutdown_requested = True
+            await agent._report_job_status("cancelled")
+            wait.assert_not_awaited()
 
     async def test_heartbeat_reports_system_metrics_while_idle(self) -> None:
         agent = WorkerAgent(

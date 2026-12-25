@@ -196,9 +196,19 @@ class AsyncJobStore:
     ) -> tuple[str, bool]:
         return await self._jobs.create_worker_retry(parent, child, principal, key, revision)
 
-    async def update_job(self, job_id: str, updates: Dict[str, Any], *, expected_status: Optional[str] = None) -> bool:
+    async def update_job(
+        self,
+        job_id: str,
+        updates: Dict[str, Any],
+        *,
+        expected_status: Optional[str] = None,
+        worker_id: str | None = None,
+        expected_attempt: int | None = None,
+    ) -> bool:
         """Update an existing job."""
-        return await self._jobs.update(job_id, updates, expected_status=expected_status)
+        return await self._jobs.update(
+            job_id, updates, expected_status=expected_status, worker_id=worker_id, expected_attempt=expected_attempt
+        )
 
     async def finish_group_member(self, job_id, worker_id, status, error, log_tail):
         return await self._jobs.finish_group_member(job_id, worker_id, status, error, log_tail)
@@ -239,7 +249,7 @@ class AsyncJobStore:
         limit: int = 100,
         offset: int = 0,
         job_type: Optional[JobType] = None,
-        status: Optional[str] = None,
+        status: str | tuple[str, ...] | None = None,
         user_id: Optional[int] = None,
         provider: Optional[str] = None,
     ) -> List[UnifiedJob]:

@@ -1400,10 +1400,10 @@ class WorkerAgent:
                 payload["dataloader"] = await asyncio.to_thread(self._reported_datasets, job, config_path)
             except (OSError, ValueError):
                 pass
-        if status in ("completed", "failed", "cancelled") and self._log_tail:
+        terminal = status in {"completed", "failed", "cancelled"}
+        if terminal and self._log_tail:
             payload["log_tail"] = self._log_tail
 
-        group_result = job.get("distributed") and status in {"completed", "failed", "cancelled"}
         session_id = self.session_id if self.transport.mode == "cloudflare" or job.get("worker_session_id") else None
         while self.current_job is job:
             try:
@@ -1411,8 +1411,15 @@ class WorkerAgent:
                 return
             except httpx.HTTPError as exc:
                 logger.error("Failed to report job status: %s", exc)
-                if not group_result or (isinstance(exc, httpx.HTTPStatusError) and exc.response.is_client_error):
+                if not terminal or self.shutdown_requested:
                     return
+                if (
+                    isinstance(exc, httpx.HTTPStatusError)
+                    and exc.response.status_code not in (408, 429)
+                    and not exc.response.is_server_error
+                ):
+                    return
+                # Keep the job attached across reconnects until the server acknowledges the result.
                 await asyncio.sleep(WORKER_HEARTBEAT_SECONDS)
 
     async def _heartbeat_loop(self):

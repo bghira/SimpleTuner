@@ -528,8 +528,7 @@ window.jobQueueManager = function jobQueueManager() {
             if (job.status === 'completed') return 100;
             if (!['running', 'starting'].includes(job.status)) return 0;
             const run = window.Alpine.store('trainer').trainingRuns.find(run => run.job_id === job.job_id);
-            const percent = Math.min(100, Math.max(0, run?.progress.percent ?? job.inlineProgress?.progress ?? 0));
-            return Math.round(percent * 100) / 100;
+            return window.UIHelpers.progressPercent(run?.progress.percent ?? job.inlineProgress?.progress ?? 0);
         },
 
         statusIcon(status) {
