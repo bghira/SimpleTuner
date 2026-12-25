@@ -110,6 +110,8 @@ curl -fsS http://127.0.0.1:8001/api/training/events
 
 ## 4. Reload the result
 
+If Cloudflare’s `load_release_model` reports a missing `xgrammar` import, run `python -m pip install xgrammar` in your inference environment. SimpleTuner’s Qwen4 loader can train without this package.
+
 Use the same [release and loader](https://huggingface.co/Cloudflare/clef-2#usage) to obtain `model` and `processor`. For the head, load the exported weights into `model.head`. The matching `joint_head_config.json` sits beside them.
 
 ```python

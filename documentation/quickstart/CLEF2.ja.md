@@ -110,6 +110,8 @@ curl -fsS http://127.0.0.1:8001/api/training/events
 
 ## 4. 結果を読み込む
 
+Cloudflare の `load_release_model` で `xgrammar` が見つからない場合は、推論環境で `python -m pip install xgrammar` を実行してください。SimpleTuner の Qwen4 ローダーを使った学習にはこのパッケージは不要です。
+
 同じ[リリースとローダー](https://huggingface.co/Cloudflare/clef-2#usage)で `model` と `processor` を取得します。ヘッドを学習した場合は `model.head` に重みを読み込みます。対応する `joint_head_config.json` も同じ場所にあります。
 
 ```python
