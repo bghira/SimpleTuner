@@ -144,7 +144,6 @@ class AnyFlowDistiller(DistillationBase):
     # DistillationBase API
     # ------------------------------------------------------------------
     def prepare_batch(self, batch: Dict[str, Any], model, state) -> Dict[str, Any]:
-        del state
         self._validate_video_batch(batch)
         timesteps = batch["timesteps"]
         if timesteps.ndim != 1:
@@ -153,7 +152,7 @@ class AnyFlowDistiller(DistillationBase):
                 f"Received timestep shape {tuple(timesteps.shape)}."
             )
 
-        t_sigmas, r_sigmas = self._prepare_meanflow_pair(batch, model)
+        t_sigmas, r_sigmas = self._prepare_meanflow_pair(batch, model, step=(state or {}).get("global_step"))
         r_timesteps = self._timesteps_from_sigmas(r_sigmas, timesteps).to(
             device=timesteps.device,
             dtype=timesteps.dtype,
@@ -613,7 +612,9 @@ class AnyFlowDistiller(DistillationBase):
         diffusion_mask = self._broadcast_time(diffusion_mask, base_target)
         return torch.where(diffusion_mask, base_prediction, base_target)
 
-    def _prepare_meanflow_pair(self, prepared_batch: Dict[str, Any], model) -> tuple[torch.Tensor, torch.Tensor]:
+    def _prepare_meanflow_pair(
+        self, prepared_batch: Dict[str, Any], model, *, step: int | None = None
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         latents = prepared_batch["latents"]
         batch_size = int(latents.shape[0])
         device = latents.device
@@ -627,12 +628,28 @@ class AnyFlowDistiller(DistillationBase):
         self._distributed_batch_accelerator = accelerator
         self._distributed_batch_layout = batch_layout
         global_batch_size = batch_layout.global_batch_size
-        global_indices = batch_layout.local_batch_offset + torch.arange(batch_size, device=device)
+        rows = torch.arange(batch_size, device=device)
         diffusion_count = round(float(self.config["diffusion_ratio"]) * global_batch_size)
         consistency_count = round(float(self.config["consistency_ratio"]) * global_batch_size)
         effective_diffusion_count = min(diffusion_count, global_batch_size)
         effective_consistency_count = min(consistency_count, global_batch_size - effective_diffusion_count)
         arbitrary_count = global_batch_size - effective_diffusion_count - effective_consistency_count
+        # Give each rank the same number of zero-length intervals. Pack both
+        # probes only when they fit in a single local training batch.
+        replicas = batch_layout.data_parallel_size
+        non_diffusion_count = global_batch_size - effective_diffusion_count
+        prepared_batch.pop("_anyflow_probe_start", None)
+        if (
+            callable(getattr(model, "anyflow_probe_batch", None))
+            and len(set(batch_layout.data_replica_batch_sizes)) == 1
+            and effective_diffusion_count % replicas == 0
+            and 0 < non_diffusion_count <= effective_diffusion_count
+        ):
+            global_indices = rows * replicas + batch_layout.data_rank
+            prepared_batch["_anyflow_probe_start"] = effective_diffusion_count // replicas
+        else:
+            global_indices = batch_layout.local_batch_offset + rows
+
         if batch_layout.data_rank == 0 and not getattr(self, "_meanflow_branch_mix_logged", False):
             self.logger.info(
                 "AnyFlow interval mixture at global batch %d: diffusion=%d, consistency=%d, arbitrary=%d.",
@@ -657,10 +674,23 @@ class AnyFlowDistiller(DistillationBase):
                     global_batch_size,
                     "/".join(missing_branches),
                 )
+            if "_anyflow_probe_start" in prepared_batch:
+                self.logger.info(
+                    "AnyFlow packs both derivative probes for %d of %d samples per rank.",
+                    non_diffusion_count // replicas,
+                    batch_size,
+                )
             self._meanflow_branch_mix_logged = True
+
         diffusion_mask = global_indices < diffusion_count
         consistency_mask = (global_indices >= diffusion_count) & (global_indices < diffusion_count + consistency_count)
         arbitrary_mask = ~(diffusion_mask | consistency_mask)
+
+        group_intervals = getattr(model, "group_anyflow_intervals", None)
+        if step is not None and callable(group_intervals):
+            t_base, r_base = group_intervals(
+                t_base, r_base, shift=self._scheduler_shift_value(), layout=batch_layout, step=step
+            )
 
         non_diffusion_max_sigma = float(self.config["meanflow_non_diffusion_max_sigma"])
         if non_diffusion_max_sigma < 1.0:
@@ -706,20 +736,22 @@ class AnyFlowDistiller(DistillationBase):
                 raise ValueError("AnyFlow fused guidance requires a per-sample boolean text_conditioning_mask.")
             conditioning_mask = self.teacher_model.flow_matching_guidance_mask(conditioning_mask)
 
+        start = prepared_batch.get("_anyflow_probe_start", 0)
         epsilon = float(self.config["central_difference_epsilon"])
-        plus_sigmas = t_sigmas + epsilon
-        minus_sigmas = t_sigmas - epsilon
+        plus_sigmas = t_sigmas[start:] + epsilon
+        minus_sigmas = t_sigmas[start:] - epsilon
         if self.config["central_difference_boundary_mode"] == "clamp":
             plus_sigmas = plus_sigmas.clamp(0.0, 1.0)
             minus_sigmas = minus_sigmas.clamp(0.0, 1.0)
 
         with torch.no_grad():
-            plus_output = model.model_predict(self._batch_at_sigmas(prepared_batch, plus_sigmas))
-            plus_prediction = plus_output["model_prediction"].detach()
-            self._clear_prediction_buffers(plus_output)
-            minus_output = model.model_predict(self._batch_at_sigmas(prepared_batch, minus_sigmas))
-            minus_prediction = minus_output["model_prediction"].detach()
-            self._clear_prediction_buffers(minus_output)
+            if start:
+                probes = model.anyflow_probe_batch(prepared_batch, start)
+                both = self._probe_prediction(model, probes, torch.cat((plus_sigmas, minus_sigmas)))
+                plus_prediction, minus_prediction = both.chunk(2)
+            else:
+                plus_prediction = self._probe_prediction(model, prepared_batch, plus_sigmas)
+                minus_prediction = self._probe_prediction(model, prepared_batch, minus_sigmas)
 
         denominator = self._broadcast_time(plus_sigmas - minus_sigmas, plus_prediction).to(
             device=plus_prediction.device,
@@ -727,16 +759,23 @@ class AnyFlowDistiller(DistillationBase):
         )
         if guidance_scale != 1.0:
             guidance_scale = self._broadcast_time(
-                torch.where(conditioning_mask.to(device=plus_prediction.device), guidance_scale, 1.0),
+                torch.where(conditioning_mask[start:].to(device=plus_prediction.device), guidance_scale, 1.0),
                 plus_prediction,
             )
         total_derivative = (plus_prediction - minus_prediction) / (denominator * guidance_scale)
-        interval = self._broadcast_time(t_sigmas - r_sigmas, total_derivative).to(
+        interval = self._broadcast_time(t_sigmas[start:] - r_sigmas[start:], total_derivative).to(
             device=total_derivative.device,
             dtype=total_derivative.dtype,
         )
-        target = base_target.to(device=total_derivative.device, dtype=total_derivative.dtype) - interval * total_derivative
-        return target.to(device=base_target.device, dtype=base_target.dtype)
+        target = base_target[start:].to(total_derivative) - interval * total_derivative
+        target = target.to(base_target)
+        return torch.cat((base_target[:start], target)) if start else target
+
+    def _probe_prediction(self, model, batch, sigmas):
+        output = model.model_predict(self._batch_at_sigmas(batch, sigmas))
+        prediction = output["model_prediction"].detach()
+        self._clear_prediction_buffers(output)
+        return prediction
 
     def _meanflow_loss(self, prepared_batch: Dict[str, Any], model_output: Dict[str, Any]) -> torch.Tensor:
         prediction = model_output.get("model_prediction")

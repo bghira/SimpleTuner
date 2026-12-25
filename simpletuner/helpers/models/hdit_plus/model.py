@@ -15,7 +15,7 @@ from simpletuner.helpers.image_manipulation.pixel_grid import PixelAnalysis
 from simpletuner.helpers.models.common import ImageModelFoundation, ModelTypes, PipelineTypes, PredictionTypes
 from simpletuner.helpers.models.hdit_plus.pipeline import HDiTPlusPipeline
 from simpletuner.helpers.models.hdit_plus.pixel_grid import pixel_grid_variance
-from simpletuner.helpers.models.hdit_plus.router import sample_expert_sigmas
+from simpletuner.helpers.models.hdit_plus.router import group_anyflow_intervals, sample_expert_sigmas
 from simpletuner.helpers.models.hdit_plus.text import (
     SIGLIP_LENGTH,
     SIGLIP_REPO,
@@ -182,6 +182,35 @@ class HDiTPlus(ImageModelFoundation):
             near = torch.rand_like(sigmas) * cfg["expert_sigma_boundaries"][0]
             sigmas = torch.where(torch.rand_like(sigmas) < extra, near, sigmas)
         return sigmas
+
+    def group_anyflow_intervals(self, t, r, *, shift, layout, step):
+        if self._expert_routing != "fixed":
+            return t, r
+        return group_anyflow_intervals(
+            t, r, self._expert_config["expert_sigma_boundaries"], shift=shift, layout=layout, step=step
+        )
+
+    def anyflow_probe_batch(self, batch, start):
+        """Pair the positive and negative probes for the non-diffusion rows."""
+
+        def pair(value):
+            if torch.is_tensor(value) and value.ndim and value.shape[0] == len(batch["latents"]):
+                return torch.cat((value[start:], value[start:]))
+            return value
+
+        fields = (
+            "latents",
+            "noise",
+            "sigmas",
+            "timesteps",
+            "anyflow_t_sigmas",
+            self.FLOWMAP_R_TIMESTEP_BATCH_KEY,
+            "pixel_size",
+            "conditioning_latents",
+        )
+        probes = {key: pair(batch[key]) for key in fields if key in batch}
+        probes["hdit_conditioning"] = tuple(pair(value) for value in batch["hdit_conditioning"])
+        return probes
 
     def _mix_cosmap(self, batch, sigmas, probability):
         # The unshifted CosMap quantile has odds tan(pi * u / 2).
@@ -409,20 +438,31 @@ class HDiTPlus(ImageModelFoundation):
             and getattr(model_cfg, "expert_routing", "learned") == "learned"
         ):
             router_kwargs["routing_target"] = prepared_batch["latents"]
+        conditioning = prepared_batch["hdit_conditioning"]
+        if prepared_batch.get("is_unconditional_pass"):
+            text = prepared_batch["text_encoder_output"]
+            conditioning = tuple(text[key] for key in TEXT_FIELDS)
+        if self.FLOWMAP_R_TIMESTEP_BATCH_KEY in prepared_batch:
+            # HDiT+ consumes normalized sigmas, whereas the trainer stores scheduler timesteps.
+            router_kwargs["r_timestep"] = prepared_batch[self.FLOWMAP_R_TIMESTEP_BATCH_KEY].float() / 1000
+            component = self.get_trained_component()
+            if component.config.expert_routing == "fixed" and "anyflow_t_sigmas" in prepared_batch:
+                # Differentiate the selected expert, even when t ± epsilon straddles a boundary.
+                router_kwargs["expert_ids"] = component.router.fixed_ids(prepared_batch["anyflow_t_sigmas"])
         pixel_size = prepared_batch.get("pixel_size")
         if pixel_size is None:
             pixel_size = getattr(model_cfg, "pixel_size", None)
         clean = self.model(
             image,
             sigma,
-            *prepared_batch["hdit_conditioning"],
+            *conditioning,
             hidden_states_buffer=states,
             reference=prepared_batch.get("conditioning_latents"),
             pixel_size=pixel_size,
             return_loop_predictions=supervise,
             **router_kwargs,
         )
-        if router_kwargs:
+        if "routing_target" in router_kwargs:
             clean, router_loss = clean
         output = {
             "model_prediction": self.MODEL_CLASS.velocity(image, clean[-1] if supervise else clean, sigma),
@@ -431,7 +471,7 @@ class HDiTPlus(ImageModelFoundation):
         if supervise and pixel_size is not None:
             # Keep one value per noise draw so XM gathers only the winning penalty.
             output["hdit_grid_variance"] = pixel_grid_variance(clean, pixel_size)
-        if router_kwargs:
+        if "routing_target" in router_kwargs:
             output["hdit_router_loss"] = router_loss
         if supervise and len(clean) > 1:
             output["intermediate_predictions"] = tuple(self.MODEL_CLASS.velocity(image, pred, sigma) for pred in clean[:-1])

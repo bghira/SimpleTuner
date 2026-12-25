@@ -165,6 +165,9 @@ class HDiTPlusPipeline(DiffusionPipeline):
             )
         for step, timestep in enumerate(self.progress_bar(self.scheduler.timesteps)):
             sigma = model_sigmas[step].expand(batch_size)
+            if getattr(self.transformer.config, "deltatime_type", None) is not None:
+                endpoint = model_sigmas[step + 1] if step + 1 < len(model_sigmas) else sigma.new_zeros(())
+                transformer_kwargs["r_timestep"] = endpoint.expand(batch_size)
             if (
                 getattr(self.transformer.config, "expert_sigma_boundaries", None)
                 and getattr(self.transformer.config, "expert_routing", "learned") == "learned"
@@ -174,6 +177,10 @@ class HDiTPlusPipeline(DiffusionPipeline):
             if guidance_scale > 1:
                 uncond_clean = self.transformer(image, sigma, *negative, **transformer_kwargs)
                 clean = torch.lerp(uncond_clean.float(), clean.float(), guidance_scale)
+            if "r_timestep" in transformer_kwargs:
+                # Undo the training head's near-clean velocity floor before Euler integration.
+                velocity = self.transformer.velocity(image, clean, sigma)
+                clean = image.float() - sigma.reshape(-1, 1, 1, 1) * velocity
             if flow_steps is not None:
                 image = euler.sample(image.float(), clean.float(), flow_steps[step], prediction, schedule).final.to(dtype)
             else:

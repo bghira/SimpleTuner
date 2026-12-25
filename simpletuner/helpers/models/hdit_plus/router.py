@@ -10,6 +10,25 @@ from torch import nn
 from simpletuner.helpers.utils.hidden_state_buffer import HiddenStateBuffer
 
 
+def group_anyflow_intervals(t, r, boundaries, *, shift, layout, step):
+    """Stratify fixed experts by AnyFlow probability before applying the scheduler shift."""
+    # For two ordered uniform draws, t**2 and r/t are independent uniforms.
+    edges = t.new_tensor([0.0, *boundaries, 1.0])
+    cdf = (edges / (shift + (1 - shift) * edges)).square()
+    replicas = layout.data_parallel_size
+    # Interleave two bands when there are more experts than replicas. Each
+    # objective sees both bands, even when only half the rows need probes.
+    groups = 2 if len(boundaries) >= replicas and len(t) >= 2 else 1
+    slots = torch.arange(groups, device=t.device) * replicas + layout.data_rank
+    phase = random.Random(step).random()
+    quantiles = (phase + slots / (groups * replicas)).remainder(1)
+    bands = torch.bucketize(quantiles, cdf[1:-1], right=True)
+    band = bands[torch.arange(len(t), device=t.device) % groups]
+    grouped_t = torch.lerp(cdf[band], cdf[band + 1], t.square()).sqrt()
+    grouped_r = grouped_t * (r / t.clamp_min(torch.finfo(t.dtype).tiny))
+    return grouped_t, grouped_r
+
+
 def sample_expert_sigmas(boundaries, count, *, device, rank, replicas, step, shift, scale, offset, cosmap, near_clean):
     """Stratify data replicas by mixture mass, then sample the conditional law inside one sigma band."""
     # The rational flow shift adds log(shift) to the log odds of both base distributions.
@@ -99,11 +118,13 @@ def route_batch(
     expert_ids,
     *,
     fixed=False,
+    r_timestep=None,
     pixel_size=None,
 ):
     if fixed:
         routing_target = None
-        expert_ids = router.fixed_ids(sigma)
+        if expert_ids is None:
+            expert_ids = router.fixed_ids(sigma)
         first = expert_ids[0]
         if torch.all(expert_ids == first):
             return experts[int(first)](
@@ -113,6 +134,7 @@ def route_batch(
                 hidden_states_buffer=hidden_states_buffer,
                 reference=reference,
                 pixel_size=pixel_size,
+                r_timestep=r_timestep,
                 coarse_loops=loops,
                 return_loop_predictions=intermediate,
             )
@@ -130,6 +152,7 @@ def route_batch(
             sigma[rows],
             *(x[rows] if x is not None else None for x in conditioning),
             hidden_states_buffer=states,
+            r_timestep=r_timestep[rows] if r_timestep is not None else None,
             reference=reference[rows] if reference is not None else None,
             pixel_size=pixel_size[rows] if torch.is_tensor(pixel_size) else pixel_size,
             coarse_loops=loops,
