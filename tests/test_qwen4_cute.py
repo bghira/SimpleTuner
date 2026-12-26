@@ -5,8 +5,9 @@ from unittest.mock import Mock, patch
 import torch
 import torch.nn.functional as F
 from transformers.models.qwen4_moe import modeling_qwen4_moe as hf
+from transformers.utils import is_triton_available
 
-from simpletuner.helpers.models.qwen4 import kernels
+from simpletuner.helpers.models.qwen4 import gated_delta, kernels
 from simpletuner.helpers.models.qwen4.context_parallel import _linear_attention
 from simpletuner.helpers.training import kohaku_fa_cute as cute
 from simpletuner.helpers.training.kohaku_fa_cute import qwen4
@@ -135,10 +136,13 @@ class Qwen4Kernels(unittest.TestCase):
                 patch.object(qwen4, "causal_conv1d_silu", wraps=causal_conv1d_silu) as conv,
                 patch.object(qwen4, "gdn_solve", wraps=gdn_solve) as solve,
                 patch.object(qwen4, "gdn_l2_norm", wraps=gdn_l2_norm) as norm,
+                patch.object(gated_delta, "_prepare_fused", wraps=gated_delta._prepare_fused) as prepare,
                 patch.object(qwen4, "ple_rms_norm", wraps=ple_rms_norm) as rms,
             ):
                 actual = _linear_attention(gdn, x), ple(h, ids, None)
-                self.assertEqual([op.call_count for op in (conv, solve, norm, rms)], [2, 2, 2, 3])
+                fused = torch.cuda.get_device_capability() == (9, 0) and is_triton_available()
+                self.assertEqual([op.call_count for op in (conv, solve, rms)], [2, 2, 3])
+                self.assertEqual((prepare.call_count, norm.call_count), (1, 0) if fused else (0, 2))
         self.check(actual[0], reference[0], x)
         self.check(actual[1], reference[1], h)
 

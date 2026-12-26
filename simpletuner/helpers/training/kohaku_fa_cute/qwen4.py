@@ -3,6 +3,8 @@
 import torch
 from torch import Tensor
 
+from simpletuner.helpers.models.qwen4.gated_delta import register_gdn_solve
+
 
 @torch.library.custom_op("simpletuner_cute_attention::conv_silu", mutates_args=())
 def _conv(x: Tensor, weight: Tensor, dilation: int) -> tuple[Tensor, Tensor]:
@@ -145,26 +147,7 @@ def _solve(system: Tensor, rhs: Tensor, transpose: bool) -> Tensor:
     return result
 
 
-@_solve.register_fake
-def _solve_fake(system, rhs, transpose):
-    return rhs.new_empty(rhs.shape)
-
-
-def _solve_setup(ctx, inputs, output):
-    ctx.save_for_backward(inputs[0], output)
-
-
-def _solve_backward(ctx, grad):
-    system, result = ctx.saved_tensors
-    drhs = _solve(system, grad, True)
-    dsystem = None
-    if ctx.needs_input_grad[0]:
-        with torch.autocast("cuda", enabled=False):
-            dsystem = -(drhs @ result.transpose(-1, -2)).tril(-1)
-    return dsystem, drhs, None
-
-
-_solve.register_autograd(_solve_backward, setup_context=_solve_setup)
+register_gdn_solve(_solve, fp32_backward=True)
 
 
 def gdn_solve(system: Tensor, rhs: Tensor) -> Tensor:
