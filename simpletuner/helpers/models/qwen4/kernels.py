@@ -9,12 +9,24 @@ from transformers.utils import is_triton_available
 
 
 @cache
+def metal_family():
+    """Return the supported Apple GPU family ('m3' or 'm5'), or None."""
+    if not (torch.backends.mps.is_available() and hasattr(torch.mps, "compile_shader")):
+        return None
+    name = torch.backends.mps.get_name()
+    if name.startswith("Apple M5"):
+        return "m5"
+    if name.startswith("Apple M3"):
+        return "m3"
+    return None
+
+
 def metal_enabled():
-    return (
-        torch.backends.mps.is_available()
-        and hasattr(torch.mps, "compile_shader")
-        and torch.backends.mps.get_name().startswith("Apple M3")
-    )
+    return metal_family() is not None
+
+
+def metal_is_m5():
+    return metal_family() == "m5"
 
 
 def use_metal(x):

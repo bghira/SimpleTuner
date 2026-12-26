@@ -6,7 +6,7 @@ import torch
 from torch.autograd.function import once_differentiable
 from transformers.models.qwen4_moe.modeling_qwen4_moe import Qwen4MoeTextRMSNorm
 
-from .kernels import use_metal
+from .kernels import metal_is_m5, use_metal
 
 _SOURCE = """
 #include <metal_stdlib>
@@ -81,13 +81,14 @@ class _FrozenRMSNorm(torch.autograd.Function):
 
 def _grouped_norm(module, x):
     weight = module.weight
+    min_rows = 64 if metal_is_m5() else 512
     if (
         use_metal(x)
         and x.dtype == weight.dtype == torch.bfloat16
         and x.device == weight.device
         and not weight.requires_grad
         # Smaller reductions split rows across multiple SIMD groups in PyTorch.
-        and x.numel() >= 512 * 2048
+        and x.numel() >= min_rows * 2048
         and x.shape[-1] == weight.numel()
         and x.is_contiguous()
         and weight.is_contiguous()

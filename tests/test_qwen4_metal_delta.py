@@ -32,20 +32,43 @@ class MetalDeltaDispatchTests(unittest.TestCase):
             torch.testing.assert_close(packed, view)
 
 
-@unittest.skipUnless(kernels.metal_enabled(), "requires Apple M3")
+    def test_metal_family_gates_m3_and_m5_only(self):
+        for name, expected in (
+            ("Apple M3 Max", "m3"),
+            ("Apple M5 Pro", "m5"),
+            ("Apple M4 Max", None),
+            ("Apple M2 Ultra", None),
+        ):
+            kernels.metal_family.cache_clear()
+            with (
+                patch.object(torch.backends.mps, "is_available", return_value=True),
+                patch.object(torch.backends.mps, "get_name", return_value=name),
+            ):
+                self.assertEqual(kernels.metal_family(), expected)
+                self.assertEqual(kernels.metal_enabled(), expected is not None)
+                self.assertEqual(kernels.metal_is_m5(), expected == "m5")
+        kernels.metal_family.cache_clear()
+
+
+@unittest.skipUnless(kernels.metal_enabled(), "requires Apple M3 or M5")
 class MetalDeltaTests(unittest.TestCase):
     def setUp(self):
         torch.manual_seed(49)
 
     def test_grouped_delta_and_all_gradients_against_fp32(self):
-        for length, heads, dtype in ((1, 4, torch.float32), (65, 2, torch.float32), (211, 2, torch.bfloat16)):
-            with self.subTest(length=length):
+        for length, key_heads, value_heads, dtype in (
+            (1, 4, 4, torch.float32),
+            (65, 2, 4, torch.float32),
+            (211, 2, 4, torch.bfloat16),
+            (33, 8, 16, torch.bfloat16),
+        ):
+            with self.subTest(length=length, value_heads=value_heads):
 
                 def sample(n):
                     return torch.randn(2, n, length, 128, device="mps", dtype=dtype).transpose(1, 2)
 
-                q, k, v = sample(heads), sample(heads), sample(4)
-                g = -torch.rand(2, length, 4, device="mps") * 0.05
+                q, k, v = sample(key_heads), sample(key_heads), sample(value_heads)
+                g = -torch.rand(2, length, value_heads, device="mps") * 0.05
                 beta = torch.rand_like(g, dtype=dtype)
                 if length > 1:
                     beta[:, 1] = 0
@@ -56,7 +79,7 @@ class MetalDeltaTests(unittest.TestCase):
                 reference = tuple(x.detach().float().requires_grad_() for x in inputs)
                 expected, _ = hf.torch_chunk_gated_delta_rule(*reference, use_qk_l2norm_in_kernel=True)
                 actual = gated_delta.chunk_gated_delta_rule(*inputs)
-                grad = sample(4)
+                grad = sample(value_heads)
                 expected_grads = torch.autograd.grad(expected, reference, grad.float())
                 actual_grads = torch.autograd.grad(actual, inputs, grad)
                 self.assertEqual(actual_grads[3][:, 0].count_nonzero().item(), 0)
@@ -116,15 +139,16 @@ class MetalDeltaTests(unittest.TestCase):
 
     def test_convolution_boundary_and_unaligned_weights(self):
         for dtype in (torch.float32, torch.bfloat16):
-            x = torch.randn(2, 17, 132, device="mps", dtype=dtype)[..., 1:129].requires_grad_()
-            w = torch.randn(513, device="mps", dtype=dtype)[1:].view(128, 4).requires_grad_()
-            expected = hf.causal_conv1d_fn(x.transpose(1, 2), w.clone(), activation="silu").transpose(1, 2)
-            actual = metal_conv.causal_conv1d_silu(x, w)
-            grad = torch.randn_like(x)
-            torch.testing.assert_close(actual, expected)
-            torch.testing.assert_close(
-                torch.autograd.grad(actual, (x, w), grad), torch.autograd.grad(expected, (x, w), grad)
-            )
+            for channels in (128, 130):
+                x = torch.randn(2, 17, channels + 4, device="mps", dtype=dtype)[..., 1 : channels + 1].requires_grad_()
+                w = torch.randn(channels * 4 + 1, device="mps", dtype=dtype)[1:].view(channels, 4).requires_grad_()
+                expected = hf.causal_conv1d_fn(x.transpose(1, 2), w.clone(), activation="silu").transpose(1, 2)
+                actual = metal_conv.causal_conv1d_silu(x, w)
+                grad = torch.randn_like(x)
+                torch.testing.assert_close(actual, expected)
+                torch.testing.assert_close(
+                    torch.autograd.grad(actual, (x, w), grad), torch.autograd.grad(expected, (x, w), grad)
+                )
 
     def test_installed_ple_dilated_convolution_and_cache(self):
         config = hf.Qwen4MoeTextConfig(

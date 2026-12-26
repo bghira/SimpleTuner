@@ -29,7 +29,7 @@ class Qwen4GroupedNormTests(unittest.TestCase):
             layers[0](x).sum().backward()
         self.assertIsNotNone(layers[0].weight.grad)
 
-    @unittest.skipUnless(metal_enabled(), "requires Apple M3")
+    @unittest.skipUnless(metal_enabled(), "requires Apple M3 or M5")
     def test_frozen_grouped_norm_and_input_gradient(self):
         torch.manual_seed(412)
         for streams in (1, 4):
@@ -55,7 +55,7 @@ class Qwen4GroupedNormTests(unittest.TestCase):
             self.assertEqual(actual.dtype, dx.dtype)
             self.assertLess(((actual - dx).float().norm() / dx.float().norm()).item(), 2e-4)
 
-    @unittest.skipUnless(metal_enabled(), "requires Apple M3")
+    @unittest.skipUnless(metal_enabled(), "requires Apple M3 or M5")
     def test_trainable_weight_and_unsupported_layouts_use_native_norm(self):
         m = Qwen4MoeTextRMSNorm(2048, group_size=2048).to("mps", torch.bfloat16)
         metal_norm.install_grouped_norms(m)

@@ -11,7 +11,7 @@ from simpletuner.helpers.models.qwen4.experts import install_expert_kernels
 from simpletuner.helpers.models.qwen4.kernels import metal_enabled
 
 
-@unittest.skipUnless(metal_enabled(), "requires Apple M3")
+@unittest.skipUnless(metal_enabled(), "requires Apple M3 or M5")
 class Qwen4MetalExpertTests(unittest.TestCase):
     def setUp(self):
         torch.manual_seed(381)
