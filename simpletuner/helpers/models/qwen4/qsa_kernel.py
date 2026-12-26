@@ -268,19 +268,81 @@ def _qsa_bs64_tma_kernel(
 
 
 @triton.jit
+def _pack_fp8_kv(
+    K,
+    V,
+    K8,
+    VT8,
+    KS,
+    VS,
+    Valid,
+    scale,
+    length,
+    padded,
+    heads,
+    ks0,
+    ks1,
+    ks2,
+    vs0,
+    vs1,
+    vs2,
+    BLOCK: tl.constexpr,
+    D: tl.constexpr,
+):
+    bh = tl.program_id(1).to(tl.int64)
+    b, h = bh // heads, bh % heads
+    t = tl.program_id(0).to(tl.int64) * BLOCK + tl.arange(0, BLOCK)
+    d = tl.arange(0, D)
+    valid = tl.load(Valid + b * length + t, mask=t < length, other=0) > 0
+    mask = valid[:, None]
+    k = tl.load(K + b * ks0 + h * ks1 + t[:, None] * ks2 + d[None, :], mask=mask, other=0).to(tl.float32)
+    v = tl.load(V + b * vs0 + h * vs1 + t[:, None] * vs2 + d[None, :], mask=mask, other=0).to(tl.float32)
+    ks = tl.maximum(tl.max(tl.abs(k), 1) / 448.0, 1e-8)
+    vs = tl.maximum(tl.max(tl.abs(v), 1) / 448.0, 1e-8)
+    pos = bh * padded + t
+    # Fold the attention scale and log2(e) into K once for all query heads.
+    tl.store(KS + pos, ks * (scale * 1.4426950408889634))
+    tl.store(VS + pos, vs)
+    tl.store(K8 + pos[:, None] * D + d[None, :], (k / ks[:, None]).to(tl.float8e4nv))
+    tl.store(VT8 + (bh * D + d[:, None]) * padded + t[None, :], tl.trans((v / vs[:, None]).to(tl.float8e4nv)))
+
+
+@triton.jit
+def _active_kv_blocks(Words, Blocks, queries, stride, ROWS: tl.constexpr, CHUNK: tl.constexpr):
+    tile = tl.program_id(0)
+    batch = tl.program_id(1).to(tl.int64)
+    row = tile * ROWS + tl.arange(0, ROWS)
+    out = Blocks + (batch * tl.num_programs(0) + tile) * (stride // 4 + 1)
+    limit = tile * ROWS // 128 + 1
+    count = 0
+    # A block is empty only when every query in this tile excludes all 128 keys.
+    for start in range(0, limit, CHUNK):
+        col = start * 4 + tl.arange(0, CHUNK * 4)
+        offset = (batch * queries + row[:, None]) * stride + col[None, :]
+        w = tl.load(Words + offset, mask=(row[:, None] < queries) & (col[None, :] < stride), other=0)
+        active_words = tl.max((w != 0).to(tl.int32), axis=0)
+        active = tl.max(tl.reshape(active_words, (CHUNK, 4)), axis=1)
+        indices = count + tl.cumsum(active, axis=0)
+        tl.store(out + indices, start + tl.arange(0, CHUNK), mask=active != 0)
+        count += tl.sum(active, axis=0)
+    # Use the contiguous loop unless the list can skip more than one in five blocks.
+    tl.store(out, tl.where(count * 5 < limit * 4, count, -1))
+
+
+@triton.jit
 def _qsa_bs128_fp8_tma_kernel(
     Q,
     k_desc,
     vt_desc,
     K_s,
     V_s,
+    Tiles,
     Words,
     Out,
     H_kv,
     L_q,
     L_k_pad,
     W_stride,
-    scale,
     q_s0,
     q_s1,
     q_s2,
@@ -290,6 +352,7 @@ def _qsa_bs128_fp8_tma_kernel(
     GROUP_H: tl.constexpr,
     Q_PER_CTA: tl.constexpr,
     D: tl.constexpr,
+    COMPACT: tl.constexpr,
 ):
     q_blk = ((tl.num_programs(0) - 1) - tl.program_id(0)).to(tl.int64)
     bh_kv = tl.program_id(1).to(tl.int64)
@@ -298,6 +361,18 @@ def _qsa_bs128_fp8_tma_kernel(
     h_q_base = h_kv * GROUP_H
 
     q_start = q_blk * Q_PER_CTA
+    if Tiles is not None:
+        tile_row = Tiles + (b * tl.num_programs(0) + q_blk) * (W_stride // 4 + 1)
+        kept = tl.load(tile_row)
+        # Each launch owns a disjoint set of query tiles.
+        if (kept >= 0) != COMPACT:
+            return
+        if COMPACT:
+            n_k_blocks = kept.to(tl.int64)
+
+    if not COMPACT:
+        n_k_blocks = q_start // 128 + 1
+
     BM: tl.constexpr = Q_PER_CTA * GROUP_H
     row_id = tl.arange(0, BM)
     q_off = row_id // GROUP_H
@@ -316,57 +391,60 @@ def _qsa_bs128_fp8_tma_kernel(
     q_sc = q_amax / 448.0
     q_fp8 = (q_bf / q_sc[:, None]).to(tl.float8e4nv)
 
-    q_small = q_start + tl.arange(0, Q_PER_CTA)
-    q_small_valid = q_small < L_q
-    words_base = Words + b * (L_q * W_stride) + q_small * W_stride
+    q_small = tl.minimum(q_start + tl.arange(0, Q_PER_CTA), L_q - 1)
+    words_base = Words + (b * L_q + q_small) * W_stride
 
-    qk_scale = q_sc * (scale * 1.4426950408889634)
+    w_i = tl.zeros((BM,), dtype=tl.float32)
     m_i = tl.full((BM,), -float("inf"), dtype=tl.float32)
     l_i = tl.zeros((BM,), dtype=tl.float32)
-    w_i = tl.zeros((BM,), dtype=tl.float32)
     acc = tl.zeros((BM, D), dtype=tl.float32)
 
     col = tl.arange(0, 128)
     bit_idx = (col & 31).to(tl.uint32)
-    n_k_blocks = tl.cdiv(tl.minimum(W_stride * 32, q_start + Q_PER_CTA), 128)
-    kv_row_base_64 = bh_kv * L_k_pad
-    kv_row_base = kv_row_base_64.to(tl.int32)
+    kv_row_base = (bh_kv * L_k_pad).to(tl.int32)
     vt_row_base = (bh_kv * D).to(tl.int32)
 
-    for kb in tl.range(n_k_blocks, num_stages=3, warp_specialize=True):
+    # Wider mask tiles need two pipeline stages to fit H100 shared memory.
+    for slot in tl.range(n_k_blocks, num_stages=3 if GROUP_H >= 8 else 2, warp_specialize=True):
+        if COMPACT:
+            kb = tl.load(tile_row + slot + 1).to(tl.int64)
+        else:
+            kb = slot
         k_off = (kb * 128).to(tl.int32)
         k_tile = k_desc.load([kv_row_base + k_off, 0])
-        k_sc_tile = tl.load(K_s + kv_row_base_64 + k_off + col)
         w_idx0 = kb * 4
-        w0 = tl.load(words_base + w_idx0 + 0, mask=q_small_valid & (w_idx0 + 0 < W_stride), other=0).to(tl.uint32)
-        w1 = tl.load(words_base + w_idx0 + 1, mask=q_small_valid & (w_idx0 + 1 < W_stride), other=0).to(tl.uint32)
-        w2 = tl.load(words_base + w_idx0 + 2, mask=q_small_valid & (w_idx0 + 2 < W_stride), other=0).to(tl.uint32)
-        w3 = tl.load(words_base + w_idx0 + 3, mask=q_small_valid & (w_idx0 + 3 < W_stride), other=0).to(tl.uint32)
+        w0 = tl.load(words_base + w_idx0 + 0).to(tl.uint32)
+        w1 = tl.load(words_base + w_idx0 + 1).to(tl.uint32)
+        w2 = tl.load(words_base + w_idx0 + 2).to(tl.uint32)
+        w3 = tl.load(words_base + w_idx0 + 3).to(tl.uint32)
         w_lo = tl.where(col[None, :] >= 32, w1[:, None], w0[:, None])
         w_hi = tl.where(col[None, :] >= 96, w3[:, None], w2[:, None])
         w_sel = tl.where(col[None, :] >= 64, w_hi, w_lo)
         vis_q = ((w_sel >> bit_idx[None, :]) & 1) != 0
         vis = tl.reshape(tl.broadcast_to(vis_q[:, None, :], (Q_PER_CTA, GROUP_H, 128)), (BM, 128))
 
-        qk = tl.dot(q_fp8, tl.trans(k_tile)) * (qk_scale[:, None] * k_sc_tile[None, :])
+        pos = (kv_row_base + k_off).to(tl.int64) + col
+        ks = tl.load(K_s + pos)
+        qk = tl.dot(q_fp8, tl.trans(k_tile)) * ks[None, :]
         qk = tl.where(vis, qk, -float("inf"))
 
         m_ij = tl.maximum(m_i, tl.max(qk, axis=1))
         m_safe = tl.where(m_ij > -float("inf"), m_ij, 0.0)
-        alpha = tl.math.exp2(m_i - m_safe)
-        p = tl.where(vis, tl.math.exp2(qk - m_safe[:, None]), 0.0)
+        alpha = tl.math.exp2((m_i - m_safe) * q_sc)
+        p = tl.math.exp2(tl.fma(qk, q_sc[:, None], -(m_safe * q_sc)[:, None]))
         l_i = l_i * alpha + tl.sum(p, axis=1)
 
-        v_sc_tile = tl.load(V_s + kv_row_base_64 + k_off + col)
-        pv_w = tl.where(vis, p * v_sc_tile[None, :], 0.0)
+        v_sc_tile = tl.load(V_s + pos)
+        pv_w = p * v_sc_tile[None, :]
         w_prev = w_i * alpha
         w_ij = tl.maximum(w_prev, tl.max(pv_w, axis=1))
-        w_safe = tl.maximum(w_ij, 1e-30)
-        acc_scale = tl.where(w_ij > 0.0, w_prev / w_safe, 0.0)
+        inv_w = 1.0 / tl.maximum(w_ij, 1e-30)
+        # An empty block must leave the accumulator bitwise unchanged when other queries visit it.
+        acc_scale = tl.where(w_prev == w_ij, 1.0, w_prev * inv_w)
         acc = acc * acc_scale[:, None]
 
         vt_tile = vt_desc.load([vt_row_base, k_off])
-        p_fp8 = tl.where(w_ij[:, None] > 0.0, (pv_w / w_safe[:, None]) * 448.0, 0.0).to(tl.float8e4nv)
+        p_fp8 = (pv_w * (inv_w * 448.0)[:, None]).to(tl.float8e4nv)
         acc = tl.dot(p_fp8, tl.trans(vt_tile), acc)
         m_i = m_ij
         w_i = w_ij
@@ -423,52 +501,75 @@ def _indexed_attention_tma_op(
 
     if q.stride(-1) != 1:
         q = q.contiguous()
-    words = _ops.pack_groups(groups, counts, positions, group_size, l_k).contiguous()
+    use_fp8 = l_q >= 16384 and group_h <= 16 and d == 256
+    l_k_pad = triton.cdiv(l_k, 128) * 128 if use_fp8 else l_k
+    counts = counts.contiguous()
+    # Align the mask with the four words read per 128-key TMA tile.
+    words = _ops.pack_groups(groups, counts, positions, group_size, l_k_pad)
     out = torch.empty_like(q)
-    if l_q >= 16384 and group_h <= 16 and d == 256:
-        q_per_cta = 128 // group_h
-        l_k_pad = triton.cdiv(l_k, 128) * 128
-        # Per-token K/V quantization preserves strict causal invariance:
-        # changing any future token j > t cannot alter scales for tokens <= t.
-        k_f = k.float()
-        k_sc = (k_f.abs().amax(dim=-1) / 448.0).clamp_min(1e-8)
-        k_fp8 = (k_f / k_sc.unsqueeze(-1)).to(torch.float8_e4m3fn)
-        v_f = v.float()
-        v_sc = (v_f.abs().amax(dim=-1) / 448.0).clamp_min(1e-8)
-        v_fp8 = (v_f / v_sc.unsqueeze(-1)).to(torch.float8_e4m3fn)
-        if l_k_pad > l_k:
-            k_fp8 = F.pad(k_fp8, (0, 0, 0, l_k_pad - l_k))
-            v_fp8 = F.pad(v_fp8, (0, 0, 0, l_k_pad - l_k))
-            k_sc = F.pad(k_sc, (0, l_k_pad - l_k), value=1.0)
-            v_sc = F.pad(v_sc, (0, l_k_pad - l_k), value=1.0)
-        vt_fp8 = v_fp8.transpose(-1, -2).contiguous().view(b * h_kv * d, l_k_pad)
-        k_desc = TensorDescriptor.from_tensor(k_fp8.contiguous().view(b * h_kv * l_k_pad, d), [128, d])
-        vt_desc = TensorDescriptor.from_tensor(vt_fp8, [d, 128])
-        _qsa_bs128_fp8_tma_kernel[(triton.cdiv(l_q, q_per_cta), b * h_kv)](
-            q,
-            k_desc,
-            vt_desc,
-            k_sc.contiguous(),
-            v_sc.contiguous(),
-            words,
-            out,
-            h_kv,
-            l_q,
-            l_k_pad,
-            words.shape[-1],
+    if use_fp8:
+        pack = 32
+        n_tiles = triton.cdiv(l_q, q_per_cta)
+        k_fp8 = torch.empty((b * h_kv * l_k_pad, d), device=q.device, dtype=torch.float8_e4m3fn)
+        vt_fp8 = torch.empty((b * h_kv * d, l_k_pad), device=q.device, dtype=torch.float8_e4m3fn)
+        k_sc = torch.empty((b * h_kv, l_k_pad), device=q.device, dtype=torch.float32)
+        v_sc = torch.empty_like(k_sc)
+        if k.stride(-1) != 1:
+            k = k.contiguous()
+        if v.stride(-1) != 1:
+            v = v.contiguous()
+        _pack_fp8_kv[(l_k_pad // pack, b * h_kv)](
+            k,
+            v,
+            k_fp8,
+            vt_fp8,
+            k_sc,
+            v_sc,
+            counts,
             scale,
-            q.stride(0),
-            q.stride(1),
-            q.stride(2),
-            out.stride(0),
-            out.stride(1),
-            out.stride(2),
-            group_h,
-            q_per_cta,
+            l_k,
+            l_k_pad,
+            h_kv,
+            *k.stride()[:3],
+            *v.stride()[:3],
+            pack,
             d,
-            num_warps=8,
-            num_stages=3,
+            num_warps=4,
         )
+        tiles = None
+        if l_q >= 65536 and group_h >= 8:
+            tiles = words.new_empty((b, n_tiles, l_k_pad // 128 + 1))
+            _active_kv_blocks[(n_tiles, b)](words, tiles, l_q, words.shape[-1], q_per_cta, 128, num_warps=8)
+        k_desc = TensorDescriptor.from_tensor(k_fp8, [128, d])
+        vt_desc = TensorDescriptor.from_tensor(vt_fp8, [d, 128])
+        modes = (False, True) if tiles is not None else (False,)
+        for compact in modes:
+            _qsa_bs128_fp8_tma_kernel[(n_tiles, b * h_kv)](
+                q,
+                k_desc,
+                vt_desc,
+                k_sc,
+                v_sc,
+                tiles,
+                words,
+                out,
+                h_kv,
+                l_q,
+                l_k_pad,
+                words.shape[-1],
+                q.stride(0),
+                q.stride(1),
+                q.stride(2),
+                out.stride(0),
+                out.stride(1),
+                out.stride(2),
+                group_h,
+                q_per_cta,
+                d,
+                compact,
+                num_warps=8,
+                num_stages=3,
+            )
         return out
 
     rem = l_k % 64

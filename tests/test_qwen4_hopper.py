@@ -270,9 +270,7 @@ class Qwen4HopperInferenceKernelTests(unittest.TestCase):
             with torch.no_grad():
                 out_bf16 = moe.qwen4_moe(x, ids, weights, gate_bf16, down_bf16)
                 out_w8a8 = moe.qwen4_moe_int8(x, ids, weights, gate_q, down_q, gate_s, down_s)
-            cos = torch.nn.functional.cosine_similarity(
-                out_bf16.float().flatten(), out_w8a8.float().flatten(), dim=0
-            ).item()
+            cos = torch.nn.functional.cosine_similarity(out_bf16.float().flatten(), out_w8a8.float().flatten(), dim=0).item()
             self.assertGreater(cos, 0.998)
         # Group-32 (SDNQ) W8A16 path at bm=64 (m=2048) must stay finite and match BF16
         gate_gs = torch.rand(256 * 1024 * (2048 // 32), device="cuda", dtype=torch.float32) * 0.01 + 1e-4
@@ -471,14 +469,60 @@ class Qwen4HopperInferenceKernelTests(unittest.TestCase):
         k_one_mut[:, :, -1] = 100.0
         v_one_mut[:, :, -1] = 100.0
         with torch.no_grad():
-            out_one = indexed_attention_tma(
-                q_one, k_one, v_one, groups, valid, positions, group_size=4, scale=256**-0.5
-            )
+            out_one = indexed_attention_tma(q_one, k_one, v_one, groups, valid, positions, group_size=4, scale=256**-0.5)
             out_one_mut = indexed_attention_tma(
                 q_one, k_one_mut, v_one_mut, groups, valid, positions, group_size=4, scale=256**-0.5
             )
         torch.testing.assert_close(out_one[:, :, 0], torch.ones_like(out_one[:, :, 0]), atol=0, rtol=0)
         torch.testing.assert_close(out_one[:, :, :-1], out_one_mut[:, :, :-1], atol=0, rtol=0)
+
+    @torch.no_grad()
+    def test_fp8_qsa_ignores_excluded_values_at_small_head_ratios(self):
+        from simpletuner.helpers.models.qwen4.qsa_kernel import indexed_attention_tma
+
+        length = 16385
+        q = torch.zeros(1, 4, length, 256, device="cuda", dtype=torch.bfloat16)
+        k = torch.zeros_like(q[:, :1])
+        v = torch.ones_like(k)
+        positions = torch.arange(length, device="cuda", dtype=torch.int32)[None, :]
+        valid = positions + 1
+        valid[:, -1] = 0
+        groups = torch.full((1, length, 2), -1, device="cuda", dtype=torch.int32)
+        groups[:, 3:-1, 0] = 0
+        # Query 7 excludes token 6. Query 11 selects it with negligible weight.
+        groups[:, 11, 1] = 1
+        q[..., 0] = 16
+        k[:, :, 6, 0] = -64
+        v[:, :, 6, 0] = 3
+        for heads in (1, 2, 4):
+            with self.subTest(heads=heads):
+                out = indexed_attention_tma(q[:, :heads], k, v, groups, valid, positions)
+                probes = out[:, :, [7, 11]]
+                torch.testing.assert_close(probes, torch.ones_like(probes), atol=0, rtol=0)
+                self.assertEqual(out[:, :, -1].count_nonzero().item(), 0)
+
+    @torch.no_grad()
+    def test_fp8_qsa_future_groups_cannot_change_an_earlier_query_in_the_same_tile(self):
+        from simpletuner.helpers.models.qwen4.qsa_kernel import indexed_attention_tma
+
+        torch.manual_seed(1226)
+        length = 65537
+        q = torch.randn(1, 8, length, 256, device="cuda", dtype=torch.bfloat16) * 0.3
+        k = torch.randn(1, 1, length, 256, device="cuda", dtype=torch.bfloat16) * 0.3
+        v = torch.randn_like(k) * 0.3
+        positions = torch.arange(length, device="cuda", dtype=torch.int32)[None, :]
+        valid = positions + 1
+        groups = torch.full((1, length, 512), -1, device="cuda", dtype=torch.int32)
+        groups[:, 3:, 0] = 0
+        # Force the last full 16-query tile from sparse to dense by changing only its last 15 rows.
+        first = 65536 - 16
+        every_block = torch.arange(512, device="cuda", dtype=torch.int32) * 32
+        groups[:, first, :32] = every_block[:32]
+        sparse = indexed_attention_tma(q, k, v, groups, valid, positions)
+        groups[:, first + 1 : 65536] = every_block
+        dense = indexed_attention_tma(q, k, v, groups, valid, positions)
+        self.assertTrue(torch.equal(sparse[:, :, : first + 1].view(torch.int16), dense[:, :, : first + 1].view(torch.int16)))
+        self.assertTrue(dense.isfinite().all().item())
 
     def test_frozen_ngram_lookup_pinned_parity(self):
         from simpletuner.helpers.models.qwen4.memory import FrozenNGramLookup

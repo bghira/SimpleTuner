@@ -10,6 +10,17 @@ import torch
     "Requires Ampere, Ada, Hopper or Blackwell",
 )
 class CuTeAttentionTests(unittest.TestCase):
+    def test_indexed_mask_combines_group_bits_across_padding_gaps(self):
+        from simpletuner.helpers.training.kohaku_fa_cute import _ops
+
+        positions = torch.full((1, 69), -1, device="cuda", dtype=torch.int32)
+        positions[0, :9] = torch.tensor([0, 1, 31, 32, 33, 65, 66, 67, 68], device="cuda")
+        groups = torch.tensor([[[0, 0], [1, -1], [-1, -1]]], device="cuda", dtype=torch.int32)
+        counts = torch.tensor([[4, 9, 0]], device="cuda", dtype=torch.int32)
+        words = _ops.pack_groups(groups, counts, positions, 4, 69)
+        expected = torch.tensor([[[-2147483645, 1, 0], [0, 2, 30], [0, 0, 0]]], device="cuda", dtype=torch.int32)
+        torch.testing.assert_close(words[:, 0], expected)
+
     def test_generic_backward_layouts_reuse_warm_programs(self):
         if torch.cuda.get_device_capability() not in ((8, 6), (8, 9), (12, 0)):
             self.skipTest("Requires measured generic warp-MMA layouts.")
