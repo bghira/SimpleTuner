@@ -37,7 +37,8 @@ class Qwen4DispatchTests(unittest.TestCase):
             down = torch.empty(256, 2048, 512, dtype=torch.bfloat16)
             args = [x, ids, w, gate, down]
             self.assertTrue(moe.supports_qwen4_moe(*args))
-            result = moe.qwen4_moe(*args)
+            with patch.object(moe, "_extension"):
+                result = moe.qwen4_moe(*args)
             self.assertEqual((result.shape, result.dtype), (x.shape, x.dtype))
             for index, bad in (
                 (0, torch.empty(4096, 2048)),
