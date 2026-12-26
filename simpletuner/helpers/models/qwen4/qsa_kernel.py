@@ -320,21 +320,23 @@ def _qsa_bs128_fp8_tma_kernel(
     q_small_valid = q_small < L_q
     words_base = Words + b * (L_q * W_stride) + q_small * W_stride
 
-    k_head_sc = tl.load(K_s + bh_kv)
-    qk_scale = q_sc * (k_head_sc * scale * 1.4426950408889634)
+    qk_scale = q_sc * (scale * 1.4426950408889634)
     m_i = tl.full((BM,), -float("inf"), dtype=tl.float32)
     l_i = tl.zeros((BM,), dtype=tl.float32)
+    w_i = tl.zeros((BM,), dtype=tl.float32)
     acc = tl.zeros((BM, D), dtype=tl.float32)
 
     col = tl.arange(0, 128)
     bit_idx = (col & 31).to(tl.uint32)
     n_k_blocks = tl.cdiv(tl.minimum(W_stride * 32, q_start + Q_PER_CTA), 128)
-    kv_row_base = (bh_kv * L_k_pad).to(tl.int32)
+    kv_row_base_64 = bh_kv * L_k_pad
+    kv_row_base = kv_row_base_64.to(tl.int32)
     vt_row_base = (bh_kv * D).to(tl.int32)
 
     for kb in tl.range(n_k_blocks, num_stages=3, warp_specialize=True):
         k_off = (kb * 128).to(tl.int32)
         k_tile = k_desc.load([kv_row_base + k_off, 0])
+        k_sc_tile = tl.load(K_s + kv_row_base_64 + k_off + col)
         w_idx0 = kb * 4
         w0 = tl.load(words_base + w_idx0 + 0, mask=q_small_valid & (w_idx0 + 0 < W_stride), other=0).to(tl.uint32)
         w1 = tl.load(words_base + w_idx0 + 1, mask=q_small_valid & (w_idx0 + 1 < W_stride), other=0).to(tl.uint32)
@@ -346,23 +348,31 @@ def _qsa_bs128_fp8_tma_kernel(
         vis_q = ((w_sel >> bit_idx[None, :]) & 1) != 0
         vis = tl.reshape(tl.broadcast_to(vis_q[:, None, :], (Q_PER_CTA, GROUP_H, 128)), (BM, 128))
 
-        qk = tl.dot(q_fp8, tl.trans(k_tile)) * qk_scale[:, None]
+        qk = tl.dot(q_fp8, tl.trans(k_tile)) * (qk_scale[:, None] * k_sc_tile[None, :])
         qk = tl.where(vis, qk, -float("inf"))
 
         m_ij = tl.maximum(m_i, tl.max(qk, axis=1))
         m_safe = tl.where(m_ij > -float("inf"), m_ij, 0.0)
         alpha = tl.math.exp2(m_i - m_safe)
-        p = tl.math.exp2(qk - m_safe[:, None])
+        p = tl.where(vis, tl.math.exp2(qk - m_safe[:, None]), 0.0)
         l_i = l_i * alpha + tl.sum(p, axis=1)
-        acc = acc * alpha[:, None]
+
+        v_sc_tile = tl.load(V_s + kv_row_base_64 + k_off + col)
+        pv_w = tl.where(vis, p * v_sc_tile[None, :], 0.0)
+        w_prev = w_i * alpha
+        w_ij = tl.maximum(w_prev, tl.max(pv_w, axis=1))
+        w_safe = tl.maximum(w_ij, 1e-30)
+        acc_scale = tl.where(w_ij > 0.0, w_prev / w_safe, 0.0)
+        acc = acc * acc_scale[:, None]
 
         vt_tile = vt_desc.load([vt_row_base, k_off])
-        acc = tl.dot((p * 448.0).to(tl.float8e4nv), tl.trans(vt_tile), acc)
+        p_fp8 = tl.where(w_ij[:, None] > 0.0, (pv_w / w_safe[:, None]) * 448.0, 0.0).to(tl.float8e4nv)
+        acc = tl.dot(p_fp8, tl.trans(vt_tile), acc)
         m_i = m_ij
+        w_i = w_ij
 
-    vs_ch = tl.load(V_s + bh_kv * D + d)
-    inv_l = tl.where(l_i > 0.0, (1.0 / 448.0) / tl.maximum(l_i, 1e-30), 0.0)
-    out = (acc * inv_l[:, None] * vs_ch[None, :]).to(tl.bfloat16)
+    out_scale = tl.where(l_i > 0.0, (w_i * (1.0 / 448.0)) / tl.maximum(l_i, 1e-30), 0.0)
+    out = (acc * out_scale[:, None]).to(tl.bfloat16)
     tl.store(
         Out + b * o_s0 + h_idx[:, None] * o_s1 + q_idx[:, None] * o_s2 + d[None, :],
         out,
@@ -418,15 +428,19 @@ def _indexed_attention_tma_op(
     if l_q >= 16384 and group_h <= 16 and d == 256:
         q_per_cta = 128 // group_h
         l_k_pad = triton.cdiv(l_k, 128) * 128
+        # Per-token K/V quantization preserves strict causal invariance:
+        # changing any future token j > t cannot alter scales for tokens <= t.
         k_f = k.float()
-        k_sc = (k_f.abs().amax(dim=(-1, -2)) / 448.0).clamp_min(1e-8)
-        k_fp8 = (k_f / k_sc[:, :, None, None]).to(torch.float8_e4m3fn)
+        k_sc = (k_f.abs().amax(dim=-1) / 448.0).clamp_min(1e-8)
+        k_fp8 = (k_f / k_sc.unsqueeze(-1)).to(torch.float8_e4m3fn)
         v_f = v.float()
-        v_sc = (v_f.abs().amax(dim=-2) / 448.0).clamp_min(1e-8)
-        v_fp8 = (v_f / v_sc.unsqueeze(-2)).to(torch.float8_e4m3fn)
+        v_sc = (v_f.abs().amax(dim=-1) / 448.0).clamp_min(1e-8)
+        v_fp8 = (v_f / v_sc.unsqueeze(-1)).to(torch.float8_e4m3fn)
         if l_k_pad > l_k:
             k_fp8 = F.pad(k_fp8, (0, 0, 0, l_k_pad - l_k))
             v_fp8 = F.pad(v_fp8, (0, 0, 0, l_k_pad - l_k))
+            k_sc = F.pad(k_sc, (0, l_k_pad - l_k), value=1.0)
+            v_sc = F.pad(v_sc, (0, l_k_pad - l_k), value=1.0)
         vt_fp8 = v_fp8.transpose(-1, -2).contiguous().view(b * h_kv * d, l_k_pad)
         k_desc = TensorDescriptor.from_tensor(k_fp8.contiguous().view(b * h_kv * l_k_pad, d), [128, d])
         vt_desc = TensorDescriptor.from_tensor(vt_fp8, [d, 128])

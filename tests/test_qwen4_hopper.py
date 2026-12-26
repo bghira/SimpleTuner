@@ -452,6 +452,34 @@ class Qwen4HopperInferenceKernelTests(unittest.TestCase):
         cos_l = torch.nn.functional.cosine_similarity(ref_l.float().flatten(), got_l.float().flatten(), dim=0).item()
         self.assertGreater(cos_l, 0.995)
 
+        # Strict causal invariance at L=16384 (FP8 TMA path): mutating future tokens
+        # must have bitwise-zero effect on earlier token outputs.
+        k_mut = k.clone()
+        v_mut = v.clone()
+        k_mut[:, :, l_long // 2 :] *= 100.0
+        v_mut[:, :, l_long // 2 :] *= 100.0
+        with torch.no_grad():
+            got_mut = indexed_attention_tma(q, k_mut, v_mut, groups, valid, positions, group_size=4, scale=256**-0.5)
+        torch.testing.assert_close(got_l[:, :, : l_long // 2], got_mut[:, :, : l_long // 2], atol=0, rtol=0)
+
+        # Constant-ones value probe: mutating the last token must keep token 0 exact (1.0).
+        q_one = torch.ones(1, 16, l_long, 256, device="cuda", dtype=torch.bfloat16)
+        k_one = torch.ones(1, 2, l_long, 256, device="cuda", dtype=torch.bfloat16)
+        v_one = torch.ones(1, 2, l_long, 256, device="cuda", dtype=torch.bfloat16)
+        k_one_mut = k_one.clone()
+        v_one_mut = v_one.clone()
+        k_one_mut[:, :, -1] = 100.0
+        v_one_mut[:, :, -1] = 100.0
+        with torch.no_grad():
+            out_one = indexed_attention_tma(
+                q_one, k_one, v_one, groups, valid, positions, group_size=4, scale=256**-0.5
+            )
+            out_one_mut = indexed_attention_tma(
+                q_one, k_one_mut, v_one_mut, groups, valid, positions, group_size=4, scale=256**-0.5
+            )
+        torch.testing.assert_close(out_one[:, :, 0], torch.ones_like(out_one[:, :, 0]), atol=0, rtol=0)
+        torch.testing.assert_close(out_one[:, :, :-1], out_one_mut[:, :, :-1], atol=0, rtol=0)
+
     def test_frozen_ngram_lookup_pinned_parity(self):
         from simpletuner.helpers.models.qwen4.memory import FrozenNGramLookup
 
