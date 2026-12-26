@@ -163,15 +163,22 @@ class PackedExpertTests(unittest.TestCase):
                 hopper.return_value = False
                 self.assertIsNone(packed_compile_options(packed, {}))
 
-    def test_only_8192_local_tokens_use_packed_region(self):
+    def test_non_empty_3d_tokens_use_packed_region(self):
         from simpletuner.helpers.models.qwen4.experts import _compiled_int8, select_region
 
         regular, packed, layer = Mock(), Mock(), object()
         self.assertFalse(_compiled_int8.get())
-        for batch, length in ((1, 8192), (2, 4096), (1, 4096), (2, 8192)):
-            x = torch.empty((batch, length, 8192), device="meta")
+        for shape, expect_packed in (
+            ((1, 512, 8192), True),
+            ((1, 4096, 8192), True),
+            ((1, 8192, 8192), True),
+            ((2, 4096, 8192), True),
+            ((1, 0, 8192), False),
+            ((8192, 8192), False),
+        ):
+            x = torch.empty(shape, device="meta")
             result = select_region(regular, packed, layer, x, mask=None)
-            target = packed if batch * length == 8192 else regular
+            target = packed if expect_packed else regular
             self.assertIs(result, target.return_value)
             target.assert_called_with(layer, x, mask=None)
             self.assertFalse(_compiled_int8.get())
@@ -222,3 +229,237 @@ class PackedExpertTests(unittest.TestCase):
             supported.return_value = False
             self.assertIsNone(packed_forward(packed, x, None, None))
             op.assert_called_once()
+
+
+def _is_hopper():
+    return torch.cuda.is_available() and torch.version.hip is None and torch.cuda.get_device_capability() >= (9, 0)
+
+
+@unittest.skipUnless(_is_hopper(), "Hopper CUDA required")
+class Qwen4HopperInferenceKernelTests(unittest.TestCase):
+    def test_w8a8_linear_matches_bf16_and_captures_cuda_graph(self):
+        torch.manual_seed(11)
+        x = torch.randn(512, 2048, device="cuda", dtype=torch.bfloat16) * 0.2
+        w_q = torch.randint(-127, 127, (4096, 2048), device="cuda", dtype=torch.int8)
+        w_s = torch.rand(4096, 1, device="cuda", dtype=torch.float32) * 0.01 + 1e-4
+        ref = torch.nn.functional.linear(x, (w_q.float() * w_s).to(torch.bfloat16))
+        with torch.no_grad():
+            got = moe.qwen4_w8a8_linear(x, w_q, w_s)
+            torch.cuda.synchronize()
+            g = torch.cuda.CUDAGraph()
+            with torch.cuda.graph(g):
+                got_cg = moe.qwen4_w8a8_linear(x, w_q, w_s)
+            g.replay()
+            torch.cuda.synchronize()
+        cos = torch.nn.functional.cosine_similarity(ref.float().flatten(), got.float().flatten(), dim=0).item()
+        self.assertGreater(cos, 0.999)
+        torch.testing.assert_close(got, got_cg, atol=0, rtol=0)
+
+    def test_dynamic_m_moe_bf16_and_w8a8_int8(self):
+        torch.manual_seed(19)
+        gate_q = torch.randint(-127, 127, (256, 1024, 2048), device="cuda", dtype=torch.int8)
+        down_q = torch.randint(-127, 127, (256, 2048, 512), device="cuda", dtype=torch.int8)
+        gate_s = torch.rand(256 * 1024, 1, device="cuda", dtype=torch.float32) * 0.01 + 1e-4
+        down_s = torch.rand(256 * 2048, 1, device="cuda", dtype=torch.float32) * 0.01 + 1e-4
+        gate_bf16 = (gate_q.view(-1, 2048).float() * gate_s).view_as(gate_q).to(torch.bfloat16)
+        down_bf16 = (down_q.view(-1, 512).float() * down_s).view_as(down_q).to(torch.bfloat16)
+        for m in (512, 1024, 2048):
+            x = torch.randn(m, 2048, device="cuda", dtype=torch.bfloat16) * 0.2
+            ids = torch.randint(0, 256, (m, 8), device="cuda", dtype=torch.int64)
+            weights = torch.softmax(torch.randn(m, 8, device="cuda"), dim=-1).to(torch.bfloat16)
+            with torch.no_grad():
+                out_bf16 = moe.qwen4_moe(x, ids, weights, gate_bf16, down_bf16)
+                out_w8a8 = moe.qwen4_moe_int8(x, ids, weights, gate_q, down_q, gate_s, down_s)
+            cos = torch.nn.functional.cosine_similarity(
+                out_bf16.float().flatten(), out_w8a8.float().flatten(), dim=0
+            ).item()
+            self.assertGreater(cos, 0.998)
+        # Group-32 (SDNQ) W8A16 path at bm=64 (m=2048) must stay finite and match BF16
+        gate_gs = torch.rand(256 * 1024 * (2048 // 32), device="cuda", dtype=torch.float32) * 0.01 + 1e-4
+        down_gs = torch.rand(256 * 2048 * (512 // 32), device="cuda", dtype=torch.float32) * 0.01 + 1e-4
+        with torch.no_grad():
+            out_g32 = moe.qwen4_moe_int8(x, ids, weights, gate_q, down_q, gate_gs, down_gs)
+        self.assertFalse(torch.isnan(out_g32).any().item())
+
+    def test_indexed_attention_tma_matches_cute_aligned_and_padded(self):
+        from simpletuner.helpers.models.qwen4.qsa_kernel import indexed_attention_tma
+
+        torch.manual_seed(23)
+        for length, padded in ((1024, False), (533, True)):
+            q = torch.randn(1, 16, length, 256, device="cuda", dtype=torch.bfloat16) * 0.5
+            k = torch.randn(1, 2, length, 256, device="cuda", dtype=torch.bfloat16) * 0.5
+            v = torch.randn(1, 2, length, 256, device="cuda", dtype=torch.bfloat16) * 0.5
+            valid_mask = torch.ones(1, length, device="cuda", dtype=torch.bool)
+            if padded:
+                valid_mask[0, :17] = False
+                valid_mask[0, 200:213] = False
+            counts = torch.zeros(1, length + 1, device="cuda", dtype=torch.int32)
+            counts[:, 1:] = valid_mask.cumsum(dim=1, dtype=torch.int32)
+            ranks = torch.arange(length, device="cuda", dtype=torch.int32).unsqueeze(0)
+            positions = torch.searchsorted(counts, ranks, right=True, out_int32=True) - 1
+            valid = counts[:, 1:].masked_fill(counts.diff(dim=1) == 0, 0)
+            complete = valid // 4
+            n_groups = max(1, min(64, length // 4))
+            scores = torch.randn(1, length, length // 4, device="cuda")
+            cand = torch.arange(length // 4, device="cuda").view(1, 1, -1)
+            scores = scores.masked_fill(cand >= complete.unsqueeze(-1), -float("inf"))
+            _, groups = torch.topk(scores, n_groups, dim=-1)
+            groups = torch.where(groups.to(torch.int32) < complete.unsqueeze(-1), groups.to(torch.int32), -1)
+            with torch.no_grad():
+                ref = cute.indexed_attention(q, k, v, groups, valid, positions, group_size=4, scale=256**-0.5)
+                got = indexed_attention_tma(q, k, v, groups, valid, positions, group_size=4, scale=256**-0.5)
+            torch.testing.assert_close(got, ref, atol=2e-2, rtol=2e-2)
+
+    def test_quant_per_row_and_w8a8_mm_endpoints_and_shapes(self):
+        torch.manual_seed(31)
+        for m, k, n, s_dtype in (
+            (512, 512, 512, torch.bfloat16),
+            (1024, 2048, 2048, torch.float32),
+            (768, 2048, 512, torch.bfloat16),
+        ):
+            x = torch.randn(m, k, device="cuda", dtype=torch.bfloat16) * 0.25
+            x[0, 0] = -0.0
+            x[0, 1] = 0.0
+            w_q = torch.randint(-128, 128, (n, k), device="cuda", dtype=torch.int8)
+            w_q[0, 0] = -128
+            w_q[0, 1] = 127
+            w_s = torch.rand(n, 1, device="cuda", dtype=s_dtype) * 0.01 + 1e-4
+            with torch.no_grad():
+                x_i8, x_s = moe.qwen4_quant_per_row(x)
+                got = moe.qwen4_w8a8_mm(x_i8, x_s, w_q, w_s)
+                torch.cuda.synchronize()
+                g = torch.cuda.CUDAGraph()
+                with torch.cuda.graph(g):
+                    x_i8_cg, x_s_cg = moe.qwen4_quant_per_row(x)
+                    got_cg = moe.qwen4_w8a8_mm(x_i8_cg, x_s_cg, w_q, w_s)
+                g.replay()
+                torch.cuda.synchronize()
+            ref = torch.nn.functional.linear(x, (w_q.float() * w_s.float()).to(torch.bfloat16))
+            cos = torch.nn.functional.cosine_similarity(ref.float().flatten(), got.float().flatten(), dim=0).item()
+            self.assertGreater(cos, 0.999)
+            torch.testing.assert_close(got, got_cg, atol=0, rtol=0)
+
+    def test_router_topk_matches_reference_and_captures_cuda_graph(self):
+        torch.manual_seed(37)
+        logits = torch.randn(1024, 256, device="cuda", dtype=torch.bfloat16) * 2.0
+        for norm in (True, False):
+            probs = torch.softmax(logits.float(), dim=-1)
+            ref_w, ref_i = torch.topk(probs, 8, dim=-1)
+            if norm:
+                ref_w = ref_w / ref_w.sum(dim=-1, keepdim=True)
+            ref_w = ref_w.to(torch.bfloat16)
+            with torch.no_grad():
+                got_w, got_i = moe.qwen4_router_topk(logits, norm)
+                torch.cuda.synchronize()
+                g = torch.cuda.CUDAGraph()
+                with torch.cuda.graph(g):
+                    cg_w, cg_i = moe.qwen4_router_topk(logits, norm)
+                g.replay()
+                torch.cuda.synchronize()
+            torch.testing.assert_close(probs.gather(1, got_i), probs.gather(1, ref_i), atol=1e-5, rtol=1e-5)
+            torch.testing.assert_close(got_w, ref_w, atol=1e-2, rtol=1e-2)
+            torch.testing.assert_close(got_w, cg_w, atol=0, rtol=0)
+            torch.testing.assert_close(got_i, cg_i)
+        # NaN row must still produce valid expert indices in [0, 255]
+        nan_logits = logits[:8].clone()
+        nan_logits[0, :] = float("nan")
+        with torch.no_grad():
+            _, nan_i = moe.qwen4_router_topk(nan_logits, True)
+        self.assertTrue(((nan_i >= 0) & (nan_i < 256)).all().item())
+
+    def test_hc_norm_inject_and_up_sigmoid_mix_bf16_and_int8(self):
+        from simpletuner.helpers.models.qwen4.kernels import _hc_up_sigmoid_mix_op
+
+        torch.manual_seed(41)
+        m = 512
+        x = torch.randn(m, 8192, device="cuda", dtype=torch.bfloat16) * 0.5
+        norm_w = torch.randn(8192, device="cuda", dtype=torch.bfloat16) * 0.1
+        inj_w_bf16 = torch.randn(4, 8192, device="cuda", dtype=torch.bfloat16) * 0.02
+        inj_w_i8 = torch.randint(-127, 127, (4, 8192), device="cuda", dtype=torch.int8)
+        inj_s = torch.rand(4, device="cuda", dtype=torch.bfloat16) * 0.005 + 1e-4
+
+        x_g = x.view(m, 4, 2048).float()
+        rrms = torch.rsqrt(x_g.pow(2).mean(dim=-1, keepdim=True) + 1e-6)
+        ref_norm = (x_g * rrms * (1.0 + norm_w.view(1, 4, 2048).float())).to(torch.bfloat16).view(m, 8192)
+        ref_inj_b = (2.0 * torch.sigmoid(torch.nn.functional.linear(ref_norm, inj_w_bf16) / 4.0)).to(torch.bfloat16)
+        ref_inj_q = (
+            2.0 * torch.sigmoid((torch.nn.functional.linear(ref_norm, inj_w_i8.to(torch.bfloat16)) * inj_s) / 4.0)
+        ).to(torch.bfloat16)
+
+        with torch.no_grad():
+            got_n, got_ib = moe.qwen4_hc_norm_inject(x, norm_w, inj_w_bf16, None, 1e-6)
+            got_nq, got_iq = moe.qwen4_hc_norm_inject(x, norm_w, inj_w_i8, inj_s, 1e-6)
+        torch.testing.assert_close(got_n, ref_norm, atol=2e-2, rtol=2e-2)
+        torch.testing.assert_close(got_nq, ref_norm, atol=2e-2, rtol=2e-2)
+        torch.testing.assert_close(got_ib, ref_inj_b, atol=2e-2, rtol=2e-2)
+        torch.testing.assert_close(got_iq, ref_inj_q, atol=2e-2, rtol=2e-2)
+
+        act = torch.randn(m, 256, device="cuda", dtype=torch.bfloat16) * 0.5
+        up_bf16 = torch.randn(8192, 256, device="cuda", dtype=torch.bfloat16) * 0.05
+        up_i8 = torch.randint(-127, 127, (8192, 256), device="cuda", dtype=torch.int8)
+        up_s = torch.rand(8192, device="cuda", dtype=torch.bfloat16) * 0.01 + 1e-4
+        ref_mix_b = (
+            torch.sigmoid(torch.nn.functional.linear(act, up_bf16)).unflatten(-1, (4, 2048))
+            * ref_norm.unflatten(-1, (4, 2048))
+        ).mean(dim=-2)
+        ref_mix_q = (
+            torch.sigmoid(torch.nn.functional.linear(act, up_i8.to(torch.bfloat16)) * up_s).unflatten(-1, (4, 2048))
+            * ref_norm.unflatten(-1, (4, 2048))
+        ).mean(dim=-2)
+        with (
+            torch.no_grad(),
+            patch.object(torch.nn.functional, "scaled_dot_product_attention", cute.automatic_scaled_dot_product_attention),
+        ):
+            got_mb = _hc_up_sigmoid_mix_op(act, up_bf16, None, ref_norm)
+            got_mq = _hc_up_sigmoid_mix_op(act, up_i8, up_s, ref_norm)
+        torch.testing.assert_close(got_mb, ref_mix_b, atol=2e-2, rtol=2e-2)
+        cos_q = torch.nn.functional.cosine_similarity(ref_mix_q.float().flatten(), got_mq.float().flatten(), dim=0).item()
+        self.assertGreater(cos_q, 0.998)
+
+    def test_fused_indexer_select_and_fp8_qsa_parity(self):
+        from simpletuner.helpers.models.qwen4.qsa_kernel import fused_indexer_select, indexed_attention_tma
+
+        torch.manual_seed(43)
+        length = 1024
+        q_idx = torch.randn(1, length, 4, 64, device="cuda", dtype=torch.bfloat16) * 0.5
+        k_idx = torch.randn(1, length // 4, 64, device="cuda", dtype=torch.bfloat16) * 0.5
+        counts = torch.arange(0, length + 1, device="cuda", dtype=torch.int32).unsqueeze(0)
+        with torch.no_grad():
+            got, valid = fused_indexer_select(q_idx, k_idx, counts, budget=128, group_size=4)
+        complete = valid // 4
+        scores = torch.matmul(q_idx.float().transpose(1, 2), k_idx.float().unsqueeze(1).transpose(-1, -2)) * (64**-0.5)
+        scores = scores.clamp_min(0.0).sum(dim=1)
+        cand = torch.arange(length // 4, device="cuda").view(1, 1, -1)
+        scores = scores.masked_fill(cand >= complete.unsqueeze(-1), -float("inf"))
+        _, ref = torch.topk(scores, 32, dim=-1)
+        ref = torch.where(ref.to(torch.int32) < complete.unsqueeze(-1), ref.to(torch.int32), -1)
+        overlap = (got[:, 128:].unsqueeze(-1) == ref[:, 128:].unsqueeze(-2)).any(dim=-1).float().mean().item()
+        self.assertGreater(overlap, 0.99)
+
+        # Verify FP8 TMA QSA dispatch at L=16384
+        l_long = 16384
+        q = torch.randn(1, 16, l_long, 256, device="cuda", dtype=torch.bfloat16) * 0.3
+        k = torch.randn(1, 2, l_long, 256, device="cuda", dtype=torch.bfloat16) * 0.3
+        v = torch.randn(1, 2, l_long, 256, device="cuda", dtype=torch.bfloat16) * 0.3
+        valid = torch.arange(1, l_long + 1, device="cuda", dtype=torch.int32).unsqueeze(0)
+        positions = torch.arange(l_long, device="cuda", dtype=torch.int32).unsqueeze(0)
+        complete_l = valid // 4
+        groups = torch.randint(0, l_long // 4, (1, l_long, 64), device="cuda", dtype=torch.int32)
+        groups = torch.where(groups < complete_l.unsqueeze(-1), groups, -1)
+        with torch.no_grad():
+            ref_l = cute.indexed_attention(q, k, v, groups, valid, positions, group_size=4, scale=256**-0.5)
+            got_l = indexed_attention_tma(q, k, v, groups, valid, positions, group_size=4, scale=256**-0.5)
+        cos_l = torch.nn.functional.cosine_similarity(ref_l.float().flatten(), got_l.float().flatten(), dim=0).item()
+        self.assertGreater(cos_l, 0.995)
+
+    def test_frozen_ngram_lookup_pinned_parity(self):
+        from simpletuner.helpers.models.qwen4.memory import FrozenNGramLookup
+
+        emb = torch.nn.Embedding(1024, 128).to(torch.bfloat16)
+        lookup = FrozenNGramLookup(emb)
+        idx = torch.randint(0, 1024, (1, 512, 8), dtype=torch.long)
+        with torch.no_grad():
+            got = lookup(idx)
+            ref = torch.nn.functional.embedding(idx, emb.weight)
+        self.assertTrue(got.is_pinned())
+        torch.testing.assert_close(got, ref, atol=0, rtol=0)

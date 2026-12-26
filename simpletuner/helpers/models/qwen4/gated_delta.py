@@ -43,8 +43,10 @@ def _supports_fusion(q, k, v, g, beta):
         and beta.shape == g.shape == v.shape[:3]
         and q.dtype == k.dtype == v.dtype == torch.bfloat16
         and beta.dtype in (torch.float32, torch.bfloat16)
-        and torch.is_autocast_enabled("cuda")
-        and torch.get_autocast_dtype("cuda") == torch.bfloat16
+        and (
+            not torch.is_grad_enabled()
+            or (torch.is_autocast_enabled("cuda") and torch.get_autocast_dtype("cuda") == torch.bfloat16)
+        )
         and _hopper_triton(v.device)
     )
 

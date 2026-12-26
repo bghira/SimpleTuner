@@ -21,10 +21,20 @@ def _checkpoint(backend, forward, *args, **kwargs):
     return get_checkpoint_function(backend)(forward, *args, use_reentrant=False, **kwargs)
 
 
-def _checkpointed_forward(module, forward, *args, **kwargs):
+def _clone_outputs(result):
+    if isinstance(result, torch.Tensor):
+        return result.clone()
+    if isinstance(result, tuple):
+        return tuple(x.clone() if isinstance(x, torch.Tensor) else x for x in result)
+    return result
+
+
+def _checkpointed_forward(module, forward, clone_output, *args, **kwargs):
     if module.gradient_checkpointing and module.training and torch.is_grad_enabled():
-        return module._gradient_checkpointing_func(forward, *args, **kwargs)
-    return forward(*args, **kwargs)
+        out = module._gradient_checkpointing_func(forward, *args, **kwargs)
+    else:
+        out = forward(*args, **kwargs)
+    return _clone_outputs(out) if clone_output else out
 
 
 def _layer_compile_settings(layer, kwargs):
@@ -43,10 +53,45 @@ def _layer_compile_settings(layer, kwargs):
     return {**kwargs, "mode": None, "options": options}
 
 
+_CUDA_WOQ_PATCHED = False
+
+
+def _disable_cuda_woq_int8pack_mm():
+    """Avoid PyTorch 2.15 Inductor rewriting CUDA W8A16 matmuls to slow at::_weight_int8pack_mm."""
+    global _CUDA_WOQ_PATCHED
+    if _CUDA_WOQ_PATCHED:
+        return
+    try:
+        import torch._inductor.fx_passes.quantization as qpass
+    except ImportError:
+        return
+    orig = getattr(qpass, "_is_valid_woq_optimization_pattern", None)
+    if orig is None:
+        return
+
+    def _cpu_only_woq():
+        inner = orig()
+
+        def fn(match):
+            if not inner(match):
+                return False
+            x = match.kwargs.get("x")
+            if x is not None and hasattr(x, "meta") and "val" in x.meta:
+                return x.meta["val"].device.type != "cuda"
+            return True
+
+        return fn
+
+    qpass._is_valid_woq_optimization_pattern = _cpu_only_woq
+    _CUDA_WOQ_PATCHED = True
+
+
 def compile_decoder_layers(layers, *, activations=Qwen4Activations(), **kwargs):
     # Keep RNG replay and block swap hooks outside the compiled decoder.
     # Each attention/PLE variant needs its own budget as sequence lengths change.
     kwargs.setdefault("isolate_recompiles", True)
+    if kwargs.get("backend", "inductor") == "inductor":
+        _disable_cuda_woq_int8pack_mm()
     from .experts import packed_compile_options, select_region
     from .memory import _PackedExperts
 
@@ -66,7 +111,8 @@ def compile_decoder_layers(layers, *, activations=Qwen4Activations(), **kwargs):
                 settings = {**kwargs, "mode": None, "options": options, "dynamic": False}
                 region = partial(select_region, region, torch.compile(forward, **settings))
             regions[kind] = region
-        layer.forward = partial(_checkpointed_forward, layer, partial(regions[kind], layer))
+        clone_output = settings.get("mode") == "reduce-overhead" or bool((settings.get("options") or {}).get("triton.cudagraphs"))
+        layer.forward = partial(_checkpointed_forward, layer, partial(regions[kind], layer), clone_output)
 
 
 class _DecoderSegments(nn.Module):

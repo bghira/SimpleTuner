@@ -5,7 +5,7 @@ from .checkpointing import Qwen4Checkpointing
 from .context_parallel import install_context_parallel, install_linear_attention
 from .experts import install_expert_kernels
 from .indexed_attention import install_tiled_attention
-from .kernels import install_ple_kernels, metal_enabled
+from .kernels import install_hyper_connection_kernels, install_ple_kernels, metal_enabled
 from .model import next_token_loss
 
 
@@ -19,6 +19,7 @@ class Qwen4TrainingModel(Qwen4Checkpointing, Qwen4MoeForConditionalGeneration):
         install_tiled_attention(decoder.layers)
         install_linear_attention(decoder.layers)
         install_ple_kernels(decoder.layers)
+        install_hyper_connection_kernels(decoder.layers)
         install_expert_kernels(decoder.layers)
         if metal_enabled():
             from .metal_norm import install_grouped_norms

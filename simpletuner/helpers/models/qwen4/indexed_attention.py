@@ -25,13 +25,13 @@ MAX_PACKED_LENGTH = 8192
 
 
 @torch.no_grad()
-def _index_projections(indexer, hidden, positions, counts, cp=None):
+def _index_projections(indexer, hidden, positions, counts, cp=None, qk_proj=None):
     # Top-k returns integer indices only. Project and compress once for all tiles.
     batch, length = hidden.shape[:2]
     heads = indexer.index_n_heads
     dim = indexer.index_head_dim
     cos, sin = positions
-    qk = indexer.index_qk_proj(hidden).view(batch, length, heads + 1, dim)
+    qk = (indexer.index_qk_proj(hidden) if qk_proj is None else qk_proj).view(batch, length, heads + 1, dim)
     queries = apply_rotary_pos_emb(indexer.q_layernorm(qk[:, :, :heads]), cos=cos, sin=sin, unsqueeze_dim=2)
     states = torch.cat((qk[:, :, heads], cos.expand(batch, -1, -1), sin.expand(batch, -1, -1)), dim=-1)
     if cp is not None:
@@ -84,9 +84,36 @@ def _tile_groups(indexer, index, counts, start, end, offset=0):
         groups = torch.arange(min((counts.shape[1] - 1) // size, limit), device=counts.device)
         return groups.masked_fill(groups >= (valid // size).unsqueeze(-1), -1), valid
     index_q, index_k = index
-    scores = torch.matmul(index_q[:, start - offset : end - offset].float(), index_k.transpose(-1, -2).float().unsqueeze(1))
+    q_tile = index_q[:, start - offset : end - offset]
+    if (
+        not torch.is_grad_enabled()
+        and q_tile.is_cuda
+        and q_tile.dtype in (torch.bfloat16, torch.float16)
+        and index_k.dtype == q_tile.dtype
+    ):
+        # Complete causal groups for queries in [start, end) are always < end // size.
+        max_groups = min(index_k.shape[1], max(limit, end // size))
+        k_causal = index_k[:, :max_groups]
+        batch, q_len, n_heads, dim = q_tile.shape
+        scores = (
+            torch.bmm(q_tile.reshape(batch, q_len * n_heads, dim), k_causal.transpose(-1, -2))
+            .view(batch, q_len, n_heads, max_groups)
+            .relu()
+            .sum(dim=-2, dtype=torch.float32)
+            / math.sqrt(indexer.index_head_dim)
+        )
+        return _select_groups(scores, tile, indexer.token_budget, size)
+    if q_tile.is_cuda and q_tile.dtype in (torch.bfloat16, torch.float16) and index_k.dtype == q_tile.dtype:
+        scores = torch.matmul(q_tile, index_k.transpose(-1, -2).unsqueeze(1)).float()
+    else:
+        scores = torch.matmul(q_tile.float(), index_k.transpose(-1, -2).float().unsqueeze(1))
     scores = scores.relu().sum(dim=-2) / math.sqrt(indexer.index_head_dim)
     return _select_groups(scores, tile, indexer.token_budget, size)
+
+
+@torch.compiler.assume_constant_result
+def _has_triton():
+    return is_triton_available()
 
 
 def _packed_backend(q, k, v, dropout, size):
@@ -98,6 +125,11 @@ def _packed_backend(q, k, v, dropout, size):
         and q.dtype in (torch.bfloat16, torch.float16)
         and kohaku_enabled()
     ):
+        if not torch.is_grad_enabled() and _has_triton():
+            from .qsa_kernel import indexed_attention_tma, supports_qsa_tma
+
+            if supports_qsa_tma(q, k, v):
+                return indexed_attention_tma
         from simpletuner.helpers.training.kohaku_fa_cute import indexed_attention
 
         return indexed_attention
@@ -117,11 +149,26 @@ def _attention_tile(module, q, k, v, index, counts, positions, packed, dropout, 
 
 def _packed_attention(module, q, k, v, index, counts, positions, packed):
     # Tile only the scores. One attention call shares K/V and accumulates their gradients once.
+    indexer = module.indexer
+    size = indexer.compress_ratio
+    if not torch.is_grad_enabled() and _has_triton():
+        if index is None:
+            valid = _valid_counts(counts)
+            limit = indexer.token_budget // size
+            cand = torch.arange(min((counts.shape[1] - 1) // size, limit), device=counts.device, dtype=torch.int32)
+            groups_t = cand.masked_fill(cand >= (valid // size).unsqueeze(-1), -1)
+            return packed(q, k, v, groups_t, valid, positions, group_size=size, scale=module.scaling).transpose(1, 2)
+        from .qsa_kernel import fused_indexer_select, supports_fused_indexer
+
+        if supports_fused_indexer(index[0], index[1]):
+            groups_t, valid = fused_indexer_select(index[0], index[1], counts, indexer.token_budget, size)
+            return packed(q, k, v, groups_t, valid, positions, group_size=size, scale=module.scaling).transpose(1, 2)
     groups, valid = [], []
     length = q.shape[-2]
-    for start in range(0, length, QUERY_TILE):
-        end = min(length, start + QUERY_TILE)
-        selected, visible = _tile_groups(module.indexer, index, counts, start, end)
+    step = QUERY_TILE if torch.is_grad_enabled() else max(QUERY_TILE, 2048)
+    for start in range(0, length, step):
+        end = min(length, start + step)
+        selected, visible = _tile_groups(indexer, index, counts, start, end)
         groups.append(selected.to(torch.int32))
         valid.append(visible)
     return packed(
@@ -131,22 +178,44 @@ def _packed_attention(module, q, k, v, index, counts, positions, packed):
         torch.cat(groups, dim=1),
         torch.cat(valid, dim=1),
         positions,
-        group_size=module.indexer.compress_ratio,
+        group_size=size,
         scale=module.scaling,
     ).transpose(1, 2)
 
 
-def tiled_attention(module, hidden_states, position_embeddings, attention_mask, cache=None, **kwargs):
+_TILED_ATTN_CLASSES: dict[type, type] = {}
+
+
+def tiled_attention(module, hidden_states, position_embeddings, attention_mask, cache=None, base_cls=None, **kwargs):
     batch, length = hidden_states.shape[:2]
     cp = kwargs.pop("qwen4_cp", None)
-    if (cp is None and length <= QUERY_TILE) or cache is not None:
-        return type(module).forward(module, hidden_states, position_embeddings, attention_mask, cache=cache, **kwargs)
+    if (cp is None and length <= QUERY_TILE and torch.is_grad_enabled()) or cache is not None:
+        orig_cls = base_cls if base_cls is not None else type(module)
+        return orig_cls.forward(module, hidden_states, position_embeddings, attention_mask, cache=cache, **kwargs)
 
     shape = (batch, length, -1, module.head_dim)
-    q, gate = module.q_proj(hidden_states).view(batch, length, -1, 2 * module.head_dim).chunk(2, dim=-1)
+    indexer = module.indexer
+    need_index = (length * (cp.size if cp is not None else 1)) // indexer.compress_ratio > (
+        indexer.token_budget // indexer.compress_ratio
+    )
+    index_qk_raw = None
+    if not torch.is_grad_enabled() and hidden_states.is_cuda:
+        from .memory import shared_w8a8_project
+
+        if need_index and hasattr(indexer, "index_qk_proj"):
+            q_raw, k_raw, v_raw, index_qk_raw = shared_w8a8_project(
+                hidden_states, (module.q_proj, module.k_proj, module.v_proj, indexer.index_qk_proj)
+            )
+        else:
+            q_raw, k_raw, v_raw = shared_w8a8_project(hidden_states, (module.q_proj, module.k_proj, module.v_proj))
+    else:
+        q_raw = module.q_proj(hidden_states)
+        k_raw = module.k_proj(hidden_states)
+        v_raw = module.v_proj(hidden_states)
+    q, gate = q_raw.view(batch, length, -1, 2 * module.head_dim).chunk(2, dim=-1)
     q = module.q_norm(q).transpose(1, 2)
-    k = module.k_norm(module.k_proj(hidden_states).view(shape)).transpose(1, 2)
-    v = module.v_proj(hidden_states).view(shape).transpose(1, 2)
+    k = module.k_norm(k_raw.view(shape)).transpose(1, 2)
+    v = v_raw.view(shape).transpose(1, 2)
     offset = 0
     if cp is not None:
         offset = cp.rank * length
@@ -154,14 +223,13 @@ def tiled_attention(module, hidden_states, position_embeddings, attention_mask, 
     q, k = apply_rotary_pos_emb(q, k, *position_embeddings)
     if cp is not None:
         k, v = cp.gather(torch.cat((k, v), dim=1), 2).chunk(2, dim=1)
-    indexer = module.indexer
     index = None
     if k.shape[-2] // indexer.compress_ratio > indexer.token_budget // indexer.compress_ratio:
-        index = _index_projections(indexer, hidden_states, position_embeddings, attention_mask, cp)
+        index = _index_projections(indexer, hidden_states, position_embeddings, attention_mask, cp, qk_proj=index_qk_raw)
     positions = _token_positions(attention_mask)
     dropout = module.attention_dropout if module.training else 0.0
     packed = _packed_backend(q, k, v, dropout, module.indexer.compress_ratio) if cp is None else None
-    if packed is not None and length <= MAX_PACKED_LENGTH:
+    if packed is not None and (length <= MAX_PACKED_LENGTH or not torch.is_grad_enabled()):
         output = _packed_attention(module, q, k, v, index, attention_mask, positions, packed)
     else:
         # Exchange only whole query tiles after RoPE. K/V, masks and positions remain in global order.
@@ -177,8 +245,7 @@ def tiled_attention(module, hidden_states, position_embeddings, attention_mask, 
             tile_offset = cp.mirror_rank * length if balance and start >= length // 2 else offset
             # Keep all candidate scores for identical top-k tie breaking. Only the
             # causal KV prefix can be selected. Replay the mask instead of saving it.
-            output = checkpoint(
-                _attention_tile,
+            tile_args = (
                 module,
                 q[:, :, start:end],
                 k[:, :, : tile_offset + end],
@@ -189,9 +256,16 @@ def tiled_attention(module, hidden_states, position_embeddings, attention_mask, 
                 packed,
                 dropout,
                 tile_offset,
-                use_reentrant=False,
-                preserve_rng_state=bool(dropout),
             )
+            if torch.is_grad_enabled():
+                output = checkpoint(
+                    _attention_tile,
+                    *tile_args,
+                    use_reentrant=False,
+                    preserve_rng_state=bool(dropout),
+                )
+            else:
+                output = _attention_tile(*tile_args)
             outputs.append(output)
         output = torch.cat(outputs, dim=1)
         if balance:
@@ -200,7 +274,29 @@ def tiled_attention(module, hidden_states, position_embeddings, attention_mask, 
     return module.o_proj(output * torch.sigmoid(gate.reshape(batch, length, -1))), None
 
 
+def _get_tiled_attn_class(base_cls):
+    if getattr(base_cls, "_qwen4_tiled_attn_wrapped", False):
+        return base_cls
+    cls = _TILED_ATTN_CLASSES.get(base_cls)
+    if cls is None:
+        def forward(self, hidden_states, position_embeddings, attention_mask, cache=None, **kwargs):
+            return tiled_attention(
+                self, hidden_states, position_embeddings, attention_mask, cache=cache, base_cls=base_cls, **kwargs
+            )
+
+        cls = type(
+            f"_Qwen4Fast{base_cls.__name__}",
+            (base_cls,),
+            {"forward": forward, "_qwen4_tiled_attn_wrapped": True},
+        )
+        _TILED_ATTN_CLASSES[base_cls] = cls
+    return cls
+
+
 def install_tiled_attention(layers):
     for layer in layers:
         if layer.layer_type == "indexed_attention":
-            layer.self_attn.forward = partial(tiled_attention, layer.self_attn)
+            if isinstance(layer.self_attn, torch.nn.Module):
+                layer.self_attn.__class__ = _get_tiled_attn_class(type(layer.self_attn))
+            else:
+                layer.self_attn.forward = partial(tiled_attention, layer.self_attn)

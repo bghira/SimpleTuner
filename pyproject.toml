@@ -83,6 +83,7 @@ simpletuner = [
     "helpers/training/kohaku_fa_cute/NOTICE",
     "helpers/training/kohaku_fa_cute/native.cpp",
     "helpers/training/kohaku_fa_cute/qwen4_down.cu",
+    "helpers/training/kohaku_fa_cute/qwen4_int8_gemm.cu",
     "py.typed",
 ]
 

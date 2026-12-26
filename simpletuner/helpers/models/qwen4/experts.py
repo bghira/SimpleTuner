@@ -22,7 +22,12 @@ def _eligible(module, hidden_states):
     return hidden_states.is_cuda and _grouped(module) and kohaku_enabled()
 
 
-def _forward(module, hidden_states, top_k_index, top_k_weights):
+_EXPERT_CLASSES: dict[type, type] = {}
+_ROUTER_CLASSES: dict[type, type] = {}
+_SHARED_MLP_CLASSES: dict[type, type] = {}
+
+
+def _forward(module, hidden_states, top_k_index, top_k_weights, base_cls=None):
     gate, down = module.gate_up_proj, module.down_proj
     if isinstance(gate, torch.nn.Parameter) and isinstance(down, torch.nn.Parameter):
         args = hidden_states, top_k_index, top_k_weights, gate, down
@@ -36,7 +41,55 @@ def _forward(module, hidden_states, top_k_index, top_k_weights):
 
             if metal_experts.supports(*args):
                 return metal_experts.forward(*args)
-    return type(module).forward(module, hidden_states, top_k_index, top_k_weights)
+    orig_cls = base_cls if base_cls is not None else type(module)
+    return orig_cls.forward(module, hidden_states, top_k_index, top_k_weights)
+
+
+def _router_forward(module, hidden_states, base_cls=None):
+    if (
+        not torch.is_grad_enabled()
+        and hidden_states.is_cuda
+        and hidden_states.dtype == torch.bfloat16
+        and getattr(module, "num_experts", None) == 256
+        and getattr(module, "top_k", None) == 8
+        and kohaku_enabled()
+    ):
+        from simpletuner.helpers.training.kohaku_fa_cute.qwen4_moe import _hopper, qwen4_router_topk
+
+        if _hopper(hidden_states.device):
+            x = hidden_states.reshape(-1, module.hidden_dim)
+            router_logits = torch.nn.functional.linear(x, module.weight)
+            if router_logits.dtype == torch.bfloat16:
+                router_scores, router_indices = qwen4_router_topk(router_logits, bool(module.norm_topk_prob))
+                return router_logits, router_scores, router_indices
+    orig_cls = base_cls if base_cls is not None else type(module)
+    return orig_cls.forward(module, hidden_states)
+
+
+def _get_expert_class(base_cls):
+    if getattr(base_cls, "_qwen4_experts_wrapped", False):
+        return base_cls
+    cls = _EXPERT_CLASSES.get(base_cls)
+    if cls is None:
+        def forward(self, hidden_states, top_k_index, top_k_weights):
+            return _forward(self, hidden_states, top_k_index, top_k_weights, base_cls=base_cls)
+
+        cls = type(f"_Qwen4Fast{base_cls.__name__}", (base_cls,), {"forward": forward, "_qwen4_experts_wrapped": True})
+        _EXPERT_CLASSES[base_cls] = cls
+    return cls
+
+
+def _get_router_class(base_cls):
+    if getattr(base_cls, "_qwen4_router_wrapped", False):
+        return base_cls
+    cls = _ROUTER_CLASSES.get(base_cls)
+    if cls is None:
+        def forward(self, hidden_states):
+            return _router_forward(self, hidden_states, base_cls=base_cls)
+
+        cls = type(f"_Qwen4Fast{base_cls.__name__}", (base_cls,), {"forward": forward, "_qwen4_router_wrapped": True})
+        _ROUTER_CLASSES[base_cls] = cls
+    return cls
 
 
 def packed_layout(weights, config):
@@ -104,7 +157,7 @@ def packed_compile_options(packed, kwargs):
 
 
 def select_region(regular, packed, layer, hidden_states, *args, **kwargs):
-    if hidden_states.ndim != 3 or hidden_states.shape[0] * hidden_states.shape[1] != 8192:
+    if hidden_states.ndim != 3 or hidden_states.shape[0] * hidden_states.shape[1] <= 0:
         return regular(layer, hidden_states, *args, **kwargs)
     token = _compiled_int8.set(True)
     try:
@@ -114,7 +167,7 @@ def select_region(regular, packed, layer, hidden_states, *args, **kwargs):
 
 
 def packed_forward(packed, x, ids, weights):
-    if torch.compiler.is_compiling() and not _compiled_int8.get():
+    if torch.compiler.is_compiling() and torch.is_grad_enabled() and not _compiled_int8.get():
         return None
     if _eligible(packed.experts, x):
         from simpletuner.helpers.training.kohaku_fa_cute.qwen4_moe import qwen4_moe_int8, supports_qwen4_moe_int8
@@ -140,8 +193,54 @@ def packed_forward(packed, x, ids, weights):
     return None
 
 
+def _shared_mlp_forward(module, x, base_cls=None):
+    if not torch.is_grad_enabled() and x.is_cuda and x.dtype == torch.bfloat16 and kohaku_enabled():
+        from .memory import shared_w8a8_project
+
+        gate, up = shared_w8a8_project(x, (module.gate_proj, module.up_proj))
+        return module.down_proj(module.act_fn(gate) * up)
+    orig_cls = base_cls if base_cls is not None else type(module)
+    return orig_cls.forward(module, x)
+
+
+def _get_shared_mlp_class(base_cls):
+    if getattr(base_cls, "_qwen4_shared_mlp_wrapped", False):
+        return base_cls
+    cls = _SHARED_MLP_CLASSES.get(base_cls)
+    if cls is None:
+        def forward(self, x):
+            return _shared_mlp_forward(self, x, base_cls=base_cls)
+
+        cls = type(f"_Qwen4Fast{base_cls.__name__}", (base_cls,), {"forward": forward, "_qwen4_shared_mlp_wrapped": True})
+        _SHARED_MLP_CLASSES[base_cls] = cls
+    return cls
+
+
 def install_expert_kernels(layers):
     for layer in layers:
         experts = layer.mlp.experts
         if experts.config.hidden_act == "silu" and "forward" not in vars(experts):
-            experts.forward = partial(_forward, experts)
+            if isinstance(experts, torch.nn.Module):
+                experts.__class__ = _get_expert_class(type(experts))
+            else:
+                experts.forward = partial(_forward, experts)
+        gate = getattr(layer.mlp, "gate", None)
+        if (
+            gate is not None
+            and isinstance(gate, torch.nn.Module)
+            and getattr(gate, "num_experts", None) == 256
+            and getattr(gate, "top_k", None) == 8
+            and "forward" not in vars(gate)
+        ):
+            gate.__class__ = _get_router_class(type(gate))
+        shared = getattr(layer.mlp, "shared_expert", None)
+        if (
+            shared is not None
+            and isinstance(shared, torch.nn.Module)
+            and hasattr(shared, "gate_proj")
+            and hasattr(shared, "up_proj")
+            and hasattr(shared, "down_proj")
+            and hasattr(shared, "act_fn")
+            and "forward" not in vars(shared)
+        ):
+            shared.__class__ = _get_shared_mlp_class(type(shared))
