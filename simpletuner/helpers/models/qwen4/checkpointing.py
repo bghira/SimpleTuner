@@ -29,7 +29,7 @@ def _clone_outputs(result):
     return result
 
 
-def _checkpointed_forward(module, forward, clone_output, *args, **kwargs):
+def _checkpointed_forward(module, forward, *args, clone_output=False, **kwargs):
     if module.gradient_checkpointing and module.training and torch.is_grad_enabled():
         out = module._gradient_checkpointing_func(forward, *args, **kwargs)
     else:
@@ -111,8 +111,10 @@ def compile_decoder_layers(layers, *, activations=Qwen4Activations(), **kwargs):
                 settings = {**kwargs, "mode": None, "options": options, "dynamic": False}
                 region = partial(select_region, region, torch.compile(forward, **settings))
             regions[kind] = region
-        clone_output = settings.get("mode") == "reduce-overhead" or bool((settings.get("options") or {}).get("triton.cudagraphs"))
-        layer.forward = partial(_checkpointed_forward, layer, partial(regions[kind], layer), clone_output)
+        clone_output = settings.get("mode") == "reduce-overhead" or bool(
+            (settings.get("options") or {}).get("triton.cudagraphs")
+        )
+        layer.forward = partial(_checkpointed_forward, layer, partial(regions[kind], layer), clone_output=clone_output)
 
 
 class _DecoderSegments(nn.Module):
