@@ -743,6 +743,7 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
         route = "/api/workers/job/job-456/validation"
         payload = {
             "message": "Validation: sample",
+            "step": 425,
             "timestamp": "2026-01-01T00:00:00Z",
             "delivery_id": "ccf3f45c-f488-4f89-96ed-05e54401956f",
             "images": ["iVBORw0KGgo="],
@@ -772,6 +773,7 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
             self.assertEqual(event.job_id, job.job_id)
             self.assertEqual(event.images, tuple(payload["images"]))
             self.assertEqual(event.data["worker"], self.worker.name)
+            self.assertEqual(event.data["global_step"], 425)
 
             job.status = "completed"
             job.completed_at = datetime.now(timezone.utc).isoformat()
@@ -788,6 +790,7 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
             response.raise_for_status()
             (late_event,) = callback_service.stream_since(event.index)
             self.assertEqual(late_event.message, "Validation complete")
+            self.assertNotIn("global_step", late_event.data)
             self.assertEqual(late_event.videos, tuple(late["videos"]))
             self.assertEqual(late_event.audios, tuple(late["audios"]))
             self.assertEqual(callback_service.training_runs_since(-1)[1], [])

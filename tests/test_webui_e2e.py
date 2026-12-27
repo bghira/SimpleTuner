@@ -5074,7 +5074,9 @@ class ValidationEventReplayFlowTestCase(
                     None, "test", webhook_config={"webhook_type": "raw", "callback_url": f"{self.base_url}/callback"}
                 )
                 handler.send_raw(
-                    {"message": headline}, message_type="training.validation", images=[Image.new("RGB", (8, 8), "red")]
+                    {"message": headline, "step": 15},
+                    message_type="training.validation",
+                    images=[Image.new("RGB", (8, 8), "red")],
                 )
                 handler.close_worker_telemetry()
             self.assertEqual(deliveries, [200, 200])
@@ -5085,11 +5087,13 @@ class ValidationEventReplayFlowTestCase(
             wait.until(lambda d: d.execute_script("return window.sseManager?.getState().connectionState === 'connected'"))
             send_validation()
             result = (By.CSS_SELECTOR, f'#eventList img.event-image[alt="{headline}"]')
-            wait.until(EC.presence_of_element_located(result))
+            live = wait.until(EC.presence_of_element_located(result))
+            self.assertIn("Step 15", live.find_element(By.XPATH, "ancestor::button").get_attribute("aria-label"))
             self.assertEqual(len(driver.find_elements(*result)), 1)
             driver.refresh()
             restored = wait.until(EC.presence_of_element_located(result))
             wait.until(lambda _: restored.get_property("naturalWidth") == 8)
+            self.assertIn("Step 15", restored.find_element(By.XPATH, "ancestor::button").get_attribute("aria-label"))
             self.assertEqual(len(driver.find_elements(*result)), 1)
             self.assertEqual(
                 driver.find_elements(By.CSS_SELECTOR, '#eventList img[alt*="Sampling preview for replay check"]'), []
@@ -5102,25 +5106,138 @@ class TrainingEventsValidationGalleryTestCase(_ImagesEnabledBrowserMixin, WebUIT
     SERVER_MODE = ServerMode.UNIFIED
     MAX_BROWSERS = 1
 
+    def setUp(self):
+        super().setUp()
+        # The shared server replays these samples into the first page of later dock tests.
+        self.addCleanup(self._post_callback, type="notification", reset_history=True)
+
+    def _post_callback(self, **payload):
+        requests.post(f"{self.base_url}/callback", json=payload, timeout=10).raise_for_status()
+
+    def _open_event_dock(self, driver):
+        driver.get(f"{self.base_url}/web/trainer")
+        wait = WebDriverWait(driver, 20)
+        wait.until(
+            lambda d: d.execute_script(
+                "return !!window.eventLightbox && window.eventHandler?.sseRegistered"
+                " && window.sseManager?.getState().connectionState === 'connected'"
+                " && !!window.Alpine?.store('trainer')?.defaults"
+            )
+        )
+        self.dismiss_onboarding(driver)
+        wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
+        return wait
+
     @staticmethod
     def _sample_image(size):
         image = BytesIO()
         Image.new("RGB", size, "orange").save(image, format="PNG")
         return base64.b64encode(image.getvalue()).decode("ascii")
 
+    def test_validation_steps_follow_the_selected_output_across_replay_and_live_updates(self):
+        def publish(step, label, *widths, job="ridge"):
+            self._post_callback(
+                type="training.validation",
+                job_id=job,
+                message=f"Validation: {label}",
+                step=step,
+                images=[self._sample_image((width, 240)) for width in widths],
+            )
+
+        publish(90, "Lake", 900, 910, job="other")
+        publish(125, "Lake", 600, 610)
+        publish(0, "Lake", 300, 310)
+        publish(0, "Sky", 320)
+        publish(7, "Sky", 420)
+        publish(7, "Lake", 400, 410)
+
+        def scenario(driver, _):
+            wait = self._open_event_dock(driver)
+            tiles = (By.CSS_SELECTOR, '#eventList button[data-lightbox-label="Validation: Lake"]')
+            wait.until(lambda d: len(d.find_elements(*tiles)) == 8)
+            trigger = driver.find_elements(*tiles)[1]
+            trigger.click()
+            slider = driver.find_element(By.CSS_SELECTOR, '#event-lightbox input[type="range"]')
+            step_label = driver.find_element(By.CSS_SELECTOR, ".event-lightbox-step span")
+            counter = driver.find_element(By.CSS_SELECTOR, ".event-lightbox-counter")
+
+            def check(step, width, position):
+                image = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#event-lightbox img.loaded")))
+                self.assertEqual(image.get_property("naturalWidth"), width)
+                self.assertEqual(step_label.text, f"Step {step}")
+                self.assertEqual(slider.get_attribute("aria-valuetext"), f"Step {step}")
+                self.assertEqual(counter.text, position)
+
+            self.assertEqual(slider.get_attribute("max"), "2")
+            self.assertEqual(slider.get_property("value"), "1")
+            check(7, 410, "2 / 3")
+            slider.send_keys(Keys.ARROW_LEFT)
+            check(0, 310, "3 / 3")
+            driver.find_element(By.CSS_SELECTOR, ".event-lightbox-next").click()
+            check(0, 320, "1 / 3")
+            slider.click()
+            check(7, 420, "3 / 3")
+            publish(3, "Sky", 340)
+            wait.until(lambda _: slider.get_attribute("max") == "3")
+            self.assertEqual(slider.get_property("value"), "2")
+            check(7, 420, "3 / 3")
+            slider.send_keys(Keys.ARROW_LEFT)
+            check(3, 340, "1 / 1")
+            slider.send_keys(Keys.END)
+            check(125, 600, "1 / 2")
+            publish(0, "Sky", 330)
+            wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, '#eventList [data-global-step="0"]')) == 3)
+            self.assertEqual(slider.get_attribute("max"), "3")
+            slider.send_keys(Keys.HOME)
+            check(0, 320, "2 / 4")
+            slider.send_keys(Keys.ESCAPE)
+            self.assertEqual(driver.switch_to.active_element, trigger)
+
+        self.for_each_browser("validation_steps", scenario)
+
+    def test_step_slider_tracks_the_open_worker_and_dock_evictions(self):
+        def scenario(driver, _):
+            wait = self._open_event_dock(driver)
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, '[aria-label="Clear events"]'))).click()
+            driver.execute_script(
+                """
+                eventHandler.historyLimit = 3;
+                const images = [arguments[0]];
+                window.sample = (workerId, globalStep) => EventRenderer.renderEvent('validation', {
+                    message: workerId, workerId, globalStep, images, timestamp: new Date().toISOString(),
+                });
+                sample('north', 0);
+                sample('south', 25);
+                """,
+                self._sample_image((64, 64)),
+            )
+            driver.find_element(By.CSS_SELECTOR, '#eventList [data-lightbox-label="north"]').click()
+            slider = driver.find_element(By.CSS_SELECTOR, '#event-lightbox input[type="range"]')
+            self.assertFalse(slider.is_enabled())
+            driver.execute_script("sample('north', 50)")
+            self.assertTrue(slider.is_enabled())
+            self.assertEqual(slider.get_attribute("max"), "1")
+            self.assertEqual(slider.get_attribute("aria-valuetext"), "Step 0")
+            slider.send_keys(Keys.END)
+            driver.execute_script(
+                "EventRenderer.renderEvent('status', {message: 'Training resumed', timestamp: new Date().toISOString()})"
+            )
+            self.assertFalse(slider.is_enabled())
+            self.assertEqual(slider.get_attribute("aria-valuetext"), "Step 50")
+            driver.find_element(By.CSS_SELECTOR, ".event-lightbox-close").click()
+            driver.execute_script("sample('north')")
+            driver.find_element(By.CSS_SELECTOR, '#eventList [data-lightbox-label="north"]').click()
+            self.assertFalse(slider.is_displayed())
+            driver.find_element(By.CSS_SELECTOR, ".event-lightbox-close").click()
+
+        self.for_each_browser("validation_step_eviction", scenario)
+
     def test_refresh_loads_only_visible_thumbnails_and_opens_the_original(self):
         encoded = self._sample_image((1024, 768))
         for index in range(30):
-            requests.post(
-                f"{self.base_url}/callback",
-                json={
-                    "type": "training.validation",
-                    "reset_history": index == 0,
-                    "message": f"Replay sample {index}",
-                    "images": [encoded],
-                },
-                timeout=10,
-            ).raise_for_status()
+            self._post_callback(
+                type="training.validation", reset_history=index == 0, message=f"Replay sample {index}", images=[encoded]
+            )
 
         def scenario(driver, _):
             driver.get(f"{self.base_url}/web/trainer")
@@ -5162,16 +5279,7 @@ class TrainingEventsValidationGalleryTestCase(_ImagesEnabledBrowserMixin, WebUIT
         second_label = "Validation second prompt"
 
         def scenario(driver, _):
-            driver.get(f"{self.base_url}/web/trainer")
-            wait = WebDriverWait(driver, 20)
-            wait.until(
-                lambda d: d.execute_script(
-                    "return !!window.eventLightbox && window.eventHandler?.sseRegistered"
-                    " && !!window.Alpine?.store('trainer')?.defaults"
-                )
-            )
-            self.dismiss_onboarding(driver)
-            wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
+            wait = self._open_event_dock(driver)
             clear = (By.CSS_SELECTOR, '[aria-label="Clear events"]')
             wait.until(EC.element_to_be_clickable(clear)).click()
 
@@ -5296,18 +5404,11 @@ class TrainingEventsValidationGalleryTestCase(_ImagesEnabledBrowserMixin, WebUIT
         image = self._sample_image((64, 64))
 
         def scenario(driver, _):
-            driver.get(f"{self.base_url}/web/trainer")
-            wait = WebDriverWait(driver, 15)
-            wait.until(lambda d: d.execute_script("return window.sseManager?.getState().connectionState === 'connected'"))
-            self.dismiss_onboarding(driver)
+            wait = self._open_event_dock(driver)
             wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, '[aria-label="Clear events"]'))).click()
 
             def send_sample(label):
-                requests.post(
-                    f"{self.base_url}/callback",
-                    json={"type": "training.validation", "message": label, "images": [image]},
-                    timeout=10,
-                ).raise_for_status()
+                self._post_callback(type="training.validation", message=label, images=[image])
                 tile = (By.CSS_SELECTOR, f'#eventList [data-lightbox-label="{label}"]')
                 return wait.until(EC.presence_of_element_located(tile))
 
@@ -5333,16 +5434,7 @@ class TrainingEventsValidationGalleryTestCase(_ImagesEnabledBrowserMixin, WebUIT
         image = self._sample_image((32, 32))
 
         def scenario(driver, _):
-            driver.get(f"{self.base_url}/web/trainer")
-            wait = WebDriverWait(driver, 20)
-            wait.until(
-                lambda d: d.execute_script(
-                    "return !!window.eventLightbox && window.eventHandler?.sseRegistered"
-                    " && !!window.Alpine?.store('trainer')?.defaults"
-                )
-            )
-            self.dismiss_onboarding(driver)
-            wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
+            wait = self._open_event_dock(driver)
             wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, '[aria-label="Clear events"]'))).click()
 
             def add_previews(*indices):

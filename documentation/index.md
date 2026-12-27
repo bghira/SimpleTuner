@@ -16,7 +16,7 @@ Train large language models (LLMs) such as [Qwen4](quickstart/QWEN4.md) alongsid
 
     ---
 
-    Configure and run training through a sleek web interface
+    Configure training, start runs and compare validation images across steps
 
     [:octicons-arrow-right-24: Web UI Tutorial](webui/TUTORIAL.md) · [:octicons-arrow-right-24: UI themes](webui/UI_THEMES.md)
 

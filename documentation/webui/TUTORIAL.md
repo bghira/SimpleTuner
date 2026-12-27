@@ -357,6 +357,8 @@ The validation notification shows completed prompts, the total and the overall p
 
 [![Training Events filtered to studio-gpu during validation](screenshots/training-events-worker.png)](screenshots/training-events-worker.png)
 
+Open a completed validation image in **Training Events**. The arrows cycle through outputs at that training step. Drag the **Step** slider to compare steps still in the dock for the same run and worker. The viewer keeps the same prompt and output number when available. New steps appear without changing the image you’re viewing.
+
 To inspect saved images, open the checkpoint’s [validation gallery](#model-validations). From a terminal, `simpletuner monitor JOB_ID` shows the job’s logs, validation outputs and dataset configuration.
 
 ### Shut down the server

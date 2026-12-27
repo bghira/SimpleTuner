@@ -327,6 +327,7 @@ class WorkerValidationAudio(BaseModel):
 class WorkerValidationOutput(BaseModel):
     message: str | None = None
     timestamp: datetime
+    step: int | None = Field(default=None, ge=0, strict=True)
     delivery_id: UUID | None = None
     images: list[Annotated[str, StringConstraints(pattern=r"^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$")]] = Field(
         default_factory=list
@@ -1567,6 +1568,7 @@ async def publish_validation_output(
             "job_id": job.job_id,
             "message": request.message or "Validation complete",
             "timestamp": request.timestamp,
+            "step": request.step,
             "images": request.images,
             "videos": [output.model_dump() for output in request.videos],
             "audios": [output.model_dump() for output in request.audios],

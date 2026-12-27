@@ -16,7 +16,7 @@
 
     ---
 
-    通过简洁的 Web 界面配置和运行训练
+    配置并启动训练，对比不同训练步的验证图像
 
     [:octicons-arrow-right-24: Web 界面教程](webui/TUTORIAL.zh.md) · [:octicons-arrow-right-24: 界面主题](webui/UI_THEMES.zh.md)
 

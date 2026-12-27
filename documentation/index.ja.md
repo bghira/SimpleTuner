@@ -16,7 +16,7 @@
 
     ---
 
-    洗練された Web インターフェースでトレーニングを設定・実行
+    トレーニングを設定・開始し、学習ステップごとの検証画像を比較
 
     [:octicons-arrow-right-24: Web UI チュートリアル](webui/TUTORIAL.ja.md) · [:octicons-arrow-right-24: UI テーマ](webui/UI_THEMES.ja.md)
 

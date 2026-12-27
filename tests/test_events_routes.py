@@ -21,6 +21,7 @@ from fastapi import HTTPException
 from PIL import Image
 from starlette.requests import ClientDisconnect, Request
 
+from simpletuner.helpers.webhooks.events import validation_output_event
 from simpletuner.simpletuner_sdk.server.services.callback_service import CallbackService
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.models import User
 from simpletuner.simpletuner_sdk.server.services.event_store import EventStore
@@ -76,8 +77,13 @@ class ValidationReplayTests(unittest.IsolatedAsyncioTestCase):
 
         callbacks = CallbackService(EventStore())
         before = callbacks.handle_incoming({"type": "notification", "message": "Before validation"})
-        callbacks.handle_incoming({"type": "validation.image", "message": "Sampling", "images": ["preview"]})
-        result = callbacks.handle_incoming({"type": "training.validation", "message": "Finished", "images": ["final"]})
+        preview = callbacks.handle_incoming(
+            {"type": "validation.image", "message": "Sampling", "step": 5, "images": ["preview"]}
+        )
+        self.assertNotIn("global_step", preview.data)
+        result = callbacks.handle_incoming(
+            {"type": "training.validation", "message": "Finished", "global_step": 45, "images": ["final"]}
+        )
         marker = callbacks.handle_incoming({"type": "notification", "message": "After validation"})
         for headers in ([], [(b"last-event-id", before.id.encode())]):
             with self.subTest(headers=headers):
@@ -107,6 +113,7 @@ class ValidationReplayTests(unittest.IsolatedAsyncioTestCase):
                                     break
                     self.assertEqual([identifier for identifier, _ in images], [result.id])
                     self.assertEqual(images[0][1]["images"], ["final"])
+                    self.assertEqual(images[0][1]["data"]["global_step"], 45)
                     self.assertTrue(images[0][1]["is_replay"])
 
     async def test_compact_replay_omits_embedded_media_and_preserves_live_events(self):
@@ -121,8 +128,7 @@ class ValidationReplayTests(unittest.IsolatedAsyncioTestCase):
         encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
         remote = "/api/cloud/providers/cloudflare/media/validations/job/sample.png"
         payload = {
-            "type": "training.validation",
-            "message": "Finished",
+            **validation_output_event("lake", "A mountain lake", step=0, seed=42),
             "images": [encoded, remote],
             "videos": [{"src": "data:video/mp4;base64,dmlkZW8="}],
             "audios": [{"src": "data:audio/wav;base64,YXVkaW8="}],
@@ -148,6 +154,8 @@ class ValidationReplayTests(unittest.IsolatedAsyncioTestCase):
                         callbacks.handle_incoming(payload)
 
         replay, live = validations
+        self.assertEqual(replay["data"]["global_step"], 0)
+        self.assertEqual(live["data"]["global_step"], 0)
         self.assertTrue(replay["is_replay"])
         self.assertNotIn(encoded, json.dumps(replay))
         self.assertNotIn("base64", json.dumps(replay))

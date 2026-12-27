@@ -359,6 +359,8 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 [![按 studio-gpu 筛选后的验证日志](screenshots/training-events-worker.png)](screenshots/training-events-worker.png)
 
+在 **Training Events** 中打开已生成的验证图像。点击箭头可切换当前训练步的各项输出。拖动 **Step** 滑块，可对比面板中保留的同一次运行、同一工作节点在不同训练步生成的结果。只要有对应的图像，查看器就会保持相同的提示词和输出序号。收到新训练步的结果时，当前显示的图像不会改变。
+
 要查看已保存的图像，请打开检查点的[验证图库](#tutorial-validations)。在终端运行 `simpletuner monitor JOB_ID` 可查看该作业的日志、验证输出和数据集配置。
 
 ### 关闭服务器
