@@ -48,6 +48,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 0.75rem;
     padding: 1rem 1.5rem;
     border-bottom: 1px solid var(--modal-border);
 }
@@ -60,10 +61,10 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    max-width: 70%;
 }
 
 .event-lightbox-close {
+    flex-shrink: 0;
     background: none;
     border: none;
     font-size: 1.5rem;
@@ -153,11 +154,57 @@
 /* Controls */
 .event-lightbox-controls {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: center;
     gap: 1rem;
     padding: 1rem;
     border-top: 1px solid var(--modal-border);
+}
+
+/* Keep the slider still while outputs of different sizes load. */
+.event-lightbox-content:has(.event-lightbox-step:not([hidden])) {
+    width: min(100%, 125vh);
+}
+
+.event-lightbox-content:has(.event-lightbox-step:not([hidden])) .event-lightbox-image-container {
+    height: var(--event-lightbox-media-height);
+    min-height: 0;
+}
+
+.event-lightbox-content:has(.event-lightbox-step:not([hidden])) :is(.event-lightbox-image, .event-lightbox-video) {
+    max-height: 100%;
+    transition: none;
+}
+
+.event-lightbox-step:not([hidden]) {
+    display: flex;
+    align-items: center;
+    flex: 1;
+    gap: 0.75rem;
+    margin: 0;
+    color: var(--text-primary);
+    font-size: 0.9rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.event-lightbox-step span {
+    min-width: 11ch;
+}
+
+.event-lightbox-step input {
+    flex: 1;
+    min-width: 0;
+    height: 2rem;
+    margin: 0;
+    accent-color: var(--accent-blue);
+}
+
+.event-lightbox-step input:focus-visible {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: 2px;
 }
 
 .event-lightbox-prev,
@@ -333,7 +380,6 @@
 
     .event-lightbox-title {
         font-size: 1rem;
-        max-width: 60%;
     }
 
     .event-lightbox-close {
@@ -363,6 +409,12 @@
     }
 }
 
+@media (max-width: 576px) {
+    .event-lightbox-step:not([hidden]) {
+        flex-basis: 100%;
+    }
+}
+
 @media (max-width: 480px) {
     .event-dock .event-list:has(> .event-item-validation-media:not([hidden])) {
         --preview-columns: 2;
@@ -380,7 +432,6 @@
 
     .event-lightbox-title {
         font-size: 0.9rem;
-        max-width: 50%;
     }
 
     .event-lightbox-close {

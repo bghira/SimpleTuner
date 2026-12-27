@@ -359,6 +359,8 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 [![検証中の studio-gpu のイベントに絞ったログ](screenshots/training-events-worker.png)](screenshots/training-events-worker.png)
 
+**Training Events** で生成済みの検証画像を開きます。矢印で同じ学習ステップの出力を切り替えられます。**Step** スライダーを動かすと、同じ実行とワーカーの履歴がパネルに残っている範囲でステップごとの結果を比較できます。同じプロンプトと出力番号の画像があれば、その画像が表示されます。新しいステップが届いても表示中の画像は変わりません。
+
 保存済みの画像はチェックポイントの[検証ギャラリー](#tutorial-validations)で確認できます。端末では `simpletuner monitor JOB_ID` でジョブのログ、検証出力、データセット設定を確認できます。
 
 ### サーバーを終了する

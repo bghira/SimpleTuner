@@ -525,13 +525,14 @@ class EventHandler {
             for (const media of item.querySelectorAll('[data-preview-src]')) this.previewObserver.observe(media);
         }
         this.eventList.prepend(...newest);
+        const isValidation = item => item.classList.contains('event-item-validation-media');
+        let validationChanged = newest.some(isValidation);
         while (this.eventList.childElementCount > this.historyLimit) {
-            this.removeEventItem(this.eventList.lastElementChild);
+            const oldest = this.eventList.lastElementChild;
+            validationChanged ||= isValidation(oldest);
+            this.removeEventItem(oldest);
         }
-        this.applyEventFilters();
-        if (newest.some(item => item.classList.contains('event-item-validation-media'))) {
-            window.eventLightbox?.onValidationAdded();
-        }
+        this.applyEventFilters({ validationChanged });
 
         if (nearTop) this.eventList.scrollTop = 0;
     }
@@ -944,7 +945,7 @@ class EventHandler {
         }
     }
 
-    applyEventFilters({ resetPage = false } = {}) {
+    applyEventFilters({ resetPage = false, validationChanged = true } = {}) {
         const list = this.eventList;
         if (!list) return;
 
@@ -956,7 +957,8 @@ class EventHandler {
             return (worker === 'all' || source === worker) && this.matchesSeverityFilter(item.dataset.severity);
         });
 
-        if (resetPage || worker !== this.activeWorkerFilter) {
+        const workerChanged = worker !== this.activeWorkerFilter;
+        if (resetPage || workerChanged) {
             this.eventDisplayLimit = this.eventPageSize;
             list.scrollTop = 0;
         } else if (this.eventDisplayLimit > this.eventPageSize || list.scrollTop > 5) {
@@ -975,6 +977,7 @@ class EventHandler {
         list.dataset.filtering = String(hasFilter);
         list.dataset.filterEmpty = String(hasFilter && !this.matchingEventItems.length && items.length > 0);
         this.fillEventViewport();
+        if (validationChanged || workerChanged) window.eventLightbox?.onValidationChanged();
     }
 
     formatEventType(type) {

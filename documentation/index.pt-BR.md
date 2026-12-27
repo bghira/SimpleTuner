@@ -16,7 +16,7 @@ Treine grandes modelos de linguagem (LLMs) como o [Qwen4](quickstart/QWEN4.pt-BR
 
     ---
 
-    Configure e execute o treinamento por uma interface web elegante
+    Configure e inicie o treinamento e compare imagens de validação entre os passos
 
     [:octicons-arrow-right-24: Tutorial da Web UI](webui/TUTORIAL.pt-BR.md) · [:octicons-arrow-right-24: Temas da interface](webui/UI_THEMES.pt-BR.md)
 

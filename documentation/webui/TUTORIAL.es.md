@@ -357,6 +357,8 @@ La notificación de validación muestra los prompts completados, el total y el p
 
 [![Eventos de validación filtrados por el worker studio-gpu](screenshots/training-events-worker.png)](screenshots/training-events-worker.png)
 
+Abre una imagen de validación ya generada en **Training Events**. Las flechas recorren los resultados de ese paso de entrenamiento. Arrastra el control **Step** para comparar los pasos de la misma ejecución y del mismo worker que aún aparecen en el panel. El visor mantiene el mismo prompt y número de salida cuando están disponibles. Los pasos nuevos aparecen sin cambiar la imagen que estás viendo.
+
 Para ver las imágenes guardadas, abre la [galería de validación](#validaciones-del-modelo) del checkpoint. En la terminal, `simpletuner monitor JOB_ID` muestra los registros, las validaciones y la configuración del dataset de ese trabajo.
 
 ### Apagar el servidor
