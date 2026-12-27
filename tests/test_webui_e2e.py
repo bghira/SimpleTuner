@@ -5106,6 +5106,14 @@ class TrainingEventsValidationGalleryTestCase(_ImagesEnabledBrowserMixin, WebUIT
     SERVER_MODE = ServerMode.UNIFIED
     MAX_BROWSERS = 1
 
+    def setUp(self):
+        super().setUp()
+        # The shared server replays these samples into the first page of later dock tests.
+        self.addCleanup(self._post_callback, type="notification", reset_history=True)
+
+    def _post_callback(self, **payload):
+        requests.post(f"{self.base_url}/callback", json=payload, timeout=10).raise_for_status()
+
     def _open_event_dock(self, driver):
         driver.get(f"{self.base_url}/web/trainer")
         wait = WebDriverWait(driver, 20)
@@ -5128,17 +5136,13 @@ class TrainingEventsValidationGalleryTestCase(_ImagesEnabledBrowserMixin, WebUIT
 
     def test_validation_steps_follow_the_selected_output_across_replay_and_live_updates(self):
         def publish(step, label, *widths, job="ridge"):
-            requests.post(
-                f"{self.base_url}/callback",
-                json={
-                    "type": "training.validation",
-                    "job_id": job,
-                    "message": f"Validation: {label}",
-                    "step": step,
-                    "images": [self._sample_image((width, 240)) for width in widths],
-                },
-                timeout=10,
-            ).raise_for_status()
+            self._post_callback(
+                type="training.validation",
+                job_id=job,
+                message=f"Validation: {label}",
+                step=step,
+                images=[self._sample_image((width, 240)) for width in widths],
+            )
 
         publish(90, "Lake", 900, 910, job="other")
         publish(125, "Lake", 600, 610)
@@ -5231,16 +5235,9 @@ class TrainingEventsValidationGalleryTestCase(_ImagesEnabledBrowserMixin, WebUIT
     def test_refresh_loads_only_visible_thumbnails_and_opens_the_original(self):
         encoded = self._sample_image((1024, 768))
         for index in range(30):
-            requests.post(
-                f"{self.base_url}/callback",
-                json={
-                    "type": "training.validation",
-                    "reset_history": index == 0,
-                    "message": f"Replay sample {index}",
-                    "images": [encoded],
-                },
-                timeout=10,
-            ).raise_for_status()
+            self._post_callback(
+                type="training.validation", reset_history=index == 0, message=f"Replay sample {index}", images=[encoded]
+            )
 
         def scenario(driver, _):
             driver.get(f"{self.base_url}/web/trainer")
@@ -5411,11 +5408,7 @@ class TrainingEventsValidationGalleryTestCase(_ImagesEnabledBrowserMixin, WebUIT
             wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, '[aria-label="Clear events"]'))).click()
 
             def send_sample(label):
-                requests.post(
-                    f"{self.base_url}/callback",
-                    json={"type": "training.validation", "message": label, "images": [image]},
-                    timeout=10,
-                ).raise_for_status()
+                self._post_callback(type="training.validation", message=label, images=[image])
                 tile = (By.CSS_SELECTOR, f'#eventList [data-lightbox-label="{label}"]')
                 return wait.until(EC.presence_of_element_located(tile))
 
