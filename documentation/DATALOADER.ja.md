@@ -59,7 +59,7 @@
 
 ### `dataset_type`
 
-- **値:** `image` | `video` | `audio` | `caption` | `text` | `text_embeds` | `image_embeds` | `conditioning_image_embeds` | `conditioning`
+- **値:** `image` | `video` | `audio` | `caption` | `text` | `decision` | `text_embeds` | `image_embeds` | `conditioning_image_embeds` | `conditioning`
 - **説明:** `image`、`video`、`audio` は主要な学習サンプルを含むデータセットです。`text_embeds` はテキストエンコーダのキャッシュ出力、`image_embeds` は VAE 潜在（モデルが使用する場合）を保持し、`conditioning_image_embeds` は条件画像埋め込み（例: Wan 2.2 I2V の CLIP ビジョン特徴）をキャッシュします。データセットを `conditioning` に設定した場合、[conditioning_data オプション](#conditioning_data) を介して `image` データセットと関連付けられます。
 - **注記:** テキスト埋め込みと画像埋め込みのデータセットは、画像データセットとは異なる定義です。テキスト埋め込みデータセットはテキスト埋め込みオブジェクトのみを保存し、画像データセットは学習データを保存します。
 - **注記:** 画像と動画を**同一**データセットに混在させないでください。分けてください。
@@ -102,6 +102,42 @@ Hub の分割データを取り込み、学習前にトークン数を確認で�
 simpletuner text import tatsu-lab/alpaca data/chat/train.jsonl --column instruction=instruction --column input=input --column output=output --limit 100
 simpletuner text inspect data/chat --trust-remote-code --context-length 16384
 ```
+
+### `decision`
+
+データセット画面で **Add decision dataset** を選び、ローカルフォルダーを指定します。**Preview first record** で質問 ID とラベルを確認できます。サブフォルダー内も含めてすべての `.jsonl` が対象です。単一のファイルを読み込むには、JSONL、JSON 配列、または質問がネストされた Parquet ファイルの相対パスを `record_file` に指定します。別のメディア用データセットは無効にします。埋め込みキャッシュは不要です。
+
+```json
+[
+  {
+    "id": "tickets",
+    "type": "local",
+    "dataset_type": "decision",
+    "instance_data_dir": "data/tickets",
+    "train_batch_size": 1,
+    "shuffle": true
+  }
+]
+```
+
+各行にテキストまたは JSON の状態を 1 件記述します。質問に `instructions` を追加できます。各行に 1 件以上の正解が必要です。`choice` には選択肢のキー、`noul` には真偽値、`score` には 0 始まりの整数を使います。ラベルのない質問も入力に残ります。ラベル付き質問の損失をレコード内で平均し、次にレコード間で平均します。
+
+```jsonl
+{"state":{"error":"GPU out of memory"},"questions":{"route":{"type":"choice","criteria":{"compute":"GPU issue","storage":"Disk issue"}},"urgent":{"type":"noul","instructions":"Is the job blocked?"}},"targets":{"route":"compute","urgent":true}}
+{"state":"Feature request","questions":{"priority":{"type":"score","criteria":["Low","Medium","High"]}},"targets":{"priority":0}}
+```
+
+`shuffle` の既定値は `true` です。順序を保つには `false` にします。`--tokenizer_max_length`（既定 16,384）に収まるよう状態を切り詰め、スキーマだけで上限を超えるとエラーになります。再開時はファイルとサンプリング設定を維持してください。
+
+`eval_dataset_id` で評価用の判定データセットを指定します。正解がある質問だけが損失と正解率に含まれます。評価を切っても選択したデータを学習には使いません。 [Clef-2](quickstart/CLEF2.ja.md)
+
+`images` と `videos` は `instance_data_dir` からの相対パスのリストです。JSONL がサブフォルダー内でも同じです。フォルダー内の隠しファイル以外を使用します。URL、シンボリックリンク、親ディレクトリへの参照は使えません。プレビューでパスを検証し、件数を表示します。画像や動画付きのレコードとテキストのみのレコードを同じバッチに含められます。ワーカーには JSONL と参照先のメディアをコピーします。
+
+```jsonl
+{"state":"Inspect the delivery","images":["photos/box.jpg"],"videos":["clips/drop.mp4"],"media_kwargs":{"fps":2},"questions":{"damaged":{"type":"noul"}},"targets":{"damaged":true}}
+```
+
+動画のサンプリングは `media_kwargs.fps` または `media_kwargs.num_frames` で制限できます。全フレームを使うには `do_sample_frames` を `false` にします。`media_kwargs` 内の `images_kwargs` と `videos_kwargs` は `size` と `do_resize` に対応します。動画のデコードには TorchCodec と互換性のある FFmpeg ライブラリが必要です。メディアと質問の合計を `--tokenizer_max_length` 以内に収めます。再開時は参照ファイルを変更しないでください。
 
 ### `caption_file_extensions`
 
@@ -152,7 +188,7 @@ simpletuner text inspect data/chat --trust-remote-code --context-length 16384
 
 画像と動画のデータセットでは、正の整数を 1 つ指定すると全解像度に適用されます。高解像度でバッチを小さくするには、`"resolution": [512, 1024]` と `"train_batch_size": [8, 2]` を組み合わせます。512 では 8 サンプル、1024 では 2 サンプルになります。両リストの要素数と順序を合わせてください。重複する解像度も省略せず、同じバッチサイズを指定してください。WebUI では **Sampling → Batch Size** に `8, 2` と入力します。
 
-- **学習時の挙動:** 独立してサンプリングされる主要データセット (`image`, `video`, `audio`, `caption`, `text`) は、解決後の値を学習マイクロバッチサイズとして使用します。`conditioning` はペアとなる補助データです。解決後の値はメタデータのバケットサイズには使用されますが、独立した学習マイクロバッチを作成せず、オプティマイザ更新のサンプル数にも個別には加算されません。
+- **学習時の挙動:** 独立してサンプリングされる主要データセット (`image`, `video`, `audio`, `caption`, `text`、`decision`) は、解決後の値を学習マイクロバッチサイズとして使用します。`conditioning` はペアとなる補助データです。解決後の値はメタデータのバケットサイズには使用されますが、独立した学習マイクロバッチを作成せず、オプティマイザ更新のサンプル数にも個別には加算されません。
 - **説明:** このデータセットでグローバルな `--train_batch_size` を上書きします。主要データセットでは、解決後の値がサンプラのマイクロバッチサイズ、バケットサイズ、および選択時の実際のサンプル数を制御します。`conditioning` ではメタデータとバケットの準備だけに影響します。未設定の場合はグローバル値を使います。
 - **勾配蓄積:** 1 つの蓄積ウィンドウで、解決後のマイクロバッチサイズが異なるデータセットが選択されることがあります。1 回のオプティマイザ更新におけるグローバルなサンプル総数は、すべての蓄積マイクロステップおよびデータ並列ランクにおける実際のローカルマイクロバッチサイズの合計です。上書きのないデータセットが選択された場合、そのランクではグローバル既定値を使います。
 - **グローバル参照値:** トレーナーレベルの学習率スケーリングや、単一の固定バッチサイズを必要とするその他の静的設定・レポートでは、引き続きグローバルな `--train_batch_size` を使用します。そのため、データセットごとの上書きを混在させる場合、通常のグローバル/有効バッチサイズ式は設定上の参照値であり、各オプティマイザ更新の正確なサンプル数ではありません。

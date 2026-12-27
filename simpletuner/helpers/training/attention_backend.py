@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, Iterator, Optional, Tuple
 import torch
 
 from simpletuner.helpers.logging import get_logger
+from simpletuner.helpers.models.qwen4 import QWEN4_FAMILIES
 
 # cuDNN SDPA can return NaN gradients from finite inputs, including in cuDNN 9.27.
 torch.backends.cuda.enable_cudnn_sdp(False)
@@ -596,7 +597,7 @@ _KOHAKU_FA_GLUON_CAPABILITIES = {(10, 0), (10, 3)}
 def _use_kohaku_cute(capability, model_family):
     # Qwen4's packed group masks are implemented by CuTe, including on B200/B300.
     return capability in _KOHAKU_FA_CUTE_CAPABILITIES or (
-        model_family == "qwen4" and capability in _KOHAKU_FA_GLUON_CAPABILITIES
+        model_family in QWEN4_FAMILIES and capability in _KOHAKU_FA_GLUON_CAPABILITIES
     )
 
 
@@ -1350,7 +1351,7 @@ class AttentionBackendController:
         cls._active_phase = phase
         cls._store_sdpa_reference()
         cls._enable_diffusers_backend(backend, AttentionBackendName.NATIVE)
-        if use_cute and model_family == "qwen4":
+        if use_cute and model_family in QWEN4_FAMILIES:
             from accelerate.utils import patch_environment
 
             # CuTe accepts Qwen4's boolean index mask with grouped heads. Otherwise

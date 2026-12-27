@@ -59,7 +59,7 @@ Use **Dataset Plan** em `simpletuner config [CONFIG_FILE]` para adicionar, edita
 
 ### `dataset_type`
 
-- **Valores:** `image` | `video` | `audio` | `caption` | `text` | `text_embeds` | `image_embeds` | `conditioning_image_embeds` | `conditioning`
+- **Valores:** `image` | `video` | `audio` | `caption` | `text` | `decision` | `text_embeds` | `image_embeds` | `conditioning_image_embeds` | `conditioning`
 - **Descrição:** Datasets `image`, `video` e `audio` contêm as amostras principais de treinamento. `text_embeds` contém as saídas do cache do text encoder, `image_embeds` contém os latentes do VAE (quando um modelo usa um), e `conditioning_image_embeds` armazenam embeddings de imagens de condicionamento em cache (como recursos de visão do CLIP). Quando um dataset é marcado como `conditioning`, é possível pareá-lo ao seu dataset `image` via [a opção conditioning_data](#conditioning_data)
 - **Nota:** Datasets de text embed e image embed são definidos de forma diferente de datasets de imagem. Um dataset de text embed armazena APENAS os objetos de text embed. Um dataset de imagem armazena os dados de treinamento.
 - **Nota:** Não combine imagens e vídeo em um **único** dataset. Separe-os.
@@ -102,6 +102,42 @@ Importe uma divisão do Hub e confira os tokens antes do treino. Cada `--column 
 simpletuner text import tatsu-lab/alpaca data/chat/train.jsonl --column instruction=instruction --column input=input --column output=output --limit 100
 simpletuner text inspect data/chat --trust-remote-code --context-length 16384
 ```
+
+### `decision`
+
+Na página Dataset, escolha **Add decision dataset**. Selecione uma pasta local e confira os identificadores e rótulos com **Preview first record**. O SimpleTuner lê os arquivos `.jsonl` da pasta e das subpastas. Para ler um único arquivo, defina `record_file` como o caminho relativo de um arquivo JSONL, de um array JSON ou de um arquivo Parquet com perguntas aninhadas. Desative os datasets de mídia separados. Não é necessário um cache de embeddings.
+
+```json
+[
+  {
+    "id": "tickets",
+    "type": "local",
+    "dataset_type": "decision",
+    "instance_data_dir": "data/tickets",
+    "train_batch_size": 1,
+    "shuffle": true
+  }
+]
+```
+
+Cada linha contém um estado em texto ou JSON. As perguntas aceitam `instructions`. Forneça ao menos um rótulo por linha. Use a chave do critério para `choice`, um booleano para `noul` e um índice inteiro a partir de zero para `score`. Perguntas sem rótulo permanecem na entrada. Calcula-se a perda média das perguntas rotuladas de cada registro e depois a média dos registros.
+
+```jsonl
+{"state":{"error":"GPU out of memory"},"questions":{"route":{"type":"choice","criteria":{"compute":"GPU issue","storage":"Disk issue"}},"urgent":{"type":"noul","instructions":"Is the job blocked?"}},"targets":{"route":"compute","urgent":true}}
+{"state":"Feature request","questions":{"priority":{"type":"score","criteria":["Low","Medium","High"]}},"targets":{"priority":0}}
+```
+
+O padrão de `shuffle` é `true`. Use `false` para preservar a ordem. O modelo corta o estado para respeitar `--tokenizer_max_length` (padrão de 16.384) e rejeita esquemas grandes demais. Ao retomar, mantenha os arquivos e a amostragem.
+
+Reserve um conjunto de decisões separado com `eval_dataset_id`. Só as perguntas rotuladas contam para a perda e a acurácia. Os registros reservados ficam fora do treino mesmo com a avaliação desativada. [Clef-2](quickstart/CLEF2.pt-BR.md)
+
+Use `images` e `videos` com listas de caminhos locais relativos a `instance_data_dir`, mesmo para JSONL em subpastas. Use arquivos visíveis nessa pasta. URLs, links simbólicos e caminhos para a pasta superior são rejeitados. A prévia verifica os caminhos e mostra as quantidades. Um lote pode misturar registros visuais e de texto. A cópia para o worker inclui os JSONL e as mídias referenciadas.
+
+```jsonl
+{"state":"Inspect the delivery","images":["photos/box.jpg"],"videos":["clips/drop.mp4"],"media_kwargs":{"fps":2},"questions":{"damaged":{"type":"noul"}},"targets":{"damaged":true}}
+```
+
+Limite a amostragem com `media_kwargs.fps` ou `media_kwargs.num_frames`. Para usar todos os quadros, defina `do_sample_frames` como `false`. Em `media_kwargs`, `images_kwargs` e `videos_kwargs` aceitam `size` e `do_resize`. O vídeo requer TorchCodec e bibliotecas FFmpeg compatíveis. As mídias e perguntas devem caber juntas em `--tokenizer_max_length`. Mantenha os arquivos ao retomar.
 
 ### `caption_file_extensions`
 
@@ -152,7 +188,7 @@ Na descoberta local de legendas, a saída gerada deve ficar fora do `instance_da
 
 Em datasets de imagens e vídeos, um único inteiro positivo vale para todas as resoluções. Para reduzir o lote em resoluções maiores, combine `"resolution": [512, 1024]` com `"train_batch_size": [8, 2]`. Assim são usadas 8 amostras em 512 e 2 em 1024. As listas devem ter o mesmo comprimento e seguir a mesma ordem. Conte as resoluções repetidas antes de remover as duplicatas e atribua a elas o mesmo tamanho de lote. Na WebUI, digite `8, 2` em **Sampling → Batch Size**.
 
-- **Comportamento de treinamento:** Datasets primários amostrados de forma independente (`image`, `video`, `audio`, `caption`, `text`) usam o valor resolvido como tamanho do microbatch de treinamento. `conditioning` é um dado auxiliar pareado; seu valor resolvido ainda pode dimensionar buckets de metadados, mas não cria um microbatch de treinamento independente nem entra separadamente na contagem de amostras da atualização do otimizador.
+- **Comportamento de treinamento:** Datasets primários amostrados de forma independente (`image`, `video`, `audio`, `caption`, `text`, `decision`) usam o valor resolvido como tamanho do microbatch de treinamento. `conditioning` é um dado auxiliar pareado; seu valor resolvido ainda pode dimensionar buckets de metadados, mas não cria um microbatch de treinamento independente nem entra separadamente na contagem de amostras da atualização do otimizador.
 - **Descrição:** Sobrescreve o `--train_batch_size` global para este dataset. Para datasets primários, o valor resolvido controla o microbatch do sampler, os buckets e a quantidade instantânea de amostras quando selecionado. Para `conditioning`, afeta apenas a preparação de metadados e buckets. Deixe sem definir para usar o valor global.
 - **Acúmulo de gradientes:** Uma janela de acúmulo pode selecionar datasets com tamanhos de microbatch resolvidos diferentes. O total global de amostras de uma atualização do otimizador é a soma dos tamanhos reais dos microbatches locais em todos os microsteps de acúmulo e ranks data-parallel; um dataset selecionado sem override usa o padrão global naquele rank.
 - **Referência global:** O escalonamento da learning rate no trainer e outras configurações estáticas ou relatórios que exigem um único batch size fixo continuam usando o `--train_batch_size` global. Portanto, ao misturar overrides por dataset, a fórmula de batch global/efetivo é uma referência configurada, não a contagem exata de amostras de cada atualização do otimizador.

@@ -78,6 +78,8 @@ On CUDA with Triton, Qwen4 trains with a frozen BF16 output head using chunked c
 
 Use `--dynamo_backend=inductor --dynamo_use_regional_compilation --dynamo_wrapper=cpp` to compile the repeated Qwen4 decoder layers. The vision encoder and language model head run eagerly. For batches with varying sequence lengths, enable `--dynamo_dynamic` to reduce recompilation. Leave `--dynamo_fullgraph` off when using RamTorch so its prefetch hooks can run outside compiled graphs.
 
+`--model_family=clef2` — Use `--model_type=full` for the joint head alone or `--model_type=lora` for Qwen4 backbone adapters. Choose `--lora_type=standard` for PEFT LoRA or `--lora_type=lycoris` with a LoKr configuration. Review the pinned `Cloudflare/clef-2` code before setting `--trust_remote_code`. [Clef-2](quickstart/CLEF2.md) · [decision records](DATALOADER.md#decision)
+
 ### `--model_flavour`
 
 Select a checkpoint variant within `--model_family`. For `qwen_image`, the default is `v2.1` (`Qwen/Qwen-Image-2.1`). Set `v1.0`, `v2.0`, or an existing `edit-*` flavour explicitly to train an earlier architecture; adapters and embedding/latent caches are not interchangeable with 2.1. See the [Qwen Image quickstart](quickstart/QWEN_IMAGE_2-1.md).
@@ -1156,6 +1158,7 @@ Use argument names supported by your pipeline. Nested objects stay intact. Pipel
 
 ### `--evaluation_type`
 
+- For Clef-2, keep `--evaluation_type=none`. Set `--eval_dataset_id` and an evaluation interval to measure loss and accuracy per record. No prompts are generated.
 - For images, `clip` measures how well generated images match their prompts. Use multiple prompts for a meaningful comparison.
 - With Qwen4, use `text` to report next-token accuracy, supervised token count and perplexity (the exponential of mean cross-entropy). Use `none` for loss alone. Each supervised token has equal weight, excluding masked prompts and padding. Metrics include each dataset and a pooled result. Set `--eval_dataset_pooling` for the pooled result alone.
 - **Scheduling**: Use `--eval_steps_interval` for step-based scheduling or `--eval_epoch_interval` for epoch-based scheduling (fractions like `0.5` run multiple times per epoch). If both are set, the trainer logs a warning and runs both schedules.

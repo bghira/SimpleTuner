@@ -1569,7 +1569,7 @@ _MEDIA_DATASET_FIELDS = (
         description="one positive integer, or comma-separated sizes in resolution order for image and video datasets",
         type="text",
         placeholder="Use global",
-        datasetTypes=["image", "video", "audio", "caption", "text"],
+        datasetTypes=["image", "video", "audio", "caption", "text", "decision"],
         advanced=True,
     ),
     DatasetField(
@@ -1599,32 +1599,34 @@ for _blueprint in _BLUEPRINTS:
         )
 
 
-_BLUEPRINTS.append(
-    BackendBlueprint(
-        id="local-text",
-        backendType="local",
-        datasetTypes=["text"],
-        label="local text",
-        description="read text, chats, tool calls and local media from JSONL, JSON, CSV or Parquet",
-        defaults={"type": "local", "shuffle": True, "repeats": 0},
-        fields=[
-            DatasetField(id="id", label="dataset ID", type="text", required=True),
-            DatasetField(id="instance_data_dir", label="Dataset folder", type="text", required=True),
-            DatasetField(
-                id="record_file",
-                label="Record file",
-                type="text",
-                description="One JSONL, JSON, CSV or Parquet file relative to the folder. Leave empty to read all JSONL files.",
+for _record_type in ("text", "decision"):
+    _record_fields = {"repeats", "probability", "train_batch_size"}
+    _BLUEPRINTS.append(
+        BackendBlueprint(
+            id=f"local-{_record_type}",
+            backendType="local",
+            datasetTypes=[_record_type],
+            label=f"local {_record_type}",
+            description=(
+                "read decision records with optional images and videos from local JSONL, JSON or Parquet"
+                if _record_type == "decision"
+                else "read text, chats, tool calls and local media from JSONL, JSON, CSV or Parquet"
             ),
-            DatasetField(id="shuffle", label="shuffle each epoch", type="toggle", defaultValue=True),
-            *[
-                field.model_copy(deep=True)
-                for field in _BLUEPRINTS[0].fields
-                if field.id in {"repeats", "probability", "train_batch_size"}
+            defaults={"type": "local", "shuffle": True, "repeats": 0},
+            fields=[
+                DatasetField(id="id", label="dataset ID", type="text", required=True),
+                DatasetField(id="instance_data_dir", label="Dataset folder", type="text", required=True),
+                DatasetField(
+                    id="record_file",
+                    label="Record file",
+                    type="text",
+                    description="Select one file relative to the folder. Leave empty to read all JSONL files.",
+                ),
+                DatasetField(id="shuffle", label="shuffle each epoch", type="toggle", defaultValue=True),
+                *[field.model_copy(deep=True) for field in _BLUEPRINTS[0].fields if field.id in _record_fields],
             ],
-        ],
+        )
     )
-)
 
 
 def get_dataset_blueprints() -> List[BackendBlueprint]:

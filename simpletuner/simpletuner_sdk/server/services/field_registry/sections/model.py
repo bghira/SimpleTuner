@@ -1,4 +1,5 @@
 import logging
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 from simpletuner.helpers.models.registry import ModelRegistry
@@ -11,6 +12,33 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+
+def qwen4_model_field(field: ConfigField, family: str) -> ConfigField:
+    decision = family == "clef2"
+    if field.name == "model_family":
+        return replace(field, help_text=ModelRegistry.get(family).MODEL_DESCRIPTION)
+    if field.name == "model_flavour":
+        return replace(
+            field, help_text="The base release uses Qwen4-35B-A3B." if decision else "Qwen4 mixture-of-experts checkpoint."
+        )
+    if field.name == "trust_remote_code":
+        return replace(
+            field,
+            checkbox_label="Allow custom code from this checkpoint",
+            help_text="Required for the tokenizer and processor. Review the repository code before enabling.",
+        )
+    if decision and field.name == "model_type":
+        return replace(
+            field,
+            choices=[
+                {"value": "full", "label": "Decision head only"},
+                {"value": "lora", "label": "Qwen4 backbone adapters"},
+            ],
+            help_text="Train the joint head with Qwen4 frozen, or train LoRA or LoKr adapters with the head frozen.",
+            tooltip="Both modes keep the original Qwen4 weights frozen.",
+        )
+    return field
 
 
 def register_model_fields(registry: "FieldRegistry") -> None:
@@ -601,7 +629,7 @@ def register_model_fields(registry: "FieldRegistry") -> None:
             subsection="advanced_paths",
             default_value=False,
             help_text="Allow model and tokenizer loaders to execute custom code from the model repository when required",
-            tooltip="Required for Qwen4 and ACE-Step v1.5 to load custom model and tokenizer code. Enable this only for model repositories you trust.",
+            tooltip="Required for Qwen4, Clef-2 and ACE-Step v1.5 to load custom model and tokenizer code. Enable this only for model repositories you trust.",
             importance=ImportanceLevel.ADVANCED,
             order=19,
             documentation="OPTIONS.md#--trust_remote_code",

@@ -124,7 +124,7 @@ __device__ __forceinline__ void write_tile(float (&d)[128], uint4 *out, Address 
 __global__ __launch_bounds__(288) void hopper_down(const __grid_constant__ CUtensorMap input,
                                                    const __grid_constant__ CUtensorMap weight,
                                                    const __grid_constant__ CUtensorMap output, const int *ends,
-                                                   const int *tiles, uint4 *out) {
+                                                   const int *tiles, uint4 *out, int max_tiles) {
     extern __shared__ __align__(1024) unsigned char sm[];
     const Address base = __cvta_generic_to_shared(sm);
     const Address stores = base + kStages * kStageBytes;
@@ -140,7 +140,7 @@ __global__ __launch_bounds__(288) void hopper_down(const __grid_constant__ CUten
     }
     __syncthreads();
     // Eight column tiles for each entry in the device-built expert row map.
-    const int count = tiles[768] * 8;
+    const int count = tiles[max_tiles] * 8;
     int stage = 0, phase = 0;
     if (group == 2) {
         if (idx != 0)
@@ -207,21 +207,24 @@ void encode(CUtensorMap &map, void *ptr, int rows, int tile) {
 }
 
 void down(const at::Tensor &input, const at::Tensor &weight, const at::Tensor &ends, const at::Tensor &tiles,
-          at::Tensor out, int blocks) {
+          at::Tensor out, int blocks, int max_tiles) {
+    const int total_rows = static_cast<int>(input.size(0));
     CUtensorMap a, b, c;
-    encode(a, input.data_ptr(), 65536, 128);
+    encode(a, input.data_ptr(), total_rows, 128);
     encode(b, weight.data_ptr(), 256 * 2048, 256);
-    cuuint64_t shape[3] = {64, 32, 65536}, pitch[2] = {128, 4096};
+    cuuint64_t shape[3] = {64, 32, static_cast<cuuint64_t>(total_rows)}, pitch[2] = {128, 4096};
     cuuint32_t box[3] = {64, 1, 64}, step[3] = {1, 1, 1};
     auto result = cuTensorMapEncodeTiled(&c, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, 3, out.data_ptr(), shape, pitch, box,
                                          step, CU_TENSOR_MAP_INTERLEAVE_NONE, CU_TENSOR_MAP_SWIZZLE_128B,
                                          CU_TENSOR_MAP_L2_PROMOTION_NONE, CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE);
     TORCH_CHECK(result == CUDA_SUCCESS, "Qwen4 output tensor map error ", int(result));
-    C10_CUDA_CHECK(cudaFuncSetAttribute(hopper_down, cudaFuncAttributeMaxDynamicSharedMemorySize, kShared));
     hopper_down<<<blocks, 288, kShared, c10::cuda::getCurrentCUDAStream()>>>(
-        a, b, c, ends.data_ptr<int>(), tiles.data_ptr<int>(), static_cast<uint4 *>(out.data_ptr()));
+        a, b, c, ends.data_ptr<int>(), tiles.data_ptr<int>(), static_cast<uint4 *>(out.data_ptr()), max_tiles);
     C10_CUDA_KERNEL_LAUNCH_CHECK();
 }
 } // namespace
 
-PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) { m.def("down", &down); }
+PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
+    C10_CUDA_CHECK(cudaFuncSetAttribute(hopper_down, cudaFuncAttributeMaxDynamicSharedMemorySize, kShared));
+    m.def("down", &down);
+}

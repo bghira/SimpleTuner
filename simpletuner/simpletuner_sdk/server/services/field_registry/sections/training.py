@@ -2,6 +2,7 @@ import logging
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
+from simpletuner.helpers.models.qwen4 import QWEN4_FAMILIES
 from simpletuner.helpers.training.optimizer_param import available_optimizer_keys as _available_optimizer_keys
 
 from ..types import ConfigField, FieldDependency, FieldType, ImportanceLevel, ParserType, ValidationRule, ValidationRuleType
@@ -411,7 +412,7 @@ def register_training_fields(registry: "FieldRegistry") -> None:
                 parser_type=ParserType.INTEGER,
                 tab="model",
                 section="memory_optimization",
-                model_specific=["qwen4"],
+                model_specific=list(QWEN4_FAMILIES),
                 default_value=0,
                 validation_rules=[
                     ValidationRule(ValidationRuleType.MIN, value=0, message="Use 0 to disable this setting."),
@@ -432,7 +433,7 @@ def register_training_fields(registry: "FieldRegistry") -> None:
             parser_type=ParserType.FLOAT,
             tab="model",
             section="memory_optimization",
-            model_specific=["qwen4"],
+            model_specific=list(QWEN4_FAMILIES),
             default_value=0.60,
             step=0.01,
             dependencies=[FieldDependency(field="qwen4_gdn_budget_layers", operator="greater_than", value=0)],
@@ -665,7 +666,7 @@ def register_training_fields(registry: "FieldRegistry") -> None:
                 "ltxvideo2",
                 "kandinsky5-video",
                 "kandinsky6_video",
-                "qwen4",
+                *QWEN4_FAMILIES,
                 "qwen_image",
                 "flux",
                 "flux2",
@@ -699,7 +700,7 @@ def register_training_fields(registry: "FieldRegistry") -> None:
                 "ltxvideo2",
                 "kandinsky5-video",
                 "kandinsky6_video",
-                "qwen4",
+                *QWEN4_FAMILIES,
                 "qwen_image",
                 "flux",
                 "flux2",

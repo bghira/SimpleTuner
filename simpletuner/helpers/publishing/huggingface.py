@@ -7,6 +7,7 @@ from pathlib import Path
 from huggingface_hub import HfApi
 
 from simpletuner.helpers.data_backend.records import RECORD_FAMILIES
+from simpletuner.helpers.models.qwen4 import QWEN4_FAMILIES
 from simpletuner.helpers.publishing.metadata import save_model_card, save_training_config
 from simpletuner.helpers.training.state_tracker import StateTracker
 from simpletuner.helpers.training.validation_images import save_image_with_validation_format
@@ -349,7 +350,7 @@ class HubManager:
             return
         checkpoint_root = override_path or self.config.output_dir
         artifacts = (LORA_SAFETENSORS_FILENAME,)
-        if getattr(self.config, "model_family", None) == "qwen4":
+        if getattr(self.config, "model_family", None) in QWEN4_FAMILIES:
             if self.config.lora_type.lower() == "lycoris":
                 artifacts = (LORA_SAFETENSORS_FILENAME, "lycoris_config.json")
             else:

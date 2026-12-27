@@ -93,6 +93,7 @@ SimpleTuner निम्नलिखित मॉडल families का सम�
 | **Auraflow** | 6B | Apache-2.0 | हाँ |
 | **Boogu-Image** | निर्दिष्ट नहीं | Apache-2.0 | हाँ |
 | **Chroma 1** | 8.9B | Apache-2.0 | हाँ |
+| **[Clef-2](/documentation/quickstart/CLEF2.hi.md)** | 35B + 20.5B PLE + 109M | Apache-2.0 | हाँ |
 | **Cosmos2** | 2B-14B | NVIDIA Open Model License | हाँ |
 | **Cosmos3** | 16B-65B | OpenMDW-1.1 | हाँ |
 | **DeepFloyd IF** | 0.4B-4.3B stages | DeepFloyd IF License | Abandonware |
@@ -189,6 +190,7 @@ SimpleTuner निम्नलिखित मॉडल families का सम�
 - **[Cosmos2 Guide](/documentation/quickstart/COSMOS2IMAGE.md)** - multi‑modal image generation
 - **[OmniGen Guide](/documentation/quickstart/OMNIGEN.md)** - unified image generation मॉडल
 - **[Qwen4 LoRA](/documentation/quickstart/QWEN4.hi.md)** — LoRA को प्रशिक्षित करें, अलग रखे टेक्स्ट पर मूल्यांकन करें और निर्यात किए गए PEFT अडैप्टर से इन्फ़रेंस चलाएँ
+- **[Clef-2](/documentation/quickstart/CLEF2.hi.md)** — संयुक्त निर्णय हेड या Qwen4 बैकबोन अडैप्टर को प्रशिक्षित करें और अलग रखे रिकॉर्ड पर जाँचें।
 - **[Qwen Image Guide](/documentation/quickstart/QWEN_IMAGE.md)** - 20B पैरामीटर large‑scale प्रशिक्षण
 - **[Stable Cascade Stage C Guide](/documentation/quickstart/STABLE_CASCADE_C.hi.md)** - combined prior+decoder validation के साथ prior LoRAs
 - **[Kandinsky 5.0 Image Guide](/documentation/quickstart/KANDINSKY5_IMAGE.md)** - Qwen2.5‑VL + Flux VAE के साथ image generation

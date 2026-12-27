@@ -59,7 +59,7 @@
 
 ### `dataset_type`
 
-- **取值:** `image` | `video` | `audio` | `caption` | `text` | `text_embeds` | `image_embeds` | `conditioning_image_embeds` | `conditioning`
+- **取值:** `image` | `video` | `audio` | `caption` | `text` | `decision` | `text_embeds` | `image_embeds` | `conditioning_image_embeds` | `conditioning`
 - **说明:** `image`、`video`、`audio` 数据集包含主要训练样本。`text_embeds` 存放文本编码器缓存输出，`image_embeds` 存放 VAE 潜变量（当模型使用时），`conditioning_image_embeds` 存放条件图像嵌入缓存（例如 Wan 2.2 I2V 的 CLIP 视觉特征）。当数据集标记为 `conditioning` 时，可通过 [conditioning_data 选项](#conditioning_data) 与 `image` 数据集配对。
 - **注记:** 文本/图像嵌入数据集的定义不同于图像数据集。文本嵌入数据集只存储文本嵌入对象；图像数据集存储训练数据。
 - **注记:** 不要在**同一个**数据集中混合图片和视频。请分开配置。
@@ -102,6 +102,42 @@
 simpletuner text import tatsu-lab/alpaca data/chat/train.jsonl --column instruction=instruction --column input=input --column output=output --limit 100
 simpletuner text inspect data/chat --trust-remote-code --context-length 16384
 ```
+
+### `decision`
+
+在数据集页面选择 **Add decision dataset**，指定本地目录，再用 **Preview first record** 检查问题 ID 和标签。SimpleTuner 递归读取所有 `.jsonl` 文件。若只读取一个文件，请将 `record_file` 设为 JSONL 文件、JSON 数组文件或含嵌套问题的 Parquet 文件的相对路径。请停用单独的媒体数据集。无需嵌入缓存。
+
+```json
+[
+  {
+    "id": "tickets",
+    "type": "local",
+    "dataset_type": "decision",
+    "instance_data_dir": "data/tickets",
+    "train_batch_size": 1,
+    "shuffle": true
+  }
+]
+```
+
+每行包含一个文本或 JSON 状态。问题可以包含 `instructions`。每行至少提供一个标签。`choice` 使用选项的键，`noul` 使用布尔值，`score` 使用从零开始的整数索引。无标签的问题仍保留在输入中。先对每条记录中有标签的问题求平均损失，再对各条记录求平均。
+
+```jsonl
+{"state":{"error":"GPU out of memory"},"questions":{"route":{"type":"choice","criteria":{"compute":"GPU issue","storage":"Disk issue"}},"urgent":{"type":"noul","instructions":"Is the job blocked?"}},"targets":{"route":"compute","urgent":true}}
+{"state":"Feature request","questions":{"priority":{"type":"score","criteria":["Low","Medium","High"]}},"targets":{"priority":0}}
+```
+
+`shuffle` 默认为 `true`，设为 `false` 可保留顺序。模型会截断状态以满足 `--tokenizer_max_length`（默认 16,384），如果仅问题结构就超过上限则报错。恢复训练时请保持文件和采样设置不变。
+
+使用 `eval_dataset_id` 单独留出一个决策数据集。只有标注的问题参与损失和准确率计算。即使关闭评估，留出的数据也不会用于训练。 [Clef-2](quickstart/CLEF2.zh.md)
+
+用 `images` 和 `videos` 指定相对于 `instance_data_dir` 的本地路径列表，嵌套目录中的 JSONL 也一样。仅使用目录内的非隐藏文件。禁止网址、符号链接和上级路径。预览会检查路径并显示数量。同一批次可以混合视觉和纯文本记录。复制到工作节点时会包含 JSONL 和引用的媒体。
+
+```jsonl
+{"state":"Inspect the delivery","images":["photos/box.jpg"],"videos":["clips/drop.mp4"],"media_kwargs":{"fps":2},"questions":{"damaged":{"type":"noul"}},"targets":{"damaged":true}}
+```
+
+用 `media_kwargs.fps` 或 `media_kwargs.num_frames` 限制采样，或把 `do_sample_frames` 设为 `false` 使用所有帧。`media_kwargs` 中的 `images_kwargs` 和 `videos_kwargs` 支持 `size` 和 `do_resize`。视频解码需要 TorchCodec 和兼容的 FFmpeg 库。媒体与问题合计不能超过 `--tokenizer_max_length`。恢复训练时保持引用文件不变。
 
 ### `caption_file_extensions`
 
@@ -152,7 +188,7 @@ simpletuner text inspect data/chat --trust-remote-code --context-length 16384
 
 对于图像和视频数据集，单个正整数适用于所有分辨率。若要在高分辨率下减小批大小，可将 `"resolution": [512, 1024]` 与 `"train_batch_size": [8, 2]` 搭配使用。这样，分辨率为 512 时每批使用 8 个样本，1024 时使用 2 个。两个列表的长度必须相同，按顺序一一对应。重复的分辨率也要计入长度，并指定相同的批大小。在 WebUI 的 **Sampling → Batch Size** 中输入 `8, 2`。
 
-- **训练行为:** 独立采样的主要数据集（`image`、`video`、`audio`、`caption`、`text`）使用解析后的值作为训练微批大小。`conditioning` 是配对的辅助数据；其解析值仍可用于确定元数据 bucket 的大小，但不会生成独立的训练微批，也不会单独计入优化器更新的样本总数。
+- **训练行为:** 独立采样的主要数据集（`image`、`video`、`audio`、`caption`、`text`、`decision`）使用解析后的值作为训练微批大小。`conditioning` 是配对的辅助数据；其解析值仍可用于确定元数据 bucket 的大小，但不会生成独立的训练微批，也不会单独计入优化器更新的样本总数。
 - **说明:** 为此数据集覆盖全局 `--train_batch_size`。对于主要数据集，解析后的值控制采样器微批大小、bucket 大小以及每次被选中时的即时样本数；对于 `conditioning`，它只影响元数据和 bucket 准备。不设置时使用全局值。
 - **梯度累积:** 一个累积窗口可以选中解析后微批大小不同的数据集。一次优化器更新的全局样本总数，是所有累积微步和所有数据并行 rank 上实际本地微批大小之和；被选中且没有覆盖值的数据集在对应 rank 上使用全局默认值。
 - **全局参考值:** 训练器级学习率缩放，以及其他必须使用单个固定批大小的静态配置或报告，仍以全局 `--train_batch_size` 为准。因此，混用数据集覆盖值时，常用的全局/有效批大小公式只是配置参考值，并不表示每次优化器更新的准确样本数。

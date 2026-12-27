@@ -23,7 +23,7 @@ from simpletuner.helpers.data_backend.config.validators import (
     validate_webshart_window_shards,
 )
 from simpletuner.helpers.data_backend.dataset_types import DatasetType
-from simpletuner.helpers.data_backend.records import validate_record_datasets
+from simpletuner.helpers.data_backend.records import RECORD_TYPES, validate_record_datasets
 from simpletuner.helpers.data_backend.resolutions import expand_dataset_resolutions
 from simpletuner.helpers.data_backend.runtime.schedule import dataset_is_active
 from simpletuner.helpers.distillation.registry import DistillationRegistry
@@ -484,7 +484,7 @@ def compute_validations(
     training_datasets = [
         dataset
         for dataset in datasets
-        if _dataset_type(dataset) in {DatasetType.IMAGE, DatasetType.VIDEO, DatasetType.AUDIO, DatasetType.TEXT}
+        if _dataset_type(dataset) in {DatasetType.IMAGE, DatasetType.VIDEO, DatasetType.AUDIO, *RECORD_TYPES}
         and not (dataset.get("disabled") or dataset.get("disable"))
     ]
     if training_datasets:
