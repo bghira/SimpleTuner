@@ -312,6 +312,18 @@ class TestImageBackendConfig(unittest.TestCase):
         self.assertEqual(config.resolution, 1.0)
         self.assertEqual(config.resolution_type, "area")
 
+    def test_dataset_pixel_size(self):
+        backend = {"id": "mixed", "type": "local"}
+        self.assertNotIn("pixel_size", ImageBackendConfig.from_dict(backend, self.args).to_dict()["config"])
+        for size in (1, 4):
+            config = ImageBackendConfig.from_dict(dict(backend, pixel_size=size), self.args)
+            self.assertEqual(config.to_dict()["config"]["pixel_size"], size)
+        for invalid in (False, True, 0, -1, 1.0, "1"):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "pixel_size"):
+                ImageBackendConfig.from_dict(dict(backend, pixel_size=invalid), self.args)
+        with self.assertRaisesRegex(ValueError, "pixel_size"):
+            ImageBackendConfig.from_dict(dict(backend, dataset_type="video", pixel_size=1), self.args)
+
     def test_uniform_filter_and_grid_options(self):
         backend = {"id": "pixel", "type": "local", "align_pixel_grid": True, "exclude_uniform_images": True}
         saved = ImageBackendConfig.from_dict(backend, self.args).to_dict()["config"]

@@ -2812,6 +2812,11 @@ function trainerComponent() {
                 }
 
                 const normalizedDatasetType = (cleaned.dataset_type || '').toLowerCase();
+                if (normalizedDatasetType !== 'image' || cleaned.pixel_size == null || cleaned.pixel_size === '') {
+                    delete cleaned.pixel_size;
+                } else if (!Number.isInteger(cleaned.pixel_size) || cleaned.pixel_size < 1) {
+                    validationErrors[datasetId + '.pixel_size'] = 'Default pixel size must be a positive integer.';
+                }
                 if (normalizedDatasetType !== 'image' || !cleaned.align_pixel_grid) delete cleaned.align_pixel_grid;
                 if (!this.supportsUniformFilter(cleaned) || !cleaned.exclude_uniform_images) delete cleaned.exclude_uniform_images;
                 window.datasetBatchSize.normalize(cleaned);

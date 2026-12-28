@@ -485,6 +485,7 @@ As duas opções ficam desativadas por padrão e exigem TrainingSample 0.5 ou po
 
 - `align_pixel_grid` preserva células inteiras na escala original antes do treinamento em pixels ou da codificação VAE. Informe `pixel_size` nos metadados ou use imagens com limites de cor exatos e repetidos nos dois eixos. Use cortes centrais ou aleatórios com dimensões divisíveis pelo tamanho da célula. Não aceita redimensionamento, grades ambíguas nem células parciais. As referências devem usar a mesma tela de origem.
 - `exclude_uniform_images` ignora imagens de destino com uma única cor RGB exata sem apagar arquivos. A descoberta verifica pixels decodificados. O Webshart exige uma `sampling_policy` explícita e substitui linhas rejeitadas no mesmo processo durante o carregamento do lote. Pode repetir amostras válidas. Os limites de branco e preto são independentes.
+- Para HDiT+ com condicionamento por tamanho de pixel, defina `pixel_size` como um inteiro positivo no conjunto de imagens. Os rótulos das amostras têm prioridade. Use `1` para redimensionar imagens comuns sem penalidade dentro da célula. Valores maiores indicam o lado da célula quadrada em pixels de origem e exigem recortes na escala original. Omita a opção para detectar a grade em imagens sem rótulo.
 - `crop`: Habilita ou desabilita o corte de imagem.
 - `crop_style`: Seleciona o estilo de corte (`random`, `center`, `corner`, `face`).
 - `crop_aspect`: Escolhe o aspecto do corte (`closest`, `random`, `square` ou `preserve`).

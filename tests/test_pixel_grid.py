@@ -101,6 +101,25 @@ class TestPixelGridTraining(unittest.TestCase):
             )
         )
 
+    def test_native_pixels_resize_normally_and_sample_labels_win(self):
+        native = dict(self.meta, image_path="a.png", intermediary_size=(32, 32), crop_coordinates=(0, 0))
+        labelled = dict(native, image_path="b.png", json_metadata={"pixel_size": 4})
+        examples = [{"json_metadata": {"keep": True}}, {}, {"pixel_size": 8}]
+        image = art().crop((0, 0, 32, 32))
+
+        def read_samples(*args, **kwargs):
+            return [dict(native, image=self.image), dict(labelled, image=image), dict(labelled, image=image)]
+
+        dataset = SimpleNamespace(config=dict(self.config, crop=False, pixel_size=1), read_samples=read_samples)
+        with patch.object(PixelAnalysis, "grid", wraps=PixelAnalysis.grid) as detect:
+            pixels = pixel_batch(["a.png", "b.png", "b.png"], "test", self.model, dataset=dataset, grid_examples=examples)
+        self.assertEqual([call.args[1] for call in detect.call_args_list], [4, 8])
+        self.assertEqual(examples[0]["json_metadata"], {"keep": True, "pixel_size": 1})
+        self.assertNotIn("pixel_grid_crop", examples[0])
+        self.assertEqual([item["json_metadata"]["pixel_size"] for item in examples], [1, 4, 8])
+        baseline = pixel_batch(["a.png", "b.png", "b.png"], "test", self.model, dataset=dataset)
+        torch.testing.assert_close(pixels, baseline)
+
     def test_target_and_reference_share_actual_crop(self):
         records = [dict(self.meta, image_path="a.png", image=self.image)]
         dataset = SimpleNamespace(id="test", config=self.config, read_samples=lambda *args, **kwargs: records)

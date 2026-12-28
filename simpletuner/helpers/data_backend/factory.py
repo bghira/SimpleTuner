@@ -115,7 +115,7 @@ from simpletuner.helpers.training.state_tracker import StateTracker
 from .builders import build_backend_from_config, create_backend_builder
 from .builders.base import create_metadata_provider
 from .config import ImageBackendConfig, ImageEmbedBackendConfig, TextEmbedBackendConfig, create_backend_config
-from .config.image import WEBSHART_CACHE_KEYS, local_instance_data_dir
+from .config.image import WEBSHART_CACHE_KEYS, dataset_pixel_size, local_instance_data_dir
 from .config.relationships import resolve_dataset_relationships
 
 logger = logging.getLogger("DataBackendFactory")
@@ -237,6 +237,9 @@ def init_backend_config(backend: dict, args: dict, accelerator) -> dict:
     if dataset_type in RECORD_TYPES:
         return create_backend_config(backend, args).to_dict()
     output = {"id": backend["id"], "config": {}, "dataset_type": dataset_type.value}
+    pixel_size = dataset_pixel_size(backend, dataset_type)
+    if pixel_size is not None:
+        output["config"]["pixel_size"] = pixel_size
     if backend.get("slider_strength") is not None:
         output["config"]["slider_strength"] = backend["slider_strength"]
     filter_config = resolve_filter_config(backend)
