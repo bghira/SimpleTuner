@@ -3,6 +3,7 @@
 # Does not convert optimizer state or any other thing.
 
 import argparse
+import logging
 import os.path as osp
 import re
 
