@@ -11176,6 +11176,57 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
 
         self.for_each_browser("test_s3_text_cache_listing_saves_and_stays_bound_across_tabs", scenario)
 
+    def test_image_pixel_size_search_save_and_clear(self):
+        self.seed_defaults()
+        config_path = self.config_dir / "default" / "multidatabackend.json"
+        dataset = {
+            "id": "illustrations",
+            "type": "webshart",
+            "dataset_type": "image",
+            "source": "org/images",
+            "metadata": "org/filtered",
+            "metadata_backend": "webshart",
+            "caption_strategy": "webshart",
+            "webshart": {"caption_key": "json_caption"},
+        }
+        config_path.write_text(json.dumps([dataset]), encoding="utf-8")
+
+        def scenario(driver, _browser):
+            wait = WebDriverWait(driver, 15)
+            datasets = DatasetsTab(driver, base_url=self.base_url)
+
+            def open_field(query):
+                driver.get(f"{self.base_url}/web/trainer#datasets")
+                self._trainer_page(driver).wait_for_tab("datasets")
+                self.dismiss_onboarding(driver)
+                toggle = wait.until(
+                    EC.element_to_be_clickable((By.CSS_SELECTOR, '[data-dataset-id="illustrations"] .list-item-toggle'))
+                )
+                if toggle.get_attribute("aria-expanded") != "true":
+                    toggle.click()
+                search = wait.until(
+                    EC.visibility_of_element_located((By.CSS_SELECTOR, ".dataset-list-item-expanded .editor-nav input"))
+                )
+                search.send_keys(query, Keys.ENTER)
+                selector = (By.CSS_SELECTOR, '.dataset-list-item-expanded input[id^="pixel-size-"]')
+                return wait.until(EC.visibility_of_element_located(selector))
+
+            field = open_field("pixel_size")
+            self.assertEqual(field.get_attribute("value"), "")
+            field.send_keys("1", Keys.TAB)
+            datasets.save_datasets()
+            saved = json.loads(config_path.read_text())[0]
+            self.assertEqual(saved["pixel_size"], 1)
+            self.assertEqual(saved["webshart"]["caption_key"], "json_caption")
+            driver.refresh()
+            field = open_field("Default pixel size")
+            self.assertEqual(field.get_attribute("value"), "1")
+            field.send_keys(Keys.BACKSPACE, Keys.TAB)
+            datasets.save_datasets()
+            self.assertNotIn("pixel_size", json.loads(config_path.read_text())[0])
+
+        self.for_each_browser("image_pixel_size", scenario)
+
     def test_webshart_caption_keys_edit_and_save(self) -> None:
         self.seed_defaults()
         config_path = self.config_dir / "default" / "multidatabackend.json"

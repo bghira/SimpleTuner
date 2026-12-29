@@ -1564,6 +1564,16 @@ _MEDIA_DATASET_FIELDS = (
         datasetTypes=["image", "video", "conditioning", "eval"],
     ),
     DatasetField(
+        id="pixel_size",
+        label="default pixel size",
+        description="cell width in pixels for unlabelled images in pixel-conditioned models",
+        type="number",
+        min=1,
+        step=1,
+        datasetTypes=["image"],
+        advanced=True,
+    ),
+    DatasetField(
         id="train_batch_size",
         label="train batch size",
         description="one positive integer, or comma-separated sizes in resolution order for image and video datasets",

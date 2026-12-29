@@ -739,11 +739,13 @@ class TestFactoryEdgeCases(unittest.TestCase):
             "id": "webshart-long-captions",
             "type": "webshart",
             "source": "source",
+            "pixel_size": 1,
             "caption_strategy": "webshart",
             "webshart": {"caption_key": "long_caption", "optimize_captions": False},
         }
         result = init_backend_config(backend, self.args, self.accelerator)
         self.assertEqual(result["config"]["webshart"], backend["webshart"])
+        self.assertEqual(result["config"]["pixel_size"], 1)
         result["metadata_backend"] = MagicMock(config=deepcopy(result["config"]))
         result["metadata_backend"].__len__.return_value = 1
         factory = FactoryRegistry.__new__(FactoryRegistry)

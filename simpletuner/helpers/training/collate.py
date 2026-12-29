@@ -211,11 +211,15 @@ def pixel_batch(filepaths, data_backend_id: str, model, *, dataset=None, view=No
         )
         if grid_examples is not None:
             metadata = example.get("json_metadata") or {}
-            label = PixelAnalysis.label(example)
-            if label is None:
-                label = PixelAnalysis.label(record)
-            size, geometry = sample.align_pixel_grid(label)
-            example.update(geometry)
+            size = PixelAnalysis.label(example)
+            if size is None:
+                size = PixelAnalysis.label(record)
+            if size is None:
+                size = dataset.config.get("pixel_size")
+            # A one-pixel cell has no grid phase to preserve during resizing.
+            if type(size) is not int or size != 1:
+                size, geometry = sample.align_pixel_grid(size)
+                example.update(geometry)
             example["json_metadata"] = {**metadata, "pixel_size": size}
         pixels.append(sample.prepare(return_tensor=True).image)
     return torch.stack(pixels).to(memory_format=torch.contiguous_format).float()
