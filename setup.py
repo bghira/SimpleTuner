@@ -226,6 +226,8 @@ base_deps = [
     "kernels>=0.19.1,<0.20.0",
     "torch-optimi>=0.2.1",
     "librosa>=0.10.2",
+    # Numba 0.63.0b1 allows NumPy 2.6 but uses the removed np.row_stack when librosa loads.
+    "numba>=0.63.0",
     "faiss-cpu>=1.13.0,<2",
     "onnxruntime-directml>=1.24.4,<2; platform_system == 'Windows'",
     "praat-parselmouth>=0.4.5,<1",

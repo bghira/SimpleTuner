@@ -24,7 +24,7 @@ import peft
 import PIL
 import torch
 from diffusers.image_processor import PipelineImageInput, PixArtImageProcessor, VaeImageProcessor
-from diffusers.loaders.lora_base import USE_PEFT_BACKEND, LoraBaseMixin, _fetch_state_dict
+from diffusers.loaders.lora_base import LoraBaseMixin
 from diffusers.models import AutoencoderKL, PixArtTransformer2DModel
 from diffusers.pipelines.pipeline_utils import DiffusionPipeline, ImagePipelineOutput
 from diffusers.pipelines.pixart_alpha.pipeline_pixart_alpha import (
@@ -54,6 +54,7 @@ from simpletuner.helpers.models.pixart.controlnet import (
     PixArtSigmaControlNetTransformerModel,
 )
 from simpletuner.helpers.training.attention_backend import use_native_sdpa
+from simpletuner.helpers.training.lora_format import fetch_lora_state_dict
 from simpletuner.helpers.training.lycoris import apply_tlora_inference_mask, clear_tlora_mask
 
 if is_torch_xla_available():
@@ -349,7 +350,7 @@ class PixArtSigmaControlNetLoraLoaderMixin(LoraBaseMixin):
         **kwargs,
     ):
         """
-        Return state dict for lora weights and the network alphas.
+        Return the LoRA weights for the transformer and ControlNet.
 
         Parameters:
             pretrained_model_name_or_path_or_dict (`str` or `os.PathLike` or `dict`):
@@ -358,42 +359,7 @@ class PixArtSigmaControlNetLoraLoaderMixin(LoraBaseMixin):
                     - A path to a *directory* containing the model weights.
                     - A torch state dict.
         """
-        # Load the main state dict first
-        cache_dir = kwargs.pop("cache_dir", None)
-        force_download = kwargs.pop("force_download", False)
-        proxies = kwargs.pop("proxies", None)
-        local_files_only = kwargs.pop("local_files_only", None)
-        token = kwargs.pop("token", None)
-        revision = kwargs.pop("revision", None)
-        subfolder = kwargs.pop("subfolder", None)
-        weight_name = kwargs.pop("weight_name", None)
-        use_safetensors = kwargs.pop("use_safetensors", None)
-
-        allow_pickle = False
-        if use_safetensors is None:
-            use_safetensors = True
-            allow_pickle = True
-
-        user_agent = {
-            "file_type": "attn_procs_weights",
-            "framework": "pytorch",
-        }
-
-        state_dict, metadata = _fetch_state_dict(
-            pretrained_model_name_or_path_or_dict=pretrained_model_name_or_path_or_dict,
-            weight_name=weight_name,
-            use_safetensors=use_safetensors,
-            local_files_only=local_files_only,
-            cache_dir=cache_dir,
-            force_download=force_download,
-            proxies=proxies,
-            token=token,
-            revision=revision,
-            subfolder=subfolder,
-            user_agent=user_agent,
-            allow_pickle=allow_pickle,
-        )
-
+        state_dict, _ = fetch_lora_state_dict(pretrained_model_name_or_path_or_dict, kwargs)
         return state_dict
 
 

@@ -11,7 +11,7 @@ from posixpath import join as _posix_join
 from typing import Callable, Optional, Sequence
 
 import torch
-from diffusers.loaders.lora_base import LoraBaseMixin, _fetch_state_dict
+from diffusers.loaders.lora_base import LoraBaseMixin
 from diffusers.utils import USE_PEFT_BACKEND, get_adapter_name, is_peft_version
 from huggingface_hub import hf_hub_download
 from huggingface_hub.errors import EntryNotFoundError
@@ -65,7 +65,7 @@ from simpletuner.helpers.models.ideogram.scheduler import (
 from simpletuner.helpers.models.ideogram.transformer import Ideogram4Config, Ideogram4Transformer
 from simpletuner.helpers.models.json_caption import fit_json_caption
 from simpletuner.helpers.models.prompt_upsampling import upsample_prompt_batch
-from simpletuner.helpers.training.lora_format import collect_lora_alphas, get_peft_kwargs
+from simpletuner.helpers.training.lora_format import collect_lora_alphas, fetch_lora_state_dict, get_peft_kwargs
 
 
 def _load_subfolder_state_dict(repo_id: str, subfolder: str, basename: str) -> dict[str, torch.Tensor]:
@@ -403,36 +403,8 @@ class Ideogram4LoraLoaderMixin(LoraBaseMixin):
         pretrained_model_name_or_path_or_dict: str | dict[str, torch.Tensor],
         **kwargs,
     ):
-        cache_dir = kwargs.pop("cache_dir", None)
-        force_download = kwargs.pop("force_download", False)
-        proxies = kwargs.pop("proxies", None)
-        local_files_only = kwargs.pop("local_files_only", None)
-        token = kwargs.pop("token", None)
-        revision = kwargs.pop("revision", None)
-        subfolder = kwargs.pop("subfolder", None)
-        weight_name = kwargs.pop("weight_name", None)
-        use_safetensors = kwargs.pop("use_safetensors", None)
         return_lora_metadata = kwargs.pop("return_lora_metadata", False)
-
-        allow_pickle = False
-        if use_safetensors is None:
-            use_safetensors = True
-            allow_pickle = True
-
-        state_dict, metadata = _fetch_state_dict(
-            pretrained_model_name_or_path_or_dict=pretrained_model_name_or_path_or_dict,
-            weight_name=weight_name,
-            use_safetensors=use_safetensors,
-            local_files_only=local_files_only,
-            cache_dir=cache_dir,
-            force_download=force_download,
-            proxies=proxies,
-            token=token,
-            revision=revision,
-            subfolder=subfolder,
-            user_agent={"file_type": "attn_procs_weights", "framework": "pytorch"},
-            allow_pickle=allow_pickle,
-        )
+        state_dict, metadata = fetch_lora_state_dict(pretrained_model_name_or_path_or_dict, kwargs)
 
         if any("dora_scale" in key for key in state_dict):
             warnings.warn(

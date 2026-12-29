@@ -811,6 +811,49 @@ class SaveHookMetadataTests(unittest.TestCase):
         self.assertEqual(metadata.get("global_step"), "456")
 
 
+class PipelineLoraLoadingTests(unittest.TestCase):
+    def test_pixart_loads_named_weights_from_a_subfolder(self):
+        from simpletuner.helpers.models.pixart.pipeline import PixArtSigmaPipeline
+
+        weights = {"controlnet.blocks.0.to_q.lora_A.weight": torch.ones(2, 4)}
+        with tempfile.TemporaryDirectory() as directory:
+            os.mkdir(os.path.join(directory, "adapters"))
+            save_file(weights, os.path.join(directory, "adapters", "control.safetensors"))
+            loaded = PixArtSigmaPipeline.lora_state_dict(
+                directory, subfolder="adapters", weight_name="control.safetensors", local_files_only=True
+            )
+
+        torch.testing.assert_close(loaded, weights)
+
+    def test_sdxl_returns_file_metadata_separately_from_network_alphas(self):
+        from simpletuner.helpers.models.sdxl.pipeline import StableDiffusionXLPipeline
+
+        weights = {"unet.to_q.lora_A.weight": torch.ones(2, 4)}
+        with tempfile.TemporaryDirectory() as directory:
+            save_file(
+                weights,
+                os.path.join(directory, "pytorch_lora_weights.safetensors"),
+                metadata={"lora_adapter_metadata": '{"unet.lora_alpha": 8}'},
+            )
+            loaded, alphas, metadata = StableDiffusionXLPipeline.lora_state_dict(
+                directory, local_files_only=True, return_lora_metadata=True
+            )
+
+        torch.testing.assert_close(loaded, weights)
+        self.assertIsNone(alphas)
+        self.assertEqual(metadata, {"unet.lora_alpha": 8})
+
+    def test_minimax_keeps_explicit_metadata_for_in_memory_weights(self):
+        from simpletuner.helpers.models.minimaxh3.modular_pipeline import MiniMaxH3ModularPipeline
+
+        weights = {"transformer.to_q.lora_A.weight": torch.ones(2, 4)}
+        loaded, metadata = MiniMaxH3ModularPipeline.lora_state_dict(
+            weights, metadata={"transformer.lora_alpha": 8}, return_lora_metadata=True
+        )
+        torch.testing.assert_close(loaded, weights)
+        self.assertEqual(metadata, {"transformer.lora_alpha": 8})
+
+
 class FluxPipelineMetadataTests(unittest.TestCase):
     def test_flux_pipeline_save_lora_weights_injects_metadata(self):
         from simpletuner.helpers.models.flux.pipeline import FluxPipeline
