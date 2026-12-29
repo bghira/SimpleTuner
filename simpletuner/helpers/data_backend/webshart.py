@@ -1371,10 +1371,17 @@ class WebshartDataBackend(BaseDataBackend):
             return int(value())
         return int(value)
 
+    def shard_size(self, index: int) -> int:
+        with self._shard_metadata_lock:
+            return self.dataset.get_shard_info(index)["size"]
+
     def worker_runtime_stats(self):
         snapshot = getattr(self.dataset, "get_shard_retrieval_stats", None)
-        if snapshot is not None and (cache := snapshot()) is not None:
-            return {"shard_cache": cache}
+        if snapshot is not None:
+            with self._shard_metadata_lock:
+                cache = snapshot()
+            if cache is not None:
+                return {"shard_cache": cache}
 
     def get_shard_metadata(self, shard_idx: int) -> dict:
         # Caption scans call this once per sample; without memoization each call

@@ -274,7 +274,7 @@ class WebshartMetadataBackend(MetadataBackend):
             for ref in refs:
                 if ref not in captions:
                     shard = self.data_backend.shard_of(ref)
-                    if pinned_tar(self.data_backend.dataset.get_shard_info(shard).get("tar_path")):
+                    if pinned_tar(self._tar_paths[shard]):
                         owners[shard // self.window_shards].append(ref)
             if owners:
                 captions = {ref: captions[ref] for ref in refs if ref in captions}
@@ -337,7 +337,7 @@ class WebshartMetadataBackend(MetadataBackend):
         if self._window_transforms is not None:
             self._window_transforms.close()
             self._window_transforms = None
-        self._window_recipe = self._window_revision = self._window_cache = self._tar_catalogue = None
+        self._window_recipe = self._window_revision = self._window_cache = self._tar_catalogue = self._tar_paths = None
         self._recent_windows = OrderedDict()
         self._accepted_geometry = None
         self._transforms = None
@@ -515,7 +515,10 @@ class WebshartMetadataBackend(MetadataBackend):
         recipe = self._geometry_recipe(config)
         settings = recipe.cache_settings()
         if self.data_backend.format == "tar":
-            self._tar_catalogue = sha256(json.dumps(self.data_backend.dataset.shard_locations()).encode()).hexdigest()
+            locations = self.data_backend.dataset.shard_locations()
+            self._tar_catalogue = sha256(json.dumps(locations).encode()).hexdigest()
+            # A location lookup must not borrow the Rust dataset mutably during worker telemetry.
+            self._tar_paths = tuple(path for path, _ in locations)
         source = self._source_description()["source_revision"]
         caption = DatasetRuntime.caption_config(config, args)
         self._window_require_captions = caption["caption_strategy"] == "webshart" and caption["use_captions"]
@@ -578,8 +581,7 @@ class WebshartMetadataBackend(MetadataBackend):
             yield from scan(indices, _empty_filtering_statistics(), captions)
             return
         for index, pin in zip(indices, pins, strict=True):
-            info = backend.dataset.get_shard_info(index)
-            url = info.get("tar_path")
+            url = self._tar_paths[index]
             if not pinned_tar(url):
                 yield from scan([index], _empty_filtering_statistics(), captions)
                 continue
@@ -588,8 +590,10 @@ class WebshartMetadataBackend(MetadataBackend):
                 entries = backend.get_shard_metadata(index)
                 needs_payload = any(m.get("json_path") and m.get("json_metadata") is None for m in entries.values())
                 lease = None
-                if needs_payload and backend.shard_cache_dir and 0 < info["size"] <= backend.shard_cache_gb * 1024**3:
-                    lease = backend.dataset._prefill_acquire(index)
+                if needs_payload and backend.shard_cache_dir:
+                    size = backend.shard_size(index)
+                    if 0 < size <= backend.shard_cache_gb * 1024**3:
+                        lease = backend.dataset._prefill_acquire(index)
                 try:
                     stats = _empty_filtering_statistics()
                     selected = {}
