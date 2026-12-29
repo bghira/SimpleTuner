@@ -25,6 +25,11 @@ def load_setup_kwargs() -> dict:
 
 
 class SetupPlatformDependencyTests(unittest.TestCase):
+    def test_librosa_excludes_numba_beta_incompatible_with_numpy_26(self):
+        base = {req.name: req.specifier for req in map(Requirement, load_setup_kwargs()["install_requires"])}
+        self.assertFalse(base["numba"].contains("0.63.0b1", prereleases=True))
+        self.assertIn("0.68.1", base["numba"])
+
     def test_base_dependencies_require_pillow_with_image_decoder_fixes(self):
         base = {req.name: req.specifier for req in map(Requirement, load_setup_kwargs()["install_requires"])}
         self.assertNotIn("12.3.0", base["pillow"])
