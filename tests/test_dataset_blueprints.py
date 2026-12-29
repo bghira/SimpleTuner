@@ -18,6 +18,7 @@ class TestWebshartEditor(unittest.TestCase):
             "filter_func.max_black_fraction",
             "resolution",
             "resolution_type",
+            "pixel_size",
             "train_batch_size",
             "disable_validation",
             "compress_cache",
@@ -129,6 +130,15 @@ class TestAudioDatasetBlueprints(unittest.TestCase):
 
 
 class TestMediaDatasetBlueprints(unittest.TestCase):
+    def test_image_pixel_size_is_shared_across_image_backends(self):
+        for (backend, kind), blueprint in get_blueprint_lookup().items():
+            if kind != "image":
+                continue
+            with self.subTest(backend=backend):
+                size = next(field for field in blueprint.fields if field.id == "pixel_size")
+                self.assertEqual(size.datasetTypes, ["image"])
+                self.assertEqual((size.min, size.step, size.defaultValue), (1, 1, None))
+
     def test_media_fields_match_runtime_settings(self):
         args = {
             "resolution": 1.0,

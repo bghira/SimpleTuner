@@ -25,6 +25,16 @@ WEBSHART_CACHE_KEYS = (
 )
 
 
+def dataset_pixel_size(backend: dict, dataset_type: DatasetType) -> Optional[int]:
+    size = backend.get("pixel_size")
+    if size is not None:
+        if dataset_type != DatasetType.IMAGE:
+            raise ValueError("pixel_size requires an image dataset.")
+        if type(size) is not int or size < 1:
+            raise ValueError("pixel_size must be a positive integer.")
+    return size
+
+
 def local_instance_data_dir(backend: dict) -> str:
     root = str(backend.get("instance_data_dir") or "").strip()
     return (root.rstrip("/") or "/") if root else ""
@@ -37,6 +47,7 @@ class ImageBackendConfig(BaseBackendConfig):
     aws_data_prefix: Union[str, List[str]] = ""
 
     crop: bool = False
+    pixel_size: Optional[int] = None
     align_pixel_grid: bool = False
     exclude_uniform_images: bool = False
     crop_aspect: str = "square"
@@ -148,6 +159,7 @@ class ImageBackendConfig(BaseBackendConfig):
         config.aws_data_prefix = backend_dict.get("aws_data_prefix", "")
 
         config.crop = backend_dict.get("crop", False)
+        config.pixel_size = dataset_pixel_size(backend_dict, config.dataset_type)
         for flag in ("align_pixel_grid", "exclude_uniform_images"):
             value = backend_dict.get(flag, False)
             if not isinstance(value, bool):
@@ -547,6 +559,8 @@ class ImageBackendConfig(BaseBackendConfig):
         config["dataset_type"] = self.dataset_type.value
 
         config["crop"] = self.crop
+        if self.pixel_size is not None:
+            config["pixel_size"] = self.pixel_size
         if self.align_pixel_grid:
             config["align_pixel_grid"] = True
         if self.exclude_uniform_images:

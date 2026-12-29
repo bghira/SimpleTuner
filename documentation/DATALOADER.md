@@ -487,6 +487,7 @@ Both source pixel options default to `false` and require TrainingSample 0.5 or n
 
 - `align_pixel_grid` keeps whole cells at native resolution before pixel training or VAE encoding. Supply `pixel_size` in sample metadata or use images with repeated, exact color boundaries on both axes. Use center or random crops with target dimensions divisible by the cell size. Resizing, ambiguous grids and partial cells cannot be aligned. References must share the source canvas.
 - `exclude_uniform_images` skips exact single-color RGB targets without deleting files. Discovery checks decoded pixels. Webshart requires an explicit `sampling_policy` and replaces rejected rows during batch loading on the same rank. A batch can repeat eligible samples. Existing white and black fraction limits are separate.
+- For HDiT+ with pixel-size conditioning, set `pixel_size` to a positive integer on an image dataset. Sample labels take priority. Use `1` for ordinary images to allow normal resizing with no within-cell penalty. Larger values specify the width of a square cell in source pixels and require native crops. Omit the setting to detect the grid on unlabelled images.
 - `crop`: Enables or disables image cropping.
 - `crop_style`: Selects the cropping style (`random`, `center`, `corner`, `face`).
 - `crop_aspect`: Chooses the cropping aspect (`closest`, `random`, `square` or `preserve`).
