@@ -6,7 +6,7 @@ We wanted an openly inspectable route to training a prompt-conditioned model fro
 
 ## Model and training
 
-- **RGB flow matching.** The denoiser consumes noisy RGB patches and predicts clean RGB. Training converts that prediction to velocity for the flow-matching loss. Skrample’s Euler sampler takes the guided clean RGB prediction directly on the shifted noise schedule. The model operates directly on pixels throughout training and inference. Fine stages use 4×4 patches with KohakuFA-CuTe neighborhood attention. A 2×2 merge reduces the bottleneck token count fourfold. Images must have height and width divisible by 8.
+- **RGB flow matching.** The denoiser consumes noisy RGB patches and predicts clean RGB. Training converts that prediction to velocity for the flow-matching loss. Skrample’s Euler sampler takes the guided clean RGB prediction directly on the shifted noise schedule. The model operates directly on pixels throughout training and inference. Fine stages use 4×4 patches with neighborhood attention. A 2×2 merge reduces the bottleneck token count fourfold. Images must have height and width divisible by 8.
 - **Dual text conditioning.** Frozen SigLIP 2 So400m Long and UMT5 Base provide up to 256 and 512 tokens, respectively. The current layouts project their masked penultimate features separately, concatenate the token streams, and cross-attend to them at every block. Structured JSON captions supply `high_level_description` to SigLIP and a JSON object that fits the 512-token limit to UMT5. Training can drop a stream. The `256px` flavour uses whole-caption dropout for classifier-free guidance. [SigLIP Long](https://huggingface.co/fancyfeast/so400m-long) · [UMT5 Base](https://huggingface.co/google/umt5-base)
 - **Looped bottleneck.** `hdit_coarse_loops: 2` runs the same coarse block weights twice. During training, the shared RGB decoder provides supervision after each pass. Sampling decodes the final pass. Loops add compute while keeping the parameter count fixed. [Looped Diffusion Transformer](https://arxiv.org/abs/2609.40305)
 - **iREPA.** The training recipe projects features from a selected coarse block and aligns them spatially with frozen DINOv2 features of the clean RGB target. The projector is a training component. [iREPA paper](https://arxiv.org/abs/2512.10794) · [SimpleTuner guide](../experimental/IREPA.md)
@@ -26,6 +26,8 @@ from simpletuner.helpers.models.hdit_plus.transformer import HDiTPlusTransformer
 repo = "SimpleTuner/hdit-plus-512px-moe-10e"
 denoiser = HDiTPlusTransformer2DModel.from_pretrained(repo, subfolder="transformer_ema", torch_dtype=torch.bfloat16)
 ```
+
+**Inference on Apple silicon.** Use `denoiser.eval().to("mps")`, move the input tensors to `"mps"`, and call the denoiser inside `torch.inference_mode()` or `torch.no_grad()`. HDiT+ uses Metal for local attention and fuses additional operations on supported FP32 shapes. Training still requires CUDA and KohakuFA-CuTe.
 
 ## Start a full training run
 
