@@ -5506,9 +5506,9 @@ class Trainer:
                         if type(tracker) is TensorBoardTracker:
                             tracker.store_init_configuration(
                                 {
-                                    key: value
-                                    if value is None or isinstance(value, (str, int, float))
-                                    else json.dumps(value)
+                                    key: (
+                                        value if value is None or isinstance(value, (str, int, float)) else json.dumps(value)
+                                    )
                                     for key, value in public_args_payload.items()
                                 }
                             )
