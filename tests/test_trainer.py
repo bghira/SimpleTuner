@@ -4641,6 +4641,68 @@ class TestTrainer(unittest.TestCase):
         trainer.accelerator.init_trackers.assert_called_once()
         trainer._build_init_tracker_kwargs.assert_called_once()
 
+    def test_init_trackers_serializes_only_tensorboard_hparams(self):
+        import yaml
+        from accelerate import Accelerator
+        from accelerate.tracking import GeneralTracker
+
+        class RecordingTracker(GeneralTracker):
+            name = "recording"
+            requires_logging_directory = False
+            tracker = None
+            store_init_configuration = Mock()
+
+        other_tracker = RecordingTracker()
+        values = {
+            "epoch_batches_schedule": {1: 8},
+            "step_batches_schedule": [{"start_step": 0, "end_step": 8}],
+            "report_to": ["tensorboard", "custom-tracker"],
+            "learning_rate": 0.0001,
+            "seed": 0,
+            "validation_disable": False,
+            "instance_prompt": "café",
+            "resume_from_checkpoint": None,
+        }
+        trainer = object.__new__(Trainer)
+        trainer.config = SimpleNamespace(
+            accelerator_project_config=object(),
+            process_group_kwargs=object(),
+            webhook_config={},
+            weight_dtype=torch.float32,
+            base_weight_dtype=torch.float32,
+            tracker_project_name="project",
+            tracker_run_name="run",
+            **values,
+        )
+        trainer.job_id = None
+        trainer._emit_event = Mock()
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            trainer.accelerator = Accelerator(cpu=True, log_with=["tensorboard", other_tracker], project_dir=tmpdir)
+            try:
+                trainer.init_trackers()
+                trainer.init_trackers()
+                (hparams_path,) = Path(tmpdir).rglob("hparams.yml")
+                hparams = yaml.safe_load(hparams_path.read_text(encoding="utf-8"))
+            finally:
+                trainer.accelerator.end_training()
+
+        expected = {
+            **values,
+            "epoch_batches_schedule": {"1": 8},
+            "tracker_project_name": "project",
+            "tracker_run_name": "run",
+        }
+        for key in ("epoch_batches_schedule", "step_batches_schedule", "report_to"):
+            self.assertEqual(hparams[key], json.dumps(expected[key]))
+        for key in ("learning_rate", "seed", "validation_disable", "instance_prompt", "resume_from_checkpoint"):
+            self.assertEqual(hparams[key], values[key])
+            self.assertIs(type(hparams[key]), type(values[key]))
+
+        other_tracker.store_init_configuration.assert_called_once_with(expected)
+        self.assertEqual(trainer._emit_event.call_args.args[0]["data"], expected)
+        self.assertEqual(trainer.config.epoch_batches_schedule, {1: 8})
+
     def test_init_trackers_raises_when_requested_tracker_fails_to_initialize(self):
         trainer = object.__new__(Trainer)
         trainer.accelerator = Mock(is_main_process=True)
