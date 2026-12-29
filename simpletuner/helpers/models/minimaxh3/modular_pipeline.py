@@ -16,7 +16,7 @@ import os
 from typing import Any, Callable, Dict, Optional, Union
 
 import torch
-from diffusers.loaders.lora_base import LoraBaseMixin, _fetch_state_dict
+from diffusers.loaders.lora_base import LoraBaseMixin
 from diffusers.modular_pipelines.modular_pipeline import ModularPipeline
 from diffusers.utils import USE_PEFT_BACKEND, is_peft_version, logging
 
@@ -26,6 +26,7 @@ from simpletuner.helpers.training.lora_format import (
     collect_lora_alphas,
     collect_lora_ranks,
     detect_state_dict_format,
+    fetch_lora_state_dict,
     normalize_lora_format,
     peft_lora_config_kwargs_from_state_dict,
     synthesize_missing_lora_alphas_from_ranks,
@@ -461,42 +462,9 @@ class MiniMaxH3LoraLoaderMixin(LoraBaseMixin):
         pretrained_model_name_or_path_or_dict: Union[str, Dict[str, torch.Tensor]],
         **kwargs,
     ):
-        cache_dir = kwargs.pop("cache_dir", None)
-        force_download = kwargs.pop("force_download", False)
-        proxies = kwargs.pop("proxies", None)
-        local_files_only = kwargs.pop("local_files_only", None)
-        token = kwargs.pop("token", None)
-        revision = kwargs.pop("revision", None)
-        subfolder = kwargs.pop("subfolder", None)
-        weight_name = kwargs.pop("weight_name", None)
-        use_safetensors = kwargs.pop("use_safetensors", None)
         return_lora_metadata = kwargs.pop("return_lora_metadata", False)
         metadata = kwargs.pop("metadata", None)
-
-        allow_pickle = False
-        if use_safetensors is None:
-            use_safetensors = True
-            allow_pickle = True
-
-        user_agent = {
-            "file_type": "attn_procs_weights",
-            "framework": "pytorch",
-        }
-        state_dict, metadata = _fetch_state_dict(
-            pretrained_model_name_or_path_or_dict=pretrained_model_name_or_path_or_dict,
-            weight_name=weight_name,
-            use_safetensors=use_safetensors,
-            local_files_only=local_files_only,
-            cache_dir=cache_dir,
-            force_download=force_download,
-            proxies=proxies,
-            token=token,
-            revision=revision,
-            subfolder=subfolder,
-            user_agent=user_agent,
-            allow_pickle=allow_pickle,
-            metadata=metadata,
-        )
+        state_dict, metadata = fetch_lora_state_dict(pretrained_model_name_or_path_or_dict, kwargs, metadata=metadata)
         return (state_dict, metadata) if return_lora_metadata else state_dict
 
     def load_lora_weights(
