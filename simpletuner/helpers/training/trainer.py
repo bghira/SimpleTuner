@@ -204,11 +204,12 @@ import torch
 import torch.nn.functional as F
 import transformers
 from accelerate import Accelerator, DeepSpeedPlugin, FullyShardedDataParallelPlugin
-from accelerate.tracking import GeneralTracker
+from accelerate.tracking import GeneralTracker, TensorBoardTracker
 from accelerate.utils import (
     DistributedDataParallelKwargs,
     DistributedType,
     DynamoBackend,
+    LoggerType,
     ParallelismConfig,
     TorchContextParallelConfig,
     TorchDynamoPlugin,
@@ -5498,11 +5499,23 @@ class Trainer:
             project_name, tracker_run_name = self._resolve_tracker_identifiers()
             try:
                 init_kwargs = self._build_init_tracker_kwargs(tracker_run_name, public_args_hash)
-                self.accelerator.init_trackers(
-                    project_name,
-                    config=public_args_payload,
-                    init_kwargs=init_kwargs,
-                )
+                loggers = getattr(self.accelerator, "log_with", None)
+                if isinstance(loggers, list) and LoggerType.TENSORBOARD in loggers:
+                    self.accelerator.init_trackers(project_name, init_kwargs=init_kwargs)
+                    for tracker in self.accelerator.trackers:
+                        if type(tracker) is TensorBoardTracker:
+                            tracker.store_init_configuration(
+                                {
+                                    key: value
+                                    if value is None or isinstance(value, (str, int, float))
+                                    else json.dumps(value)
+                                    for key, value in public_args_payload.items()
+                                }
+                            )
+                        else:
+                            tracker.store_init_configuration(public_args_payload)
+                else:
+                    self.accelerator.init_trackers(project_name, config=public_args_payload, init_kwargs=init_kwargs)
             except Exception as e:
                 logger.error(f"Could not initialize trackers: {e}")
                 event = error_event(
