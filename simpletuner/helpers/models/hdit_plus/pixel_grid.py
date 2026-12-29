@@ -35,14 +35,24 @@ def project_grid(image, pixel_size):
     return cells.mean((3, 5), keepdim=True).expand_as(cells).reshape_as(image).to(image.dtype)
 
 
-def pixel_grid_variance(predictions, pixel_size):
+def pixel_grid_variance(predictions, pixel_size, *, velocity_scale=None):
     """Per-image RGB variance within cells, with the same exit weights as the flow loss."""
 
-    def variance(image, size):
-        return _cells(image, size).var(dim=(3, 5), correction=0).mean((1, 2, 3))
-
     def per_exit(size, rows=None):
-        values = [variance(image if rows is None else image.index_select(0, rows), size) for image in predictions]
+        def select(tensor):
+            return tensor if rows is None else tensor.index_select(0, rows)
+
+        scale = _cells(select(velocity_scale), size) if velocity_scale is not None else None
+
+        def variance(image):
+            cells = _cells(select(image), size)
+            if scale is None:
+                return cells.var(dim=(3, 5), correction=0).mean((1, 2, 3))
+            # A pixel-art cell can span several noise patches. Center in RGB before weighting.
+            residual = cells - cells.mean((3, 5), keepdim=True)
+            return (residual / scale).square().mean((1, 2, 3, 4, 5))
+
+        values = [variance(image) for image in predictions]
         if len(values) == 1:
             return values[0]
         return values[-1] + torch.stack(values[:-1]).mean(0)

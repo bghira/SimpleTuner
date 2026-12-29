@@ -284,6 +284,14 @@ class HDiTPlus(ImageModelFoundation):
         self.apply_gradient_checkpointing_settings()
         self.post_model_load_setup()
 
+    def supports_crepa_self_flow(self):
+        return not self._expert_config.get("expert_sigma_boundaries")
+
+    def _prepare_crepa_self_flow_batch(self, batch, state):
+        # A coarse token merges four fine patches. All four must share a noise level.
+        cell = 2 * self.get_trained_component().config.patch_size
+        return self._prepare_image_crepa_self_flow_batch(batch, state, patch_size=cell)
+
     def _infer_crepa_hidden_size(self):
         return self.get_trained_component().width
 
@@ -294,6 +302,8 @@ class HDiTPlus(ImageModelFoundation):
             depth = self.get_trained_component().config.coarse_depth
             if not 0 <= int(crepa.block_index) < depth:
                 raise ValueError(f"HDiT+ crepa_block_index must select one of the {depth} coarse blocks.")
+            if crepa.use_self_flow_features and not 0 <= int(crepa.teacher_block_index) < depth:
+                raise ValueError(f"HDiT+ crepa_teacher_block_index must select one of the {depth} coarse blocks.")
             self._set_crepa_mup_shapes()
 
     def post_quantization_setup(self):
@@ -305,7 +315,11 @@ class HDiTPlus(ImageModelFoundation):
         crepa = self.crepa_regularizer
         with torch.device("meta"):
             base, delta = (
-                SpatialConvProjector(width, crepa.encoder_dim, kernel_size=crepa.irepa_projector_kernel_size)
+                SpatialConvProjector(
+                    width,
+                    width if crepa.uses_internal_teacher_features else crepa.encoder_dim,
+                    kernel_size=crepa.irepa_projector_kernel_size,
+                )
                 for width in (256, 512)
             )
         set_base_shapes(crepa.projector, base, delta=delta, rescale_params=False)
@@ -429,7 +443,10 @@ class HDiTPlus(ImageModelFoundation):
         if self._xm_noise_candidates_enabled(prepared_batch) and self.model.training:
             self._prepare_xm_noise_candidates(prepared_batch)
         image = prepared_batch["noisy_latents"]
-        sigma = prepared_batch["sigmas"].reshape(image.shape[0], -1)[:, 0]
+        sigma = prepared_batch["sigmas"]
+        spatial = sigma.numel() != image.shape[0]
+        if not spatial:
+            sigma = sigma.reshape(image.shape[0])
         states = self._new_hidden_state_buffer()
         supervise = self.model.training and torch.is_grad_enabled()
         router_kwargs = {}
@@ -471,7 +488,12 @@ class HDiTPlus(ImageModelFoundation):
         }
         if supervise and pixel_size is not None:
             # Keep one value per noise draw so XM gathers only the winning penalty.
-            output["hdit_grid_variance"] = pixel_grid_variance(clean, pixel_size)
+            if spatial:
+                output["hdit_spatial_grid_loss"] = pixel_grid_variance(
+                    clean, pixel_size, velocity_scale=self.MODEL_CLASS.velocity_scale(sigma)
+                )
+            else:
+                output["hdit_grid_variance"] = pixel_grid_variance(clean, pixel_size)
             if "anyflow_r_sigmas" in prepared_batch:
                 penalty, totals = endpoint_grid_loss(
                     image, output["model_prediction"], sigma, prepared_batch["anyflow_r_sigmas"], pixel_size
@@ -488,9 +510,12 @@ class HDiTPlus(ImageModelFoundation):
 
     def loss_with_logs(self, prepared_batch, model_output, apply_conditioning_mask=True):
         loss, logs = super().loss_with_logs(prepared_batch, model_output, apply_conditioning_mask)
+        grid = model_output.get("hdit_spatial_grid_loss")
         if "hdit_grid_variance" in model_output:
             scale = self.MODEL_CLASS.velocity_scale(prepared_batch["sigmas"]).flatten()
-            grid_loss = (model_output["hdit_grid_variance"] / scale.square()).mean()
+            grid = model_output["hdit_grid_variance"] / scale.square()
+        if grid is not None:
+            grid_loss = grid.mean()
             loss = loss + grid_loss
             logs = {**(logs or {}), "hdit_grid_loss": grid_loss.detach()}
         if "hdit_endpoint_grid_totals" in model_output:
