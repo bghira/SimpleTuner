@@ -1315,6 +1315,99 @@ class HDiTPlusTests(unittest.TestCase):
                         else:
                             self.assertEqual(value.count_nonzero().item(), 0, name)
 
+    def test_self_flow_grid_centers_rgb_across_noise_patches(self):
+        image = torch.randn(3, 3, 32, 48)
+        scale = torch.rand(3, 1, 4, 6).clamp_min(0.05).repeat_interleave(8, 2).repeat_interleave(8, 3)
+        sizes = torch.tensor([16, 1, 4])
+        actual = pixel_grid_variance((image,), sizes, velocity_scale=scale)
+        expected = torch.stack(
+            [
+                ((rgb - project_grid(rgb, size)) / sigma).square().mean()
+                for rgb, size, sigma in zip(image.split(1), sizes.tolist(), scale.split(1), strict=True)
+            ]
+        )
+        torch.testing.assert_close(actual, expected)
+
+    def test_dense_self_flow_patches_preserve_coarse_times_and_pixel_scales(self):
+        torch.manual_seed(13)
+        family = HDiTPlus(
+            SimpleNamespace(
+                pretrained_model_name_or_path=None,
+                pretrained_vae_model_name_or_path=None,
+                vae_path=None,
+                model_flavour="256px",
+                flow_schedule_shift=3.0,
+                weight_dtype=torch.float32,
+                controlnet=False,
+                crepa_enabled=True,
+                irepa_enabled=True,
+                crepa_feature_source="self_flow",
+                crepa_self_flow_mask_ratio=0.1,
+                crepa_block_index=0,
+                crepa_teacher_block_index=1,
+                crepa_lambda=0.05,
+                crepa_sigma_scaling=True,
+                use_ema=True,
+                ema_device="cpu",
+                ema_cpu_only=True,
+            ),
+            Accelerator(cpu=True),
+        )
+        model = family.model = HDiTPlusTransformer2DModel(
+            width_multiplier=1, local_depth=1, coarse_depth=2, coarse_loops=2, pixel_size=4
+        )
+        family.post_model_load_setup()
+        with torch.no_grad():
+            model.rgb_out.weight.normal_(std=0.01)
+        family.ema_model = EMAModel(family.config, family.accelerator, model.parameters())
+        with torch.no_grad():
+            model.patch_in.weight.add_(0.05)
+        original = model.patch_in.weight.detach().clone()
+        rgb = torch.randn(2, 3, 32, 48)
+        noise = torch.randn_like(rgb)
+        base = torch.tensor([0.75, 0.25])
+        alt = 1 - base
+        batch = dict(
+            latents=rgb,
+            noise=noise,
+            input_noise=noise,
+            sigmas=base,
+            timesteps=base * 1000,
+            pixel_size=torch.tensor([1, 16]),
+            hdit_conditioning=self.conditioning(2),
+        )
+        draw = torch.ones(2, 4, 6)
+        draw[:, ::2, 1::2] = 0
+        with (
+            patch.object(family, "sample_flow_sigmas", return_value=(alt, alt * 1000)),
+            patch("torch.rand", return_value=draw),
+        ):
+            family._prepare_crepa_self_flow_batch(batch, {})
+        expected = torch.where(draw.bool(), base[:, None, None], alt[:, None, None])
+        expected = expected.repeat_interleave(8, 1).repeat_interleave(8, 2)[:, None]
+        torch.testing.assert_close(batch["sigmas"], expected)
+        torch.testing.assert_close(batch["crepa_teacher_noisy_latents"], torch.lerp(rgb, noise, 0.25))
+        torch.testing.assert_close(family.get_prediction_target(batch), noise - rgb)
+        with patch("simpletuner.helpers.models.hdit_plus.transformer.neighborhood_attention", reference_neighborhood):
+            with torch.no_grad():
+                same = base[:, None, None, None].expand_as(expected)
+                p = model(rgb, same, *batch["hdit_conditioning"], pixel_size=batch["pixel_size"])
+                q = model(rgb, base, *batch["hdit_conditioning"], pixel_size=batch["pixel_size"])
+                # Projecting a pair changes GEMM rounding before BF16 neighborhood attention.
+                torch.testing.assert_close(p, q, atol=2e-3, rtol=1e-3)
+            out = family.model_predict(batch)
+            self.assertEqual(set(out["hidden_states_buffer"]), {"layer_0", "layer_1"})
+            loss, logs = family.loss_with_logs(batch, out)
+            self.assertEqual(out["hdit_spatial_grid_loss"][0].item(), 0.0)
+            self.assertGreater(logs["hdit_grid_loss"].item(), 0)
+            loss, aux = family.auxiliary_loss(out, batch, loss)
+            self.assertIn("crepa_loss", aux)
+            torch.testing.assert_close(model.patch_in.weight, original)
+            loss.backward()
+        for param in (model.patch_in.weight, model.crepa_projector.projection.weight, model.pixel_embed.weight):
+            self.assertTrue(torch.isfinite(param.grad).all())
+            self.assertGreater(param.grad.abs().max().item(), 0)
+
     def test_training_drop_modes_and_irepa_backward(self):
         config = SimpleNamespace(
             pretrained_model_name_or_path=None,

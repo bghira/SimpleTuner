@@ -128,8 +128,16 @@ class HDiTPlusBlock(nn.Module):
         self.mlp_in = nn.Linear(width, 6 * width, bias=False)
         self.mlp_out = nn.Linear(3 * width, width, bias=False)
 
+    @staticmethod
+    def _scale(projection, time):
+        if isinstance(time, tuple):
+            pair, select = time
+            scales = 1 + projection(pair)
+            return torch.where(select, scales[:, 1:], scales[:, :1])
+        return 1 + projection(time)[:, None]
+
     def forward(self, hidden, time, rotary, grid, context=None, mask=None, history=(), exclusive=False):
-        scale = 1 + self.attention_modulation(time)[:, None]
+        scale = self._scale(self.attention_modulation, time)
         if self.depth_mixer is None:
             query = key = value = self.attention_norm(hidden) * scale
             query_offset = 0
@@ -143,7 +151,7 @@ class HDiTPlusBlock(nn.Module):
         )
         if self.text_attention is not None:
             hidden = hidden + self.text_attention(self.text_norm(hidden + query_offset), context, mask=mask)
-        normalized = self.mlp_norm(hidden + query_offset) * (1 + self.mlp_modulation(time)[:, None])
+        normalized = self.mlp_norm(hidden + query_offset) * self._scale(self.mlp_modulation, time)
         signal, gate = self.mlp_in(normalized).chunk(2, dim=-1)
         return hidden + self.mlp_out(signal * F.gelu(gate, approximate="tanh"))
 
@@ -465,6 +473,15 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
         elif self.reference_patch_in is not None and self.training:
             # DDP also reduces this parameter on text-only steps.
             hidden = hidden + self.reference_patch_in.weight[0, 0] * 0
+        spatial = sigma.numel() != len(image)
+        if spatial:
+            if sigma.shape != (len(image), 1, *image.shape[-2:]) or r_timestep is not None:
+                raise ValueError("HDiT+ Self-Flow requires a single RGB noise map per image and no interval timestep.")
+            # Project only the two Self-Flow times per image, then select modulations per token.
+            cells = sigma[:, 0, :: 2 * patch, :: 2 * patch]
+            low, high = cells.amin(dim=(1, 2)), cells.amax(dim=(1, 2))
+            select = cells > low[:, None, None]
+            sigma = torch.stack((low, high), dim=1)
         timestep = sigma.reshape(-1).float() * 1000
         time = self.time_embed(self.time_proj(timestep).to(hidden))
         if r_timestep is not None:
@@ -476,7 +493,15 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
         if self.pixel_embed is not None:
             validate_pixel_batch(image, pixel_size)
             sizes = torch.as_tensor(pixel_size, device=image.device, dtype=torch.float32).expand(len(image))
-            time = time + self.pixel_embed(self.time_proj(sizes.log2() * 16).to(hidden))
+            pixel = self.pixel_embed(self.time_proj(sizes.log2() * 16).to(hidden))
+            time = time + (pixel.repeat_interleave(2, dim=0) if spatial else pixel)
+        if spatial:
+            pair = time.reshape(len(image), 2, -1)
+            fine_select = select.repeat_interleave(2, dim=1).repeat_interleave(2, dim=2)
+            time = pair, fine_select.flatten(1).unsqueeze(-1)
+            coarse_time = pair, select.flatten(1).unsqueeze(-1)
+        else:
+            coarse_time = time
         fine_grid = (height, width)
         fine_rotary = _rotary(*fine_grid, image.device)
         context, mask = self._context(hidden, siglip, siglip_mask, umt5, umt5_mask)
@@ -493,7 +518,7 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
             hidden = self._stage(
                 self.coarse,
                 hidden,
-                time,
+                coarse_time,
                 coarse_rotary,
                 coarse_grid,
                 context,
@@ -511,7 +536,9 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
 
     @staticmethod
     def velocity_scale(sigma):
-        return sigma.float().reshape(-1, 1, 1, 1).clamp_min(0.05)
+        if sigma.ndim != 4:
+            sigma = sigma.reshape(-1, 1, 1, 1)
+        return sigma.float().clamp_min(0.05)
 
     @classmethod
     def velocity(cls, image, clean, sigma):
