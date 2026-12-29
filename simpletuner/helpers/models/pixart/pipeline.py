@@ -24,7 +24,7 @@ import peft
 import PIL
 import torch
 from diffusers.image_processor import PipelineImageInput, PixArtImageProcessor, VaeImageProcessor
-from diffusers.loaders.lora_base import USE_PEFT_BACKEND, LoraBaseMixin, _fetch_state_dict
+from diffusers.loaders.lora_base import LoraBaseMixin, _fetch_state_dict
 from diffusers.models import AutoencoderKL, PixArtTransformer2DModel
 from diffusers.pipelines.pipeline_utils import DiffusionPipeline, ImagePipelineOutput
 from diffusers.pipelines.pixart_alpha.pipeline_pixart_alpha import (
