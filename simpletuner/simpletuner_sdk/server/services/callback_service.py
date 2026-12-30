@@ -6,9 +6,9 @@ import asyncio
 import copy
 import logging
 import time
-from collections import deque
 from dataclasses import dataclass
 from functools import lru_cache
+from itertools import islice
 from threading import Lock
 from typing import Any, Mapping, Sequence
 
@@ -192,7 +192,6 @@ class CallbackService:
         self._store = event_store
         self._lock = Lock()
         self._typed_by_index: dict[int, CallbackEvent] = {}
-        self._index_order: deque[int] = deque(maxlen=event_store.max_events)
         self._job_status: dict[str, str] = {}
         self._runs: dict[str, dict[str, Any]] = {}
         self._runs_revision = 0
@@ -247,8 +246,7 @@ class CallbackService:
 
         with self._lock:
             if validation_delivery_id is not None:
-                for index in reversed(self._index_order):
-                    previous = self._typed_by_index[index]
+                for previous in reversed(self._typed_by_index.values()):
                     if (
                         previous.type == EventType.VALIDATION
                         and previous.job_id == event.job_id
@@ -258,16 +256,14 @@ class CallbackService:
             if self._should_suppress_event(event) and not worker_terminal:
                 return None
             if event.reset_history:
-                for index in self._index_order:
+                for index in list(self._typed_by_index):
                     self._evict_index(index)
                 self._store.clear()
-                self._typed_by_index.clear()
-                self._index_order.clear()
             record = self._prepare_record(normalized_payload)
             record["received_at"] = received_at
             if record_only:
                 record["record_only"] = True
-            index = self._store.add_event(record)
+            index, expired = self._store.record(record, event)
             typed_event = event.with_index(index)
             record["typed"] = typed_event.to_payload()
             record["type"] = typed_event.type.value
@@ -275,7 +271,8 @@ class CallbackService:
             record["timestamp"] = typed_event.timestamp.isoformat()
 
             self._typed_by_index[index] = typed_event
-            self._append_index(index)
+            for old_index in expired:
+                self._evict_index(old_index)
 
             update = self._update_training_state(
                 typed_event, status, context, received_at=received_at, worker_terminal=worker_terminal
@@ -297,13 +294,21 @@ class CallbackService:
         if limit <= 0:
             return []
         with self._lock:
-            indices = list(self._index_order)[-limit:]
-            snapshot = {idx: self._typed_by_index.get(idx) for idx in indices}
-        return [
-            event
-            for idx in reversed(indices)
-            if (event := snapshot.get(idx)) is not None and not self._should_suppress_event(event)
-        ]
+            recent = islice(reversed(self._typed_by_index.values()), limit)
+            return [event for event in recent if not self._should_suppress_event(event)]
+
+    def set_validation_history_steps(self, steps: int) -> None:
+        with self._lock:
+            for index in self._store.set_validation_history_steps(steps):
+                self._evict_index(index)
+
+    def validation_history_since(self, revision: int) -> tuple[int, list[CallbackEvent] | None]:
+        """Snapshot retained outputs on connection or pruning. New outputs already stream live."""
+        with self._lock:
+            current = self._store.validation_revision
+            if revision == current:
+                return current, None
+            return current, [event for event in self._typed_by_index.values() if event.has_validation_media]
 
     def get_by_index(self, index: int) -> CallbackEvent | None:
         """Look up one retained event without walking the remaining history."""
@@ -314,45 +319,29 @@ class CallbackService:
     def stream_since(self, index: int) -> list[CallbackEvent]:
         """Return all events newer than the provided index."""
         with self._lock:
-            matching_indices = [idx for idx in self._index_order if idx > index]
-            snapshot = {idx: self._typed_by_index.get(idx) for idx in matching_indices}
-        return [
-            event
-            for idx in matching_indices
-            if (event := snapshot.get(idx)) is not None and not self._should_suppress_event(event)
-        ]
+            if not self._typed_by_index or next(reversed(self._typed_by_index)) <= index:
+                return []
+            return [
+                event
+                for idx, event in self._typed_by_index.items()
+                if idx > index and not self._should_suppress_event(event)
+            ]
 
     def latest_for_job(self, job_id: str | None) -> CallbackEvent | None:
         """Return the newest event for a specific job identifier."""
         if not job_id:
             return None
         with self._lock:
-            indices = list(reversed(self._index_order))
-            snapshot = {idx: self._typed_by_index.get(idx) for idx in indices}
-        for idx in indices:
-            event = snapshot.get(idx)
-            if event and event.job_id == job_id:
-                return event
-        return None
+            return next((event for event in reversed(self._typed_by_index.values()) if event.job_id == job_id), None)
 
     def latest_index(self) -> int | None:
         """Return the highest event index currently stored."""
         with self._lock:
-            if not self._index_order:
-                return None
-            return self._index_order[-1]
+            return next(reversed(self._typed_by_index), None)
 
     def as_payloads(self, events: Sequence[CallbackEvent]) -> list[dict[str, Any]]:
         """Convert events into serialisable dictionaries for transport."""
         return [event.to_payload() for event in events]
-
-    def _append_index(self, index: int) -> None:
-        if self._index_order.maxlen and len(self._index_order) == self._index_order.maxlen:
-            oldest = self._index_order[0]
-            self._index_order.append(index)
-            self._evict_index(oldest)
-        else:
-            self._index_order.append(index)
 
     def _prepare_record(self, raw_payload: Mapping[str, Any]) -> dict[str, Any]:
         try:
@@ -390,7 +379,6 @@ class CallbackService:
             self._update_training_state(
                 event, status, _job_context(event.job_id), received_at=record.get("received_at"), replay=True
             )
-        self._append_index(index)
 
         if isinstance(record, dict):
             record.setdefault("raw", event.raw)

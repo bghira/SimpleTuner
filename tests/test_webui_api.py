@@ -170,6 +170,31 @@ class WebUIStateAPITestCase(_WebUIBaseTestCase):
         self.assertEqual(overrides.get("device_ids"), [0, 1])
         self.assertEqual(overrides.get("manual_count"), 4)
 
+    def test_validation_history_limit_is_admin_only_and_applies_after_save(self):
+        from simpletuner.simpletuner_sdk.server.services import event_store
+        from simpletuner.simpletuner_sdk.server.services.callback_service import CallbackService
+
+        endpoint = "/api/webui/defaults/update"
+        user = Mock(is_admin=False)
+        self.client.app.dependency_overrides[webui_state.get_current_user] = lambda: user
+        service = CallbackService(event_store.EventStore())
+        for step in (1, 2):
+            service.handle_incoming({"type": "training.validation", "step": step, "images": ["lake"]}, record_only=True)
+        with patch.object(webui_state, "get_default_callback_service", return_value=service):
+            self.assertEqual(self.client.post(endpoint, json={"validation_history_steps": 1}).status_code, 403)
+            user.is_admin = True
+            for invalid in (0, 501, 1.5, True, "bad"):
+                response = self.client.post(endpoint, json={"validation_history_steps": invalid})
+                self.assertEqual(response.status_code, 422, invalid)
+            self.assertEqual(self.state_store.load_defaults().validation_history_steps, 32)
+            self.assertEqual(len(service.stream_since(-1)), 2)
+            response = self.client.post(endpoint, json={"validation_history_steps": 1})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["resolved_defaults"]["validation_history_steps"], 1)
+            self.assertEqual([event.data["global_step"] for event in service.stream_since(-1)], [2])
+        with patch.object(event_store, "_default_store", None):
+            self.assertEqual(event_store.get_default_store().validation_history_steps, 1)
+
     def test_only_admins_can_change_admin_tab_visibility(self) -> None:
         user = Mock(is_admin=False)
         self.client.app.dependency_overrides[webui_state.get_current_user] = lambda: user

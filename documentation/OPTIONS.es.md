@@ -886,6 +886,8 @@ Muchas configuraciones se establecen a través del [dataloader config](DATALOADE
 
 `validation_step_interval` (alias: `validation_steps`) ejecuta la validación cada N pasos de entrenamiento (valor predeterminado: `100`). Usa `validation_epoch_interval` para programarla también por épocas completadas. Con `validation_disable: true` se omite la generación. Usa `validation_prompt` para fijar el prompt y `num_validation_images` para indicar cuántas muestras generar por prompt (valor predeterminado: `1`).
 
+En la interfaz web, **Settings → Configuration → Validation steps to keep** (`validation_history_steps`) controla cuántos pasos completados conserva **Training Events** en memoria entre todos los trabajos. El valor predeterminado es de 32 pasos. Los administradores pueden elegir entre 1 y 500, con un límite compartido de 500 eventos de salida. Este ajuste deja intactos el calendario de validación y los archivos guardados.
+
 #### Opciones del pipeline por prompt
 
 Añade `pipeline_options` a una entrada del archivo JSON de `user_prompt_library` o despliega **Pipeline options** en el editor de prompts. Durante la validación integrada y la inferencia con checkpoints, SimpleTuner pasa cada par clave-valor como argumento con nombre al pipeline. El segundo prompt usa `guidance_scale=4` y `num_inference_steps=30`. El primero conserva los valores predeterminados del entrenamiento.

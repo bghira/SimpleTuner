@@ -307,6 +307,10 @@ class CallbackEvent:
     index: int | None = None
     reset_history: bool = False
 
+    @property
+    def has_validation_media(self) -> bool:
+        return self.type == EventType.VALIDATION and self.stage is None and bool(self.images or self.videos or self.audios)
+
     def with_index(self, index: int) -> CallbackEvent:
         return replace(self, index=index)
 

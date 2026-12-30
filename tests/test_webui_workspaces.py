@@ -134,6 +134,41 @@ class WorkspaceTestCase(WebUITestCase):
 
         self.for_each_browser("theme_preview", scenario)
 
+    def test_validation_history_setting_persists_and_rejects_invalid_steps(self):
+        self.with_sample_environment()
+
+        def scenario(driver, browser):
+            wait = self.open_tab(driver, "ui_settings", "#settings-tab-configuration")
+            field = (By.ID, "ui-validation-history-steps")
+            save = (By.CSS_SELECTOR, ".preference-actions .btn-primary")
+            driver.find_element(By.CSS_SELECTOR, "[data-mode=easy]").send_keys(Keys.ENTER)
+            steps = wait.until(EC.visibility_of_element_located(field))
+            self.assertEqual(steps.get_property("value"), "32")
+            self.assertFalse(driver.find_element(*save).is_enabled())
+            steps.clear()
+            steps.send_keys("0")
+            driver.find_element(By.ID, "settings-tab-appearance").send_keys(Keys.ENTER)
+            wait.until(EC.element_to_be_clickable(save)).send_keys(Keys.ENTER)
+            wait.until(lambda d: d.switch_to.active_element == steps)
+            steps.clear()
+            steps.send_keys("20")
+            wait.until(EC.element_to_be_clickable(save)).send_keys(Keys.ENTER)
+            wait.until(lambda d: not d.find_element(*save).is_enabled())
+            driver.refresh()
+            steps = wait.until(EC.visibility_of_element_located(field))
+            self.assertEqual(steps.get_property("value"), "20")
+            self.dismiss_onboarding(driver)
+            driver.find_element(By.CSS_SELECTOR, "[data-mode=full]").send_keys(Keys.ENTER)
+            steps.clear()
+            steps.send_keys("32")
+            self.narrow_screen(driver, browser)
+            button = wait.until(EC.element_to_be_clickable(save))
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center'})", button)
+            button.click()
+            wait.until(lambda d: not d.find_element(*save).is_enabled())
+
+        self.for_each_browser("validation_history_setting", scenario)
+
     def test_settings_navigation_modes_and_saved_draft(self):
         self.with_sample_environment()
 

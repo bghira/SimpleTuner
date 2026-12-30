@@ -7,7 +7,8 @@ import asyncio
 import json
 import logging
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from itertools import chain
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -202,9 +203,9 @@ async def broadcast(
             # Check for new events
             events = callback_service.stream_since(last_event_index)
             if events:
-                payloads = [event.to_payload() for event in events]
-                latest_index = max((event.index or last_event_index for event in events), default=last_event_index)
-                return JSONResponse(content={"events": payloads, "next_index": latest_index})
+                jobs = await _event_jobs(events)
+                payloads = [event.to_payload() for event in events if _can_view_event(event, jobs.get(event.job_id), _user)]
+                return JSONResponse(content={"events": payloads, "next_index": events[-1].index})
 
             # Check timeout
             elapsed = asyncio.get_event_loop().time() - start_time
@@ -221,6 +222,19 @@ async def broadcast(
         raise HTTPException(status_code=499, detail="Client disconnected")
 
 
+async def _event_jobs(events: Iterable[CallbackEvent], *, include_workers: bool = False) -> dict[str, UnifiedJob]:
+    """Resolve owners once per batch, including for retained media served by polling clients."""
+    job_ids = {
+        event.job_id
+        for event in events
+        if event.job_id and (include_workers or event.type == EventType.VALIDATION or event.type.is_validation_preview)
+    }
+    if not job_ids:
+        return {}
+    jobs = await get_job_repository().list(job_ids=list(job_ids), limit=len(job_ids))
+    return {job.job_id: job for job in jobs}
+
+
 def _can_view_event(event: CallbackEvent, job: UnifiedJob | None, user: User) -> bool:
     remote = job and job.provider in {"worker", "kubeflow"}
     validation = event.type == EventType.VALIDATION or event.type.is_validation_preview
@@ -230,6 +244,11 @@ def _can_view_event(event: CallbackEvent, job: UnifiedJob | None, user: User) ->
     if remote or (job and validation and job.user_id is not None):
         return job.user_id == user.id or user.has_permission("job.view.all")
     return True
+
+
+def _validation_id(event: CallbackEvent) -> str:
+    # A reconnecting tab can outlive the process that assigned the numeric URL index.
+    return f"{event.index}@{event.timestamp.isoformat()}"
 
 
 def _defer_validation_media(event: CallbackEvent, payload: dict) -> None:
@@ -336,6 +355,7 @@ async def events_stream(
             async def monitor_events():
                 nonlocal last_index
                 runs_revision = -1
+                validation_revision = -1
                 worker_feed = WorkerEventFeed(_user) if worker_logs else None
                 next_worker_poll = 0.0
                 while connection.active:
@@ -353,18 +373,10 @@ async def events_stream(
 
                         # Check for new events
                         events = callback_service.stream_since(last_index)
-                        job_ids = {
-                            event.job_id
-                            for event in events
-                            if event.job_id
-                            and (
-                                worker_feed is not None
-                                or event.type == EventType.VALIDATION
-                                or event.type.is_validation_preview
-                            )
-                        }
-                        jobs = await get_job_repository().list(job_ids=list(job_ids), limit=len(job_ids)) if job_ids else []
-                        jobs_by_id = {job.job_id: job for job in jobs}
+                        history = None
+                        if compact_replay:
+                            revision, history = callback_service.validation_history_since(validation_revision)
+                        jobs_by_id = await _event_jobs(chain(events, history or ()), include_workers=worker_feed is not None)
 
                         for event in events:
                             # Skip events that are already directly broadcast via SSE
@@ -420,6 +432,8 @@ async def events_stream(
                                 payload["worker_name"] = (
                                     event.data.get("worker") or (metadata.get("worker_names") or [None])[0]
                                 )
+                            if compact_replay and event.has_validation_media:
+                                payload["validation_id"] = _validation_id(event)
                             if is_replay_event and event.type == EventType.VALIDATION:
                                 payload["is_replay"] = True
                                 if compact_replay:
@@ -433,6 +447,18 @@ async def events_stream(
                             )
                             if event.index is not None:
                                 last_index = event.index
+
+                        # Reconcile open docks after a reconnect, reset, or retention change.
+                        if history is not None:
+                            ids = [
+                                _validation_id(event)
+                                for event in history
+                                if _can_view_event(event, jobs_by_id.get(event.job_id), _user)
+                            ]
+                            await sse_manager.send_to_connection(
+                                connection.connection_id, {"type": "validation.history", "ids": ids}, event_type="message"
+                            )
+                            validation_revision = revision
 
                         # Wait before checking for more events
                         await asyncio.sleep(1)
@@ -490,7 +516,12 @@ async def get_recent_events(request: Request, _user: User = Depends(get_current_
     events = callback_service.get_recent(limit=10)
 
     # Live previews are only for the streaming lightbox.
-    events = [event for event in events if not event.type.is_validation_preview]
+    jobs = await _event_jobs(events)
+    events = [
+        event
+        for event in events
+        if not event.type.is_validation_preview and _can_view_event(event, jobs.get(event.job_id), _user)
+    ]
 
     if not events:
         return HTMLResponse(

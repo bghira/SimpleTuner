@@ -124,7 +124,8 @@ class EventLightbox {
     }
 
     refreshValidationItems(current) {
-        const { globalStep, jobId, workerId } = current.closest('.event-item').dataset;
+        const currentRow = current.closest('.event-item');
+        const { globalStep, jobId, workerId, validationId } = currentRow.dataset;
         const byStep = new Map([[globalStep, []]]);
         for (const row of window.eventHandler.matchingEventItems) {
             if (!row.classList.contains('event-item-validation-media')) continue;
@@ -142,11 +143,18 @@ class EventLightbox {
         })).sort((a, b) => a.step - b.step);
         this.items = byStep.get(globalStep);
         this.currentIndex = this.items.indexOf(current);
-        // The dock evicts its oldest rows. Keep the displayed sample as the starting point.
-        if (this.currentIndex === -1) {
+        // A pruned sample can no longer be fetched. Stay in this run and prefer the next step.
+        if (validationId && !currentRow.isConnected) {
+            this.steps = this.steps.filter(group => group.items.length);
+            if (!this.steps.length) return this.close();
+            const next = this.steps.findIndex(group => group.step >= Number(globalStep));
+            this.selectStep(next < 0 ? this.steps.length - 1 : next);
+        } else if (this.currentIndex === -1) {
+            // Locally filtered samples can still be viewed.
             this.currentIndex = this.items.length;
             this.items.push(current);
         }
+        if (this.trigger && !this.trigger.isConnected) this.trigger = this.items[this.currentIndex];
     }
 
     selectStep(index) {
@@ -197,7 +205,7 @@ class EventLightbox {
         const current = this.items[this.currentIndex];
         if (current?.matches('.event-validation-preview')) {
             this.refreshValidationItems(current);
-            this.updateNavigation();
+            if (this.items.length) this.updateNavigation();
         }
     }
 
@@ -277,6 +285,9 @@ class EventLightbox {
             this.stepControl.querySelector('span').textContent = label;
             this.stepSlider.max = this.steps.length - 1;
             this.stepSlider.value = index;
+            if (this.steps.length === 1 && document.activeElement === this.stepSlider) {
+                this.lightboxElement.querySelector('.event-lightbox-close').focus();
+            }
             this.stepSlider.disabled = this.steps.length === 1;
             this.stepSlider.setAttribute('aria-valuetext', label);
         }
