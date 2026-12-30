@@ -59,6 +59,7 @@ O [guia do Qwen4](quickstart/QWEN4.pt-BR.md) treina uma LoRA para continuar cena
 | Sana | 0.6B-4.8B | [SANA.pt-BR.md](quickstart/SANA.pt-BR.md) |
 | Sana Video | 2B | [SANAVIDEO.pt-BR.md](quickstart/SANAVIDEO.pt-BR.md) |
 | SD 1.x/2.x (Legacy) | 0.9B | Sem guia dedicada |
+| Solstice | 62M | [SOLSTICE.pt-BR.md](quickstart/SOLSTICE.pt-BR.md) |
 | Stable Diffusion 3 | 2B-8B | [SD3.pt-BR.md](quickstart/SD3.pt-BR.md) |
 | Stable Diffusion XL | 3.5B | [SDXL.pt-BR.md](quickstart/SDXL.pt-BR.md) |
 | Stable Cascade (Stage C) | 1B, 3.6B prior | [STABLE_CASCADE_C.pt-BR.md](quickstart/STABLE_CASCADE_C.pt-BR.md) |
@@ -113,6 +114,7 @@ A matriz completa de compatibilidade é dividida por área de recurso para mante
 | Sana | ✗ | ✓ | ✓ | ✗ | ✗ |
 | Sana Video | ✓ | ✓ | ✓ | ✗ | ✗ |
 | SD 1.x/2.x (Legacy) | ✓ | ✓ | ✓ | ✓ | ✗ |
+| Solstice | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Stable Diffusion 3 | ✓ | ✓ | ✓* | ✓ | ✗ |
 | Stable Diffusion XL | ✓ | ✓ | ✓ | ✓ | ✗ |
 | Stable Cascade (Stage C) | ✓ | ✓ | ✓* | ✗ | ✗ |
@@ -165,6 +167,7 @@ A matriz completa de compatibilidade é dividida por área de recurso para mante
 | Sana | int8 optional | bf16 |
 | Sana Video | not recommended for full | bf16 |
 | SD 1.x/2.x (Legacy) | int8/nf4 optional | bf16 |
+| Solstice | — | bf16 |
 | Stable Diffusion 3 | int8/fp8/nf4 optional | bf16 |
 | Stable Diffusion XL | int8/nf4 optional | bf16 |
 | Stable Cascade (Stage C) | not supported | fp32 required |
@@ -217,6 +220,7 @@ A matriz completa de compatibilidade é dividida por área de recurso para mante
 | Sana | ✓ | ✓ | ✓ | ✗ |
 | Sana Video | ✓ | ✓ | ✓ | ✗ |
 | SD 1.x/2.x (Legacy) | ✓ | ✗ | ✗ | ✗ |
+| Solstice | ✗ | ✗ | ✗ | ✗ |
 | Stable Diffusion 3 | ✓ | ✓ | ✓ | ✓ |
 | Stable Diffusion XL | ✓ | ✗ | ✗ | ✗ |
 | Stable Cascade (Stage C) | ✓ | ✓ | ✓ | ✗ |
@@ -271,6 +275,7 @@ O pós-treinamento MixFlow está disponível para todas as linhas `flow matching
 | Sana | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Sana Video | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✓ |
 | SD 1.x/2.x (Legacy) | epsilon / v-pred | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ | ✓ |
+| Solstice | flow matching | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | — |
 | Stable Diffusion 3 | flow matching | ✓ (SLG) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Stable Diffusion XL | epsilon | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ | ✓ |
 | Stable Cascade (Stage C) | epsilon | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ | ✓ |
@@ -323,6 +328,7 @@ O pós-treinamento MixFlow está disponível para todas as linhas `flow matching
 | Sana | Gemma2 2B-IT | 2B | Sana AutoencoderDC |
 | Sana Video | Gemma 2 | 2B | Wan VAE |
 | SD 1.x/2.x (Legacy) | CLIP-L/14 | 123M | AutoencoderKL |
+| Solstice | T5Gemma 2B | 2B | RGBA |
 | Stable Diffusion 3 | CLIP-L/14 + CLIP-G/14 + T5 XXL v1.1 | 123M + 694M + 11B | AutoencoderKL |
 | Stable Diffusion XL | CLIP-L/14 + CLIP-G/14 | 123M + 694M | AutoencoderKL |
 | Stable Cascade (Stage C) | CLIP-ViT-bigG-14 | 694M | Stable Cascade Stage C VAE |
