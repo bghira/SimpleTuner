@@ -6,7 +6,7 @@ El objetivo era ofrecer un modo abierto de entrenar desde cero un generador por 
 
 ## Modelo y entrenamiento
 
-- **Flow matching en RGB.** El modelo predice RGB limpio a partir de parches con ruido. Durante el entrenamiento, SimpleTuner convierte la predicción en velocidad para calcular la pérdida de flow matching. El muestreador Euler de Skrample usa directamente la predicción RGB limpia con guiado y los niveles de ruido desplazados. Las etapas finas usan parches de 4×4 y atención de vecindad KohakuFA-CuTe. La fusión de 2×2 reduce a un cuarto los tokens de la etapa central. Usa dimensiones divisibles por 8.
+- **Flow matching en RGB.** El modelo predice RGB limpio a partir de parches con ruido. Durante el entrenamiento, SimpleTuner convierte la predicción en velocidad para calcular la pérdida de flow matching. El muestreador Euler de Skrample usa directamente la predicción RGB limpia con guiado y los niveles de ruido desplazados. Las etapas finas usan parches de 4×4 y atención de vecindad. La fusión de 2×2 reduce a un cuarto los tokens de la etapa central. Usa dimensiones divisibles por 8.
 - **Dos codificadores de texto congelados.** SigLIP 2 So400m Long y UMT5 Base aportan hasta 256 y 512 tokens. Las variantes actuales proyectan por separado las activaciones de la penúltima capa, concatenan los tokens enmascarados y aplican atención cruzada en todos los bloques. En captions JSON, SigLIP recibe `high_level_description` y UMT5 un objeto JSON que cabe en 512 tokens. Durante el entrenamiento se puede omitir una rama. La variante `256px` usa dropout del caption completo para CFG. [SigLIP Long](https://huggingface.co/fancyfeast/so400m-long) · [UMT5 Base](https://huggingface.co/google/umt5-base)
 - **Bucles en la etapa central.** `hdit_coarse_loops: 2` ejecuta dos veces los mismos pesos. El decodificador compartido permite supervisar cada pasada durante el entrenamiento. El muestreo decodifica la última. Los bucles añaden cómputo y conservan el número de parámetros. [Looped Diffusion Transformer](https://arxiv.org/abs/2609.40305)
 - **iREPA.** Una proyección alinea espacialmente un bloque central con las características que DINOv2 congelado extrae del RGB limpio. [Artículo de iREPA](https://arxiv.org/abs/2512.10794) · [Guía](../experimental/IREPA.md)
@@ -26,6 +26,8 @@ from simpletuner.helpers.models.hdit_plus.transformer import HDiTPlusTransformer
 repo = "SimpleTuner/hdit-plus-512px-moe-10e"
 denoiser = HDiTPlusTransformer2DModel.from_pretrained(repo, subfolder="transformer_ema", torch_dtype=torch.bfloat16)
 ```
+
+**Inferencia en Apple silicon.** Usa `denoiser.eval().to("mps")`, mueve los tensores de entrada a `"mps"` y llama al modelo dentro de `torch.inference_mode()` o `torch.no_grad()`. HDiT+ usa Metal para la atención local y fusiona operaciones adicionales con tensores FP32 de dimensiones compatibles. El entrenamiento sigue requiriendo CUDA y KohakuFA-CuTe.
 
 ## Iniciar un entrenamiento completo
 

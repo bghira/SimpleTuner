@@ -17,6 +17,7 @@ from simpletuner.helpers.models.flowmap import (
     set_flowmap_gate,
     validate_flowmap_deltatime_type,
 )
+from simpletuner.helpers.models.hdit_plus import mps, mps_block, mps_sdpa, mps_window
 from simpletuner.helpers.models.hdit_plus.pixel_grid import validate_pixel_batch, validate_pixel_size
 from simpletuner.helpers.models.hdit_plus.router import HDiTPlusRouter, route_batch
 from simpletuner.helpers.training.gradient_checkpointing_interval import checkpoint_sequential_state
@@ -46,6 +47,8 @@ def _unpatchify(tokens, height, width, patch):
 
 
 def _rotary(height, width, device):
+    if isinstance(device, torch.device) and device.type == "mps" and not torch.is_grad_enabled():
+        return mps_window.mps_rotary(height, width, device)
     row, col = torch.meshgrid(torch.arange(height, device=device), torch.arange(width, device=device), indexing="ij")
     positions = torch.stack((row.flatten(), col.flatten()), dim=-1)
     frequencies = 10000 ** (-torch.arange(0, HEAD_DIM // 2, 2, device=device, dtype=torch.float32) / (HEAD_DIM // 2))
@@ -60,6 +63,8 @@ def _rotate(value, rotary):
 
 
 class HDiTPlusAttention(nn.Module):
+    _fuse_partitions = True
+
     def __init__(self, width, context_width=None):
         super().__init__()
         self.to_q = nn.Linear(width, width, bias=False)
@@ -72,26 +77,61 @@ class HDiTPlusAttention(nn.Module):
     def _heads(self, value):
         return value.unflatten(-1, (-1, HEAD_DIM)).transpose(1, 2)
 
+    def _project(self, hidden, context, value_context, rotary, window, metal):
+        v = self._heads(self.to_v(context if value_context is None else value_context))
+        q = self.to_q(hidden)
+        k = self.to_k(context) if metal else None
+        if k is not None and mps_window.can_fuse_qk(q, k, v, self.q_norm, self.k_norm, rotary):
+            q, k = mps_window.mps_prepare_qk(
+                q, k, self.q_norm.weight, self.k_norm.weight, rotary, windowed=window is not None
+            )
+        else:
+            q = self.q_norm(self._heads(q)).to(v.dtype)
+            if k is None:
+                k = self.to_k(context)
+            k = self.k_norm(self._heads(k)).to(v.dtype)
+            if rotary is not None:
+                q, k = _rotate(q, rotary), _rotate(k, rotary)
+        return q, k, v
+
     def forward(
         self, hidden, context, *, value_context=None, rotary=None, mask=None, grid=None, window=None, exclusive=False
     ):
-        v = self._heads(self.to_v(context if value_context is None else value_context))
-        q = self.q_norm(self._heads(self.to_q(hidden))).to(v.dtype)
-        k = self.k_norm(self._heads(self.to_k(context))).to(v.dtype)
-        if rotary is not None:
-            q, k = _rotate(q, rotary), _rotate(k, rotary)
+        metal = hidden.device.type == "mps" and not torch.is_grad_enabled()
+        projected, dense = None, False
+        if metal:
+            projected, dense = mps.project_attention(self, hidden, context, value_context, rotary, window, mask, exclusive)
+        if projected is not None:
+            q, k, v = projected
+            if window is not None and not exclusive:
+                result = mps_window.project_window(q, k, v, grid, window, self.to_out)
+                if result is not None:
+                    return result
+        else:
+            q, k, v = self._project(hidden, context, value_context, rotary, window, metal)
         if window is not None:
             kernel_dtype = v.dtype if v.dtype in (torch.float16, torch.bfloat16) else torch.bfloat16
-            output = neighborhood_attention(
-                q.to(kernel_dtype), k.to(kernel_dtype), v.to(kernel_dtype), spatial_shape=grid, window_size=window
-            ).to(v.dtype)
+            if metal:
+                output = mps_window.mps_window_attention(
+                    q.to(kernel_dtype), k.to(kernel_dtype), v, spatial_shape=grid, window_size=window
+                )
+            else:
+                output = neighborhood_attention(
+                    q.to(kernel_dtype), k.to(kernel_dtype), v.to(kernel_dtype), spatial_shape=grid, window_size=window
+                ).to(v.dtype)
+        elif projected is not None and dense:
+            attend = mps_sdpa.dense_attention if self._fuse_partitions else mps_sdpa.split_attention
+            output = attend(q, k, v, mask)
         else:
             output = F.scaled_dot_product_attention(q, k, v, attn_mask=mask, scale=HEAD_DIM**-0.5)
         if exclusive:
             direction = F.normalize(v.float(), dim=-1, eps=1e-6)
             projected = output.float() - (output.float() * direction).sum(dim=-1, keepdim=True) * direction
             output = projected.to(output.dtype)
-        return self.to_out(output.transpose(1, 2).flatten(2))
+        merged = output.transpose(1, 2).flatten(2)
+        if metal and mps_block.can_use_matmul(self.to_out, merged):
+            return merged @ self.to_out.weight.t()
+        return self.to_out(merged)
 
 
 class DepthResidualMixer(nn.Module):
@@ -123,6 +163,9 @@ class HDiTPlusBlock(nn.Module):
         self.attention = HDiTPlusAttention(width)
         self.text_norm = nn.RMSNorm(width) if text_width is not None else None
         self.text_attention = HDiTPlusAttention(width, text_width) if text_width is not None else None
+        if self.depth_mixer is not None and self.text_attention is not None:
+            # Depth mixing already supplies distinct Q/K/V for image attention.
+            self.text_attention._fuse_partitions = False
         self.mlp_norm = nn.RMSNorm(width)
         self.mlp_modulation = nn.Linear(time_width, width, bias=False)
         self.mlp_in = nn.Linear(width, 6 * width, bias=False)
@@ -137,6 +180,9 @@ class HDiTPlusBlock(nn.Module):
         return 1 + projection(time)[:, None]
 
     def forward(self, hidden, time, rotary, grid, context=None, mask=None, history=(), exclusive=False):
+        if mps.fp32_inference(hidden) and self.depth_mixer is None and not isinstance(time, tuple):
+            return mps.block_forward(self, hidden, time, rotary, grid, context, mask, exclusive, HDiTPlusAttention)
+
         scale = self._scale(self.attention_modulation, time)
         if self.depth_mixer is None:
             query = key = value = self.attention_norm(hidden) * scale
@@ -332,6 +378,10 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
         set_base_shapes(self, base, delta=delta, rescale_params=rescale_params)
 
     def _context(self, hidden, siglip, siglip_mask, umt5, umt5_mask):
+        if mps.fp32_inference(hidden) and not self.config.deep_cross_attention:
+            packed = mps_window.project_context(self, hidden, siglip, siglip_mask, umt5, umt5_mask)
+            if packed is not None:
+                return packed
         streams, masks = [], []
         for embeddings, mask, projection in (
             (siglip, siglip_mask, self.siglip_proj),

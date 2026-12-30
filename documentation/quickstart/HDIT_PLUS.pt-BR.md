@@ -6,7 +6,7 @@ O objetivo foi abrir um caminho para treinar um gerador por texto do zero com um
 
 ## Modelo e treinamento
 
-- **Flow matching em RGB.** O denoiser recebe patches RGB ruidosos e estima o RGB limpo. No treinamento, o SimpleTuner converte a estimativa em velocidade para calcular a perda de flow matching. O amostrador Euler do Skrample usa diretamente a previsão de RGB limpo após o guidance, nos níveis de ruído definidos pelo deslocamento do cronograma. Os estágios finos usam patches de 4×4 e atenção de vizinhança KohakuFA-CuTe. A fusão de 2×2 reduz a contagem de tokens no gargalo a um quarto. Use dimensões divisíveis por 8.
+- **Flow matching em RGB.** O denoiser recebe patches RGB ruidosos e estima o RGB limpo. No treinamento, o SimpleTuner converte a estimativa em velocidade para calcular a perda de flow matching. O amostrador Euler do Skrample usa diretamente a previsão de RGB limpo após o guidance, nos níveis de ruído definidos pelo deslocamento do cronograma. Os estágios finos usam patches de 4×4 e atenção de vizinhança. A fusão de 2×2 reduz a contagem de tokens no gargalo a um quarto. Use dimensões divisíveis por 8.
 - **Dois codificadores de texto congelados.** SigLIP 2 So400m Long e UMT5 Base oferecem até 256 e 512 tokens. As variantes atuais projetam separadamente as ativações mascaradas da penúltima camada, concatenam os tokens e usam atenção cruzada em todos os blocos. Em legendas JSON, SigLIP recebe `high_level_description` e UMT5 recebe um objeto JSON que cabe em 512 tokens. O treinamento pode omitir um dos fluxos. A variante `256px` usa dropout da legenda inteira para CFG. [SigLIP Long](https://huggingface.co/fancyfeast/so400m-long) · [UMT5 Base](https://huggingface.co/google/umt5-base)
 - **Loops no gargalo.** `hdit_coarse_loops: 2` executa os mesmos pesos duas vezes. O decodificador compartilhado supervisiona cada passagem durante o treinamento. A amostragem decodifica a última. Os loops acrescentam computação com a mesma contagem de parâmetros. [Looped Diffusion Transformer](https://arxiv.org/abs/2609.40305)
 - **iREPA.** Um projetor alinha espacialmente os recursos de um bloco central com os recursos de RGB limpo extraídos pelo DINOv2 congelado. [Artigo do iREPA](https://arxiv.org/abs/2512.10794) · [Guia](../experimental/IREPA.md)
@@ -26,6 +26,8 @@ from simpletuner.helpers.models.hdit_plus.transformer import HDiTPlusTransformer
 repo = "SimpleTuner/hdit-plus-512px-moe-10e"
 denoiser = HDiTPlusTransformer2DModel.from_pretrained(repo, subfolder="transformer_ema", torch_dtype=torch.bfloat16)
 ```
+
+**Inferência em Macs com Apple silicon.** Use `denoiser.eval().to("mps")`, mova os tensores de entrada para `"mps"` e chame o modelo dentro de `torch.inference_mode()` ou `torch.no_grad()`. O HDiT+ usa Metal para a atenção local e combina operações adicionais em tensores FP32 com dimensões compatíveis. O treinamento ainda requer CUDA e KohakuFA-CuTe.
 
 ## Iniciar o treinamento completo
 

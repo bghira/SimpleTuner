@@ -6,7 +6,7 @@ HDiT+ は、テキストからピクセル空間で画像を生成するオー�
 
 ## モデルと学習
 
-- **RGB フローマッチング。** ノイズを加えたパッチからクリーンな RGB を予測します。学習時はこの予測を速度に変換してフローマッチング損失を計算します。推論時は Skrample の Euler サンプラーが、シフトしたノイズスケジュール上でガイダンス適用後の RGB 予測を直接使います。細かい段は 4×4 パッチと KohakuFA-CuTe の近傍アテンションを使います。2×2 トークンの結合でボトルネックのトークン数を 4 分の 1 にします。縦横は 8 の倍数にします。
+- **RGB フローマッチング。** ノイズを加えたパッチからクリーンな RGB を予測します。学習時はこの予測を速度に変換してフローマッチング損失を計算します。推論時は Skrample の Euler サンプラーが、シフトしたノイズスケジュール上でガイダンス適用後の RGB 予測を直接使います。細かい段は 4×4 パッチと近傍アテンションを使います。2×2 トークンの結合でボトルネックのトークン数を 4 分の 1 にします。縦横は 8 の倍数にします。
 - **2 系統のテキスト条件。** 凍結した SigLIP 2 So400m Long と UMT5 Base はそれぞれ最大 256、512 トークンを扱います。現在の構成では、最終層の一つ前の特徴を別々に射影し、マスクを保って結合したトークンに各ブロックでクロスアテンションを適用します。JSON キャプションでは SigLIP に `high_level_description`、UMT5 に 512 トークン以内に収めた JSON オブジェクトを渡します。学習時は片方のストリームを省くことがあり、`256px` では CFG 用にキャプション全体もドロップします。[SigLIP Long](https://huggingface.co/fancyfeast/so400m-long) · [UMT5 Base](https://huggingface.co/google/umt5-base)
 - **ボトルネックのループ。** `hdit_coarse_loops: 2` は同じ重みを 2 回使います。学習では共有デコーダで各パスを監督し、生成では最後のパスをデコードします。パラメータ数を維持したまま計算量が増えます。[Looped Diffusion Transformer](https://arxiv.org/abs/2609.40305)
 - **iREPA。** 粗い段のブロック特徴を射影し、凍結した DINOv2 がクリーン RGB から抽出した特徴と空間的に揃えます。[iREPA 論文](https://arxiv.org/abs/2512.10794) · [ガイド](../experimental/IREPA.md)
@@ -26,6 +26,8 @@ from simpletuner.helpers.models.hdit_plus.transformer import HDiTPlusTransformer
 repo = "SimpleTuner/hdit-plus-512px-moe-10e"
 denoiser = HDiTPlusTransformer2DModel.from_pretrained(repo, subfolder="transformer_ema", torch_dtype=torch.bfloat16)
 ```
+
+**Apple シリコンでの推論。** `denoiser.eval().to("mps")` を実行し、入力テンソルも `"mps"` に移してから、`torch.inference_mode()` または `torch.no_grad()` の中でデノイザを呼び出します。HDiT+ は局所アテンションに Metal を使い、対応する形状の FP32 テンソルでは他の演算も融合します。学習には引き続き CUDA と KohakuFA-CuTe が必要です。
 
 ## モデル全体を学習する
 
