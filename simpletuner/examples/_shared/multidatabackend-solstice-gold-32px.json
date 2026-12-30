@@ -1,0 +1,23 @@
+[
+  {
+    "id": "solstice-gold",
+    "type": "huggingface",
+    "dataset_name": "ThalisAI/solstice-gold-lora-dataset",
+    "metadata_backend": "huggingface",
+    "caption_strategy": "huggingface",
+    "huggingface": {
+      "caption_column": "text"
+    },
+    "crop": false,
+    "resolution": 32,
+    "resolution_type": "pixel",
+    "minimum_image_size": 32
+  },
+  {
+    "id": "alt-embed-cache",
+    "dataset_type": "text_embeds",
+    "default": true,
+    "type": "local",
+    "cache_dir": "cache/text/{model_family}"
+  }
+]
