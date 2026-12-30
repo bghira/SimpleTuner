@@ -910,6 +910,8 @@ A lot of settings are instead set through the [dataloader config](DATALOADER.md)
 
 `validation_step_interval` (alias: `validation_steps`) runs validation every N training steps (default: `100`). Set `validation_epoch_interval` to schedule by finished epochs as well. Set `validation_disable: true` to skip generation. Use `validation_prompt` for a fixed prompt and `num_validation_images` for the number of samples per prompt (default: `1`).
 
+In the WebUI, **Settings → Configuration → Validation steps to keep** (`validation_history_steps`) controls how many completed steps **Training Events** keeps in memory across all jobs. The default is 32 steps. Administrators can choose 1–500, with a shared cap of 500 output events. This setting leaves the validation schedule and saved files unchanged.
+
 #### Pipeline options per prompt
 
 In a `user_prompt_library` JSON file, add `pipeline_options` to an entry or expand **Pipeline options** in the prompt editor. During built-in validation and checkpoint inference, SimpleTuner unpacks this object as keyword arguments to the pipeline. The second prompt below uses `guidance_scale=4` and `num_inference_steps=30`. The first keeps the run defaults.

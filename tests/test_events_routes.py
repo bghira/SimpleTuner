@@ -176,13 +176,23 @@ class ValidationReplayTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(HTTPException) as error:
                 await validation_media(request, event.index, kind, index, _user=None)
             self.assertEqual(error.exception.status_code, 404)
-        callbacks.handle_incoming({"type": "notification", "message": "Evict the first event"})
+        for step in range(5):
+            callbacks.handle_incoming({"type": "training.status", "progress": {"step": step}}, record_only=True)
+        original = await validation_media(request, event.index, "image", 1, _user=None)
+        self.assertEqual(original.body, buffer.getvalue())
+        callbacks.set_validation_history_steps(1)
+        callbacks.handle_incoming({"type": "training.validation", "step": 1, "message": "Next", "images": [encoded]})
         with self.assertRaises(HTTPException) as error:
             await validation_media(request, event.index, "image", 1, _user=None)
         self.assertEqual(error.exception.status_code, 404)
 
     async def test_only_visible_worker_validation_is_replayed_and_attributed(self):
-        from simpletuner.simpletuner_sdk.server.routes.events import events_stream, validation_media
+        from simpletuner.simpletuner_sdk.server.routes.events import (
+            broadcast,
+            events_stream,
+            get_recent_events,
+            validation_media,
+        )
 
         callbacks = CallbackService(EventStore())
         for job_id in ("mine", "other", "deleted"):
@@ -225,8 +235,17 @@ class ValidationReplayTests(unittest.IsolatedAsyncioTestCase):
                     async for item in stream:
                         if item.get("event") == "callback:validation":
                             validations.append(json.loads(item["data"]))
-                        if item.get("id") == marker.id:
+                        if item.get("event") == "message" and json.loads(item["data"])["type"] == "validation.history":
+                            self.assertEqual(json.loads(item["data"])["ids"], [validations[0]["validation_id"]])
                             break
+
+            polled = json.loads((await broadcast(request, last_event_index=-1, _user=user)).body)
+            self.assertEqual([event["id"] for event in polled["events"]], ["0", marker.id])
+            self.assertEqual(polled["next_index"], marker.index)
+            recent = (await get_recent_events(request, _user=user)).body
+            self.assertIn(b"mine", recent)
+            self.assertNotIn(b"other", recent)
+            self.assertNotIn(b"deleted", recent)
 
             original = await validation_media(request, 0, "image", 1, _user=user)
             self.assertEqual(original.body, b"image")

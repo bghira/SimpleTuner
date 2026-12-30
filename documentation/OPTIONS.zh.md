@@ -888,6 +888,8 @@ TRAINING_DYNAMO_BACKEND=inductor
 
 `validation_step_interval`（别名为 `validation_steps`）指定每训练 N 步运行一次验证（默认 `100`）。也可通过 `validation_epoch_interval` 按已完成的轮次调度。设置 `validation_disable: true` 跳过样本生成。通过 `validation_prompt` 使用固定提示词，通过 `num_validation_images` 指定每个提示词的样本数量（默认 `1`）。
 
+在 WebUI 中，**Settings → Configuration → Validation steps to keep**（`validation_history_steps`）控制 **Training Events** 在内存中为所有作业合计保留多少个已完成的验证步。默认保留 32 步。管理员可设置为 1 到 500 步，所有作业共用 500 条输出事件的上限。此设置不会改变验证计划或已保存的文件。
+
 #### 为每个提示词设置管线选项
 
 在 `user_prompt_library` 的 JSON 文件中为条目添加 `pipeline_options`，或在提示词编辑器中展开 **Pipeline options**。在内置验证和检查点推理时，SimpleTuner 会将该对象的每个键值对作为关键字参数传给管线。下例中，第二个提示词使用 `guidance_scale=4` 和 `num_inference_steps=30`，第一个提示词沿用本次训练的默认值。

@@ -38,3 +38,28 @@ test('scrubbing validation steps cancels pending originals and ignores their lat
     expect(loading.style.display).toBe('none');
     lightbox.close();
 });
+
+test('a replayed sample stays unique when ordinary callback IDs roll over between connections', () => {
+    document.body.innerHTML = '<div id="eventList"></div>';
+    const listeners = {};
+    window.sseManager = { addEventListener: (type, fn) => { listeners[type] = fn; } };
+    window.eventHandler = {
+        wasCleared: () => false,
+        queueReplayedEvent: jest.fn(),
+        reconcileValidationHistory: jest.fn(),
+    };
+    jest.isolateModules(() => require('../../simpletuner/static/js/modules/event-renderer.js'));
+    const sample = {
+        type: 'training.validation', id: '0', validation_id: '0@first', is_replay: true,
+        message: 'Lake', data: { global_step: 10000 }, images: ['/samples/lake.png'],
+    };
+    listeners['callback:validation'](sample);
+    for (let id = 1; id <= 1100; ++id) listeners['callback:debug']({ id: String(id) });
+    listeners['callback:validation'](sample);
+    expect(window.eventHandler.queueReplayedEvent).toHaveBeenCalledTimes(1);
+    listeners['validation.history']({ ids: [] });
+    expect(window.eventHandler.reconcileValidationHistory).toHaveBeenCalledWith(new Set());
+    // A restarted server can reuse the same numeric index.
+    listeners['callback:validation']({ ...sample, validation_id: '0@second' });
+    expect(window.eventHandler.queueReplayedEvent).toHaveBeenCalledTimes(2);
+});

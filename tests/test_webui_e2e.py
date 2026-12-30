@@ -5195,6 +5195,78 @@ class TrainingEventsValidationGalleryTestCase(_ImagesEnabledBrowserMixin, WebUIT
 
         self.for_each_browser("validation_steps", scenario)
 
+    def test_validation_retention_updates_an_open_slider_and_replay(self):
+        def set_limit(steps):
+            requests.post(
+                f"{self.base_url}/api/webui/defaults/update", json={"validation_history_steps": steps}, timeout=10
+            ).raise_for_status()
+
+        def publish(step, width):
+            self._post_callback(
+                type="training.validation",
+                message="Validation: Lake",
+                step=step,
+                images=[self._sample_image((width, 240))],
+            )
+
+        self.addCleanup(set_limit, 32)
+        set_limit(3)
+        publish(10000, 400)
+        publish(11000, 440)
+        publish(12000, 480)
+
+        def scenario(driver, _):
+            wait = self._open_event_dock(driver)
+            tiles = (By.CSS_SELECTOR, "#eventList [data-validation-id] button")
+            wait.until(lambda d: len(d.find_elements(*tiles)) == 3)
+            for step in range(12001, 12006):
+                self._post_callback(type="training.status", step=step, message="Training")
+            # Simulate a stream of non-validation events filling the dock.
+            driver.execute_script(
+                """
+                eventHandler.historyLimit = 3;
+                for (let n = 0; n < 5; ++n) {
+                    EventRenderer.renderEvent('status', {message: 'Update ' + n, timestamp: new Date().toISOString()});
+                }
+                """
+            )
+            driver.find_elements(*tiles)[0].click()
+            slider = driver.find_element(By.CSS_SELECTOR, '#event-lightbox input[type="range"]')
+            original = (By.CSS_SELECTOR, "#event-lightbox img.loaded")
+
+            def check(width, maximum):
+                wait.until(
+                    lambda d: slider.get_attribute("max") == str(maximum)
+                    and d.find_element(*original).get_property("naturalWidth") == width
+                )
+                self.assertEqual(len(driver.find_elements(*tiles)), maximum + 1)
+
+            slider.send_keys(Keys.HOME)
+            check(400, 2)
+            set_limit(2)
+            check(440, 1)
+            publish(13000, 520)
+            check(480, 1)
+            slider.send_keys(Keys.END)
+            check(520, 1)
+            set_limit(1)
+            check(520, 0)
+            self.assertFalse(slider.is_enabled())
+            self.assertEqual(driver.switch_to.active_element, driver.find_element(By.CSS_SELECTOR, ".event-lightbox-close"))
+            wait = self._open_event_dock(driver)
+            tile = wait.until(EC.element_to_be_clickable(tiles))
+            self.assertEqual(
+                tile.find_element(By.XPATH, "ancestor::*[@data-global-step]").get_attribute("data-global-step"), "13000"
+            )
+            tile.click()
+            wait.until(lambda d: d.find_element(*original).get_property("naturalWidth") == 520)
+            self.assertEqual(len(driver.find_elements(*tiles)), 1)
+            self._post_callback(type="notification", reset_history=True, message="Reset")
+            wait.until(EC.invisibility_of_element_located((By.ID, "event-lightbox")))
+            self.assertFalse(driver.find_elements(*tiles))
+
+        self.for_each_browser("validation_retention", scenario)
+
     def test_step_slider_tracks_the_open_worker_and_dock_evictions(self):
         def scenario(driver, _):
             wait = self._open_event_dock(driver)

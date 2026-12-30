@@ -18,6 +18,16 @@
                x-ref="visibleJobs" x-model.number="settings.training_progress_visible_jobs" @input="markDirty()"
                aria-describedby="ui-progress-visible-jobs-help">
         <p id="ui-progress-visible-jobs-help" class="form-text">Scroll in Training Progress to see more jobs.</p>
+        <div x-show="!$store.cloudAuth.authStatus.inUse || $store.cloudAuth.isAdmin">
+            <label class="form-label" for="ui-validation-history-steps">Validation steps to keep</label>
+            <input id="ui-validation-history-steps" class="form-control" type="number" min="1" max="500" step="1" required
+                   x-ref="validationHistorySteps" x-model.number="settings.validation_history_steps" @input="markDirty()"
+                   aria-describedby="ui-validation-history-steps-help">
+            <p id="ui-validation-history-steps-help" class="form-text">
+                Training Events keeps up to 500 output events in memory across all jobs.
+                Saving a lower limit removes older steps from the slider. Files on disk stay intact.
+            </p>
+        </div>
         <div class="form-check">
             <input type="checkbox" class="form-check-input" id="ui-event-stream-toggle"
                    x-model="settings.event_stream_enabled" @change="markDirty()">

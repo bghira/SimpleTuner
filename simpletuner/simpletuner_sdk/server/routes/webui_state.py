@@ -11,9 +11,11 @@ from typing import Any, Dict, List, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
+from simpletuner.simpletuner_sdk.server.services.callback_service import get_default_callback_service
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.middleware import get_current_user
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.models import User
 from simpletuner.simpletuner_sdk.server.services.configs_service import CONFIGS_SERVICE, ConfigServiceError
+from simpletuner.simpletuner_sdk.server.services.event_store import MAX_VALIDATION_EVENTS
 from simpletuner.simpletuner_sdk.server.services.git_config_service import GIT_CONFIG_SERVICE
 from simpletuner.simpletuner_sdk.server.services.webui_state import (
     OnboardingStepState,
@@ -392,6 +394,7 @@ class DefaultsUpdate(BaseModel):
     active_config: Optional[str] = None
     theme: Optional[str] = None
     training_progress_visible_jobs: Optional[int] = Field(default=None, ge=1)
+    validation_history_steps: Optional[int] = Field(default=None, strict=True, ge=1, le=MAX_VALIDATION_EVENTS)
     event_polling_interval: Optional[int] = None
     event_stream_enabled: Optional[bool] = None
     auto_preserve_defaults: Optional[bool] = None
@@ -458,6 +461,10 @@ async def update_defaults(payload: DefaultsUpdate, _user: User = Depends(get_cur
             defaults.theme = theme if theme_service.is_valid_theme(theme) else "dark"
         if payload.training_progress_visible_jobs is not None:
             defaults.training_progress_visible_jobs = payload.training_progress_visible_jobs
+        if payload.validation_history_steps is not None:
+            if not _user.is_admin:
+                raise HTTPException(status_code=403, detail="Only administrators can change validation history.")
+            defaults.validation_history_steps = payload.validation_history_steps
         if payload.event_polling_interval is not None:
             try:
                 interval = int(payload.event_polling_interval)
@@ -557,6 +564,8 @@ async def update_defaults(payload: DefaultsUpdate, _user: User = Depends(get_cur
 
         # Save updated defaults
         store.save_defaults(defaults)
+        if payload.validation_history_steps is not None:
+            get_default_callback_service().set_validation_history_steps(defaults.validation_history_steps)
         try:
             GIT_CONFIG_SERVICE.reset_cache()
         except Exception as exc:  # pragma: no cover - best-effort cache bust

@@ -6,82 +6,114 @@ Provides shared storage for events in unified mode.
 import logging
 import threading
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from typing import Any, Dict, List, Optional
+
+from .callback_events import CallbackEvent
 
 logger = logging.getLogger("EventStore")
 
+DEFAULT_VALIDATION_HISTORY_STEPS = 32
+# Bound even a single step with many separately delivered prompts to the size of the event dock.
+MAX_VALIDATION_EVENTS = 500
+
 
 class EventStore:
-    """Thread-safe event storage with circular buffer."""
+    """Keep callbacks in arrival order with separate limits for progress and completed samples."""
 
-    def __init__(self, max_events: int = 1000):
+    def __init__(self, max_events: int = 1000, validation_history_steps: int = DEFAULT_VALIDATION_HISTORY_STEPS):
         self.max_events = max_events
-        self.events: deque = deque(maxlen=max_events)
+        self._events: dict[int, dict] = {}
+        self._ordinary: deque[int] = deque()
+        self._validation_steps: OrderedDict[tuple, deque[int]] = OrderedDict()
+        self.validation_history_steps = validation_history_steps
+        self.validation_revision = 0
         self.lock = threading.Lock()
         self.event_counter = 0
 
     def add_event(self, event: Dict[str, Any]) -> int:
-        """
-        Add an event to the store.
+        """Add a raw event from a direct dispatcher."""
+        index, _ = self.record(event, CallbackEvent.from_message(event.get("raw", event)))
+        return index
 
-        Args:
-            event: Event data to store
-
-        Returns:
-            Index of the added event
-        """
+    def record(self, event: dict, callback: CallbackEvent) -> tuple[int, list[int]]:
+        """Return the assigned index and any evictions so the typed cache follows the same policy."""
         with self.lock:
-            # Add timestamp if not present
-            if "timestamp" not in event:
-                event["timestamp"] = time.time()
-
-            # Add index
-            event["_index"] = self.event_counter
+            event.setdefault("timestamp", time.time())
+            index = self.event_counter
             self.event_counter += 1
+            event["_index"] = index
+            self._events[index] = event
+            if callback.has_validation_media:
+                step = callback.data.get("global_step")
+                if type(step) is int and step >= 0:
+                    key = (callback.job_id, str(callback.data.get("worker_id") or ""), step)
+                else:
+                    # Samples without a training step each occupy one slot.
+                    key = (index,)
+                self._validation_steps.setdefault(key, deque()).append(index)
+                self._validation_steps.move_to_end(key)
+                return index, self._prune_validations()
 
-            self.events.append(event)
-            return event["_index"]
+            self._ordinary.append(index)
+            if len(self._ordinary) > self.max_events:
+                oldest = self._ordinary.popleft()
+                del self._events[oldest]
+                return index, [oldest]
+            return index, []
+
+    def set_validation_history_steps(self, steps: int) -> list[int]:
+        """Apply a new retention limit immediately, including when training is idle."""
+        with self.lock:
+            self.validation_history_steps = steps
+            return self._prune_validations()
+
+    def _prune_validations(self) -> list[int]:
+        count = len(self._events) - len(self._ordinary)
+        expired = []
+        while len(self._validation_steps) > 1 and (
+            len(self._validation_steps) > self.validation_history_steps or count > MAX_VALIDATION_EVENTS
+        ):
+            _, indices = self._validation_steps.popitem(last=False)
+            expired.extend(indices)
+            count -= len(indices)
+        if count > MAX_VALIDATION_EVENTS:
+            # One exceptionally large step can fill the entire dock by itself.
+            remaining = next(iter(self._validation_steps.values()))
+            expired.extend(remaining.popleft() for _ in range(count - MAX_VALIDATION_EVENTS))
+        if expired:
+            for index in expired:
+                del self._events[index]
+            self.validation_revision += 1
+        return expired
 
     def get_events_since(self, since_index: int) -> List[Dict[str, Any]]:
-        """
-        Get all events since a given index.
-
-        Args:
-            since_index: Index to get events after
-
-        Returns:
-            List of events after the given index
-        """
-        # Snapshot events while holding lock, filter without lock to reduce contention
+        """Get all events after a given index."""
         with self.lock:
-            snapshot = list(self.events)
-
-        # Filter without holding lock
-        return [event for event in snapshot if event.get("_index", -1) > since_index]
+            return [event for index, event in self._events.items() if index > since_index]
 
     def get_all_events(self) -> List[Dict[str, Any]]:
         """Get all stored events."""
         with self.lock:
-            return list(self.events)
+            return list(self._events.values())
 
     def clear(self):
-        """Clear all stored events."""
+        """Clear both histories without reusing indices in previously issued media URLs."""
         with self.lock:
-            self.events.clear()
-            # Don't reset counter to preserve ordering
+            self._events.clear()
+            self._ordinary.clear()
+            self._validation_steps.clear()
+            self.validation_revision += 1
 
     def get_latest_event(self) -> Optional[Dict[str, Any]]:
         """Get the most recent event."""
         with self.lock:
-            if self.events:
-                return self.events[-1]
-            return None
+            return next(reversed(self._events.values()), None)
 
     def get_event_count(self) -> int:
         """Get the number of stored events."""
         with self.lock:
-            return len(self.events)
+            return len(self._events)
 
 
 # Global default store for standalone mode
@@ -97,7 +129,10 @@ def get_default_store() -> EventStore:
     with _store_lock:
         if _default_store is None:
             max_events = int(os.environ.get("SIMPLETUNER_EVENT_BUFFER_SIZE", "1000"))
-            _default_store = EventStore(max_events=max_events)
+            from .webui_state import WebUIStateStore
+
+            defaults = WebUIStateStore().load_defaults()
+            _default_store = EventStore(max_events=max_events, validation_history_steps=defaults.validation_history_steps)
         return _default_store
 
 

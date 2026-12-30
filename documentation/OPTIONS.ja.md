@@ -886,6 +886,8 @@ Webshart のネイティブサンプラーで `round-robin` を使うと、短�
 
 `validation_step_interval`（別名 `validation_steps`）で N 学習ステップごとに検証を実行します（既定値 `100`）。完了したエポック数でも実行する場合は `validation_epoch_interval` を指定します。`validation_disable: true` でサンプルの生成を省略します。固定プロンプトは `validation_prompt`、プロンプトあたりの生成数は `num_validation_images`（既定値 `1`）で指定します。
 
+WebUI の **Settings → Configuration → Validation steps to keep**（`validation_history_steps`）では、**Training Events** が全ジョブを通じてメモリに保持する検証済みステップ数を指定します。既定値は 32 です。管理者は 1～500 の範囲で選択できます。出力イベントの上限は全体で 500 件です。この設定を変更しても検証の頻度や保存済みファイルには影響しません。
+
 #### プロンプトごとのパイプライン設定
 
 `user_prompt_library` の JSON ファイルで各項目に `pipeline_options` を追加するか、プロンプトエディターで **Pipeline options** を開きます。組み込みの検証やチェックポイントからの推論では、SimpleTuner がこのオブジェクトをキーワード引数として展開し、パイプラインに渡します。次の例では 2 番目のプロンプトに `guidance_scale=4` と `num_inference_steps=30` を使い、最初のプロンプトには学習時の既定値を使います。
