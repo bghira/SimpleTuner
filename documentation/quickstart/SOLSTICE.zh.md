@@ -48,7 +48,8 @@ simpletuner train example=solstice/62m/default/peft-lora
 - LoRA 覆盖 transformer 块的所有注意力层和前馈层。如需减少训练层，请设置 `peft_lora_target_modules`。
 - 与基础模型的训练相同，每个批次的一半使用自条件，且损失对精灵图轮廓的权重高于透明背景。
 - 梯度检查点已关闭，因为模型很小，不需要它。
-- 验证使用 Heun 方法。30 步、引导值 4 与基础模型的参考设置一致。 请将 `disable_benchmark` 设为 `true`：与基础模型对比图中的标签会遮住这么小的图像。
+- 验证使用 Heun 方法。30 步、引导值 4 与基础模型的参考设置一致。请将 `disable_benchmark` 设为 `true`：与基础模型对比图中的标签会遮住这么小的图像。
+- 训练仅使用 T5Gemma 文本编码器。在较小的 [Solstice Prism](https://huggingface.co/ThalisAI/solstice-prism-60m-t5gemma2b) 文本编码器下，具名角色和部分风格的 LoRA 效果可能变弱或消失。Solstice 仓库中的训练脚本会混合使用多种编码器来避免这一问题。
 
 ## 输出
 

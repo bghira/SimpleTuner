@@ -49,6 +49,7 @@ As legendas e os prompts de validação recebem automaticamente o prefixo `pixel
 - Metade de cada lote usa autocondicionamento, e a perda dá mais peso ao contorno do sprite do que ao fundo transparente, como no treinamento do modelo base.
 - O gradient checkpointing fica desativado, porque o modelo é pequeno demais para precisar dele.
 - A validação usa o método de Heun. 30 passos com orientação 4 equivalem às configurações de referência do modelo base. Defina `disable_benchmark` como `true`: os rótulos da comparação com o modelo base cobrem imagens tão pequenas.
+- O treinamento usa apenas o codificador de texto T5Gemma. LoRAs de personagens com nome e de alguns estilos podem ficar fracas, ou não ter efeito, com os codificadores de texto [Solstice Prism](https://huggingface.co/ThalisAI/solstice-prism-60m-t5gemma2b), que são menores. O treinador do repositório do Solstice mistura os codificadores para evitar isso.
 
 ## Saída
 

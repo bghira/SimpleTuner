@@ -49,6 +49,7 @@ Las descripciones y los prompts de validación reciben automáticamente el prefi
 - La mitad de cada lote usa autocondicionamiento, y la pérdida da más peso al contorno del sprite que al fondo transparente, como en el entrenamiento del modelo base.
 - El gradient checkpointing está desactivado, porque el modelo es demasiado pequeño para necesitarlo.
 - La validación usa el método de Heun. 30 pasos con una guía de 4 equivalen a los ajustes de referencia del modelo base. Establece `disable_benchmark` en `true`: las etiquetas de la comparación con el modelo base tapan imágenes tan pequeñas.
+- El entrenamiento usa solo el codificador de texto T5Gemma. Las LoRA de personajes con nombre y de algunos estilos pueden quedar débiles, o no tener efecto, con los codificadores de texto [Solstice Prism](https://huggingface.co/ThalisAI/solstice-prism-60m-t5gemma2b), más pequeños. El entrenador del repositorio de Solstice mezcla los codificadores para evitarlo.
 
 ## Resultado
 

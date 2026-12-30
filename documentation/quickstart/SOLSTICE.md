@@ -49,6 +49,7 @@ Captions and validation prompts get the prefix `pixel art, 32px, ` automatically
 - Half of each batch is self-conditioned, and the loss weighs the outline of a sprite more than its transparent background, as in the base model's training.
 - Gradient checkpointing is off, because the model is too small to need it.
 - Validation uses Heun's method. 30 steps with a guidance of 4 match the base model's reference settings. Set `disable_benchmark` to `true`: the labels of the comparison with the base model cover images this small.
+- Training uses the T5Gemma text encoder only. LoRAs of named characters and of some styles can come out weak, or have no effect, with the smaller [Solstice Prism](https://huggingface.co/ThalisAI/solstice-prism-60m-t5gemma2b) text encoders. The trainer in the Solstice repository mixes the encoders to avoid this.
 
 ## Output
 
