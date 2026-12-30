@@ -58,6 +58,7 @@ class Solstice(ImageModelFoundation):
     PIPELINE_CLASSES = {PipelineTypes.TEXT2IMG: SolsticePipeline}
     AUTOENCODER_CLASS = None
     LOADS_ALPHA_CHANNEL = True
+    PIXEL_PREVIEW_INPUTS = {SolsticePipeline: "pred_original_sample"}
     LATENT_CHANNEL_COUNT = 4
     VAE_SCALE_FACTOR = 1
     SUPPORTS_LORA = True

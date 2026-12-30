@@ -221,6 +221,54 @@ class SolsticePipelineTests(unittest.TestCase):
         self.assertLessEqual(set(images[..., 3].flatten().tolist()), {0.0, 1.0})
         self.assertEqual(calls, [1.0, 0.5, 0.5, 0.5, 0.5])
 
+    def test_pipeline_rejects_mismatched_conditioning_batches(self):
+        pipeline = SolsticePipeline(tiny_transformer().eval(), FlowMatchEulerDiscreteScheduler())
+        states, mask, pooled = text_conditioning(2)
+
+        def run(count):
+            negative_states, negative_mask, negative_pooled = text_conditioning(count)
+            return pipeline(
+                prompt_embeds=states,
+                prompt_attention_mask=mask,
+                pooled_prompt_embeds=pooled,
+                negative_prompt_embeds=negative_states,
+                negative_prompt_attention_mask=negative_mask,
+                negative_pooled_prompt_embeds=negative_pooled,
+                num_inference_steps=1,
+                num_images_per_prompt=2,
+                output_type="np",
+            ).images
+
+        for count in (1, 2):
+            self.assertEqual(run(count).shape, (4, 32, 32, 4))
+        for count in (3, 4, 8):
+            with self.assertRaisesRegex(ValueError, "Conditioning batch sizes"):
+                run(count)
+
+    def test_pipeline_streams_rgb_previews(self):
+        pipeline = SolsticePipeline(tiny_transformer().eval(), FlowMatchEulerDiscreteScheduler())
+        states, mask, pooled = text_conditioning(1)
+        previews = []
+
+        def callback(pipe, step, timestep, tensors):
+            previews.append((step, tensors["pred_original_sample"]))
+            return tensors
+
+        name = Solstice.PIXEL_PREVIEW_INPUTS[SolsticePipeline]
+        pipeline(
+            prompt_embeds=states,
+            prompt_attention_mask=mask,
+            pooled_prompt_embeds=pooled,
+            guidance_scale=1,
+            num_inference_steps=2,
+            callback_on_step_end=callback,
+            callback_on_step_end_tensor_inputs=[name],
+        )
+        self.assertEqual([step for step, _ in previews], [0, 1])
+        for _, preview in previews:
+            self.assertEqual(preview.shape, (1, 3, 32, 32))
+            self.assertLessEqual(preview.abs().max().item(), 1)
+
     def test_pipeline_rejects_other_sizes(self):
         pipeline = SolsticePipeline(tiny_transformer(), FlowMatchEulerDiscreteScheduler())
         with self.assertRaisesRegex(ValueError, "64x64"):
