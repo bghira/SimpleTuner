@@ -48,7 +48,7 @@ As legendas e os prompts de validação recebem automaticamente o prefixo `pixel
 - A LoRA cobre todas as camadas de atenção e feed-forward dos blocos do transformer. Defina `peft_lora_target_modules` para treinar menos.
 - Metade de cada lote usa autocondicionamento, e a perda dá mais peso ao contorno do sprite do que ao fundo transparente, como no treinamento do modelo base.
 - O gradient checkpointing fica desativado, porque o modelo é pequeno demais para precisar dele.
-- A validação usa o método de Heun. 30 passos com orientação 4 equivalem às configurações de referência do modelo base.
+- A validação usa o método de Heun. 30 passos com orientação 4 equivalem às configurações de referência do modelo base. Defina `disable_benchmark` como `true`: os rótulos da comparação com o modelo base cobrem imagens tão pequenas.
 
 ## Saída
 

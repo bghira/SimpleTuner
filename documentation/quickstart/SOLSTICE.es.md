@@ -48,7 +48,7 @@ Las descripciones y los prompts de validación reciben automáticamente el prefi
 - La LoRA cubre todas las capas de atención y feed-forward de los bloques del transformer. Define `peft_lora_target_modules` para entrenar menos.
 - La mitad de cada lote usa autocondicionamiento, y la pérdida da más peso al contorno del sprite que al fondo transparente, como en el entrenamiento del modelo base.
 - El gradient checkpointing está desactivado, porque el modelo es demasiado pequeño para necesitarlo.
-- La validación usa el método de Heun. 30 pasos con una guía de 4 equivalen a los ajustes de referencia del modelo base.
+- La validación usa el método de Heun. 30 pasos con una guía de 4 equivalen a los ajustes de referencia del modelo base. Establece `disable_benchmark` en `true`: las etiquetas de la comparación con el modelo base tapan imágenes tan pequeñas.
 
 ## Resultado
 

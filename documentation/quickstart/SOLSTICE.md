@@ -48,7 +48,7 @@ Captions and validation prompts get the prefix `pixel art, 32px, ` automatically
 - The LoRA covers all attention and feed-forward layers of the transformer blocks. Set `peft_lora_target_modules` to train fewer.
 - Half of each batch is self-conditioned, and the loss weighs the outline of a sprite more than its transparent background, as in the base model's training.
 - Gradient checkpointing is off, because the model is too small to need it.
-- Validation uses Heun's method. 30 steps with a guidance of 4 match the base model's reference settings.
+- Validation uses Heun's method. 30 steps with a guidance of 4 match the base model's reference settings. Set `disable_benchmark` to `true`: the labels of the comparison with the base model cover images this small.
 
 ## Output
 
