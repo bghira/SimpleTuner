@@ -357,6 +357,12 @@ The validation notification shows completed prompts, the total and the overall p
 
 [![Training Events filtered to studio-gpu during validation](screenshots/training-events-worker.png)](screenshots/training-events-worker.png)
 
+Open a completed validation image in **Training Events**. The arrows cycle through outputs at that training step. Drag the **Step** slider to compare steps still in the dock for the same run and worker. The viewer keeps the same prompt and output number when available. New steps appear without changing the image you’re viewing.
+
+To change the history length, open **Settings → Configuration → Training progress** and set **Validation steps to keep**. The server keeps the latest 32 steps across all jobs by default. Multiple prompts from the same job, worker and step count as one step. The server holds at most 500 output events, so runs with many prompts may show fewer steps.
+
+Saving a lower limit removes older samples from open sliders immediately. If the current step expires, the viewer moves to another available step in that run or closes. Restarting the server clears this in-memory history. Files saved on disk remain available.
+
 To inspect saved images, open the checkpoint’s [validation gallery](#model-validations). From a terminal, `simpletuner monitor JOB_ID` shows the job’s logs, validation outputs and dataset configuration.
 
 ### Shut down the server

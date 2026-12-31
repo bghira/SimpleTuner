@@ -6,6 +6,7 @@ from os import environ
 from diffusers.utils import is_wandb_available
 from torch.version import cuda as cuda_version
 
+from simpletuner.helpers.models.qwen4 import QWEN4_FAMILIES
 from simpletuner.helpers.training.attention_backend import AttentionBackendMode
 from simpletuner.helpers.training.gradient_checkpointing_interval import supports_activation_prefetch
 from simpletuner.helpers.training.multi_process import _get_rank as get_rank
@@ -205,7 +206,7 @@ def safety_check(args, accelerator):
         "moss_image",
         "pixart",
         "minimaxh3",
-        "qwen4",
+        *QWEN4_FAMILIES,
         "qwen_image",
         "sanavideo",
         "stable_cascade",
@@ -244,7 +245,7 @@ def safety_check(args, accelerator):
         "moss_image",
         "minimaxh3",
         "pixart",
-        "qwen4",
+        *QWEN4_FAMILIES,
         "qwen_image",
         "sana",
         "sanavideo",

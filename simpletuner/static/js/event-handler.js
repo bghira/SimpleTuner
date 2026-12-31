@@ -507,6 +507,18 @@ class EventHandler {
         item.remove();
     }
 
+    reconcileValidationHistory(retained) {
+        const keep = item => !item.dataset.validationId || retained.has(item.dataset.validationId);
+        this.pendingReplay = this.pendingReplay.filter(keep);
+        let changed = false;
+        for (const item of this.eventList.querySelectorAll('[data-validation-id]')) {
+            if (keep(item)) continue;
+            this.removeEventItem(item);
+            changed = true;
+        }
+        if (changed) this.applyEventFilters();
+    }
+
     addEventItems(items) {
         // Flush older replay rows before any interleaved live events to preserve stream order.
         if (this.pendingReplay.length) {
@@ -520,18 +532,24 @@ class EventHandler {
             this.eventList.replaceChildren();
             this.eventList.dataset.hydrated = 'true';
         }
-        const newest = items.slice(-this.historyLimit).reverse();
+        const newest = items.slice().reverse();
         for (const item of newest) {
             for (const media of item.querySelectorAll('[data-preview-src]')) this.previewObserver.observe(media);
         }
         this.eventList.prepend(...newest);
-        while (this.eventList.childElementCount > this.historyLimit) {
-            this.removeEventItem(this.eventList.lastElementChild);
+        const isValidation = item => item.classList.contains('event-item-validation-media');
+        let validationChanged = newest.some(isValidation);
+        // Keep the same separate windows as the server. A burst of logs must not crowd out samples.
+        if (this.eventList.childElementCount > this.historyLimit) {
+            let events = 0, samples = 0;
+            for (const item of Array.from(this.eventList.children)) {
+                const position = item.dataset.validationId ? ++samples : ++events;
+                if (position <= this.historyLimit) continue;
+                validationChanged ||= isValidation(item);
+                this.removeEventItem(item);
+            }
         }
-        this.applyEventFilters();
-        if (newest.some(item => item.classList.contains('event-item-validation-media'))) {
-            window.eventLightbox?.onValidationAdded();
-        }
+        this.applyEventFilters({ validationChanged });
 
         if (nearTop) this.eventList.scrollTop = 0;
     }
@@ -944,7 +962,7 @@ class EventHandler {
         }
     }
 
-    applyEventFilters({ resetPage = false } = {}) {
+    applyEventFilters({ resetPage = false, validationChanged = true } = {}) {
         const list = this.eventList;
         if (!list) return;
 
@@ -956,7 +974,8 @@ class EventHandler {
             return (worker === 'all' || source === worker) && this.matchesSeverityFilter(item.dataset.severity);
         });
 
-        if (resetPage || worker !== this.activeWorkerFilter) {
+        const workerChanged = worker !== this.activeWorkerFilter;
+        if (resetPage || workerChanged) {
             this.eventDisplayLimit = this.eventPageSize;
             list.scrollTop = 0;
         } else if (this.eventDisplayLimit > this.eventPageSize || list.scrollTop > 5) {
@@ -975,6 +994,7 @@ class EventHandler {
         list.dataset.filtering = String(hasFilter);
         list.dataset.filterEmpty = String(hasFilter && !this.matchingEventItems.length && items.length > 0);
         this.fillEventViewport();
+        if (validationChanged || workerChanged) window.eventLightbox?.onValidationChanged();
     }
 
     formatEventType(type) {

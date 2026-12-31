@@ -1,6 +1,7 @@
 """Backend configuration classes for different dataset types."""
 
 from simpletuner.helpers.data_backend.dataset_types import DatasetType, ensure_dataset_type
+from simpletuner.helpers.data_backend.records import RECORD_TYPES
 
 from . import validators
 from .base import BaseBackendConfig
@@ -51,7 +52,7 @@ def create_backend_config(backend_dict: dict, args: dict) -> BaseBackendConfig:
     if backend_dict.get("data_generator") is not None and dataset_type is not DatasetType.CAPTION:
         raise ValueError("data_generator is only valid for dataset_type=caption.")
 
-    if dataset_type is DatasetType.TEXT:
+    if dataset_type in RECORD_TYPES:
         return RecordBackendConfig.from_dict(backend_dict, args)
     if dataset_type is DatasetType.TEXT_EMBEDS:
         return TextEmbedBackendConfig.from_dict(backend_dict, args)

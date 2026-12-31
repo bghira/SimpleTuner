@@ -29,7 +29,8 @@
                         @click="dismissHeroCTA(); $store.trainer.addDataset($store.trainer.recordDatasetType)">
                     <i class="fas fa-plus me-1" aria-hidden="true"></i><span x-text="'Add ' + $store.trainer.recordDatasetType + ' dataset'"></span>
                 </button>
-                <button type="button" class="btn btn-primary" x-show="!$store.trainer.recordDatasetType" @click="launchWizardFromHero()">
+                <button type="button" class="btn btn-primary" id="launch-dataset-wizard" aria-haspopup="dialog"
+                        x-show="!$store.trainer.recordDatasetType" @click="launchWizardFromHero()">
                     <i class="fas fa-magic me-1" aria-hidden="true"></i>Launch Dataset Wizard
                 </button>
                 <button type="button" class="btn btn-outline-secondary" id="open-dataset-builder" @click="dismissHeroCTA()">Open builder</button>

@@ -39,10 +39,13 @@
             modelFamilies: [],
             modelFlavours: [],
             modelFlavourCache: {},
-            modelTypes: [
-                { value: "lora", label: "LoRA" },
-                { value: "full", label: "Full Model" },
-            ],
+            get modelTypes() {
+                const decision = this.newEnvironment.model_family === "clef2";
+                return [
+                    { value: "lora", label: decision ? "Qwen4 backbone adapters" : "LoRA" },
+                    { value: "full", label: decision ? "Decision head only" : "Full Model" },
+                ];
+            },
             loraTypes: [
                 { value: "standard", label: "Standard", disabled: false },
                 { value: "lycoris", label: "LyCORIS", disabled: false },

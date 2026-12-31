@@ -8,7 +8,13 @@ from torch.nn import functional as F
 from transformers.models.qwen4_moe.modeling_qwen4_moe import l2norm
 from transformers.utils import is_triton_available
 
+from .kernels import use_metal
+
 CHUNK_SIZE = 64
+
+
+def use_metal_delta(x, key_width, value_width):
+    return key_width == value_width == 128 and use_metal(x)
 
 
 def _scan_buffers(key, value):
@@ -37,8 +43,10 @@ def _supports_fusion(q, k, v, g, beta):
         and beta.shape == g.shape == v.shape[:3]
         and q.dtype == k.dtype == v.dtype == torch.bfloat16
         and beta.dtype in (torch.float32, torch.bfloat16)
-        and torch.is_autocast_enabled("cuda")
-        and torch.get_autocast_dtype("cuda") == torch.bfloat16
+        and (
+            not torch.is_grad_enabled()
+            or (torch.is_autocast_enabled("cuda") and torch.get_autocast_dtype("cuda") == torch.bfloat16)
+        )
         and _hopper_triton(v.device)
     )
 
@@ -116,9 +124,15 @@ _scan.register_autograd(_backward, setup_context=_save_scan)
 
 
 def chunk_gated_delta_rule(query, key, value, g, beta, *, kernels=None):
-    """Qwen4's normalized, uncached training rule. Keep solves and recurrent state in FP32."""
+    """Qwen4's normalized, uncached rule. Keep solves and recurrent state in FP32."""
     chunk = CHUNK_SIZE
     batch, length, heads, width = value.shape
+    if use_metal_delta(value, key.shape[-1], width):
+        from .metal_delta import recurrent_delta
+
+        q = l2norm(query.float()) * (key.shape[-1] ** -0.5)
+        return recurrent_delta(q, l2norm(key.float()), value, g, beta)
+
     group = heads // key.shape[2]
     padding = -length % chunk
     decay = g.transpose(1, 2).to(torch.float32, memory_format=torch.contiguous_format)

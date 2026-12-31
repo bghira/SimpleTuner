@@ -64,7 +64,8 @@ class TestPreparedTarShards(unittest.TestCase):
             pin = "original"
             path = "https://huggingface.co/datasets/org/data/resolve/" + "a" * 40 + "/"
             source = Mock(format="tar", caption_key=["short", "long"], metadata_cache_dir=tmp, shard_cache_gb=1)
-            source.dataset.get_shard_info.side_effect = lambda i: {"tar_path": path + str(i), "size": 1024}
+            source.dataset.get_shard_info.side_effect = AssertionError("mutable lookup during caption read")
+            source.shard_size.return_value = 1024
             source.num_shards.return_value = 3
             source.get_shard_metadata.return_value = {"sample": {"json_path": "sample.json"}}
             source.loader.get_metadata.side_effect = lambda i: {"sample": {"pin": pin}}
@@ -73,6 +74,7 @@ class TestPreparedTarShards(unittest.TestCase):
                 backend = WebshartMetadataBackend.__new__(WebshartMetadataBackend)
                 backend.data_backend = source
                 backend.id = "photos"
+                backend._tar_paths = tuple(path + str(i) for i in range(3))
                 backend._window_revision = "recipe"
                 backend._recent_windows = OrderedDict()
                 backend._window_recipe = object()

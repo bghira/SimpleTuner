@@ -947,6 +947,39 @@ class TestWebshartShardMetadataMemoization(unittest.TestCase):
         self.assertIs(first, second)
         backend.loader.get_metadata.assert_called_once_with(3)
 
+    def test_shard_size_waits_for_worker_stats_to_release_dataset(self):
+        backend = self._backend()
+        backend.dataset = Mock()
+        reading_stats, release, requesting_size, reading_size = Event(), Event(), Event(), Event()
+
+        def snapshot():
+            reading_stats.set()
+            self.assertTrue(release.wait(5))
+            return {"hits": 2}
+
+        def shard_info(index):
+            reading_size.set()
+            return {"size": 1024}
+
+        def request_size():
+            requesting_size.set()
+            return backend.shard_size(3)
+
+        backend.dataset.get_shard_retrieval_stats.side_effect = snapshot
+        backend.dataset.get_shard_info.side_effect = shard_info
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            stats = pool.submit(backend.worker_runtime_stats)
+            try:
+                self.assertTrue(reading_stats.wait(5))
+                size = pool.submit(request_size)
+                self.assertTrue(requesting_size.wait(5))
+                self.assertFalse(reading_size.wait(0.1))
+            finally:
+                release.set()
+            self.assertEqual(stats.result(), {"shard_cache": {"hits": 2}})
+            self.assertEqual(size.result(), 1024)
+            backend.dataset.get_shard_info.assert_called_once_with(3)
+
     def test_concurrent_cache_misses_serialize_loader_access(self):
         for second_shard in (3, 4):
             with self.subTest(second_shard=second_shard), ThreadPoolExecutor(max_workers=2) as pool:

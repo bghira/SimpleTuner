@@ -2,7 +2,7 @@ import json
 import os
 import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -891,6 +891,25 @@ class TestMetadataFunctions(unittest.TestCase):
                 with Image.open(Path(tmpdir, widget["output"]["url"])) as asset:
                     self.assertEqual(widget["text"], expected[asset.getpixel((0, 0))])
 
+    def test_clef2_reload_instructions_match_the_exported_component(self):
+        for mode, adapter, usage in (
+            ("full", "standard", "joint_head.safetensors"),
+            ("lora", "standard", "base_model.load_adapter"),
+            ("lora", "lycoris", "create_lycoris_from_weights"),
+        ):
+            with self.subTest(mode=mode, adapter=adapter), tempfile.TemporaryDirectory() as tmpdir:
+                with patch("simpletuner.helpers.publishing.metadata.StateTracker") as tracker:
+                    tracker.get_model_family.return_value = "clef2"
+                    tracker.get_args.return_value = SimpleNamespace(
+                        model_family="clef2", model_type=mode, lora_type=adapter, pretrained_model_name_or_path=tmpdir
+                    )
+                    save_model_card(None, "owner/model", repo_folder=tmpdir, global_step=1)
+                card = Path(tmpdir, "README.md").read_text()
+                self.assertIn(usage, card)
+                self.assertEqual("model.language_model" in card, mode == "lora")
+                self.assertEqual("network.to(base_model.get_output_embeddings().weight)" in card, adapter == "lycoris")
+                self.assertNotIn(tmpdir, card)
+
     def test_qwen4_upload_requires_a_complete_adapter(self):
         manager = object.__new__(HubManager)
         manager._repo_id = "owner/model"
@@ -968,6 +987,20 @@ class TestMetadataFunctions(unittest.TestCase):
         self.assertNotIn("webhook_config", payload)
         self.assertEqual(payload["nested"], {"safe": "keep", "tokenizer_max_length": 77})
         self.assertEqual(payload["dtype"], "torch.bfloat16")
+
+    def test_public_config_omits_home_paths_from_other_hosts(self):
+        config = {
+            "pretrained_model_name_or_path": "Cloudflare/clef-2",
+            "output_dir": "output/clef2",
+            "data_backend_config": "data/home/examples.json",
+            "cache_dir": str(PurePosixPath("/", "home", "trainer", "cache")),
+            "lycoris_config": str(PurePosixPath("/", "Users", "trainer", "lokr.json")),
+            "accelerator_project_config": {"logging_dir": str(PureWindowsPath("C:/", "Users", "trainer", "logs"))},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            save_training_config(repo_folder=directory, config=config)
+            public = json.loads(Path(directory, "simpletuner_config.json").read_text())
+        self.assertEqual(set(public), {"pretrained_model_name_or_path", "output_dir", "data_backend_config"})
 
     def test_adapter_download_fn(self):
         with patch("huggingface_hub.hf_hub_download", return_value="path/to/adapter"):

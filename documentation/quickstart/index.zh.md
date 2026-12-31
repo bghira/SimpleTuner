@@ -11,6 +11,10 @@
 
 - **[Qwen4-35B-A3B](QWEN4.zh.md)** — 微调 LoRA，评估留出的文本，并用导出的 PEFT 适配器进行推理 · [性能调优](QWEN4.zh.md#performance-tuning) · [H100 和 H200 上的 8K 训练](QWEN4.zh.md#checkpointing-8k)
 
+## 决策模型
+
+- **[Clef-2](CLEF2.zh.md)** — 训练联合决策头或 Qwen4 主干适配器，并评估留出的记录。
+
 ## 图像模型
 
 ### 流匹配

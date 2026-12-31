@@ -16,7 +16,7 @@
 
     ---
 
-    洗練された Web インターフェースでトレーニングを設定・実行
+    トレーニングを設定・開始し、学習ステップごとの検証画像を比較
 
     [:octicons-arrow-right-24: Web UI チュートリアル](webui/TUTORIAL.ja.md) · [:octicons-arrow-right-24: UI テーマ](webui/UI_THEMES.ja.md)
 
@@ -114,6 +114,7 @@
 | タイプ | モデル |
 |--------|--------|
 | **言語モデル** | [Qwen4-35B-A3B](quickstart/QWEN4.ja.md) · [性能を調整する](quickstart/QWEN4.ja.md#performance-tuning) · [H100・H200 での 8K 学習](quickstart/QWEN4.ja.md#checkpointing-8k) · [チェックポイントのベンチマーク](experimental/SEGMENTED_CHECKPOINTING.ja.md#qwen4) |
+| **意思決定モデル** | [Clef-2](quickstart/CLEF2.ja.md) |
 | **画像** | [HDiT+](quickstart/HDIT_PLUS.ja.md), [MiniMax H3 Image](quickstart/MINIMAX_H3.md), Flux.1/2, [FLUX.3 Image Klein](quickstart/FLUX3_IMAGE.ja.md), [MOSS-Image](quickstart/MOSS_IMAGE.ja.md)、SD3、SDXL、Chroma、Auraflow、PixArt、Sana、Lumina2、HiDream など |
 | **動画** | Wan、LTX Video、Hunyuan Video、Kandinsky 5、[Kandinsky 6](quickstart/KANDINSKY6_VIDEO.ja.md)、LongCat |
 | **音声** | ACE-Step |

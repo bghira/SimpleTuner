@@ -307,6 +307,10 @@ class CallbackEvent:
     index: int | None = None
     reset_history: bool = False
 
+    @property
+    def has_validation_media(self) -> bool:
+        return self.type == EventType.VALIDATION and self.stage is None and bool(self.images or self.videos or self.audios)
+
     def with_index(self, index: int) -> CallbackEvent:
         return replace(self, index=index)
 
@@ -428,6 +432,11 @@ class CallbackEvent:
 
         data = raw.get("data") or raw.get("extras") or {}
         data = dict(data) if isinstance(data, Mapping) else {}
+        if event_type == EventType.VALIDATION:
+            # Completed outputs use the trainer's step. Sampling previews count inference steps.
+            step = raw.get("global_step", raw.get("step"))
+            if step is not None:
+                data.setdefault("global_step", step)
 
         job_id = _safe_str(raw.get("job_id") or raw.get("job") or data.get("job_id"))
         for source in (

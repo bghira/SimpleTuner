@@ -8,6 +8,8 @@ class EventLightbox {
         this.lightboxElement = null;
         this.currentIndex = 0;
         this.items = [];
+        this.steps = [];
+        this.selectedOutput = null;
         this.trigger = null;
         this.previousOverflow = '';
         this.preview = null;
@@ -49,6 +51,10 @@ class EventLightbox {
                         <div class="event-lightbox-loading">Loading...</div>
                     </div>
                     <div class="event-lightbox-controls">
+                        <label class="event-lightbox-step" hidden>
+                            <span></span>
+                            <input type="range" min="0" step="1" aria-label="Training step">
+                        </label>
                         <button class="event-lightbox-prev" aria-label="Previous image">‹</button>
                         <span class="event-lightbox-counter">1 / 1</span>
                         <button class="event-lightbox-next" aria-label="Next image">›</button>
@@ -70,6 +76,8 @@ class EventLightbox {
         const backdrop = this.lightboxElement.querySelector('.event-lightbox-backdrop');
         const prevBtn = this.lightboxElement.querySelector('.event-lightbox-prev');
         const nextBtn = this.lightboxElement.querySelector('.event-lightbox-next');
+        this.stepControl = this.lightboxElement.querySelector('.event-lightbox-step');
+        this.stepSlider = this.stepControl.querySelector('input');
 
         // Close handlers
         closeBtn.addEventListener('click', () => this.close());
@@ -78,6 +86,7 @@ class EventLightbox {
         // Navigation handlers
         prevBtn.addEventListener('click', () => this.navigate(-1));
         nextBtn.addEventListener('click', () => this.navigate(1));
+        this.stepSlider.addEventListener('input', () => this.selectStep(this.stepSlider.valueAsNumber));
     }
 
     setupEventDelegation() {
@@ -96,7 +105,7 @@ class EventLightbox {
                 return;
             }
 
-            if (event.key !== 'Escape' && event.target.closest?.('.event-lightbox-video')) {
+            if (event.key !== 'Escape' && event.target.closest?.('.event-lightbox-video, .event-lightbox-step')) {
                 return;
             }
 
@@ -115,20 +124,57 @@ class EventLightbox {
     }
 
     refreshValidationItems(current) {
-        this.items = window.eventHandler.matchingEventItems.flatMap(item =>
-            Array.from(item.querySelectorAll('.event-validation-preview'))
-        );
+        const currentRow = current.closest('.event-item');
+        const { globalStep, jobId, workerId, validationId } = currentRow.dataset;
+        const byStep = new Map([[globalStep, []]]);
+        for (const row of window.eventHandler.matchingEventItems) {
+            if (!row.classList.contains('event-item-validation-media')) continue;
+            const step = row.dataset.globalStep;
+            const matches = globalStep === undefined
+                ? step === undefined
+                : step !== undefined && row.dataset.jobId === jobId && row.dataset.workerId === workerId;
+            if (!matches) continue;
+
+            if (!byStep.has(step)) byStep.set(step, []);
+            byStep.get(step).push(...row.querySelectorAll('.event-validation-preview'));
+        }
+        this.steps = globalStep === undefined ? [] : Array.from(byStep, ([step, items]) => ({
+            step: Number(step), items,
+        })).sort((a, b) => a.step - b.step);
+        this.items = byStep.get(globalStep);
         this.currentIndex = this.items.indexOf(current);
-        // The dock evicts its oldest rows. Keep the displayed sample as the starting point.
-        if (this.currentIndex === -1) {
+        // A pruned sample can no longer be fetched. Stay in this run and prefer the next step.
+        if (validationId && !currentRow.isConnected) {
+            this.steps = this.steps.filter(group => group.items.length);
+            if (!this.steps.length) return this.close();
+            const next = this.steps.findIndex(group => group.step >= Number(globalStep));
+            this.selectStep(next < 0 ? this.steps.length - 1 : next);
+        } else if (this.currentIndex === -1) {
+            // Locally filtered samples can still be viewed.
             this.currentIndex = this.items.length;
             this.items.push(current);
         }
+        if (this.trigger && !this.trigger.isConnected) this.trigger = this.items[this.currentIndex];
+    }
+
+    selectStep(index) {
+        this.items = this.steps[index].items;
+        this.currentIndex = this.items.indexOf(this.selectedOutput);
+        if (this.currentIndex === -1) {
+            // Keep the preferred prompt and output even across steps that lack it.
+            const { lightboxLabel, lightboxIndex, lightbox } = this.selectedOutput.dataset;
+            this.currentIndex = Math.max(0, this.items.findIndex(({ dataset }) =>
+                dataset.lightboxLabel === lightboxLabel && dataset.lightboxIndex === lightboxIndex &&
+                dataset.lightbox === lightbox
+            ));
+        }
+        this.showMedia();
     }
 
     open(trigger) {
         if (trigger.matches('.event-validation-preview')) {
             this.refreshValidationItems(trigger);
+            this.selectedOutput = trigger;
         } else {
             const gallery = trigger.closest('[data-lightbox-gallery], .event-images');
             this.items = gallery ? Array.from(gallery.querySelectorAll(this.mediaSelector)) : [trigger];
@@ -149,30 +195,25 @@ class EventLightbox {
         this.lightboxElement.style.display = 'none';
         document.body.style.overflow = this.previousOverflow;
         this.items = [];
+        this.steps = [];
+        this.selectedOutput = null;
         this.trigger?.focus();
         this.trigger = null;
     }
 
-    onValidationAdded() {
-        // A single preview has no enabled arrow to trigger a refresh.
-        if (this.items.length === 1 && this.items[0].matches('.event-validation-preview')) {
-            this.refreshValidationItems(this.items[0]);
-            this.updateNavigation();
+    onValidationChanged() {
+        const current = this.items[this.currentIndex];
+        if (current?.matches('.event-validation-preview')) {
+            this.refreshValidationItems(current);
+            if (this.items.length) this.updateNavigation();
         }
     }
 
     navigate(direction) {
-        const current = this.items[this.currentIndex];
-        const next = this.currentIndex + direction;
-        if ((next <= 0 || next >= this.items.length - 1) && current?.matches('.event-validation-preview')) {
-            this.refreshValidationItems(current);
-        }
-        if (this.items.length <= 1) {
-            this.updateNavigation();
-            return;
-        }
+        if (this.items.length <= 1) return;
 
         this.currentIndex = (this.currentIndex + direction + this.items.length) % this.items.length;
+        if (this.steps.length) this.selectedOutput = this.items[this.currentIndex];
         this.showMedia();
     }
 
@@ -182,6 +223,9 @@ class EventLightbox {
             this.preview.pause();
             this.preview.removeAttribute('src');
             this.preview.load();
+        } else if (!this.preview.complete) {
+            // Removing the element alone leaves a pending image download in the queue.
+            this.preview.removeAttribute('src');
         }
         this.preview.remove();
         this.preview = null;
@@ -234,6 +278,19 @@ class EventLightbox {
         counter.textContent = `${this.currentIndex + 1} / ${this.items.length}`;
         this.lightboxElement.querySelector('.event-lightbox-prev').disabled = this.items.length <= 1;
         this.lightboxElement.querySelector('.event-lightbox-next').disabled = this.items.length <= 1;
+        this.stepControl.hidden = this.steps.length === 0;
+        if (this.steps.length) {
+            const index = this.steps.findIndex(group => group.items === this.items);
+            const label = `Step ${this.steps[index].step.toLocaleString()}`;
+            this.stepControl.querySelector('span').textContent = label;
+            this.stepSlider.max = this.steps.length - 1;
+            this.stepSlider.value = index;
+            if (this.steps.length === 1 && document.activeElement === this.stepSlider) {
+                this.lightboxElement.querySelector('.event-lightbox-close').focus();
+            }
+            this.stepSlider.disabled = this.steps.length === 1;
+            this.stepSlider.setAttribute('aria-valuetext', label);
+        }
     }
 
     /**

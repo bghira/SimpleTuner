@@ -201,6 +201,23 @@ class MusubiBlockSwapTests(unittest.TestCase):
                     self.assertEqual(leaf.device.type, "cpu")
                     torch.testing.assert_close(leaf.float(), original)
 
+    @unittest.skipUnless(torch.cuda.is_available(), "Requires CUDA host transfers")
+    def test_frozen_block_offload_pins_only_a_single_managed_block(self):
+        device = torch.device("cuda", torch.cuda.current_device())
+        with torch.cuda.stream(torch.cuda.Stream(device=device)):
+            for count in (1, 2):
+                with self.subTest(blocks=count):
+                    blocks = [nn.Linear(256, 256).requires_grad_(False) for _ in range(count)]
+                    manager = MusubiBlockSwapManager(list(range(count)), torch.device("cpu"), logging.getLogger(__name__))
+                    manager.activate(blocks, device, grad_enabled=False)
+                    for block in blocks:
+                        expected = block.weight.clone()
+                        for _ in range(2):
+                            block(torch.ones(1, 256, device=device))
+                            self.assertTrue(block.weight.is_cpu)
+                            self.assertEqual(block.weight.is_pinned(), count == 1)
+                            torch.testing.assert_close(block.weight, expected, rtol=0, atol=0)
+
     def test_stream_out_keeps_trainable_params_on_accelerator(self):
         device = self._accelerator_device()
         block = nn.Sequential(nn.Linear(4, 4), nn.SiLU(), nn.Linear(4, 4))

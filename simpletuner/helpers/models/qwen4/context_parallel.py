@@ -8,7 +8,7 @@ from torch.nn import functional as F
 from transformers.models.qwen4_moe.modeling_qwen4_moe import apply_mask_to_padding_states, causal_conv1d_fn
 
 from .gated_delta import chunk_gated_delta_rule
-from .kernels import layer_kernels
+from .kernels import layer_kernels, metal_conv_kernel
 from .model import next_token_loss
 
 
@@ -45,6 +45,12 @@ class Qwen4Context:
         send = heads.unflatten(1, (self.size, -1)).transpose(0, 1).contiguous()
         received = collectives.all_to_all_single(send, None, None, self.collective_group)
         return received.movedim(0, 2).flatten(2, 3)
+
+    def gather_hidden(self, hidden, length):
+        # Every rank scores the full schema. DDP combines gradients from the local sequence shards.
+        shards = list(self.gather(hidden.detach(), 1).chunk(self.size, dim=1))
+        shards[self.rank] = hidden
+        return torch.cat(shards, dim=1)[:, :length]
 
     def loss(self, hidden, weight, labels):
         length = hidden.shape[1]
@@ -92,17 +98,27 @@ def _ple(module, hidden, input_ids, cache, conv_mask=None, qwen4_cp=None, **kwar
     return result[:, -length:]
 
 
-def _linear_attention(module, hidden_states, cache=None, attention_mask=None, qwen4_cp=None, **kwargs):
-    if cache is not None or not module.training:
-        return type(module).forward(module, hidden_states, cache=cache, attention_mask=attention_mask, **kwargs)
+_LINEAR_ATTN_CLASSES: dict[type, type] = {}
+
+
+def _linear_attention(module, hidden_states, cache=None, attention_mask=None, qwen4_cp=None, base_cls=None, **kwargs):
+    if cache is not None or (not module.training and not (hidden_states.is_cuda and not torch.is_grad_enabled())):
+        orig_cls = base_cls if base_cls is not None else type(module)
+        return orig_cls.forward(module, hidden_states, cache=cache, attention_mask=attention_mask, **kwargs)
 
     cp = qwen4_cp
     batch, length, _ = hidden_states.shape
     if cp is not None and attention_mask is not None:
         attention_mask = attention_mask.chunk(cp.size, dim=1)[cp.rank]
     hidden = apply_mask_to_padding_states(hidden_states, attention_mask)
-    mixed = module.in_proj_qkv(hidden)
-    gate = module.in_proj_z(hidden).reshape(-1, module.head_v_dim)
+    if not torch.is_grad_enabled() and hidden.is_cuda:
+        from .memory import shared_w8a8_project
+
+        mixed, gate_raw = shared_w8a8_project(hidden, (module.in_proj_qkv, module.in_proj_z))
+    else:
+        mixed = module.in_proj_qkv(hidden)
+        gate_raw = module.in_proj_z(hidden)
+    gate = gate_raw.reshape(-1, module.head_v_dim)
     b, a = module.in_proj_b(hidden), module.in_proj_a(hidden)
     weight, decay, bias = module.conv1d.weight, module.A_log, module.dt_bias
     dims = (module.key_dim, module.key_dim, module.value_dim)
@@ -116,8 +132,9 @@ def _linear_attention(module, hidden_states, cache=None, attention_mask=None, qw
         dims = tuple(d // cp.size for d in dims)
     weight = weight.squeeze(1)
     kernels = layer_kernels(mixed, weight)
-    if kernels is not None and module.activation == "silu" and weight.shape[-1] == 4:
-        mixed = kernels.causal_conv1d_silu(mixed, weight)
+    conv = kernels or metal_conv_kernel(mixed, weight)
+    if conv is not None and module.activation == "silu" and weight.shape[-1] == 4:
+        mixed = conv.causal_conv1d_silu(mixed, weight)
     else:
         mixed = causal_conv1d_fn(mixed.transpose(1, 2), weight, activation=module.activation, **kwargs).transpose(1, 2)
     query, key, value = mixed.split(dims, dim=-1)
@@ -135,10 +152,32 @@ def _linear_attention(module, hidden_states, cache=None, attention_mask=None, qw
     return module.out_proj(module.norm(states, gate).reshape(batch, length, -1))
 
 
+def _get_linear_attn_class(base_cls):
+    if getattr(base_cls, "_qwen4_linear_attn_wrapped", False):
+        return base_cls
+    cls = _LINEAR_ATTN_CLASSES.get(base_cls)
+    if cls is None:
+        def forward(self, hidden_states, cache=None, attention_mask=None, qwen4_cp=None, **kwargs):
+            return _linear_attention(
+                self, hidden_states, cache=cache, attention_mask=attention_mask, qwen4_cp=qwen4_cp, base_cls=base_cls, **kwargs
+            )
+
+        cls = type(
+            f"_Qwen4Fast{base_cls.__name__}",
+            (base_cls,),
+            {"forward": forward, "_qwen4_linear_attn_wrapped": True},
+        )
+        _LINEAR_ATTN_CLASSES[base_cls] = cls
+    return cls
+
+
 def install_linear_attention(layers):
     for layer in layers:
         if layer.layer_type == "linear_attention":
-            layer.linear_attn.forward = partial(_linear_attention, layer.linear_attn)
+            if isinstance(layer.linear_attn, torch.nn.Module):
+                layer.linear_attn.__class__ = _get_linear_attn_class(type(layer.linear_attn))
+            else:
+                layer.linear_attn.forward = partial(_linear_attention, layer.linear_attn)
 
 
 def install_context_parallel(decoder, group):

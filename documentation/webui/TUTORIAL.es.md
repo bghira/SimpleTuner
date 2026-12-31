@@ -357,6 +357,12 @@ La notificación de validación muestra los prompts completados, el total y el p
 
 [![Eventos de validación filtrados por el worker studio-gpu](screenshots/training-events-worker.png)](screenshots/training-events-worker.png)
 
+Abre una imagen de validación ya generada en **Training Events**. Las flechas recorren los resultados de ese paso de entrenamiento. Arrastra el control **Step** para comparar los pasos de la misma ejecución y del mismo worker que aún aparecen en el panel. El visor mantiene el mismo prompt y número de salida cuando están disponibles. Los pasos nuevos aparecen sin cambiar la imagen que estás viendo.
+
+Para cambiar la longitud del historial, abre **Settings → Configuration → Training progress** y ajusta **Validation steps to keep**. De forma predeterminada, el servidor conserva los últimos 32 pasos entre todos los trabajos. Varios prompts del mismo trabajo, worker y paso cuentan como un solo paso. El servidor guarda hasta 500 eventos de salida, por lo que las ejecuciones con muchos prompts pueden mostrar menos pasos.
+
+Al guardar un límite inferior, las muestras más antiguas desaparecen de inmediato de los controles deslizantes abiertos. Si caduca el paso actual, el visor cambia a otro paso disponible de la misma ejecución o se cierra. Al reiniciar el servidor se borra este historial en memoria. Los archivos guardados en disco siguen disponibles.
+
 Para ver las imágenes guardadas, abre la [galería de validación](#validaciones-del-modelo) del checkpoint. En la terminal, `simpletuner monitor JOB_ID` muestra los registros, las validaciones y la configuración del dataset de ese trabajo.
 
 ### Apagar el servidor

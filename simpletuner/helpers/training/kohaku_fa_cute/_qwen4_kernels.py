@@ -7,37 +7,45 @@ from triton.language.extra.cuda import libdevice
 from triton.tools.tensor_descriptor import TensorDescriptor
 
 
+def choose_bm(num_tokens: int) -> int:
+    if num_tokens <= 1024:
+        return 32
+    if num_tokens <= 4096:
+        return 64
+    return 128
+
+
 @triton.jit
-def _tiles(ends, tiles):
+def _tiles(ends, tiles, max_tiles, BM: tl.constexpr):
     expert = tl.program_id(0)
     ids = tl.arange(0, 256)
     sizes = tl.load(ends + ids) - tl.load(ends + ids - 1, ids > 0, 0)
-    counts = tl.cdiv(sizes, 128)
+    counts = tl.cdiv(sizes, BM)
     base = tl.sum(tl.where(ids < expert, counts, 0), 0)
     start = tl.load(ends + expert - 1, expert > 0, 0)
-    count = tl.cdiv(tl.load(ends + expert) - start, 128)
+    count = tl.cdiv(tl.load(ends + expert) - start, BM)
     for j in range(count):
-        tl.store(tiles + base + j, (start + j * 128) * 256 + expert)
+        tl.store(tiles + base + j, (start + j * BM) * 256 + expert)
     if expert == 255:
-        tl.store(tiles + 768, base + count)
+        tl.store(tiles + max_tiles, base + count)
 
 
 @triton.jit
-def _gate_up(hidden, weight, perm, ends, tiles, activated, pre, SAVE: tl.constexpr):
+def _gate_up(hidden, weight, perm, ends, tiles, activated, pre, max_tiles, SAVE: tl.constexpr, BM: tl.constexpr):
     pid = tl.program_id(0)
-    if pid < tl.load(tiles + 768) * 4:
+    if pid < tl.load(tiles + max_tiles) * 4:
         entry = tl.load(tiles + pid // 4)
         expert = entry % 256
         start = tl.load(ends + expert - 1, expert > 0, 0)
         end = tl.load(ends + expert)
         # Schedule rows sharing a weight tile consecutively within this expert.
-        height = tl.cdiv(end - start, 128)
-        local = (entry // 256 - start) // 128 * 4 + pid % 4
+        height = tl.cdiv(end - start, BM)
+        local = (entry // 256 - start) // BM * 4 + pid % 4
         col = local // height * 128
-        rows = start + local % height * 128 + tl.arange(0, 128)
+        rows = start + local % height * BM + tl.arange(0, BM)
         tokens = tl.load(perm + rows, rows < end, 0).to(tl.int32) // 8
-        gate = tl.full((128, 128), 0.0, tl.float32)
-        up = tl.full((128, 128), 0.0, tl.float32)
+        gate = tl.full((BM, 128), 0.0, tl.float32)
+        up = tl.full((BM, 128), 0.0, tl.float32)
         for k in range(0, 2048, 64):
             offsets = tokens[:, None] * 2048 + k + tl.arange(0, 64)[None, :]
             x = tl.load(hidden + offsets, rows[:, None] < end, 0)
@@ -56,15 +64,83 @@ def _gate_up(hidden, weight, perm, ends, tiles, activated, pre, SAVE: tl.constex
         tl.store(activated + rows[:, None] * 512 + cols[None, :], silu * u, rows[:, None] < end)
 
 
-def project(hidden, gate_up, perm, ends, save):
-    # At most 512 full tiles plus one partial tile per expert. The last slot holds the count.
-    tiles = ends.new_empty(769)
-    _tiles[(256,)](ends, tiles, num_warps=1)
-    activated = hidden.new_empty((65536, 512))
-    pre = hidden.new_empty((65536 if save else 0, 1024))
+@triton.jit
+def _down_bf16(
+    activated,
+    weight,
+    ends,
+    tiles,
+    out,
+    max_tiles,
+    BM: tl.constexpr,
+    BN: tl.constexpr,
+):
+    pid = tl.program_id(0)
+    GRID: tl.constexpr = 2048 // BN
+    if pid < tl.load(tiles + max_tiles) * GRID:
+        entry = tl.load(tiles + pid // GRID)
+        expert = entry % 256
+        start = tl.load(ends + expert - 1, expert > 0, 0)
+        end = tl.load(ends + expert)
+        height = tl.cdiv(end - start, BM)
+        local = (entry // 256 - start) // BM * GRID + pid % GRID
+        col = local // height * BN
+        rows = start + local % height * BM + tl.arange(0, BM)
+        acc = tl.full((BM, BN), 0.0, tl.float32)
+        for k in range(0, 512, 64):
+            offsets = rows[:, None] * 512 + k + tl.arange(0, 64)[None, :]
+            x = tl.load(activated + offsets, rows[:, None] < end, 0)
+            w = weight.load([expert * 2048 + col, k])
+            acc = tl.dot(x, tl.trans(w), acc)
+        cols = col + tl.arange(0, BN)
+        tl.store(out + rows[:, None] * 2048 + cols[None, :], acc.to(tl.bfloat16), rows[:, None] < end)
+
+
+def project(hidden, gate_up, perm, ends, save, *, bm: int | None = None):
+    num_tokens = hidden.shape[0]
+    total = num_tokens * 8
+    if bm is None:
+        bm = choose_bm(num_tokens)
+    max_tiles = (total + bm - 1) // bm + 256
+    tiles = ends.new_empty(max_tiles + 1)
+    _tiles[(256,)](ends, tiles, max_tiles, bm, num_warps=1)
+    activated = hidden.new_empty((total, 512))
+    pre = hidden.new_empty((total if save else 0, 1024))
     weight = TensorDescriptor.from_tensor(gate_up.view(-1, 2048), [128, 64])
-    _gate_up[(768 * 4,)](hidden, weight, perm, ends, tiles, activated, pre, save, num_warps=8, num_stages=4)
-    return activated, pre, tiles
+    _gate_up[(max_tiles * 4,)](
+        hidden,
+        weight,
+        perm,
+        ends,
+        tiles,
+        activated,
+        pre,
+        max_tiles,
+        save,
+        bm,
+        num_warps=4 if bm <= 64 else 8,
+        num_stages=4,
+    )
+    return activated, pre, tiles, bm, max_tiles
+
+
+def project_down_bf16(activated, down, ends, tiles, bm: int, max_tiles: int):
+    rows = down.new_empty((activated.shape[0], 2048))
+    bn = 128 if bm <= 64 else 256
+    weight = TensorDescriptor.from_tensor(down.view(-1, 512), [bn, 64])
+    _down_bf16[(max_tiles * (2048 // bn),)](
+        activated,
+        weight,
+        ends,
+        tiles,
+        rows,
+        max_tiles,
+        bm,
+        bn,
+        num_warps=4 if bm <= 64 else 8,
+        num_stages=4,
+    )
+    return rows
 
 
 @triton.jit
@@ -100,8 +176,10 @@ def _combine(rows, weights, inverse, out, COMPILED: tl.constexpr, DETERMINISTIC:
 
 
 def combine(rows, weights, perm, compiled, *, deterministic=False):
-    inverse = perm.new_empty(65536, dtype=torch.int32)
-    inverse.scatter_(0, perm, torch.arange(65536, device=perm.device, dtype=torch.int32))
-    out = rows.new_empty((8192, 2048))
-    _combine[(8192 * 2,)](rows, weights, inverse, out, compiled, deterministic, num_warps=4)
+    num_tokens = weights.shape[0]
+    total = num_tokens * 8
+    inverse = perm.new_empty(total, dtype=torch.int32)
+    inverse.scatter_(0, perm, torch.arange(total, device=perm.device, dtype=torch.int32))
+    out = rows.new_empty((num_tokens, 2048))
+    _combine[(num_tokens * 2,)](rows, weights, inverse, out, compiled, deterministic, num_warps=4)
     return out

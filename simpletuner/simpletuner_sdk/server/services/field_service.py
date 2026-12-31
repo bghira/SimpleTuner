@@ -15,7 +15,9 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from simpletuner.helpers.data_backend.records import RECORD_FAMILIES
 from simpletuner.helpers.models.common import PredictionTypes, VideoModelFoundation
+from simpletuner.helpers.models.qwen4 import QWEN4_FAMILIES
 from simpletuner.helpers.models.registry import ModelRegistry
 from simpletuner.helpers.training.optimizer_param import available_optimizer_keys
 
@@ -25,6 +27,7 @@ from .dataset_plan import DatasetPlanStore
 from .dataset_service import normalize_dataset_config_value
 from .field_registry import FieldType, ValidationRuleType
 from .field_registry.sections.data import model_tokenizer_length
+from .field_registry.sections.model import qwen4_model_field
 from .field_registry.sections.training import qwen4_offload_field
 from .field_registry.sections.validation import model_validation_field
 
@@ -817,9 +820,9 @@ class FieldService:
             pass
 
         options: Dict[str, Dict[str, str]] = {}
-        language = self._get_config_value(config_data, "model_family") == "qwen4"
-        # Text selections remove a dataset from training. Only offer IDs in the active plan.
-        for path in candidate_paths[:1] if language else candidate_paths:
+        record_type = RECORD_FAMILIES.get(self._get_config_value(config_data, "model_family"))
+        # Held-out records are excluded from training. Only offer IDs in the active plan.
+        for path in candidate_paths[:1] if record_type else candidate_paths:
             try:
                 with path.open("r", encoding="utf-8") as handle:
                     data = json.load(handle)
@@ -834,7 +837,7 @@ class FieldService:
                     continue
 
                 dataset_type = str(entry.get("dataset_type", "")).strip().lower()
-                if dataset_type != ("text" if language else "eval"):
+                if dataset_type != (record_type or "eval"):
                     continue
 
                 if entry.get("disabled") or entry.get("disable"):
@@ -1050,6 +1053,7 @@ class FieldService:
         filtered_fields: List[Any] = []
         selected_family = self._get_config_value(combined_config, "model_family")
 
+        head_only = selected_family == "clef2" and self._get_config_value(combined_config, "model_type") != "lora"
         for field in fields:
             model_specific = getattr(field, "model_specific", None)
             if model_specific and selected_family not in model_specific:
@@ -1060,12 +1064,19 @@ class FieldService:
                 if field is None:
                     continue
             if name == "tokenizer_max_length":
-                if selected_family != "qwen4" and not self._is_danger_mode_enabled(combined_config):
+                if selected_family not in QWEN4_FAMILIES and not self._is_danger_mode_enabled(combined_config):
                     continue
                 field = model_tokenizer_length(field, selected_family)
-            if selected_family == "qwen4":
+            if head_only and (
+                name.startswith(("qwen4_", "gradient_checkpointing_"))
+                or name in {"context_parallel_size", "context_parallel_comm_strategy"}
+            ):
+                continue
+            if selected_family in QWEN4_FAMILIES:
+                if field.tab == "model":
+                    field = qwen4_model_field(field, selected_family)
                 field = qwen4_offload_field(field)
-            if selected_family == "qwen4" and (
+            if selected_family in QWEN4_FAMILIES and (
                 name.startswith(("scheduled_sampling_", "xm_", "nextlat_"))
                 or name
                 in {
@@ -1640,9 +1651,10 @@ class FieldService:
         if field.name in self._EVALUATION_FIELDS:
             disable_reason: Optional[str] = None
 
-            if self._get_config_value(config_values, "model_family") == "qwen4":
+            record_type = RECORD_FAMILIES.get(self._get_config_value(config_values, "model_family"))
+            if record_type:
                 if len(eval_dataset_options) < 2:
-                    disable_reason = "Add a second enabled text dataset on the Datasets tab to hold it out."
+                    disable_reason = f"Add a second enabled {record_type.value} dataset on the Datasets tab to hold it out."
             elif not has_eval_datasets:
                 disable_reason = self._EVAL_DATASET_REQUIRED_HINT
             elif (

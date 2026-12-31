@@ -9,6 +9,7 @@ class PredictionTypes(Enum):
     V_PREDICTION = "v_prediction"
     FLOW_MATCHING = "flow_matching"
     FLOW_MAP = "flow_map"
+    DECISION = "decision"
     AUTOREGRESSIVE_NEXT_TOKEN = "autoregressive_next_token"
 
     @property
@@ -27,6 +28,8 @@ class PredictionTypes(Enum):
             return PredictionTypes.FLOW_MATCHING
         elif label in ("flow_map", "flow-map", "flowmap"):
             return PredictionTypes.FLOW_MAP
+        elif label == "decision":
+            return PredictionTypes.DECISION
         elif label in ("ar", "autoregressive", "autoregressive_next_token"):
             return PredictionTypes.AUTOREGRESSIVE_NEXT_TOKEN
         else:

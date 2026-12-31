@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from simpletuner.simpletuner_sdk.server.services.cloud.prometheus_metrics import ALL_CATEGORIES
+from simpletuner.simpletuner_sdk.server.services.event_store import DEFAULT_VALIDATION_HISTORY_STEPS, MAX_VALIDATION_EVENTS
 from simpletuner.simpletuner_sdk.server.utils.assets import get_asset_version
 from simpletuner.simpletuner_sdk.server.utils.paths import get_simpletuner_data_roots
 
@@ -162,6 +163,7 @@ class WebUIDefaults:
     active_config: Optional[str] = None
     theme: str = "dark"
     training_progress_visible_jobs: int = 4
+    validation_history_steps: int = DEFAULT_VALIDATION_HISTORY_STEPS
     event_polling_interval: int = 5
     event_stream_enabled: bool = True
     auto_preserve_defaults: bool = True
@@ -355,6 +357,12 @@ class WebUIStateStore:
         theme = (defaults.theme or "dark").lower().strip()
         theme_service = ThemeService.get_instance()
         defaults.theme = theme if theme_service.is_valid_theme(theme) else "dark"
+
+        if (
+            type(defaults.validation_history_steps) is not int
+            or not 1 <= defaults.validation_history_steps <= MAX_VALIDATION_EVENTS
+        ):
+            defaults.validation_history_steps = DEFAULT_VALIDATION_HISTORY_STEPS
 
         # Ensure polling interval is a positive integer
         try:

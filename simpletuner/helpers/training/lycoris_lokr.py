@@ -29,8 +29,8 @@ class _KronMix(torch.autograd.Function):
         # A single reduction over tokens and channels can leave cuBLAS with one block.
         dy = grad.reshape(-1, *grad.shape[-2:])
         inputs = x.reshape(-1, *x.shape[-2:])
-        if torch.is_grad_enabled():
-            # bmm(out_dtype=...) has no derivative for higher-order gradients.
+        if torch.is_grad_enabled() or (torch.compiler.is_compiling() and torch._inductor.config.cpp_wrapper):
+            # bmm(out_dtype=...) lacks a higher-order derivative and a CUDA C++ wrapper in PyTorch 2.15.
             partials = torch.bmm(dy.mT.float(), inputs.float())
         else:
             partials = torch.bmm(dy.mT, inputs, out_dtype=torch.float32)

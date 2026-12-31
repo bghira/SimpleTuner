@@ -78,6 +78,8 @@ CUDA と Triton を使用し、Qwen4 の BF16 出力層を固定して学習す�
 
 `--dynamo_backend=inductor --dynamo_use_regional_compilation --dynamo_wrapper=cpp` で Qwen4 のデコーダー内の繰り返し層をコンパイルします。画像エンコーダーと言語モデルの出力層はコンパイルせずに実行します。バッチごとに系列長が異なる場合は、`--dynamo_dynamic` を有効にすると再コンパイルを減らせます。RamTorch のプリフェッチフックをコンパイル済みグラフの外で実行できるように、`--dynamo_fullgraph` は無効にしてください。
 
+`--model_family=clef2` — `--model_type=full` は共同判定ヘッドだけを学習し、`--model_type=lora` は Qwen4 バックボーンのアダプターを学習します。PEFT LoRA には `--lora_type=standard`、LoKr には `--lora_type=lycoris` と LoKr 設定を使います。`--trust_remote_code` を有効にする前に、固定された `Cloudflare/clef-2` のコードを確認してください。 [Clef-2](quickstart/CLEF2.ja.md) · [判定レコード](DATALOADER.ja.md#decision)
+
 ### `--model_flavour`
 
 `--model_family` 内のチェックポイントの種類を選択します。`qwen_image` の既定値は `v2.1`（`Qwen/Qwen-Image-2.1`）です。旧アーキテクチャを学習する場合は `v1.0`、`v2.0`、または既存の `edit-*` を明示してください。アダプター、埋め込みキャッシュ、潜在キャッシュは 2.1 と互換性がありません。[Qwen Image クイックスタート](quickstart/QWEN_IMAGE_2-1.ja.md) を参照してください。
@@ -884,6 +886,8 @@ Webshart のネイティブサンプラーで `round-robin` を使うと、短�
 
 `validation_step_interval`（別名 `validation_steps`）で N 学習ステップごとに検証を実行します（既定値 `100`）。完了したエポック数でも実行する場合は `validation_epoch_interval` を指定します。`validation_disable: true` でサンプルの生成を省略します。固定プロンプトは `validation_prompt`、プロンプトあたりの生成数は `num_validation_images`（既定値 `1`）で指定します。
 
+WebUI の **Settings → Configuration → Validation steps to keep**（`validation_history_steps`）では、**Training Events** が全ジョブを通じてメモリに保持する検証済みステップ数を指定します。既定値は 32 です。管理者は 1～500 の範囲で選択できます。出力イベントの上限は全体で 500 件です。この設定を変更しても検証の頻度や保存済みファイルには影響しません。
+
 #### プロンプトごとのパイプライン設定
 
 `user_prompt_library` の JSON ファイルで各項目に `pipeline_options` を追加するか、プロンプトエディターで **Pipeline options** を開きます。組み込みの検証やチェックポイントからの推論では、SimpleTuner がこのオブジェクトをキーワード引数として展開し、パイプラインに渡します。次の例では 2 番目のプロンプトに `guidance_scale=4` と `num_inference_steps=30` を使い、最初のプロンプトには学習時の既定値を使います。
@@ -1133,6 +1137,7 @@ Webshart のネイティブサンプラーで `round-robin` を使うと、短�
 
 ### `--evaluation_type`
 
+- Clef-2 では `--evaluation_type=none` のまま、`--eval_dataset_id` と評価間隔を設定します。レコードごとの損失と正解率を集計し、テキストは生成しません。
 - 画像では `clip` で生成画像とプロンプトの一致度を測定します。比較には複数のプロンプトを使ってください。
 - Qwen4 では `text` を選ぶと次トークンの正解率、教師ありトークン数、パープレキシティ（平均交差エントロピーの指数）を記録します。`none` では損失のみを計算します。マスクしたプロンプトとパディングを除き、対象トークンを等しく重み付けします。既定では各データセットと全体の結果を表示します。`--eval_dataset_pooling` を有効にすると全体の結果のみになります。
 - **スケジューリング**: ステップ単位の `--eval_steps_interval` またはエポック単位の `--eval_epoch_interval` を使用します（`0.5` のような小数はエポック内で複数回実行）。両方設定すると警告を出し、両方のスケジュールで実行します。

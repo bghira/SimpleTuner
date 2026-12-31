@@ -4,12 +4,19 @@ from functools import lru_cache
 
 import torch
 
-from simpletuner.helpers.models.hdit_plus.mps_block import aligned_float4, can_fuse_norm, norm_weight, projection_weight
+from simpletuner.helpers.models.hdit_plus.mps_block import (
+    FUSED_WIDTHS,
+    RMS_EPS,
+    aligned_float4,
+    norm_weight,
+    projection_weight,
+)
 
 
 @lru_cache(maxsize=1)
 def _rotary_shader():
-    return torch.mps.compile_shader("""
+    return torch.mps.compile_shader(
+        """
         #include <metal_stdlib>
         using namespace metal;
 
@@ -23,7 +30,8 @@ def _rotary_shader():
             cosine[tid] = cos(phase);
             sine[tid] = sin(phase);
         }
-        """).rotary
+        """
+    ).rotary
 
 
 def mps_rotary(height, width, device):
@@ -64,7 +72,7 @@ def _qk_shader(rotary, windowed, training):
             float sum = dot(x, x);
             for (ushort offset = 1; offset < 16; offset *= 2)
                 sum += simd_shuffle_xor(sum, offset);
-            float inv = rsqrt(sum * (1.0f / 64) + {torch.finfo(torch.float64).eps}f);
+            float inv = rsqrt(sum * (1.0f / 64) + {RMS_EPS}f);
     """
     phases = rotate = ""
     if rotary:
@@ -115,7 +123,7 @@ def can_fuse_qk(q, k, v, q_norm, k_norm, rotary):
         return False
     if not q.numel() or not k.numel():
         return False
-    if not can_fuse_norm(q_norm, 64, q.device) or not can_fuse_norm(k_norm, 64, q.device):
+    if norm_weight(q_norm, 64, q.device) is None or norm_weight(k_norm, 64, q.device) is None:
         return False
     if torch.is_grad_enabled() and (
         not (q.requires_grad or q_norm.weight.requires_grad)
@@ -298,7 +306,8 @@ def _window_shader(dtype, window, float_io, project_heads):
     scalar = "half" if dtype == torch.float16 else "bfloat"
     storage = "float" if float_io else scalar
     weight = "device const float *weight," if project_heads else ""
-    store = """
+    store = (
+        """
             // Interleave the heads of eight queries in threadgroup memory.
             // Each SIMD group projects eight output channels across all heads.
             constexpr uint channels = heads * 64;
@@ -314,8 +323,12 @@ def _window_shader(dtype, window, float_io, project_heads):
                 simdgroup_multiply_accumulate(acc, a, b, acc);
             }
             simdgroup_store(acc, (device float *)out + start * channels + sg * 8, channels);
-    """ if project_heads else f"out[channel] = {storage}2(pair_t(sum / total));"
-    return torch.mps.compile_shader(f"""
+    """
+        if project_heads
+        else f"out[channel] = {storage}2(pair_t(sum / total));"
+    )
+    return torch.mps.compile_shader(
+        f"""
         #include <metal_stdlib>
         #include <metal_simdgroup_matrix>
         using namespace metal;
@@ -363,7 +376,8 @@ def _window_shader(dtype, window, float_io, project_heads):
             }}
             {store}
         }}
-        """).attention
+        """
+    ).attention
 
 
 def _positive_int(value):
@@ -594,11 +608,16 @@ def _attend(q, k, v, spatial_shape, window_size, weight):
 def _projection_shader(rotary, windowed, rows, in_width, ctx_width, masked, paired=False):
     scalar = "bfloat" if windowed else "float"
     mask_arg = "device const bool *mask," if masked else ""
-    text_args = """
+    text_args = (
+        """
                             device const float *twk, device const float *twv, device const float4 *tnk,
                             device float4 *tk, device float4 *tv,
-    """ if paired else ""
-    skip_padding = """
+    """
+        if paired
+        else ""
+    )
+    skip_padding = (
+        """
             // All SIMD groups test the same K/V tile. A completely masked
             // tile contributes nothing to softmax and needs no matrix products.
             if (text && !simd_any(mask[batch * kt + start + lane % (rows * 8)])) {
@@ -607,13 +626,21 @@ def _projection_shader(rotary, windowed, rows, in_width, ctx_width, masked, pair
                     (part == 1 ? tk : tv)[base + i] = float4(0);
                 return;
             }
-    """ if masked else ""
+    """
+        if masked
+        else ""
+    )
     phase_args = "device const float2 *cosine, device const float2 *sine," if rotary else ""
-    rotation = """
+    rotation = (
+        """
                 float2 c = cosine[token * 16 + col], s = sine[token * 16 + col];
                 y = y * c.xxyy + y.yxwz * float4(-s.x, s.x, -s.y, s.y);
-    """ if rotary else ""
-    return torch.mps.compile_shader(f"""
+    """
+        if rotary
+        else ""
+    )
+    return torch.mps.compile_shader(
+        f"""
         #include <metal_stdlib>
         #include <metal_simdgroup_matrix>
         using namespace metal;
@@ -688,7 +715,7 @@ def _projection_shader(rotary, windowed, rows, in_width, ctx_width, masked, pair
                 float4 y = ((threadgroup float4 *)tile)[row * 16 + col];
                 float sum = dot(y, y);
                 for (ushort step = 1; step < 16; step *= 2) sum += simd_shuffle_xor(sum, step);
-                y = y * rsqrt(sum / 64.0f + {torch.finfo(torch.float64).eps}f) * (part ? nk : nq)[col];
+                y = y * rsqrt(sum / 64.0f + {RMS_EPS}f) * (part ? nk : nq)[col];
                 #if {int(paired)}
                 if (text) {{
                     tk[dst] = y;
@@ -699,19 +726,8 @@ def _projection_shader(rotary, windowed, rows, in_width, ctx_width, masked, pair
                 (part ? k : q)[dst] = {scalar}4(y);
             }}
         }}
-        """).project
-
-
-def project_heads(attention, hidden, context, value_context, rotary, windowed):
-    """Fuse ordinary FP32 inference projections and Q/K preparation over complete 8-token tiles."""
-    if hidden.ndim != 3 or context.ndim != 3 or (value_context is not None and value_context is not context):
-        return None
-    return _project_heads(attention, hidden, context, rotary, windowed, None)
-
-
-def project_text_heads(attention, hidden, context, mask):
-    """Project cross-attention with the same padding mask consumed by dense_attention."""
-    return _project_heads(attention, hidden, context, None, False, mask)
+        """
+    ).project
 
 
 def _head_weights(attention, width, context_width, device):
@@ -725,15 +741,24 @@ def _head_weights(attention, width, context_width, device):
     return wq, wk, wv, nq, nk
 
 
-def _project_heads(attention, hidden, context, rotary, windowed, mask, text_attention=None):
+def project_heads(attention, hidden, context, rotary, windowed, mask=None, text_attention=None):
+    """Project image or text heads in 8-token tiles, optionally sharing the grid with text K/V."""
     batch, qt, width = hidden.shape
     kt, context_width = context.shape[1:]
     device = hidden.device
     if (
-        width not in (64, 128, 256, 512) or not batch or not qt or not kt
-        or qt % 8 or kt % 8 or context_width % 8 or context.shape[0] != batch
-        or not aligned_float4(hidden) or (context is not hidden and not aligned_float4(context, device))
-        or torch.is_grad_enabled() or torch.is_autocast_enabled("mps")
+        width not in FUSED_WIDTHS
+        or not batch
+        or not qt
+        or not kt
+        or qt % 8
+        or kt % 8
+        or context_width % 8
+        or context.shape[0] != batch
+        or not aligned_float4(hidden)
+        or (context is not hidden and not aligned_float4(context, device))
+        or torch.is_grad_enabled()
+        or torch.is_autocast_enabled("mps")
     ):
         return None
     paired = text_attention is not None
@@ -741,7 +766,9 @@ def _project_heads(attention, hidden, context, rotary, windowed, mask, text_atte
     if weights is None:
         return None
     if rotary is not None and (
-        (not paired and qt != kt) or len(rotary) != 2 or any(x.shape != (qt, 32) or not aligned_float4(x, hidden.device) for x in rotary)
+        (not paired and qt != kt)
+        or len(rotary) != 2
+        or any(x.shape != (qt, 32) or not aligned_float4(x, hidden.device) for x in rotary)
     ):
         return None
     heads = width // 64
@@ -761,9 +788,20 @@ def _project_heads(attention, hidden, context, rotary, windowed, mask, text_atte
     rows = 2 if qt % 16 == 0 and kt % 16 == 0 else 1
     total = (3 if paired else 1) * qt + 2 * kt
     _projection_shader(rotary is not None, windowed, rows, width, context_width, mask is not None, paired)(
-        hidden, context, *weights,
-        *(rotary if rotary is not None else ()), *((mask,) if mask is not None else ()), *extra, q, k, v, qt, kt, heads,
-        threads=(total // 8 * 64, heads, batch), group_size=(64 * rows, 1, 1),
+        hidden,
+        context,
+        *weights,
+        *(rotary if rotary is not None else ()),
+        *((mask,) if mask is not None else ()),
+        *extra,
+        q,
+        k,
+        v,
+        qt,
+        kt,
+        heads,
+        threads=(total // 8 * 64, heads, batch),
+        group_size=(64 * rows, 1, 1),
     )
     if paired:
         return (q, k, v), (wq, nq, tk, tv)
@@ -772,7 +810,8 @@ def _project_heads(attention, hidden, context, rotary, windowed, mask, text_atte
 
 @lru_cache(maxsize=4)
 def _context_shader(width):
-    return torch.mps.compile_shader(f"""
+    return torch.mps.compile_shader(
+        f"""
         #include <metal_stdlib>
         #include <metal_simdgroup_matrix>
         using namespace metal;
@@ -826,7 +865,8 @@ def _context_shader(width):
                 ((device float4 *)out)[(dst + r) * width / 4 + c] = v;
             }}
         }}
-        """).project_context
+        """
+    ).project_context
 
 
 def project_context(model, hidden, siglip, sm, umt5, um):
@@ -837,11 +877,20 @@ def project_context(model, hidden, siglip, sm, umt5, um):
     ns, nu = siglip.shape[1], umt5.shape[1]
     device = hidden.device
     if (
-        w not in (64, 128, 256, 512) or not b or not ns or not nu or ns % 16 or nu % 16
-        or siglip.shape != (b, ns, 1152) or umt5.shape != (b, nu, 768)
-        or not aligned_float4(siglip, device) or not aligned_float4(umt5, device)
-        or model.null_text.shape != (w,) or not aligned_float4(model.null_text, device)
-        or sm.shape != (b, ns) or um.shape != (b, nu)
+        w not in FUSED_WIDTHS
+        or not b
+        or not ns
+        or not nu
+        or ns % 16
+        or nu % 16
+        or siglip.shape != (b, ns, 1152)
+        or umt5.shape != (b, nu, 768)
+        or not aligned_float4(siglip, device)
+        or not aligned_float4(umt5, device)
+        or model.null_text.shape != (w,)
+        or not aligned_float4(model.null_text, device)
+        or sm.shape != (b, ns)
+        or um.shape != (b, nu)
         or any(m.dtype != torch.bool or m.device != device or not m.is_contiguous() for m in (sm, um))
     ):
         return None
@@ -852,7 +901,18 @@ def project_context(model, hidden, siglip, sm, umt5, um):
     out = hidden.new_empty((b, ns + nu, w))
     mask = sm.new_empty((b, 1, 1, ns + nu))
     _context_shader(w)(
-        siglip, umt5, sw, uw, sm, um, model.null_text, out, mask, ns, nu,
-        threads=(w // 16 * 32, (ns + nu) // 16, b), group_size=(32, 1, 1),
+        siglip,
+        umt5,
+        sw,
+        uw,
+        sm,
+        um,
+        model.null_text,
+        out,
+        mask,
+        ns,
+        nu,
+        threads=(w // 16 * 32, (ns + nu) // 16, b),
+        group_size=(32, 1, 1),
     )
     return out, mask

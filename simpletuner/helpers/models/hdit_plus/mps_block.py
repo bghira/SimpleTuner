@@ -4,11 +4,13 @@ from functools import lru_cache
 
 import torch
 
-_WIDTHS = (64, 128, 256, 512)
+FUSED_WIDTHS = (64, 128, 256, 512)
+# PyTorch 2.15 MPS inference RMSNorm uses double epsilon when eps is unset.
+RMS_EPS = torch.finfo(torch.float64).eps
 _CHUNK_MIN_NUMEL = 65536  # torch 2.15 ReduceOps.h, for rows up to 256 channels
 
 
-@lru_cache(maxsize=2 * len(_WIDTHS))
+@lru_cache(maxsize=2 * len(FUSED_WIDTHS))
 def _training_norm_shader(width, chunked):
     lanes = width // 16 if chunked else (8 if width <= 128 else 32)
     return torch.mps.compile_shader(f"""
@@ -190,9 +192,10 @@ class _TrainNorm(torch.autograd.Function):
         return dx, dx if ctx.has_update else None, dw, dm
 
 
-@lru_cache(maxsize=len(_WIDTHS))
+@lru_cache(maxsize=len(FUSED_WIDTHS))
 def _block_shader(width):
-    return torch.mps.compile_shader(f"""
+    return torch.mps.compile_shader(
+        f"""
         #include <metal_stdlib>
         #include <metal_simdgroup_matrix>
         using namespace metal;
@@ -231,7 +234,7 @@ def _block_shader(width):
             for (uint step = 1; step < items; step *= 2)
                 for (uint i = 0; i < items; i += 2 * step)
                     partial[i] += partial[i + step];
-            constexpr float eps = {torch.finfo(torch.float64).eps}f;
+            constexpr float eps = {RMS_EPS}f;
             float inv = rsqrt(partial[0] / {width}.0f + eps);
             for (uint i = 0; i < items; ++i) {{
                 uint c = col + i * lanes;
@@ -366,7 +369,8 @@ def _block_shader(width):
             for (uint i = 0; i < 2; ++i) acc.thread_elements()[i] += residual.thread_elements()[i];
             simdgroup_store(acc, out + dst, width);
         }}
-        """)
+        """
+    )
 
 
 def aligned_float4(x, device=None):
@@ -380,7 +384,7 @@ def aligned_float4(x, device=None):
     )
 
 
-def _plain_module(module, kind):
+def plain_module(module, kind):
     return (
         type(module) is kind
         and "forward" not in vars(module)
@@ -388,22 +392,20 @@ def _plain_module(module, kind):
         and not module._forward_pre_hooks
         and not torch.nn.modules.module._global_forward_hooks
         and not torch.nn.modules.module._global_forward_pre_hooks
+        and not (
+            torch.is_grad_enabled()
+            and (
+                module._backward_hooks
+                or module._backward_pre_hooks
+                or torch.nn.modules.module._global_backward_hooks
+                or torch.nn.modules.module._global_backward_pre_hooks
+            )
+        )
     )
 
 
-def can_fuse_norm(norm, width, device):
-    return norm_weight(norm, width, device) is not None
-
-
 def norm_weight(norm, width, device):
-    if not _plain_module(norm, torch.nn.RMSNorm) or norm.normalized_shape != (width,) or norm.eps is not None:
-        return None
-    if torch.is_grad_enabled() and (
-        norm._backward_hooks
-        or norm._backward_pre_hooks
-        or torch.nn.modules.module._global_backward_hooks
-        or torch.nn.modules.module._global_backward_pre_hooks
-    ):
+    if not plain_module(norm, torch.nn.RMSNorm) or norm.normalized_shape != (width,) or norm.eps is not None:
         return None
     weight = norm.weight
     if weight is not None and weight.shape == (width,) and aligned_float4(weight, device):
@@ -413,7 +415,7 @@ def norm_weight(norm, width, device):
 
 def projection_weight(projection, shape, device):
     """Return a weight usable directly by a Metal projection in FP32 inference."""
-    if not _plain_module(projection, torch.nn.Linear) or projection.bias is not None:
+    if not plain_module(projection, torch.nn.Linear) or projection.bias is not None:
         return None
     weight = projection.weight
     if weight.shape == shape and aligned_float4(weight, device):
@@ -421,16 +423,20 @@ def projection_weight(projection, shape, device):
     return None
 
 
-def can_use_matmul(projection, x):
+def _matmul_compatible(projection, x):
     """Use MPS matmul for the bias-free projection without bypassing adapters or hooks."""
     return (
         x.dtype == torch.float32
         and not torch.is_autocast_enabled("mps")
-        and _plain_module(projection, torch.nn.Linear)
+        and plain_module(projection, torch.nn.Linear)
         and projection.bias is None
         and projection.weight.dtype == x.dtype
         and projection.weight.device == x.device
     )
+
+
+def can_use_matmul(projection, x):
+    return not torch.is_grad_enabled() and _matmul_compatible(projection, x)
 
 
 PRODUCT_SHADER = """
@@ -755,13 +761,7 @@ class _TrainProjection(torch.autograd.Function):
 
 
 def _can_train_projection(layer, x):
-    return (
-        torch.nn.functional.linear is torch._C._nn.linear
-        and can_use_matmul(layer, x)
-        and not layer._backward_hooks and not layer._backward_pre_hooks
-        and not torch.nn.modules.module._global_backward_hooks
-        and not torch.nn.modules.module._global_backward_pre_hooks
-    )
+    return torch.nn.functional.linear is torch._C._nn.linear and _matmul_compatible(layer, x)
 
 
 def training_projection(layer, x):
@@ -807,7 +807,7 @@ def can_fuse_residual_norm(hidden):
         or hidden.numel() <= hidden.shape[-1]
     ):
         return False
-    return hidden.shape[-1] in _WIDTHS and hidden.numel() > 0 and aligned_float4(hidden)
+    return hidden.shape[-1] in FUSED_WIDTHS and hidden.numel() > 0 and aligned_float4(hidden)
 
 
 def residual_norm(hidden, update, norm, modulation=None):
@@ -876,7 +876,7 @@ def training_geglu(projected):
         projected.device.type == "mps" and torch.is_grad_enabled() and projected.requires_grad
         and not torch.compiler.is_compiling() and not torch.is_autocast_enabled("mps")
         and torch.nn.functional.gelu is torch._C._nn.gelu
-        and projected.shape[-1] % 6 == 0 and projected.shape[-1] // 6 in _WIDTHS
+        and projected.shape[-1] % 6 == 0 and projected.shape[-1] // 6 in FUSED_WIDTHS
         and 0 < projected.numel() < 2**32 and aligned_float4(projected)
     ):
         return _TrainGeGLU.apply(projected)
@@ -937,7 +937,7 @@ def training_mlp(hidden, x, up, down):
 
 def geglu(projected):
     width = projected.shape[-1] // 6
-    if projected.shape[-1] == width * 6 and width in _WIDTHS and projected.numel() and aligned_float4(projected):
+    if projected.shape[-1] == width * 6 and width in FUSED_WIDTHS and projected.numel() and aligned_float4(projected):
         out = projected.new_empty((*projected.shape[:-1], 3 * width))
         _block_shader(width).geglu(projected, out, threads=out.numel() // 4, group_size=256)
         return out
@@ -947,10 +947,12 @@ def geglu(projected):
 def residual_mlp(hidden, normalized, mlp_in, mlp_out):
     batch, tokens, width = hidden.shape
     if (
-        width in _WIDTHS
-        and batch * tokens > 0 and tokens % 8 == 0
+        width in FUSED_WIDTHS
+        and batch * tokens > 0
+        and tokens % 8 == 0
         and aligned_float4(hidden)
-        and normalized.shape == hidden.shape and aligned_float4(normalized, hidden.device)
+        and normalized.shape == hidden.shape
+        and aligned_float4(normalized, hidden.device)
         and (up := projection_weight(mlp_in, (6 * width, width), hidden.device)) is not None
         and (down := projection_weight(mlp_out, (width, 3 * width), hidden.device)) is not None
     ):

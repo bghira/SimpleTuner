@@ -78,6 +78,8 @@ En CUDA con Triton, el entrenamiento de Qwen4 con la capa de salida BF16 congela
 
 Usa `--dynamo_backend=inductor --dynamo_use_regional_compilation --dynamo_wrapper=cpp` para compilar las capas repetidas del decodificador de Qwen4. El codificador visual y la capa de salida del modelo de lenguaje se ejecutan sin compilar. Si la longitud de las secuencias varía entre lotes, activa `--dynamo_dynamic` para reducir las recompilaciones. Con RamTorch, deja desactivado `--dynamo_fullgraph` para que las funciones de precarga se ejecuten fuera de los grafos compilados.
 
+`--model_family=clef2` — Usa `--model_type=full` para entrenar solo la cabeza conjunta o `--model_type=lora` para entrenar adaptadores de Qwen4. Elige `--lora_type=standard` para PEFT LoRA o `--lora_type=lycoris` con una configuración LoKr. Revisa el código de la versión fijada de `Cloudflare/clef-2` antes de activar `--trust_remote_code`. [Clef-2](quickstart/CLEF2.es.md) · [registros de decisión](DATALOADER.es.md#decision)
+
 ### `--model_flavour`
 
 Selecciona una variante de checkpoint dentro de `--model_family`. Para `qwen_image`, el valor predeterminado es `v2.1` (`Qwen/Qwen-Image-2.1`). Indique explícitamente `v1.0`, `v2.0` o una variante `edit-*` existente para entrenar una arquitectura anterior; los adaptadores y las cachés de embeddings/latentes no son intercambiables con 2.1. Consulte la [guía de Qwen Image](quickstart/QWEN_IMAGE_2-1.es.md).
@@ -884,6 +886,8 @@ Muchas configuraciones se establecen a través del [dataloader config](DATALOADE
 
 `validation_step_interval` (alias: `validation_steps`) ejecuta la validación cada N pasos de entrenamiento (valor predeterminado: `100`). Usa `validation_epoch_interval` para programarla también por épocas completadas. Con `validation_disable: true` se omite la generación. Usa `validation_prompt` para fijar el prompt y `num_validation_images` para indicar cuántas muestras generar por prompt (valor predeterminado: `1`).
 
+En la interfaz web, **Settings → Configuration → Validation steps to keep** (`validation_history_steps`) controla cuántos pasos completados conserva **Training Events** en memoria entre todos los trabajos. El valor predeterminado es de 32 pasos. Los administradores pueden elegir entre 1 y 500, con un límite compartido de 500 eventos de salida. Este ajuste deja intactos el calendario de validación y los archivos guardados.
+
 #### Opciones del pipeline por prompt
 
 Añade `pipeline_options` a una entrada del archivo JSON de `user_prompt_library` o despliega **Pipeline options** en el editor de prompts. Durante la validación integrada y la inferencia con checkpoints, SimpleTuner pasa cada par clave-valor como argumento con nombre al pipeline. El segundo prompt usa `guidance_scale=4` y `num_inference_steps=30`. El primero conserva los valores predeterminados del entrenamiento.
@@ -1133,6 +1137,7 @@ Usa nombres de argumentos compatibles con el pipeline. Los objetos anidados se c
 
 ### `--evaluation_type`
 
+- Para Clef-2, mantén `--evaluation_type=none`. Define `--eval_dataset_id` y un intervalo para medir la pérdida y la exactitud por registro. No se genera texto.
 - Para imágenes, `clip` mide la correspondencia de las imágenes generadas con las instrucciones. Usa varias para una comparación representativa.
 - En Qwen4, `text` informa de la precisión del siguiente token, la cantidad de tokens supervisados y la perplejidad (la exponencial de la entropía cruzada media). Con `none` solo se calcula la pérdida. Cada token supervisado pesa lo mismo. Se excluyen el relleno y las instrucciones enmascaradas. Se muestran resultados individuales y globales. Activa `--eval_dataset_pooling` para ver solo el global.
 - **Programación**: Usa `--eval_steps_interval` para programación por pasos o `--eval_epoch_interval` para programación por épocas (fracciones como `0.5` se ejecutan varias veces por época). Si ambos están configurados, el trainer registra una advertencia y ejecuta ambos calendarios.

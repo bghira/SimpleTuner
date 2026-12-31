@@ -57,6 +57,73 @@ class CallbackServiceTestCase(unittest.TestCase):
         self.assertEqual(len(recent), 1)
         self.assertEqual(recent[0].index, 0)
 
+    def test_validation_steps_survive_progress_and_expire_as_groups(self):
+        self.service.set_validation_history_steps(2)
+
+        def sample(job, worker, step, delivery):
+            return self.service.handle_incoming(
+                {
+                    "type": "training.validation",
+                    "job_id": job,
+                    "step": step,
+                    "images": [delivery],
+                    "data": {"worker_id": worker},
+                },
+                record_only=True,
+                validation_delivery_id=delivery,
+            )
+
+        lake = sample("a", "north", 0, "lake")
+        sky = sample("a", "north", 0, "sky")
+        other = sample("a", "south", 0, "same-step")
+        revision, history = self.service.validation_history_since(-1)
+        self.assertEqual(history, [lake, sky, other])
+        for n in range(10):
+            self.service.handle_incoming({"type": "training.status", "step": n}, record_only=True)
+        self.assertIs(sample("a", "north", 0, "lake"), lake)
+        self.assertEqual(self.service.validation_history_since(revision), (revision, None))
+        self.assertEqual(self.store.get_event_count(), 3 + self.store.max_events)
+
+        latest = sample("b", "south", 0, "new-job")
+        self.assertIsNone(self.service.get_by_index(lake.index))
+        self.assertIsNone(self.service.get_by_index(sky.index))
+        self.assertEqual(self.service.validation_history_since(revision)[1], [other, latest])
+        self.assertIs(self.service.latest_for_job("a"), other)
+        self.assertEqual(self.store.get_latest_event()["_index"], latest.index)
+        indices = [event.index for event in self.service.stream_since(-1)]
+        self.assertEqual(indices, [row["_index"] for row in self.store.get_events_since(-1)])
+        self.assertEqual(indices, [event.index for event in CallbackService(self.store).stream_since(-1)])
+        self.assertEqual(indices, [event.index for event in reversed(self.service.get_recent(20))])
+
+        self.service.set_validation_history_steps(1)
+        self.assertIsNone(self.service.get_by_index(other.index))
+        self.assertIs(self.service.get_by_index(latest.index), latest)
+        reset = self.service.handle_incoming({"type": "notification", "reset_history": True})
+        self.assertGreater(reset.index, latest.index)
+        self.assertEqual(self.service.stream_since(-1), [reset])
+        self.assertEqual(self.store.get_event_count(), 1)
+        self.assertEqual(self.service.validation_history_since(revision)[1], [])
+
+    def test_only_completed_media_use_validation_history_and_step_less_samples_are_distinct(self):
+        service = CallbackService(EventStore(max_events=1, validation_history_steps=2))
+        video = service.handle_incoming({"type": "training.validation", "videos": [{"src": "one"}]})
+        audio = service.handle_incoming({"type": "training.validation", "audios": ["two"]})
+        service.handle_incoming({"type": "validation.image", "images": ["preview"]})
+        text = service.handle_incoming({"type": "training.validation", "message": "No media"})
+        self.assertEqual(service.stream_since(-1), [video, audio, text])
+        photo = service.handle_incoming({"type": "training.validation", "images": ["three"]})
+        self.assertEqual(service.stream_since(-1), [audio, text, photo])
+
+    @patch("simpletuner.simpletuner_sdk.server.services.event_store.MAX_VALIDATION_EVENTS", 3)
+    def test_many_prompts_cannot_grow_history_without_bound(self):
+        for step in [0, 0, 1, 1]:
+            self.service.handle_incoming({"type": "training.validation", "step": step, "images": ["photo"]})
+        self.assertEqual([event.index for event in self.service.stream_since(-1)], [2, 3])
+        for _ in range(3):
+            self.service.handle_incoming({"type": "training.validation", "step": 1, "images": ["photo"]})
+        self.assertEqual([event.index for event in self.service.stream_since(-1)], [4, 5, 6])
+        self.assertEqual(self.store.get_event_count(), 3)
+
     def test_configure_webhook_clears_history(self) -> None:
         self.service.handle_incoming({"type": "notification", "message": "hello"})
         self.service.handle_incoming({"message_type": "configure_webhook", "message": "reset"})

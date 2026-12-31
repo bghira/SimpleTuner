@@ -4,7 +4,7 @@ from functools import lru_cache
 
 import torch
 
-from simpletuner.helpers.models.hdit_plus.mps_block import PRODUCT_SHADER, aligned_float4
+from simpletuner.helpers.models.hdit_plus.mps_block import PRODUCT_SHADER, RMS_EPS, aligned_float4
 
 
 @lru_cache(maxsize=16)
@@ -12,12 +12,17 @@ def _shader(masked, fused_parts, query_width=0, time_width=0):
     mask_arg = "device const bool *mask," if masked else ""
     mask_pass = "mask," if masked else ""
     validity = "mask[batch * keys + key + lane]" if masked else "true"
-    query_args = """
+    query_args = (
+        """
                                     device const float *weight, device const float4 *norm,
                                     device const float4 *hidden, device const float4 *scale, device float4 *residual,
                                     device const float4 *time, device const float4 *mlp, device float *modulation,
-    """ if query_width else ""
-    lib = torch.mps.compile_shader(f"""
+    """
+        if query_width
+        else ""
+    )
+    lib = torch.mps.compile_shader(
+        f"""
         #include <metal_stdlib>
         #include <metal_simdgroup_matrix>
         using namespace metal;
@@ -144,7 +149,7 @@ def _shader(masked, fused_parts, query_width=0, time_width=0):
                 }}
                 for (uint step = 1; step < items; step *= 2)
                     for (uint i = 0; i < items; i += 2 * step) s[i] += s[i + step];
-                float inv = rsqrt(s[0] / float(width) + {torch.finfo(torch.float64).eps}f);
+                float inv = rsqrt(s[0] / float(width) + {RMS_EPS}f);
                 for (uint i = 0; i < items; ++i) {{
                     uint c = i * 32 + lane;
                     ((threadgroup float4 *)tiles)[sg * (width / 4) + c] = x[i] * inv * scale[c];
@@ -170,7 +175,7 @@ def _shader(masked, fused_parts, query_width=0, time_width=0):
                 float4 x = ((threadgroup float4 *)query_ptr)[idx];
                 float sum = dot(x, x);
                 for (ushort step = 1; step < 16; step *= 2) sum += simd_shuffle_xor(sum, step);
-                float inv = rsqrt(sum / 64.0f + {torch.finfo(torch.float64).eps}f);
+                float inv = rsqrt(sum / 64.0f + {RMS_EPS}f);
                 ((threadgroup float4 *)query_ptr)[idx] = x * inv * norm[lane % 16];
             }} else {{
                 // Use the remaining SIMD groups for the independent MLP modulation.
@@ -224,7 +229,8 @@ def _shader(masked, fused_parts, query_width=0, time_width=0):
             out[dst * 32 + lane] = reduce_parts(partial + base * 32, stats + base, parts, queries, lane);
         }}
         #endif
-        """)
+        """
+    )
     if fused_parts:
         return lib.fused_attention
     return lib.partial, lib.combine
@@ -239,8 +245,24 @@ def query_attention(hidden, update, scale, weight, norm, k, v, mask, time, mlp):
     output = torch.empty_like(hidden)
     modulation = hidden.new_empty((batch, width))
     _shader(True, parts, width, time.shape[1])(
-        update, k, v, mask, weight, norm, hidden, scale, residual, time, mlp, modulation, output, queries, keys, heads,
-        threads=(queries // 8 * 32 * parts, 1, batch * heads), group_size=(32 * parts, 1, 1),
+        update,
+        k,
+        v,
+        mask,
+        weight,
+        norm,
+        hidden,
+        scale,
+        residual,
+        time,
+        mlp,
+        modulation,
+        output,
+        queries,
+        keys,
+        heads,
+        threads=(queries // 8 * 32 * parts, 1, batch * heads),
+        group_size=(32 * parts, 1, 1),
     )
     return residual, output, modulation
 
@@ -254,8 +276,16 @@ def dense_attention(q, k, v, mask):
         return split_attention(q, k, v, mask)
     output = q.new_empty((batch, queries, heads, 64))
     _shader(mask is not None, parts)(
-        q, k, v, *((mask,) if mask is not None else ()), output, queries, keys, heads,
-        threads=(queries // 8 * 32 * parts, 1, batch * heads), group_size=(32 * parts, 1, 1),
+        q,
+        k,
+        v,
+        *((mask,) if mask is not None else ()),
+        output,
+        queries,
+        keys,
+        heads,
+        threads=(queries // 8 * 32 * parts, 1, batch * heads),
+        group_size=(32 * parts, 1, 1),
     )
     return output.transpose(1, 2)
 
@@ -269,8 +299,17 @@ def split_attention(q, k, v, mask):
     stats = q.new_empty((batch, heads, parts, queries, 2))
     partial_fn, combine_fn = _shader(mask is not None, 0)
     partial_fn(
-        q, k, v, *((mask,) if mask is not None else ()), partial, stats, queries, keys, heads,
-        threads=(queries // 8 * 32, parts, batch * heads), group_size=(32, 1, 1),
+        q,
+        k,
+        v,
+        *((mask,) if mask is not None else ()),
+        partial,
+        stats,
+        queries,
+        keys,
+        heads,
+        threads=(queries // 8 * 32, parts, batch * heads),
+        group_size=(32, 1, 1),
     )
     output = q.new_empty((batch, queries, heads, 64))
     combine_fn(partial, stats, output, queries, parts, heads, threads=q.numel() // 2, group_size=128)

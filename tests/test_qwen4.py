@@ -796,7 +796,9 @@ class Qwen4VLProcessor:
                 weights = {"gate_up_proj": torch.randn(4, 256, 64), "down_proj": torch.randn(4, 64, 128)}
                 for name, value in weights.items():
                     experts.register_parameter(name, torch.nn.Parameter(value.clone(), requires_grad=False))
-                layer = SimpleNamespace(mlp=SimpleNamespace(experts=experts))
+                layer = torch.nn.Module()
+                layer.mlp = torch.nn.Module()
+                layer.mlp.experts = experts
                 qwen.quantize_experts([layer], self.model.config)
                 for name, value in weights.items():
                     self.assertFalse(hasattr(experts, name))

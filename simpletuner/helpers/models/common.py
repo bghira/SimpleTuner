@@ -363,6 +363,7 @@ def delete_all_model_caches(accelerator) -> int:
 
 class PipelineTypes(Enum):
     LANGUAGE = "language"
+    DECISION = "decision"
     IMG2IMG = "img2img"
     TEXT2IMG = "text2img"
     TEXT2AUDIO = "text2audio"
@@ -1712,9 +1713,9 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
 
     def uses_noise_schedule(self) -> bool:
         """
-        Override to False for autoregressive models that do not use diffusion timesteps/sigmas.
+        Token and decision models do not use diffusion timesteps or sigmas.
         """
-        return self.PREDICTION_TYPE is not PredictionTypes.AUTOREGRESSIVE_NEXT_TOKEN
+        return self.PREDICTION_TYPE not in (PredictionTypes.AUTOREGRESSIVE_NEXT_TOKEN, PredictionTypes.DECISION)
 
     def get_vae_for_dataset_type(self, dataset_type: str):
         return self.get_vae()
@@ -3861,6 +3862,10 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
         if unwrap_model:
             return self.unwrap_model(model=self.model if base_model else None)
         return self.controlnet if self.config.controlnet and not base_model else self.model
+
+    def get_offload_component(self):
+        """Return the module whose weights are streamed by Musubi or RamTorch."""
+        return self.get_trained_component(unwrap_model=False)
 
     def _load_processor_for_pipeline(self):
         """

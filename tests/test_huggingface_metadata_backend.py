@@ -1,5 +1,6 @@
 import contextlib
 import json
+import os
 import tempfile
 import threading
 import unittest
@@ -182,6 +183,8 @@ class HuggingfaceMetadataBackendTests(unittest.TestCase):
         info = DatasetInfo(splits=SplitDict({"train": SplitInfo("train", num_examples=8, shard_lengths=[3, 2, 3])}))
         rows = Dataset.from_dict({"number": list(range(8))}, info=info, split="train")
         with (
+            # Dataset.filter replaces os.environ when it starts the worker pool.
+            patch.object(os, "environ", os.environ.copy()),
             patch("datasets.load_dataset_builder", return_value=SimpleNamespace(info=info)),
             patch("datasets.load_dataset", return_value=rows),
         ):

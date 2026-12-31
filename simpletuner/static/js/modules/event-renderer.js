@@ -9,7 +9,8 @@
     var EventRenderer = (function() {
         var eventList = null;
         var maxEvents = 500;
-        var processedEventIds = new Set(); // Track processed event IDs to prevent duplicates
+        var processedEventIds = new Set();
+        const validationIds = new Set();
         var listenersRegistered = false; // Track if event listeners are already registered
         var severityIcons = {
             'success': 'fas fa-check-circle text-success',
@@ -73,14 +74,13 @@
                 });
             });
 
-            // Also listen for direct event types
-            // window.sseManager.addEventListener('notification', function(payload) {
-            //     renderEvent('notification', payload);
-            // });
-
-            // window.sseManager.addEventListener('error', function(payload) {
-            //     renderEvent('error', payload);
-            // });
+            window.sseManager.addEventListener('validation.history', function(payload) {
+                const retained = new Set(payload.ids);
+                for (const id of validationIds) {
+                    if (!retained.has(id)) validationIds.delete(id);
+                }
+                window.eventHandler.reconcileValidationHistory(retained);
+            });
 
             listenersRegistered = true;
             console.log('[EventRenderer] Registered SSE event listeners');
@@ -93,7 +93,7 @@
             }
 
             // Check for duplicate events by ID or content hash
-            var eventId = payload.id;
+            var eventId = payload.validation_id || payload.id;
 
             // If no ID, generate a content hash for deduplication
             if (!eventId) {
@@ -111,21 +111,12 @@
                 eventId = 'synth:' + hash;
             }
 
-            if (eventId && processedEventIds.has(eventId)) {
-                // Skip duplicate event
-                return;
-            }
-
-            // Mark event as processed
-            if (eventId) {
-                processedEventIds.add(eventId);
-
-                // Limit size of processed IDs set to prevent memory issues
-                if (processedEventIds.size > maxEvents * 2) {
-                    // Remove oldest half of IDs (convert to array, remove first half, convert back to Set)
-                    var idsArray = Array.from(processedEventIds);
-                    processedEventIds = new Set(idsArray.slice(idsArray.length / 2));
-                }
+            // Progress traffic can roll over the ordinary ID cache while samples remain in the dock.
+            const seen = payload.validation_id ? validationIds : processedEventIds;
+            if (seen.has(eventId)) return;
+            seen.add(eventId);
+            if (processedEventIds.size > maxEvents * 2) {
+                processedEventIds = new Set(Array.from(processedEventIds).slice(-maxEvents));
             }
 
             var eventType = category;
@@ -137,12 +128,15 @@
 
             renderEvent(eventType, {
                 replay: payload.is_replay,
+                validationId: payload.validation_id,
                 message: message,
                 severity: severity,
                 images: images,
                 videos: videos,
                 audios: audios,
                 timestamp: payload.timestamp || payload.timestamp_display || new Date().toISOString(),
+                globalStep: payload.data?.global_step,
+                jobId: payload.job_id,
                 workerId: payload.worker_id,
                 workerName: payload.worker_name
             });
@@ -171,9 +165,15 @@
             var eventItem = document.createElement('div');
             eventItem.className = 'event-item border-bottom py-2';
 
-            const gallery = ['validation', 'validation_complete'].includes(type) && createValidationGallery(data, timestamp);
+            if (data.validationId != null) eventItem.dataset.validationId = data.validationId;
+            const step = Number.isSafeInteger(data.globalStep) && data.globalStep >= 0 ? data.globalStep : null;
+            const gallery = ['validation', 'validation_complete'].includes(type) && createValidationGallery(data, timestamp, step);
             if (gallery) {
                 eventItem.classList.add('event-item-validation-media');
+                if (step !== null) {
+                    eventItem.dataset.globalStep = step;
+                    if (data.jobId) eventItem.dataset.jobId = data.jobId;
+                }
                 eventItem.innerHTML = '<div hidden><div class="event-headline">' + message +
                     '</div><small class="timestamp">' + timestamp + '</small></div>';
                 eventItem.append(gallery);
@@ -210,17 +210,18 @@
             return eventItem;
         }
 
-        function createValidationGallery(data, timestamp) {
+        function createValidationGallery(data, timestamp, step) {
             const gallery = document.createElement('div');
             gallery.className = 'event-validation-gallery';
-            const source = [data.workerName || data.workerId, timestamp].filter(Boolean).join(' · ');
+            const stepLabel = step === null ? null : `Step ${step.toLocaleString()}`;
+            const source = [stepLabel, data.workerName || data.workerId, timestamp].filter(Boolean).join(' · ');
 
             for (const [tag, outputs, normalizeSrc] of [
                 ['img', data.images || [], normalizeImageSrc],
                 ['video', data.videos || [], normalizeVideoSrc],
             ]) {
                 const isVideo = tag === 'video';
-                for (const output of outputs) {
+                for (const [index, output] of outputs.entries()) {
                     const src = normalizeSrc(output);
                     if (!src) continue;
 
@@ -229,6 +230,7 @@
                     button.className = 'event-validation-preview';
                     button.dataset.lightbox = isVideo ? 'event-videos' : 'event-images';
                     button.dataset.lightboxLabel = data.message;
+                    button.dataset.lightboxIndex = index;
                     button.title = source ? data.message + ' · ' + source : data.message;
                     button.setAttribute('aria-haspopup', 'dialog');
                     button.setAttribute('aria-label', 'Open ' + (isVideo ? 'video' : 'image') + ' for ' + button.title);

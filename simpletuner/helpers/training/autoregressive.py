@@ -1,4 +1,4 @@
-"""Held-out next-token scoring and incremental text validation."""
+"""Held-out record scoring and incremental text validation."""
 
 import json
 import logging
@@ -49,14 +49,13 @@ def evaluation_mode(model, accelerator):
             torch.mps.set_rng_state(mps_state)
 
 
-class AutoregressiveEvaluation(Evaluation):
-    """Reuse the evaluation schedule without constructing a diffusion timestep schedule."""
+class RecordEvaluation(Evaluation):
+    """Score held-out records without a diffusion timestep schedule."""
 
-    def __init__(self, accelerator, evaluator):
+    def __init__(self, accelerator):
         super().__init__(accelerator)
-        self.evaluator = evaluator
         if not StateTracker.get_datasets("eval"):
-            raise ValueError("Scheduled next-token evaluation needs a held-out dataset. For text, set eval_dataset_id.")
+            raise ValueError("Scheduled evaluation needs a held-out dataset. Set eval_dataset_id.")
 
     def execute_eval(self, model, prepare_batch):
         if not self.accelerator.is_main_process:
@@ -67,13 +66,13 @@ class AutoregressiveEvaluation(Evaluation):
             for name in StateTracker.get_datasets("eval"):
                 loss_sum = count = correct = 0
                 for batch in iter_eval_batches(name):
-                    loss, size, hits = model.evaluate_tokens(prepare_batch(batch), self.evaluator)
+                    loss, size, hits = self.score_batch(model, prepare_batch(batch))
                     loss_sum += loss
                     count += size
                     if hits is not None:
                         correct += hits
                 if count == 0:
-                    raise ValueError(f"Evaluation dataset {name!r} has no supervised next-token targets.")
+                    raise ValueError(f"Evaluation dataset {name!r} has no supervised targets.")
                 totals[name] = (loss_sum, count, correct)
         return totals
 
@@ -88,12 +87,41 @@ class AutoregressiveEvaluation(Evaluation):
         for name, (loss_sum, count, correct) in groups.items():
             loss = loss_sum / count
             metrics[f"loss/val/{name}"] = loss
-            if self.evaluator is not None:
-                metrics[f"eval/tokens/{name}"] = count
-                metrics[f"eval/perplexity/{name}"] = math.exp(loss)
-                metrics[f"eval/token_accuracy/{name}"] = correct / count
+            metrics.update(self.extra_metrics(name, loss, count, correct))
         logger.info("Held-out evaluation at step %s: %s", StateTracker.get_global_step(), metrics)
         return metrics
+
+
+class AutoregressiveEvaluation(RecordEvaluation):
+    title = "Next-token evaluation"
+
+    def __init__(self, accelerator, evaluator):
+        super().__init__(accelerator)
+        self.evaluator = evaluator
+
+    def score_batch(self, model, batch):
+        return model.evaluate_tokens(batch, self.evaluator)
+
+    def extra_metrics(self, name, loss, count, correct):
+        if self.evaluator is None:
+            return {}
+        return {
+            f"eval/tokens/{name}": count,
+            f"eval/perplexity/{name}": math.exp(loss),
+            f"eval/token_accuracy/{name}": correct / count,
+        }
+
+
+class DecisionEvaluation(RecordEvaluation):
+    title = "Decision evaluation"
+
+    def score_batch(self, model, batch):
+        loss, logs = model.loss_with_logs(batch, model.model_predict(batch))
+        count = len(batch["records"])
+        return loss.item() * count, count, logs["decision/accuracy"].item() * count
+
+    def extra_metrics(self, name, loss, count, correct):
+        return {f"eval/records/{name}": count, f"eval/decision_accuracy/{name}": correct / count}
 
 
 class TextStreamer:

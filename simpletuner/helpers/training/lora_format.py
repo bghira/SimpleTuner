@@ -1,5 +1,6 @@
 from collections import Counter
 from enum import Enum
+from os import PathLike
 from typing import Any, Dict, Optional, Tuple
 
 import torch
@@ -12,6 +13,37 @@ _LORA_ALPHA_SUFFIXES = (".alpha", ".lora_alpha")
 class PEFTLoRAFormat(str, Enum):
     DIFFUSERS = "diffusers"
     COMFYUI = "comfyui"
+
+
+def fetch_lora_state_dict(
+    source: str | PathLike | dict[str, torch.Tensor], load_kwargs: dict, *, metadata: dict | None = None
+) -> tuple[dict[str, torch.Tensor], dict | None]:
+    """Load raw LoRA weights and adapter metadata before model-specific conversion."""
+    from accelerate.utils.versions import compare_versions
+    from diffusers.loaders import lora_base
+
+    if isinstance(source, dict) and metadata is not None:
+        return source, metadata
+
+    if compare_versions("diffusers", ">=", "0.44.0"):
+        return lora_base._fetch_state_dict_and_metadata(source, load_kwargs)
+
+    # Diffusers 0.43 takes individual download options and returns metadata alongside the weights.
+    use_safetensors = load_kwargs.get("use_safetensors")
+    return lora_base._fetch_state_dict(
+        source,
+        weight_name=load_kwargs.get("weight_name"),
+        use_safetensors=True if use_safetensors is None else use_safetensors,
+        local_files_only=load_kwargs.get("local_files_only"),
+        cache_dir=load_kwargs.get("cache_dir"),
+        force_download=load_kwargs.get("force_download", False),
+        proxies=load_kwargs.get("proxies"),
+        token=load_kwargs.get("token"),
+        revision=load_kwargs.get("revision"),
+        subfolder=load_kwargs.get("subfolder"),
+        user_agent={"file_type": "attn_procs_weights", "framework": "pytorch"},
+        allow_pickle=use_safetensors is None,
+    )
 
 
 def normalize_lora_format(value: Optional[Any]) -> PEFTLoRAFormat:
