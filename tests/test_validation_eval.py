@@ -59,6 +59,35 @@ class EvaluationSchedulingTests(unittest.TestCase):
 
         self.assertTrue(first_cross or second_cross)
 
+    def test_decimal_intervals_trigger_on_the_first_update_at_or_after_each_boundary(self):
+        for steps, interval, expected in (
+            (10, 0.1, list(range(1, 11))),
+            (100, 0.1, list(range(10, 101, 10))),
+            (7, 0.3, [3, 5, 7]),
+        ):
+            with self.subTest(steps=steps, interval=interval):
+                evaluator = self._make_eval(eval_epoch_interval=interval, num_update_steps_per_epoch=steps)
+                actual = [
+                    step
+                    for step in range(1, steps + 1)
+                    if evaluator.would_evaluate({"global_step": step, "current_epoch": 1})
+                ]
+                self.assertEqual(actual, expected)
+
+    def test_resume_at_decimal_boundary_after_epoch_length_changes(self):
+        evaluator = self._make_eval(
+            eval_epoch_interval=0.1,
+            epoch_batches_schedule={1: 10, 2: 10},
+            num_update_steps_per_epoch=20,
+        )
+        # Epoch 1 took 10 updates, so step 14 is exactly 1.2 epochs.
+        actual = [
+            step
+            for step in range(14, 21)
+            if evaluator.would_evaluate({"global_step": step, "global_resume_step": 14, "current_epoch": 2})
+        ]
+        self.assertEqual(actual, [16, 18, 20])
+
     def test_would_evaluate_warns_when_dual_schedule_configured(self):
         evaluator = self._make_eval(eval_steps_interval=2, eval_epoch_interval=1.0, num_update_steps_per_epoch=2)
         training_state = {"global_step": 1, "global_resume_step": 0, "current_epoch": 1}

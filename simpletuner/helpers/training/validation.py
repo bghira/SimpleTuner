@@ -14,6 +14,7 @@ from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from enum import Enum
+from fractions import Fraction
 from functools import cached_property
 from io import BytesIO
 from pathlib import Path
@@ -5344,24 +5345,26 @@ class Evaluation:
             return None
         return interval if interval > 0 else None
 
-    def _epoch_interval(self) -> float | None:
+    def _epoch_interval(self) -> Fraction | None:
         raw_value = getattr(self.config, "eval_epoch_interval", None)
         if raw_value in ("", "None"):
             return None
         try:
-            interval = float(raw_value)
+            # Preserve decimal boundaries such as 0.3 / 0.1 when counting completed intervals.
+            interval = Fraction(str(float(raw_value)))
         except (TypeError, ValueError):
             return None
         return interval if interval > 0 else None
 
-    def _epoch_progress(self, training_state: dict, steps_per_epoch: float) -> float | None:
+    def _epoch_progress(self, training_state: dict, steps_per_epoch: int) -> Fraction | None:
         try:
             current_epoch = training_state.get("current_epoch") or StateTracker.get_epoch() or 1
         except Exception:
             return None
         try:
-            global_step = float(training_state.get("global_step", 0))
-            steps_per_epoch = float(steps_per_epoch)
+            current_epoch = int(current_epoch)
+            global_step = int(training_state.get("global_step", 0))
+            steps_per_epoch = int(steps_per_epoch)
             if steps_per_epoch <= 0:
                 return None
 
@@ -5371,22 +5374,22 @@ class Evaluation:
             # epochs rather than assuming (current_epoch - 1) * steps_per_epoch.
             epoch_batches_schedule = getattr(self.config, "epoch_batches_schedule", None)
             if epoch_batches_schedule and isinstance(epoch_batches_schedule, dict):
-                epoch_start_step = 0.0
+                epoch_start_step = 0
                 grad_accum = max(getattr(self.config, "gradient_accumulation_steps", 1) or 1, 1)
-                for e in range(1, int(current_epoch)):
+                for e in range(1, current_epoch):
                     active_batches = sum(change for boundary, change in epoch_batches_schedule.items() if int(boundary) <= e)
                     epoch_start_step += math.ceil(active_batches / grad_accum)
             else:
-                epoch_start_step = max(0.0, (float(current_epoch) - 1.0) * steps_per_epoch)
+                epoch_start_step = max(0, (current_epoch - 1) * steps_per_epoch)
 
-            epoch_steps_completed = max(0.0, global_step - epoch_start_step)
-            epoch_fraction = epoch_steps_completed / steps_per_epoch
-            return max(0.0, (float(current_epoch) - 1.0) + epoch_fraction)
+            epoch_steps_completed = max(0, global_step - epoch_start_step)
+            epoch_fraction = Fraction(epoch_steps_completed, steps_per_epoch)
+            return max(Fraction(0), current_epoch - 1 + epoch_fraction)
         except (TypeError, ValueError) as exc:
             logger.warning(f"_epoch_progress calculation failed: {exc}")
             return None
 
-    def _should_eval_epoch(self, training_state: dict, epoch_interval: float | None) -> bool:
+    def _should_eval_epoch(self, training_state: dict, epoch_interval: Fraction | None) -> bool:
         if epoch_interval is None:
             return False
         if training_state.get("global_step", 0) <= training_state.get("global_resume_step", 0):
@@ -5400,11 +5403,11 @@ class Evaluation:
         if epoch_progress is None:
             return False
 
-        completed_intervals = math.floor(epoch_progress / epoch_interval)
+        completed_intervals = epoch_progress // epoch_interval
         if self._epoch_intervals_completed is None:
             # The first optimizer update can itself cross a fractional (or single-step) epoch.
-            previous_progress = max(0.0, epoch_progress - 1 / float(steps_per_epoch))
-            self._epoch_intervals_completed = math.floor(previous_progress / epoch_interval)
+            previous_progress = max(0, epoch_progress - Fraction(1, int(steps_per_epoch)))
+            self._epoch_intervals_completed = previous_progress // epoch_interval
 
         if completed_intervals > self._epoch_intervals_completed:
             self._epoch_intervals_completed = completed_intervals
