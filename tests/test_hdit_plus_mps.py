@@ -7,7 +7,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-from simpletuner.helpers.models.hdit_plus import mps, mps_sdpa, transformer
+from simpletuner.helpers.models.hdit_plus import mps, mps_sdpa, mps_window, transformer
 from simpletuner.helpers.models.hdit_plus.mps_block import residual_mlp
 from simpletuner.helpers.models.hdit_plus.mps_sdpa import dense_attention
 from simpletuner.helpers.models.hdit_plus.mps_window import mps_rotary, mps_window_attention, project_window
@@ -62,6 +62,22 @@ class HDiTPlusMetalTests(unittest.TestCase):
         window.assert_called_once()
         self.assertIsNotNone(hidden.grad)
         self.assertIsNotNone(attention.to_v.weight.grad)
+
+    def test_spatial_self_flow_trains_with_metal_windows(self):
+        block = transformer.HDiTPlusBlock(128, 192, window=5).to("mps")
+        hidden = torch.randn(1, 35, 128, device="mps", requires_grad=True)
+        pair = torch.randn(1, 2, 192, device="mps", requires_grad=True)
+        select = torch.arange(35, device="mps").view(1, 35, 1) >= 17
+        rotary = transformer._rotary(5, 7, hidden.device)
+        with patch.object(mps_window, "mps_window_attention", wraps=mps_window_attention) as window:
+            output = block(hidden, (pair, select), rotary, (5, 7))
+            window.assert_called_once()
+            output.square().mean().backward()
+        self.assertTrue((pair.grad.norm(dim=-1) > 0).all())
+        attention = block.attention
+        for tensor in (hidden, attention.to_q.weight, attention.to_k.weight, attention.to_v.weight):
+            self.assertTrue(torch.isfinite(tensor.grad).all())
+            self.assertGreater(tensor.grad.norm().item(), 0)
 
     @torch.no_grad()
     def test_project_window_interleaves_heads_within_each_batch(self):

@@ -1,4 +1,4 @@
-"""Metal inference kernels for HDiT+'s 64-channel attention heads."""
+"""Metal kernels for HDiT+'s 64-channel attention heads."""
 
 from functools import lru_cache
 
@@ -41,9 +41,39 @@ def mps_rotary(height, width, device):
     return cosine, sine
 
 
-@lru_cache(maxsize=4)
-def _qk_shader(rotary, windowed):
+_TRAINING_RMS = f"""
+    // Match PyTorch's composite MPS mean before BF16 rounding. Strided heads
+    // sum eight adjacent squares sequentially, then reduce the eight sums.
+    inline float inverse_rms(float4 x, uint col, bool contiguous) {{
+        float4 lo = x * x;
+        float sum;
+        if (contiguous) {{
+            lo += simd_shuffle_xor(lo, 8);
+            sum = (lo.x + lo.y) + (lo.z + lo.w);
+            for (ushort offset = 1; offset < 8; offset *= 2)
+                sum += simd_shuffle_xor(sum, offset);
+        }} else {{
+            float4 hi = simd_shuffle_xor(lo, 1);
+            if (col & 1) {{ float4 t = lo; lo = hi; hi = t; }}
+            sum = lo.x + lo.y + lo.z + lo.w + hi.x + hi.y + hi.z + hi.w;
+            for (ushort offset = 2; offset < 16; offset *= 2)
+                sum += simd_shuffle_xor(sum, offset);
+        }}
+        return 1.0f / precise::sqrt(sum / 64.0f + {torch.finfo(torch.float32).eps}f);
+    }}
+"""
+
+
+@lru_cache(maxsize=8)
+def _qk_shader(rotary, windowed, training):
     vector = "bfloat4" if windowed else "float4"
+    # The inference-only MPS RMSNorm uses double epsilon when eps is unset.
+    normalize = "float inv = inverse_rms(x, col, heads == 1 || tokens == 1);" if training else f"""
+            float sum = dot(x, x);
+            for (ushort offset = 1; offset < 16; offset *= 2)
+                sum += simd_shuffle_xor(sum, offset);
+            float inv = rsqrt(sum * (1.0f / 64) + {RMS_EPS}f);
+    """
     phases = rotate = ""
     if rotary:
         phases = "device const float2 *cosine, device const float2 *sine,"
@@ -51,13 +81,13 @@ def _qk_shader(rotary, windowed):
             float2 c = cosine[token * 16 + col], s = sine[token * 16 + col];
             y = y * c.xxyy + y.yxwz * float4(-s.x, s.x, -s.y, s.y);
         """
-    return torch.mps.compile_shader(
-        f"""
+    return torch.mps.compile_shader(f"""
         #include <metal_stdlib>
         using namespace metal;
 
         // Preserve the separate multiply and add roundings of eager RoPE.
         #pragma clang fp contract(off)
+        {_TRAINING_RMS if training else ""}
         kernel void prepare(device const float4 *q, device const float4 *k,
                             device const float4 *wq, device const float4 *wk,
                             {phases}
@@ -74,20 +104,15 @@ def _qk_shader(rotary, windowed):
             uint col = lane % 16;
             float4 x = (key ? k : q)[row * 16 + col];
             float4 weight = (key ? wk : wq)[col];
-            float sum = dot(x, x);
-            for (ushort offset = 1; offset < 16; offset *= 2)
-                sum += simd_shuffle_xor(sum, offset);
-
-            constexpr float eps = {RMS_EPS}f;
-            float4 y = x * rsqrt(sum * (1.0f / 64) + eps) * weight;
+            {normalize}
+            float4 y = x * inv * weight;
             uint token = row / heads % tokens;
             uint batch = row / heads / tokens;
             {rotate}
             uint dst = ((batch * heads + row % heads) * tokens + token) * 16 + col;
             (key ? ko : qo)[dst] = {vector}(y);
         }}
-        """
-    )
+        """)
 
 
 def can_fuse_qk(q, k, v, q_norm, k_norm, rotary):
@@ -100,10 +125,16 @@ def can_fuse_qk(q, k, v, q_norm, k_norm, rotary):
         return False
     if norm_weight(q_norm, 64, q.device) is None or norm_weight(k_norm, 64, q.device) is None:
         return False
+    if torch.is_grad_enabled() and (
+        not (q.requires_grad or q_norm.weight.requires_grad)
+        or not (k.requires_grad or k_norm.weight.requires_grad)
+    ):
+        return False
     if rotary is not None and (
         q.shape != k.shape
         or len(rotary) != 2
         or any(x.shape != (tokens, 32) or not aligned_float4(x, q.device) for x in rotary)
+        or (torch.is_grad_enabled() and any(x.requires_grad for x in rotary))
     ):
         return False
     return aligned_float4(q) and aligned_float4(k, q.device)
@@ -111,12 +142,18 @@ def can_fuse_qk(q, k, v, q_norm, k_norm, rotary):
 
 def mps_prepare_qk(q, k, q_weight, k_weight, rotary, *, windowed):
     """Normalize projected [batch, tokens, width] rows directly into attention head layout."""
+    if torch.is_grad_enabled():
+        return _PrepareQK.apply(q, k, q_weight, k_weight, rotary, windowed)
+    return _prepare_qk(q, k, q_weight, k_weight, rotary, windowed, training=False)
+
+
+def _prepare_qk(q, k, q_weight, k_weight, rotary, windowed, training):
     batch, tokens, width = q.shape
     heads = width // 64
     dtype = torch.bfloat16 if windowed else torch.float32
     qo = q.new_empty((batch, heads, tokens, 64), dtype=dtype)
     ko = k.new_empty((batch, heads, k.shape[1], 64), dtype=dtype)
-    _qk_shader(rotary is not None, windowed).prepare(
+    _qk_shader(rotary is not None, windowed, training).prepare(
         q,
         k,
         q_weight,
@@ -132,6 +169,136 @@ def mps_prepare_qk(q, k, q_weight, k_weight, rotary, *, windowed):
         group_size=128,
     )
     return qo, ko
+
+
+@lru_cache(maxsize=4)
+def _qk_backward_shader(rotary, windowed):
+    scalar = "bfloat" if windowed else "float"
+    phases = rotate = ""
+    if rotary:
+        phases = "device const packed_float2 *cosine, device const packed_float2 *sine,"
+        rotate = """
+                float2 c = cosine[token * 16 + col], s = sine[token * 16 + col];
+                g = g * c.xxyy + g.yxwz * float4(s.x, -s.x, s.y, -s.y);
+        """
+    return torch.mps.compile_shader(f"""
+        #include <metal_stdlib>
+        using namespace metal;
+
+        #pragma clang fp contract(off)
+        {_TRAINING_RMS}
+        kernel void prepare_backward(device const packed_float4 *q, device const packed_float4 *k,
+                                     device const packed_float4 *wq, device const packed_float4 *wk,
+                                     {phases}
+                                     device const {scalar} *gq, device const {scalar} *gk,
+                                     device float4 *dq, device float4 *dk, device float4 *partial,
+                                     constant uint &q_groups, constant uint &batch_heads,
+                                     constant uint &q_tokens, constant uint &k_tokens,
+                                     constant uint &heads, constant uint &transposed,
+                                     uint group [[threadgroup_position_in_grid]],
+                                     uint tid [[thread_index_in_threadgroup]]) {{
+            // Process adjacent tokens of one head. SDPA returns dK with tokens unit-stride.
+            bool key = group >= q_groups;
+            uint tokens = key ? k_tokens : q_tokens;
+            uint row = (key ? group - q_groups : group) * 16 + tid / 16;
+            uint col = tid % 16;
+            float4 dw = 0;
+            if (row < batch_heads * tokens) {{
+                uint bh = row / tokens, token = row % tokens;
+                uint dst = ((bh / heads * tokens + token) * heads + bh % heads) * 16 + col;
+                float4 x = (key ? k : q)[dst];
+                float4 g;
+                if (key && transposed) {{
+                    uint base = (bh * 64 + col * 4) * tokens + token;
+                    g = float4(gk[base], gk[base + tokens], gk[base + 2 * tokens], gk[base + 3 * tokens]);
+                }} else {{
+                    g = float4(((device const packed_{scalar}4 *)(key ? gk : gq))[row * 16 + col]);
+                }}
+                {rotate}
+                float4 weighted = g * float4((key ? wk : wq)[col]);
+                float inv = inverse_rms(x, col, heads == 1 || tokens == 1);
+                float4 norm = x * inv;
+                float dot_grad = dot(norm, weighted);
+                for (ushort offset = 1; offset < 16; offset *= 2)
+                    dot_grad += simd_shuffle_xor(dot_grad, offset);
+                (key ? dk : dq)[dst] = (weighted - norm * (dot_grad / 64.0f)) * inv;
+                dw = g * norm;
+            }}
+            // Reduce 16 rows locally, leaving only one vector per channel per tile.
+            threadgroup float4 sums[128];
+            dw += simd_shuffle_xor(dw, 16);
+            if (tid % 32 < 16) sums[tid / 32 * 16 + col] = dw;
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            if (tid < 16) {{
+                float4 total = 0;
+                for (uint i = 0; i < 8; ++i) total += sums[i * 16 + col];
+                partial[group * 16 + col] = total;
+            }}
+        }}
+
+        // One SIMD group per channel, with independent Q and K reduction lengths.
+        kernel void weight_gradients(device const float *partial, device float *dwq, device float *dwk,
+                                     constant uint &q_groups, constant uint &k_groups,
+                                     uint tid [[thread_position_in_grid]], uint lane [[thread_index_in_simdgroup]]) {{
+            bool key = tid >= 64 * 32;
+            uint col = (tid / 32) % 64;
+            uint start = key ? q_groups : 0, count = key ? k_groups : q_groups;
+            float sum = 0;
+            for (uint i = lane; i < count; i += 32)
+                sum += partial[(start + i) * 64 + col];
+            sum = simd_sum(sum);
+            if (!lane) (key ? dwk : dwq)[col] = sum;
+        }}
+        """)
+
+
+def _head_vjp(x, weight, grad, rotary):
+    """Keep the derivative graph when higher-order gradients are requested."""
+    heads = x.unflatten(-1, (-1, 64)).transpose(1, 2)
+    inv = (heads.square().mean(-1, keepdim=True) + torch.finfo(torch.float32).eps).rsqrt()
+    norm = heads * inv
+    g = grad.float()
+    if rotary:
+        cos, sin = rotary
+        real, imag = g.unflatten(-1, (-1, 2)).unbind(-1)
+        g = torch.stack((real * cos + imag * sin, imag * cos - real * sin), dim=-1).flatten(-2)
+    weighted = g * weight
+    dx = (weighted - norm * (weighted * norm).mean(-1, keepdim=True)) * inv
+    return dx.transpose(1, 2).flatten(2), (g * norm).sum((0, 1, 2))
+
+
+class _PrepareQK(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, q, k, wq, wk, rotary, windowed):
+        ctx.save_for_backward(q, k, wq, wk, *(rotary if rotary is not None else ()))
+        ctx.windowed = windowed
+        return _prepare_qk(q, k, wq, wk, rotary, windowed, training=True)
+
+    @staticmethod
+    def backward(ctx, gq, gk):
+        # Saved-tensor hooks may unpack a strided view of the original values.
+        q, k, wq, wk, *rotary = (x.resolve_neg().contiguous() for x in ctx.saved_tensors)
+        if torch.is_grad_enabled():
+            dq, dwq = _head_vjp(q, wq, gq, rotary)
+            dk, dwk = _head_vjp(k, wk, gk, rotary)
+            return dq, dk, dwq, dwk, None, None
+        batch, tokens, width = q.shape
+        heads = width // 64
+        q_groups = (batch * heads * tokens + 15) // 16
+        k_groups = (batch * heads * k.shape[1] + 15) // 16
+        dq, dk = torch.empty_like(q), torch.empty_like(k)
+        partial = q.new_empty((q_groups + k_groups, 64))
+        gk = gk.resolve_neg()
+        transposed = gk.transpose(-1, -2).is_contiguous()
+        shader = _qk_backward_shader(bool(rotary), ctx.windowed)
+        shader.prepare_backward(
+            q, k, wq, wk, *rotary, gq.resolve_neg().contiguous(), gk if transposed else gk.contiguous(),
+            dq, dk, partial, q_groups, batch * heads, tokens, k.shape[1], heads, int(transposed),
+            threads=(q_groups + k_groups) * 256, group_size=256,
+        )
+        dwq, dwk = torch.empty_like(wq), torch.empty_like(wk)
+        shader.weight_gradients(partial, dwq, dwk, q_groups, k_groups, threads=2 * 64 * 32, group_size=128)
+        return dq, dk, dwq, dwk, None, None
 
 
 @lru_cache(maxsize=16)
@@ -217,6 +384,166 @@ def _positive_int(value):
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
 
+@lru_cache(maxsize=5)
+def _window_training_shader(window):
+    return torch.mps.compile_shader(f"""
+        #include <metal_stdlib>
+        using namespace metal;
+        constant int W = {window};
+        constant float scale = 0.3535533905932738f; // sqrt(1 / sqrt(64))
+        using pair_t = packed_bfloat2;
+
+        inline int start(int pos, int size) {{
+            return clamp(pos - W / 2, 0, size - W);
+        }}
+
+        inline int origin(int row, int height, int width) {{
+            int pos = row % (height * width);
+            return row - pos + start(pos / width, height) * width + start(pos % width, width);
+        }}
+
+        // Each lane computes one edge in the same channel order as the FP32 BMM.
+        inline float inner(device const pair_t *a, device const pair_t *b, float factor) {{
+            float total = 0;
+            #pragma clang loop unroll(full)
+            for (int i = 0; i < 32; ++i) {{
+                float2 x = float2(a[i]) * factor, y = float2(b[i]) * factor;
+                total = fma(x.x, y.x, total);
+                total = fma(x.y, y.y, total);
+            }}
+            return total;
+        }}
+
+        // Preserve the dense softmax's lane assignment without materializing the mask.
+        inline float window_sum(float x, int first, int width, int lane) {{
+            float partial = 0;
+            for (int r = 0; r < W; ++r) {{
+                int c = (lane - first - r * width) & 31;
+                float term = simd_shuffle(x, ushort((r * W + c) & 31));
+                if (c < W) partial += term;
+            }}
+            return simd_sum(partial);
+        }}
+
+        inline float2 mix_window(device const pair_t *values, int first, int width, int lane,
+                                 float weight, float factor) {{
+            float2 total = 0;
+            for (int i = 0; i < W * W; ++i) {{
+                int index = first + i / W * width + i % W;
+                total += simd_shuffle(weight, ushort(i)) * (float2(values[index * 32 + lane]) * factor);
+            }}
+            return total;
+        }}
+
+        kernel void window_forward(device const pair_t *q, device const pair_t *k, device const pair_t *v,
+                                   device bfloat2 *out, device float *prob,
+                                   constant int &height, constant int &width,
+                                   uint tid [[thread_position_in_grid]], uint lane [[thread_index_in_simdgroup]]) {{
+            int row = tid / 32, first = origin(row, height, width);
+            float score = -INFINITY;
+            if (int(lane) < W * W) {{
+                int key = first + lane / W * width + lane % W;
+                score = inner(q + row * 32, k + key * 32, scale);
+            }}
+            float p = exp(score - simd_max(score));
+            p *= 1.0f / window_sum(p, first % (height * width), width, lane);
+            if (int(lane) < W * W) prob[row * W * W + lane] = p;
+            out[tid] = bfloat2(mix_window(v, first, width, lane, p, 1.0f));
+        }}
+
+        kernel void window_dq(device const pair_t *k, device const pair_t *v, device const pair_t *grad,
+                              device const float *prob, device bfloat2 *dq, device float *scores,
+                              constant int &height, constant int &width,
+                              uint tid [[thread_position_in_grid]], uint lane [[thread_index_in_simdgroup]]) {{
+            int row = tid / 32, first = origin(row, height, width);
+            float p = 0, dp = 0;
+            if (int(lane) < W * W) {{
+                int key = first + lane / W * width + lane % W;
+                p = prob[row * W * W + lane];
+                dp = inner(grad + row * 32, v + key * 32, 1.0f);
+            }}
+            float ds = p * (dp - window_sum(p * dp, first % (height * width), width, lane));
+            if (int(lane) < W * W) scores[row * W * W + lane] = ds;
+            dq[tid] = bfloat2(mix_window(k, first, width, lane, ds, scale) * scale);
+        }}
+
+        // Invert the clamped window so each key has one writer, including at shifted boundaries.
+        inline int2 queries(int key, int size) {{
+            return int2(key < W ? 0 : key - W + 1 + W / 2, key >= size - W ? size : key + W / 2 + 1);
+        }}
+
+        kernel void window_dkv(device const pair_t *q, device const pair_t *grad, device const float *prob,
+                               device const float *scores, device bfloat2 *dk, device bfloat2 *dv,
+                               constant int &height, constant int &width,
+                               uint tid [[thread_position_in_grid]], uint lane [[thread_index_in_simdgroup]]) {{
+            int row = tid / 32, pos = row % (height * width);
+            int y = pos / width, x = pos % width;
+            int2 rows = queries(y, height), cols = queries(x, width);
+            float2 key = 0, value = 0;
+            for (int r = rows.x; r < rows.y; ++r) {{
+                int dy = y - start(r, height);
+                for (int c = cols.x; c < cols.y; ++c) {{
+                    int src = row - pos + r * width + c;
+                    int edge = src * W * W + dy * W + x - start(c, width);
+                    key += scores[edge] * (float2(q[src * 32 + lane]) * scale);
+                    value += prob[edge] * float2(grad[src * 32 + lane]);
+                }}
+            }}
+            dk[tid] = bfloat2(key * scale);
+            dv[tid] = bfloat2(value);
+        }}
+        """)
+
+
+def _window_vjp(q, k, v, grad, grid, window):
+    """Differentiate local windows with autograd for higher-order derivatives."""
+    height, width = grid
+    q, k, v = (x.float().requires_grad_() for x in (q, k, v))
+    pos = torch.arange(height * width, device=q.device)
+    top = (pos // width - window // 2).clamp(0, height - window)
+    left = (pos % width - window // 2).clamp(0, width - window)
+    offsets = torch.arange(window * window, device=q.device)
+    indices = (top * width + left)[:, None] + (offsets // window * width + offsets % window)
+    scores = (q.unsqueeze(-2) * k[:, :, indices]).sum(-1) * 0.125
+    out = (scores.softmax(-1).unsqueeze(-1) * v[:, :, indices]).sum(-2)
+    return torch.autograd.grad(out, (q, k, v), grad.float(), create_graph=True)
+
+
+class _WindowAttention(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, q, k, v, grid, window):
+        out = torch.empty_like(q)
+        prob = q.new_empty((*q.shape[:-1], window**2), dtype=torch.float32)
+        _window_training_shader(window).window_forward(q, k, v, out, prob, *grid, threads=q.numel() // 2, group_size=128)
+        ctx.save_for_backward(q, k, v, prob)
+        ctx.grid = tuple(grid)
+        ctx.window = window
+        return out
+
+    @staticmethod
+    def backward(ctx, grad):
+        q, k, v, prob = (x.resolve_neg().contiguous() for x in ctx.saved_tensors)
+        if torch.is_grad_enabled():
+            return *_window_vjp(q, k, v, grad, ctx.grid, ctx.window), None, None
+        grad = grad.resolve_neg().contiguous()
+        dq, dk, dv = torch.empty_like(q), torch.empty_like(k), torch.empty_like(v)
+        scores = torch.empty_like(prob)
+        shader = _window_training_shader(ctx.window)
+        threads = q.numel() // 2
+        shader.window_dq(k, v, grad, prob, dq, scores, *ctx.grid, threads=threads, group_size=128)
+        shader.window_dkv(q, grad, prob, scores, dk, dv, *ctx.grid, threads=threads, group_size=128)
+        return dq, dk, dv, None, None
+
+
+def can_train_window(q, k, v, window):
+    return (
+        _positive_int(window) and window * window <= 32
+        and q.dtype == k.dtype == torch.bfloat16 and v.dtype in (torch.bfloat16, torch.float32)
+        and q.device.type == "mps" and q.device == k.device == v.device
+        and q.ndim == 4 and q.shape == k.shape == v.shape and q.shape[-1] == 64
+    )
+
+
 def mps_window_attention(q, k, v, *, spatial_shape, window_size):
     """Attend in Q/K precision, rounding V on load and returning the original V dtype."""
     return _attend(q, k, v, spatial_shape, window_size, None)
@@ -249,6 +576,16 @@ def _attend(q, k, v, spatial_shape, window_size, weight):
         raise ValueError("Metal attention requires Q/K/V on the same MPS device.")
     if q.dtype not in (torch.float16, torch.bfloat16) or k.dtype != q.dtype or v.dtype not in (q.dtype, torch.float32):
         raise ValueError("Expected FP16/BF16 Q/K and matching or FP32 V.")
+    if weight is None and torch.is_grad_enabled() and any(x.requires_grad for x in (q, k, v)):
+        if not can_train_window(q, k, v, window_size):
+            raise ValueError("Metal window backward requires BF16 Q/K and at most 32 neighbors.")
+        return _WindowAttention.apply(
+            q.resolve_neg().contiguous(),
+            k.resolve_neg().contiguous(),
+            v.resolve_neg().to(q.dtype, memory_format=torch.contiguous_format),
+            spatial_shape,
+            window_size,
+        ).to(v.dtype)
     project_heads = q.shape[1] if weight is not None else 0
     if project_heads:
         result = v.new_empty((q.shape[0], height * width, project_heads * 64))
