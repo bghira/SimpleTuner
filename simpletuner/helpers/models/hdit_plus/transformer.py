@@ -1,5 +1,7 @@
 """An RGB hourglass with local image attention and dual-encoder text conditioning."""
 
+from functools import lru_cache
+
 import torch
 import torch.nn.functional as F
 from diffusers.configuration_utils import ConfigMixin, register_to_config
@@ -16,6 +18,37 @@ from simpletuner.helpers.models.flowmap import (
     register_flowmap_gate_buffer,
     set_flowmap_gate,
     validate_flowmap_deltatime_type,
+)
+from simpletuner.helpers.models.hdit_plus.mps_block import (
+    _plain_module,
+    aligned_float4,
+    can_fuse_residual_norm,
+    can_use_matmul,
+    norm_weight,
+    projection_weight,
+    residual_mlp,
+    residual_norm,
+    training_heads,
+    training_mlp,
+    training_projection,
+)
+from simpletuner.helpers.models.hdit_plus.mps_sdpa import (
+    dense_attention,
+    query_attention,
+    split_attention,
+    train_dense_attention,
+)
+from simpletuner.helpers.models.hdit_plus.mps_window import (
+    _project_heads,
+    can_fuse_qk,
+    can_train_window,
+    mps_prepare_qk,
+    mps_rotary,
+    mps_window_attention,
+    project_context,
+    project_heads,
+    project_text_heads,
+    project_window,
 )
 from simpletuner.helpers.models.hdit_plus.pixel_grid import validate_pixel_batch, validate_pixel_size
 from simpletuner.helpers.models.hdit_plus.router import HDiTPlusRouter, route_batch
@@ -46,11 +79,24 @@ def _unpatchify(tokens, height, width, patch):
 
 
 def _rotary(height, width, device):
+    if isinstance(device, torch.device) and device.type == "mps":
+        if not torch.is_grad_enabled():
+            return mps_rotary(height, width, device)
+        if not torch.compiler.is_compiling() and not torch.is_inference_mode_enabled():
+            return _training_rotary(height, width, device)
+    return _rotary_tables(height, width, device)
+
+
+def _rotary_tables(height, width, device):
     row, col = torch.meshgrid(torch.arange(height, device=device), torch.arange(width, device=device), indexing="ij")
     positions = torch.stack((row.flatten(), col.flatten()), dim=-1)
     frequencies = 10000 ** (-torch.arange(0, HEAD_DIM // 2, 2, device=device, dtype=torch.float32) / (HEAD_DIM // 2))
     phase = (positions[..., None] * frequencies).flatten(-2)
     return phase.cos(), phase.sin()
+
+
+# Only the fixed position tables are shared across training steps.
+_training_rotary = lru_cache(maxsize=4)(_rotary_tables)
 
 
 def _rotate(value, rotary):
@@ -60,6 +106,9 @@ def _rotate(value, rotary):
 
 
 class HDiTPlusAttention(nn.Module):
+    _fuse_partitions = True
+    _fuse_training = True
+
     def __init__(self, width, context_width=None):
         super().__init__()
         self.to_q = nn.Linear(width, width, bias=False)
@@ -75,23 +124,82 @@ class HDiTPlusAttention(nn.Module):
     def forward(
         self, hidden, context, *, value_context=None, rotary=None, mask=None, grid=None, window=None, exclusive=False
     ):
-        v = self._heads(self.to_v(context if value_context is None else value_context))
-        q = self.q_norm(self._heads(self.to_q(hidden))).to(v.dtype)
-        k = self.k_norm(self._heads(self.to_k(context))).to(v.dtype)
-        if rotary is not None:
-            q, k = _rotate(q, rotary), _rotate(k, rotary)
+        projected = None
+        train_mps = (
+            hidden.device.type == "mps" and torch.is_grad_enabled() and self._fuse_training
+            and hidden.dtype == torch.float32 and not torch.is_autocast_enabled("mps")
+            and not torch.compiler.is_compiling()
+        )
+        if hidden.device.type == "mps" and not torch.is_grad_enabled():
+            dense = (
+                window is None and hidden.ndim == context.ndim == 3 and context.shape[1] % 32 == 0
+                and F.scaled_dot_product_attention is torch._C._nn.scaled_dot_product_attention
+                and (mask is None or (
+                    mask.shape == (hidden.shape[0], 1, 1, context.shape[1]) and mask.dtype == torch.bool
+                    and mask.device == hidden.device and mask.is_contiguous()
+                ))
+            )
+            if dense and mask is not None and rotary is None and value_context is None and not exclusive:
+                projected = project_text_heads(self, hidden, context, mask)
+            else:
+                projected = project_heads(self, hidden, context, value_context, rotary, window is not None)
+        if projected is not None:
+            q, k, v = projected
+            if window is not None and not exclusive:
+                result = project_window(q, k, v, grid, window, self.to_out)
+                if result is not None:
+                    return result
+        else:
+            shared = None
+            if train_mps and (value_context is None or value_context is context) and _plain_module(self.q_norm, nn.RMSNorm):
+                shared = training_heads(self, hidden, context)
+            if shared is not None:
+                q, k, v = shared
+                v = self._heads(v)
+            else:
+                v = self._heads(training_projection(self.to_v, context if value_context is None else value_context))
+                q = training_projection(self.to_q, hidden)
+                k = None
+                if q.device.type == "mps" and (
+                    not torch.is_grad_enabled() or (train_mps and _plain_module(self.q_norm, nn.RMSNorm))
+                ):
+                    k = training_projection(self.to_k, context)
+            if k is not None and can_fuse_qk(q, k, v, self.q_norm, self.k_norm, rotary):
+                q, k = mps_prepare_qk(q, k, self.q_norm.weight, self.k_norm.weight, rotary, windowed=window is not None)
+            else:
+                q = self.q_norm(self._heads(q)).to(v.dtype)
+                if k is None:
+                    k = self.to_k(context)
+                k = self.k_norm(self._heads(k)).to(v.dtype)
+                if rotary is not None:
+                    q, k = _rotate(q, rotary), _rotate(k, rotary)
         if window is not None:
             kernel_dtype = v.dtype if v.dtype in (torch.float16, torch.bfloat16) else torch.bfloat16
-            output = neighborhood_attention(
-                q.to(kernel_dtype), k.to(kernel_dtype), v.to(kernel_dtype), spatial_shape=grid, window_size=window
-            ).to(v.dtype)
+            q, k = q.to(kernel_dtype), k.to(kernel_dtype)
+            if q.device.type == "mps" and (
+                not (torch.is_grad_enabled() and any(t.requires_grad for t in (q, k, v)))
+                or (train_mps and can_train_window(q, k, v, window))
+            ):
+                output = mps_window_attention(q, k, v, spatial_shape=grid, window_size=window)
+            else:
+                output = neighborhood_attention(
+                    q, k, v.to(kernel_dtype), spatial_shape=grid, window_size=window
+                ).to(v.dtype)
+        elif projected is not None and dense:
+            attend = dense_attention if self._fuse_partitions else split_attention
+            output = attend(q, k, v, mask)
         else:
-            output = F.scaled_dot_product_attention(q, k, v, attn_mask=mask, scale=HEAD_DIM**-0.5)
+            output = train_dense_attention(q, k, v, mask) if train_mps else None
+            if output is None:
+                output = F.scaled_dot_product_attention(q, k, v, attn_mask=mask, scale=HEAD_DIM**-0.5)
         if exclusive:
             direction = F.normalize(v.float(), dim=-1, eps=1e-6)
             projected = output.float() - (output.float() * direction).sum(dim=-1, keepdim=True) * direction
             output = projected.to(output.dtype)
-        return self.to_out(output.transpose(1, 2).flatten(2))
+        merged = output.transpose(1, 2).flatten(2)
+        if merged.device.type == "mps" and not torch.is_grad_enabled() and can_use_matmul(self.to_out, merged):
+            return merged @ self.to_out.weight.t()
+        return training_projection(self.to_out, merged)
 
 
 class DepthResidualMixer(nn.Module):
@@ -123,29 +231,95 @@ class HDiTPlusBlock(nn.Module):
         self.attention = HDiTPlusAttention(width)
         self.text_norm = nn.RMSNorm(width) if text_width is not None else None
         self.text_attention = HDiTPlusAttention(width, text_width) if text_width is not None else None
+        if self.depth_mixer is not None and self.text_attention is not None:
+            # Depth mixing already supplies distinct Q/K/V for image attention.
+            self.text_attention._fuse_partitions = False
         self.mlp_norm = nn.RMSNorm(width)
         self.mlp_modulation = nn.Linear(time_width, width, bias=False)
         self.mlp_in = nn.Linear(width, 6 * width, bias=False)
         self.mlp_out = nn.Linear(3 * width, width, bias=False)
 
-    def forward(self, hidden, time, rotary, grid, context=None, mask=None, history=(), exclusive=False):
-        scale = 1 + self.attention_modulation(time)[:, None]
-        if self.depth_mixer is None:
-            query = key = value = self.attention_norm(hidden) * scale
-            query_offset = 0
+    def _paired_attention(self, hidden, query, rotary, grid, context, mask, time):
+        batch, tokens, width = hidden.shape
+        image, text = self.attention, self.text_attention
+        if (
+            batch != 1 or width not in (128, 256, 512) or not aligned_float4(hidden) or query.shape != hidden.shape
+            or time.ndim != 2 or time.shape[0] != batch or time.shape[1] not in (192, 384)
+            or not aligned_float4(time, hidden.device)
+            or context is None or context.ndim != 3 or mask is None
+            or context.shape[1] % 32 or not 8 <= (context.shape[1] + 63) // 64 <= 12
+            or mask.shape != (batch, 1, 1, context.shape[1]) or mask.dtype != torch.bool
+            or mask.device != hidden.device or not mask.is_contiguous()
+            or (tokens % 32 if self.window is None else width > 128)
+            or F.scaled_dot_product_attention is not torch._C._nn.scaled_dot_product_attention
+            or not _plain_module(image, HDiTPlusAttention) or not _plain_module(text, HDiTPlusAttention)
+            or not image._fuse_partitions or not text._fuse_partitions
+        ):
+            return None
+        iw = projection_weight(image.to_out, (width, width), hidden.device)
+        tw = projection_weight(text.to_out, (width, width), hidden.device)
+        scale = norm_weight(self.text_norm, width, hidden.device)
+        mlp = projection_weight(self.mlp_modulation, (width, time.shape[1]), hidden.device)
+        if iw is None or tw is None or scale is None or mlp is None:
+            return None
+        pair = _project_heads(image, query, context, rotary, self.window is not None, mask, text)
+        if pair is None:
+            return None
+        qkv, kv = pair
+        if self.window is None:
+            update = dense_attention(*qkv, None).transpose(1, 2).flatten(2) @ iw.t()
         else:
-            query_offset, key_offset, value_offset = self.depth_mixer(history)
-            query = self.attention_norm(hidden + query_offset) * scale
-            key = self.attention_norm(hidden + key_offset) * scale
-            value = self.attention_norm(hidden + value_offset) * scale
-        hidden = hidden + self.attention(
-            query, key, value_context=value, rotary=rotary, grid=grid, window=self.window, exclusive=exclusive
-        )
-        if self.text_attention is not None:
-            hidden = hidden + self.text_attention(self.text_norm(hidden + query_offset), context, mask=mask)
-        normalized = self.mlp_norm(hidden + query_offset) * (1 + self.mlp_modulation(time)[:, None])
-        signal, gate = self.mlp_in(normalized).chunk(2, dim=-1)
-        return hidden + self.mlp_out(signal * F.gelu(gate, approximate="tanh"))
+            update = project_window(*qkv, grid, self.window, image.to_out)
+            if update is None:
+                return None
+        hidden, attended, modulation = query_attention(hidden, update, scale, *kv, mask, time, mlp)
+        return hidden, attended @ tw.t(), modulation
+
+    def forward(self, hidden, time, rotary, grid, context=None, mask=None, history=(), exclusive=False):
+        grad_enabled = torch.is_grad_enabled()
+        if (
+            hidden.device.type == "mps"
+            and hidden.dtype == torch.float32
+            and not torch.is_autocast_enabled("mps")
+            and self.depth_mixer is None
+            and (not grad_enabled or can_fuse_residual_norm(hidden))
+        ):
+            hidden = hidden.contiguous()
+            scale = training_projection(self.attention_modulation, time)
+            hidden, query = residual_norm(hidden, None, self.attention_norm, scale)
+            paired = None
+            if not grad_enabled and self.text_attention is not None and not exclusive:
+                paired = self._paired_attention(hidden, query, rotary, grid, context, mask, time)
+            if paired is not None:
+                hidden, update, modulation = paired
+            else:
+                update = self.attention(
+                    query, query, value_context=query, rotary=rotary, grid=grid, window=self.window, exclusive=exclusive
+                )
+                if self.text_attention is not None:
+                    hidden, query = residual_norm(hidden, update, self.text_norm)
+                    update = self.text_attention(query, context, mask=mask)
+                modulation = training_projection(self.mlp_modulation, time)
+            hidden, normalized = residual_norm(hidden, update, self.mlp_norm, modulation)
+            if not grad_enabled:
+                return residual_mlp(hidden, normalized, self.mlp_in, self.mlp_out)
+        else:
+            scale = 1 + self.attention_modulation(time)[:, None]
+            if self.depth_mixer is None:
+                query = key = value = self.attention_norm(hidden) * scale
+                query_offset = 0
+            else:
+                query_offset, key_offset, value_offset = self.depth_mixer(history)
+                query = self.attention_norm(hidden + query_offset) * scale
+                key = self.attention_norm(hidden + key_offset) * scale
+                value = self.attention_norm(hidden + value_offset) * scale
+            hidden = hidden + self.attention(
+                query, key, value_context=value, rotary=rotary, grid=grid, window=self.window, exclusive=exclusive
+            )
+            if self.text_attention is not None:
+                hidden = hidden + self.text_attention(self.text_norm(hidden + query_offset), context, mask=mask)
+            normalized = self.mlp_norm(hidden + query_offset) * (1 + self.mlp_modulation(time)[:, None])
+        return training_mlp(hidden, normalized, self.mlp_in, self.mlp_out)
 
 
 class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
@@ -324,6 +498,14 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
         set_base_shapes(self, base, delta=delta, rescale_params=rescale_params)
 
     def _context(self, hidden, siglip, siglip_mask, umt5, umt5_mask):
+        if (
+            hidden.device.type == "mps" and hidden.dtype == torch.float32
+            and not torch.is_grad_enabled() and not torch.is_autocast_enabled("mps")
+            and not self.config.deep_cross_attention
+        ):
+            packed = project_context(self, hidden, siglip, siglip_mask, umt5, umt5_mask)
+            if packed is not None:
+                return packed
         streams, masks = [], []
         for embeddings, mask, projection in (
             (siglip, siglip_mask, self.siglip_proj),
@@ -332,7 +514,7 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
             if (embeddings is None) != (mask is None):
                 raise ValueError("Each HDiT+ text stream requires both embeddings and an attention mask.")
             if embeddings is not None:
-                projected = projection(embeddings.to(hidden))
+                projected = training_projection(projection, embeddings.to(hidden))
                 masks.append(mask.to(device=hidden.device, dtype=torch.bool))
                 streams.append(projected.masked_fill(~masks[-1][..., None], 0))
         if not streams:
@@ -455,7 +637,7 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
         height, width = height // patch, width // patch
         if min(height, width) < self.config.window_size:
             raise ValueError("HDiT+ image is too small for its local attention window.")
-        hidden = self.patch_in(_patchify(image.to(self.patch_in.weight.dtype), patch))
+        hidden = training_projection(self.patch_in, _patchify(image.to(self.patch_in.weight.dtype), patch))
         if reference is not None:
             if self.reference_patch_in is None:
                 raise ValueError("This HDiT+ checkpoint has no reference-image projection.")
@@ -483,7 +665,8 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
         hidden = self._stage(self.encoder, hidden, time, fine_rotary, fine_grid, context, mask)
         skip = hidden
 
-        hidden = self.merge(_patchify(hidden.transpose(1, 2).reshape(image.shape[0], self.local_width, height, width), 2))
+        merged = _patchify(hidden.transpose(1, 2).reshape(image.shape[0], self.local_width, height, width), 2)
+        hidden = training_projection(self.merge, merged)
         coarse_grid = (height // 2, width // 2)
         coarse_rotary = _rotary(*coarse_grid, image.device)
         predictions = []
@@ -502,8 +685,11 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
                 exclusive=exclusive,
             )
             if final or return_loop_predictions:
-                fine = _unpatchify(self.split(hidden), *coarse_grid, 2).flatten(2).transpose(1, 2)
+                fine = _unpatchify(training_projection(self.split, hidden), *coarse_grid, 2).flatten(2).transpose(1, 2)
                 fine = torch.lerp(fine, skip, self.skip.sigmoid().to(fine.dtype))
+                if fine.device.type == "mps" and torch.is_grad_enabled() and fine.dtype == torch.float32:
+                    # Keep the decoder residual stream in the layout used by fused RMSNorm.
+                    fine = fine.contiguous()
                 fine = self._stage(self.decoder, fine, time, fine_rotary, fine_grid, context, mask)
                 clean = _unpatchify(self.rgb_out(self.norm_out(fine)), height, width, patch)
                 predictions.append(clean)
