@@ -25,6 +25,7 @@ ACCOUNT_ID_PATTERN = re.compile(r"^[0-9a-f]{32}$")
 _CAPABILITY_PATHS: dict[str, str] = {
     "r2": "r2/buckets?per_page=1",
     "workers": "workers/scripts",
+    "artifacts": "artifacts/namespaces?limit=1",
     "durable_objects": "workers/durable_objects/namespaces",
 }
 
@@ -66,7 +67,11 @@ async def get_cloudflare_config(store: AsyncJobStore) -> dict[str, Any]:
     if not isinstance(account_id, str) or not ACCOUNT_ID_PATTERN.fullmatch(account_id):
         account_id = None
     raw_retention = raw.get("validation_retention_days")
-    if isinstance(raw_retention, int) and not isinstance(raw_retention, bool) and 0 <= raw_retention <= MAX_VALIDATION_RETENTION_DAYS:
+    if (
+        isinstance(raw_retention, int)
+        and not isinstance(raw_retention, bool)
+        and 0 <= raw_retention <= MAX_VALIDATION_RETENTION_DAYS
+    ):
         retention_days = raw_retention
     else:
         retention_days = DEFAULT_VALIDATION_RETENTION_DAYS
@@ -125,11 +130,11 @@ async def delete_account_credential(user_id: int, user_store: UserStore | None =
 async def probe_account_capabilities(client: httpx.AsyncClient, account_id: str) -> dict[str, str]:
     async def check(path: str) -> str:
         try:
-            async with client.stream("GET", f"accounts/{account_id}/{path}") as response:
-                if response.is_success:
-                    return "available"
-                return "denied" if response.status_code in (401, 403) else "unavailable"
-        except httpx.RequestError:
+            await api_request(client, "GET", f"accounts/{account_id}/{path}")
+            return "available"
+        except CloudflareDenied:
+            return "denied"
+        except TunnelError:
             return "unavailable"
 
     results = await asyncio.gather(*(check(path) for path in _CAPABILITY_PATHS.values()))
@@ -142,13 +147,11 @@ async def verify_cloudflare_account(account_id: str, token: str) -> dict[str, An
     if not cleaned_token:
         raise TunnelError("Enter a Cloudflare API token.")
     async with api_client(cleaned_token) as client:
-        # Verify the token can access the target account via a lightweight R2 listing or account probe.
-        try:
-            await api_request(client, "GET", f"accounts/{account}/r2/buckets", params={"per_page": 1})
-        except CloudflareDenied:
-            # Allow tokens scoped to Workers/Durable Objects without R2 read permission.
-            await api_request(client, "GET", f"accounts/{account}/workers/scripts")
         capabilities = await probe_account_capabilities(client, account)
+    if "available" not in capabilities.values():
+        if "denied" in capabilities.values():
+            raise CloudflareDenied("Check account permissions for Artifacts, R2, Workers or Durable Objects.")
+        raise TunnelError("Could not verify Cloudflare account access.")
     return {"account_id": account, "capabilities": capabilities}
 
 

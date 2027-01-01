@@ -16,6 +16,13 @@ SimpleTuner 的云训练系统支持在云 GPU 提供商上运行训练作业，
 - **成本追踪** - 按提供商监控支出与任务成本，并设置花费上限
 - **配置快照** - 可选用 git 对训练配置进行版本控制
 
+## Git Mirror · Cloudflare Artifacts {#git-mirror-artifacts}
+
+1. 在 **Cloud → Cloudflare → Overview** 中保存账户 ID 和具有 **Artifacts Read and Edit** 权限的 API 令牌。保留 R2 或 Workers 所需的权限。
+2. 在 **Settings → Backups** 中启用 **Git Mirror**。打开 Git Mirror，按需初始化本地仓库，然后在 **Remote type** 中选择 **Cloudflare Artifacts**。
+3. 输入命名空间和仓库名称。仅在新建仓库时选中 **Create a new repository**。连接会替换 `origin`，此时不会传输提交。
+4. 共享前请检查分支和仓库历史。启用 **Allow push/pull** 可手动同步。要自动推送，请启用并保存 **Auto-commit on save** 和 **Push after snapshot**。每次传输都使用短期仓库令牌。推送失败时，本地提交仍会保留。
+
 ## 共享支出限额 {#spending-limits}
 
 在 **Cloud** 中打开 **Replicate → Manage limit** 或 **Vast.ai → Configuration**。管理员可以为每个提供商设置过去 24 小时、7 天或 30 天的美元支出限额。所有用户共享该限额。个人费用配额还会合计不同提供商的支出。清除任务历史记录会保留支出记录。

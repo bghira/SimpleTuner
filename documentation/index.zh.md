@@ -62,7 +62,7 @@
 
     比较 GPU 报价，设置工作节点池的价格优先级，并在 Replicate 或分布式工作节点上训练
 
-    [:octicons-arrow-right-24: 云端训练与 GPU 报价](experimental/cloud/README.md) · [:octicons-arrow-right-24: Webshart 缓存与启动](DISTRIBUTED.zh.md#webshart-cache-and-startup)
+    [:octicons-arrow-right-24: 云端训练与 GPU 报价](experimental/cloud/README.md) · [Git Mirror · Cloudflare Artifacts](experimental/cloud/README.zh.md#git-mirror-artifacts) · [:octicons-arrow-right-24: Webshart 缓存与启动](DISTRIBUTED.zh.md#webshart-cache-and-startup)
 
 -   :material-account-group:{ .lg .middle } __多用户支持__
 

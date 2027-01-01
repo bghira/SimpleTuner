@@ -1,15 +1,19 @@
+import asyncio
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import httpx
 from fastapi import FastAPI, HTTPException
 
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.middleware import get_current_user
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.models import User
+from simpletuner.simpletuner_sdk.server.services.cloudflare_tunnel import CloudflareDenied
 from simpletuner.simpletuner_sdk.server.services.config_store import ConfigStore
 from simpletuner.simpletuner_sdk.server.services.git_config_service import (
     GIT_CONFIG_SERVICE,
@@ -73,7 +77,7 @@ class GitRepoServiceTests(unittest.TestCase):
             self.assertEqual(status.user_email, "tester@example.com")
 
 
-class GitConfigServiceTests(unittest.TestCase):
+class GitConfigServiceTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self._config_store_instances = ConfigStore._instances.copy()
         ConfigStore._instances = {}
@@ -83,7 +87,7 @@ class GitConfigServiceTests(unittest.TestCase):
         ConfigStore._instances = self._config_store_instances
         GIT_CONFIG_SERVICE._store_cache = {}
 
-    def test_snapshot_on_save_creates_commit(self) -> None:
+    async def test_snapshot_on_save_creates_commit(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             store = ConfigStore(config_dir=tmpdir, config_type="model")
             store.save_config("env1", {"param": 1}, overwrite=True, metadata=None)
@@ -98,12 +102,12 @@ class GitConfigServiceTests(unittest.TestCase):
             prefs = SnapshotPreferences(
                 auto_commit=True, require_clean=False, include_untracked=True, push_on_snapshot=False
             )
-            snapshot = GIT_CONFIG_SERVICE.snapshot_on_save("env1", "model", prefs, message="update")
+            snapshot = await GIT_CONFIG_SERVICE.snapshot_on_save("env1", "model", prefs, user_id=1, message="update")
             self.assertIsNotNone(snapshot)
             history = GIT_REPO_SERVICE.log(store.config_dir, store._get_config_path("env1"))  # noqa: SLF001
             self.assertGreaterEqual(len(history), 2)
 
-    def test_require_clean_blocks_snapshot(self) -> None:
+    async def test_require_clean_blocks_snapshot(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             store = ConfigStore(config_dir=tmpdir, config_type="model")
             store.save_config("env1", {"param": 1}, overwrite=True, metadata=None)
@@ -116,7 +120,7 @@ class GitConfigServiceTests(unittest.TestCase):
             status = GIT_REPO_SERVICE.discover_repo(store.config_dir)
             self.assertTrue(status.dirty_paths)
             with self.assertRaises(GitConfigError):
-                GIT_CONFIG_SERVICE.snapshot_on_save("env1", "model", prefs, message="noop")
+                await GIT_CONFIG_SERVICE.snapshot_on_save("env1", "model", prefs, user_id=1, message="noop")
 
 
 class TabServiceGitGatingTests(unittest.TestCase):
@@ -317,8 +321,171 @@ class GitRoutesTests(unittest.TestCase):
         self.enterContext(patch.object(configs, "merge_environments", return_value={"target": "kept"}))
         self.enterContext(patch.object(GIT_CONFIG_SERVICE, "snapshot_on_save", side_effect=GitRepoError("snapshot failed")))
         request = configs.MergeRequest(names=["kept", "old"], target="kept", revision="submitted")
-        result = configs.merge_saved_environments(request, self.mock_user)
+        result = asyncio.run(configs.merge_saved_environments(request, self.mock_user))
         self.assertEqual(result, {"target": "kept", "git_error": "snapshot failed"})
+
+    def _artifacts_client(self):
+        from fastapi.testclient import TestClient
+
+        from simpletuner.simpletuner_sdk.server.services import cloudflare_artifacts
+
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.store = ConfigStore(config_dir=self.directory)
+        GIT_CONFIG_SERVICE._store_cache["model"] = self.store
+        GIT_REPO_SERVICE.init_repo(self.directory, branch="training")
+        self.account = "a" * 32
+        self.remote = f"https://{self.account}.artifacts.cloudflare.net/git/default/configs.git"
+        self.payload = {"account": self.account, "namespace": "default", "repo": "configs"}
+        self.credential = self.enterContext(
+            patch.object(cloudflare_artifacts, "get_saved_account_credential", return_value=(self.account, "account-token"))
+        )
+        self.requests = []
+
+        def handle(request):
+            self.requests.append(request)
+            self.assertEqual(request.headers["Authorization"], "Bearer account-token")
+            result = {"remote": self.remote, "token": "create-token"}
+            if request.url.path.endswith("/tokens"):
+                result = {"plaintext": "git-token?expires=1234"}
+            return httpx.Response(200, json={"success": True, "result": result})
+
+        self.enterContext(
+            patch.object(
+                cloudflare_artifacts,
+                "api_client",
+                side_effect=lambda token: httpx.AsyncClient(
+                    base_url="https://api.cloudflare.com/client/v4/",
+                    transport=httpx.MockTransport(handle),
+                    headers={"Authorization": f"Bearer {token}"},
+                ),
+            )
+        )
+        return TestClient(self._create_app_with_auth())
+
+    def test_artifacts_requires_saved_matching_account_and_valid_names(self):
+        client = self._artifacts_client()
+        for key, value in (("repo", "../configs"), ("namespace", "a/b"), ("repo", "name?query")):
+            self.assertEqual(client.post("/api/git/artifacts", json={**self.payload, key: value}).status_code, 422)
+        for saved in (None, ("b" * 32, "other-token")):
+            self.credential.return_value = saved
+            response = client.post("/api/git/artifacts", json={**self.payload, "create": True})
+            self.assertEqual(response.status_code, 409)
+            self.assertIn("Cloud → Cloudflare", response.json()["detail"])
+        self.assertIsNone(client.get("/api/git/status").json()["remote"])
+        self.assertFalse(self.requests)
+
+    def test_artifacts_rejects_unexpected_remote_and_preserves_existing_origin(self):
+        client = self._artifacts_client()
+        original = "https://example.com/original.git"
+        GIT_REPO_SERVICE.set_remote(self.directory, original)
+        self.remote = self.remote.replace(".net/", ".net.example.com/")
+        self.assertEqual(client.post("/api/git/artifacts", json=self.payload).status_code, 502)
+        self.assertEqual(client.get("/api/git/status").json()["remote"], original)
+        with patch.object(GIT_REPO_SERVICE, "push") as push:
+            self.assertEqual(client.post("/api/git/push", json={"allow_remote": True}).status_code, 200)
+            push.assert_called_once_with(self.directory, None, None)
+        self.assertEqual(len(self.requests), 1)
+
+    def test_artifacts_create_sync_and_snapshot_use_ephemeral_scoped_headers(self):
+        client = self._artifacts_client()
+        response = client.post("/api/git/artifacts", json={**self.payload, "create": True})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertNotIn("token", response.text)
+        self.assertEqual(response.json()["remote"], self.remote)
+        base = f"/client/v4/accounts/{self.account}/artifacts/namespaces/default"
+        self.assertEqual(self.requests[0].url.path, base + "/repos")
+        self.assertEqual(json.loads(self.requests[0].content), {"name": "configs", "default_branch": "training"})
+        self.assertEqual(client.get("/api/git/status").json()["artifacts"], self.payload)
+        self.assertEqual(client.post("/api/git/push", json={}).status_code, 400)
+        self.assertEqual(len(self.requests), 1)
+
+        original_run = subprocess.run
+        commands = []
+
+        def run(cmd, **kwargs):
+            if "push" in cmd or "pull" in cmd:
+                commands.append(cmd)
+                self.assertNotIn("token", str(cmd))
+                self.assertEqual(cmd[-2:], [self.remote, "training"])
+                self.assertEqual(kwargs["env"]["SIMPLETUNER_GIT_AUTH"], "Authorization: Bearer git-token?expires=1234")
+                self.assertIn(f"--config-env=http.{self.remote}.extraHeader=SIMPLETUNER_GIT_AUTH", cmd)
+                return subprocess.CompletedProcess(cmd, 0)
+            return original_run(cmd, **kwargs)
+
+        with patch.object(subprocess, "run", side_effect=run):
+            for action in ("pull", "push"):
+                response = client.post(f"/api/git/{action}", json={"allow_remote": True, "remote": "origin"})
+                self.assertEqual(response.status_code, 200, response.text)
+            self.store.save_config("env", {"seed": 1})
+            response = client.post("/api/git/snapshot", json={"paths": ["env"], "push": True, "include_untracked": True})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertNotIn("push_error", response.json())
+        self.assertEqual(len(commands), 3)
+        self.assertEqual(len(self.requests), 4)
+        for request, scope in zip(self.requests[1:], ("read", "write", "write")):
+            self.assertEqual(request.url.path, base + "/tokens")
+            self.assertEqual(json.loads(request.content), {"scope": scope, "repo": "configs", "ttl": 300})
+        self.credential.assert_called_with(self.mock_user.id)
+        self.assertNotIn("token", (self.directory / ".git/config").read_text())
+
+    def test_artifacts_push_on_config_save_uses_saving_user(self):
+        from fastapi.testclient import TestClient
+
+        from simpletuner.simpletuner_sdk.server.routes import configs
+
+        client = self._artifacts_client()
+        self.assertEqual(client.post("/api/git/artifacts", json=self.payload).status_code, 200)
+        self.store.save_config("env", {"seed": 1})
+        app = self._create_app_with_auth()
+        app.include_router(configs.router)
+        prefs = SnapshotPreferences(auto_commit=True, include_untracked=True, push_on_snapshot=True)
+        self.enterContext(patch.object(configs, "_git_preferences", return_value=(True, prefs)))
+        self.enterContext(patch.object(configs.CONFIGS_SERVICE, "update_config", return_value={"name": "env"}))
+        self.mock_user.id = 42
+        with patch.object(GIT_REPO_SERVICE, "push") as push:
+            response = TestClient(app).put("/api/configs/env", json={"name": "env", "config": {"seed": 1}})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["git_snapshot"]["commit_message"], "env:env update")
+        self.credential.assert_awaited_with(42)
+        self.assertEqual(push.call_args.args, (self.directory, self.remote, "training"))
+        self.assertEqual(json.loads(self.requests[-1].content)["scope"], "write")
+
+    def test_artifacts_denied_and_failed_git_requests_do_not_expose_tokens(self):
+        client = self._artifacts_client()
+        self.assertEqual(client.post("/api/git/artifacts", json=self.payload).status_code, 200)
+        with patch(
+            "simpletuner.simpletuner_sdk.server.services.cloudflare_artifacts.api_request",
+            side_effect=CloudflareDenied("account-token"),
+        ):
+            response = client.post("/api/git/pull", json={"allow_remote": True})
+        self.assertEqual(response.status_code, 403)
+        self.assertNotIn("account-token", response.text)
+        failure = subprocess.CalledProcessError(1, ["git"], stderr="git-token?expires=1234")
+        original_run = subprocess.run
+
+        def run(cmd, **kwargs):
+            if "push" in cmd:
+                raise failure
+            return original_run(cmd, **kwargs)
+
+        with patch.object(subprocess, "run", side_effect=run):
+            response = client.post("/api/git/push", json={"allow_remote": True})
+        self.assertEqual(response.status_code, 500)
+        self.assertNotIn("git-token", response.text)
+
+    def test_artifacts_disconnect_keeps_local_snapshot_and_blocks_push(self):
+        client = self._artifacts_client()
+        self.assertEqual(client.post("/api/git/artifacts", json=self.payload).status_code, 200)
+        self.assertEqual(self.requests[0].method, "GET")
+        self.assertTrue(self.requests[0].url.path.endswith("/repos/configs"))
+        self.credential.return_value = None
+        self.store.save_config("env", {"seed": 1})
+        with patch.object(GIT_REPO_SERVICE, "push") as push:
+            response = client.post("/api/git/snapshot", json={"paths": ["env"], "push": True, "include_untracked": True})
+            self.assertIn("push_error", response.json())
+            self.assertTrue(GIT_REPO_SERVICE.get_head_commit(self.directory)["commit"])
+            self.assertEqual(client.post("/api/git/push", json={"allow_remote": True}).status_code, 409)
+            push.assert_not_called()
 
     def test_git_status_endpoint(self) -> None:
         from fastapi.testclient import TestClient

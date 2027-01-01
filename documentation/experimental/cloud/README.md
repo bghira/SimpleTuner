@@ -16,6 +16,13 @@ The cloud training system provides:
 - **Cost tracking** - Monitor spending and job costs per provider with spending limits
 - **Config snapshots** - Optionally version-control your training configs with git
 
+## Git Mirror · Cloudflare Artifacts {#git-mirror-artifacts}
+
+1. In **Cloud → Cloudflare → Overview**, save your account ID and an API token with **Artifacts Read and Edit**. Keep any permissions you already use for R2 or Workers.
+2. Enable **Git Mirror** in **Settings → Backups**. Open Git Mirror, initialize the local repository if needed and select **Cloudflare Artifacts** under **Remote type**.
+3. Enter the namespace and repository name. Select **Create a new repository** only for a new destination. Connecting replaces `origin` without transferring commits.
+4. Check the branch and repository history before sharing it. Turn on **Allow push/pull** for manual transfers or save **Auto-commit on save** and **Push after snapshot** for automatic pushes. Each transfer uses a short-lived repository token. If a push fails, the local commit remains available.
+
 ## Shared spending limits {#spending-limits}
 
 In **Cloud**, open **Replicate → Manage limit** or **Vast.ai → Configuration**. An administrator can set one USD limit per provider for the last 24 hours, 7 days or 30 days. All users share that limit. Individual cost quotas also apply across providers. Clearing job history preserves spending.

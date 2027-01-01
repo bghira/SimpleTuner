@@ -7,7 +7,7 @@ import re
 import shutil
 import subprocess
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 from urllib.parse import urlparse
@@ -22,6 +22,12 @@ class GitRepoError(Exception):
         super().__init__(message)
         self.status_code = status_code
         self.message = message
+
+
+@dataclass(frozen=True)
+class GitAuthorization:
+    remote: str
+    token: str = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -63,12 +69,23 @@ class GitRepoService:
         return path.resolve()
 
     @staticmethod
-    def _run_git(args: Sequence[str], cwd: Path, check: bool = True, timeout: int = 15) -> subprocess.CompletedProcess:
-        cmd = ["git", *args]
+    def _run_git(
+        args: Sequence[str], cwd: Path, check: bool = True, timeout: int = 15, auth: GitAuthorization | None = None
+    ) -> subprocess.CompletedProcess:
+        cmd = ["git"]
+        env = None
+        if auth:
+            # Scope the header to the exact HTTPS repository. Keep it out of argv and .git/config.
+            cmd.extend(
+                ["-c", "http.followRedirects=false", f"--config-env=http.{auth.remote}.extraHeader=SIMPLETUNER_GIT_AUTH"]
+            )
+            env = {**os.environ, "SIMPLETUNER_GIT_AUTH": f"Authorization: Bearer {auth.token}", "GIT_TERMINAL_PROMPT": "0"}
+        cmd.extend(args)
         try:
             result = subprocess.run(
                 cmd,
                 cwd=str(cwd),
+                env=env,
                 check=check,
                 capture_output=True,
                 text=True,
@@ -77,7 +94,11 @@ class GitRepoService:
             return result
         except subprocess.CalledProcessError as exc:  # pragma: no cover - passthrough
             message = exc.stderr.strip() or exc.stdout.strip() or str(exc)
-            raise GitRepoError(message)
+            if auth:
+                message = message.replace(auth.token, "[redacted]")
+            raise GitRepoError(message) from None
+        except subprocess.TimeoutExpired:
+            raise GitRepoError("Git operation timed out.", status.HTTP_504_GATEWAY_TIMEOUT) from None
         except FileNotFoundError as exc:  # pragma: no cover - git missing
             raise GitRepoError(str(exc), status.HTTP_503_SERVICE_UNAVAILABLE) from exc
 
@@ -265,11 +286,7 @@ class GitRepoService:
                 status.HTTP_400_BAD_REQUEST,
             )
 
-        branch = None
-        try:
-            branch = self._run_git(["rev-parse", "--abbrev-ref", "HEAD"], cwd=root).stdout.strip() or None
-        except GitRepoError:
-            branch = None
+        branch = self._run_git(["symbolic-ref", "--short", "-q", "HEAD"], cwd=root, check=False).stdout.strip() or None
 
         remote = None
         try:
@@ -365,6 +382,8 @@ class GitRepoService:
         remote: Optional[str] = None,
         branch: Optional[str] = None,
         autostash: bool = True,
+        *,
+        auth: GitAuthorization | None = None,
     ) -> GitStatus:
         with self._lock:
             root = self._ensure_repo(self._normalize_dir(config_dir))
@@ -376,7 +395,7 @@ class GitRepoService:
             if branch:
                 args.append(self._validate_branch_name(branch))
             try:
-                self._run_git(args, cwd=root, timeout=60)
+                self._run_git(args, cwd=root, timeout=60, auth=auth)
             except GitRepoError as exc:
                 if "conflict" in exc.message.lower() or "merge" in exc.message.lower():
                     raise GitRepoError(
@@ -387,7 +406,14 @@ class GitRepoService:
             repo_status = self.discover_repo(root)
         return repo_status
 
-    def push(self, config_dir: Path | str, remote: Optional[str] = None, branch: Optional[str] = None) -> GitStatus:
+    def push(
+        self,
+        config_dir: Path | str,
+        remote: Optional[str] = None,
+        branch: Optional[str] = None,
+        *,
+        auth: GitAuthorization | None = None,
+    ) -> GitStatus:
         with self._lock:
             root = self._ensure_repo(self._normalize_dir(config_dir))
             args = ["push"]
@@ -395,7 +421,7 @@ class GitRepoService:
                 args.append(self._validate_remote_name(remote))
             if branch:
                 args.append(self._validate_branch_name(branch))
-            self._run_git(args, cwd=root, timeout=60)
+            self._run_git(args, cwd=root, timeout=60, auth=auth)
             repo_status = self.discover_repo(root)
         return repo_status
 

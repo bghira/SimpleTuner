@@ -31,7 +31,7 @@
                     <div>
                         <h3 class="h5 mb-1">Cloudflare Account</h3>
                         <p class="small text-muted mb-0">
-                            One account connection powers R2 storage targets and the optional Durable Objects worker relay.
+                            Use this account for Git Mirror, R2 storage and the Durable Objects worker relay.
                         </p>
                     </div>
                     <span class="badge" :class="cfSettings?.configured ? 'text-bg-success' : 'text-bg-secondary'"
@@ -55,7 +55,7 @@
                     <div class="col-12 col-md-5">
                         <label class="form-label small" for="cf-account-token">Cloudflare API Token</label>
                         <input type="password" class="form-control form-control-sm" id="cf-account-token"
-                               placeholder="Scoped R2 + Workers API token" autocomplete="off"
+                               placeholder="Scoped Cloudflare API token" autocomplete="off"
                                x-model="cfAccountToken" required>
                     </div>
                     <div class="col-12 col-md-2 d-flex gap-2">
@@ -73,7 +73,7 @@
                         {"key": "5bc3f8b21c554832afc660159ab75fa4", "type": "edit"},
                     ] %}
                     <a class="small" href="https://dash.cloudflare.com/?to=%2F%3Aaccount%2Fapi-tokens&amp;permissionGroupKeys={{ relay_permissions | tojson | urlencode }}&amp;name=SimpleTuner+Relay"
-                       target="_blank" rel="noopener noreferrer">Create a scoped Cloudflare token</a>
+                       target="_blank" rel="noopener noreferrer">Create a scoped Cloudflare token for the relay</a>
                     <small class="text-muted">Workers Scripts and R2 Storage allow deployment. Account API Tokens Edit lets SimpleTuner issue bucket credentials.</small>
                     <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" id="cf-test-access"
                             x-show="cfSettings?.configured" :disabled="cfBusy" @click="testCloudflareAccess()">
@@ -86,6 +86,14 @@
                     </button>
                 </div>
 
+                <p class="small text-muted mt-2 mb-0" id="cf-git-help">
+                    For <strong>Git Mirror</strong>, save a token with <strong>Artifacts Read and Edit</strong>.
+                    Keep any permissions you use for R2 or Workers.
+                    <button type="button" id="cf-open-git" class="btn btn-link btn-sm p-0"
+                            x-show="document.querySelector('.tab-btn[data-tab=git_mirror]')"
+                            @click="$store.trainer.openGitArtifacts = true; $store.trainer.activateTab('git_mirror')">Open Git Mirror</button>
+                    <span x-show="!document.querySelector('.tab-btn[data-tab=git_mirror]')">Enable Git Mirror in Settings → Backups.</span>
+                </p>
                 <div class="d-flex flex-wrap gap-2 mt-2" x-show="cfCapabilities">
                     <template x-for="[name, state] in Object.entries(cfCapabilities || {})" :key="name">
                         <span class="badge"

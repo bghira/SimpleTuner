@@ -62,7 +62,7 @@ Train large language models (LLMs) such as [Qwen4](quickstart/QWEN4.md) alongsid
 
     Compare GPU offers, set pricing priorities for worker pools and train on Replicate or distributed workers
 
-    [:octicons-arrow-right-24: Cloud Training & GPU Offers](experimental/cloud/README.md) · [:octicons-arrow-right-24: Webshart cache and startup](DISTRIBUTED.md#webshart-cache-and-startup)
+    [:octicons-arrow-right-24: Cloud Training & GPU Offers](experimental/cloud/README.md) · [Git Mirror · Cloudflare Artifacts](experimental/cloud/README.md#git-mirror-artifacts) · [:octicons-arrow-right-24: Webshart cache and startup](DISTRIBUTED.md#webshart-cache-and-startup)
 
 -   :material-account-group:{ .lg .middle } __Multi-User__
 

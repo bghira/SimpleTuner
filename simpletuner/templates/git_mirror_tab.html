@@ -20,6 +20,65 @@ if (!window.gitMirrorTabComponent) {
             userName: defaults.git_user_name || '',
             userEmail: defaults.git_user_email || '',
             allowRemote: false,
+            provider: 'url',
+            account: '',
+            namespace: 'default',
+            repo: '',
+            createRepo: false,
+            artifactsError: '',
+            checkingAccount: false,
+            get artifactsReady() {
+                const linked = this.status?.artifacts;
+                return !!linked && this.account === linked.account && this.namespace === linked.namespace
+                    && this.repo === linked.repo && !this.createRepo;
+            },
+            async checkAccount() {
+                this.checkingAccount = true;
+                try {
+                    const response = await fetch('/api/cloud/providers/cloudflare/settings', { cache: 'no-store' });
+                    if (!response.ok) throw new Error('Could not check Cloudflare settings. Refresh to retry.');
+                    const settings = await response.json();
+                    this.account = settings.credential_source === 'saved' ? settings.account_id : '';
+                } catch (error) {
+                    this.account = '';
+                    this.artifactsError = error.message;
+                } finally {
+                    this.checkingAccount = false;
+                }
+            },
+            openCloudflare() {
+                const trainer = this.$store.trainer;
+                if (!document.querySelector('.tab-btn[data-tab=cloud]')) {
+                    trainer.openSettings('workers');
+                    return;
+                }
+                trainer.openCloudflare = true;
+                trainer.activateTab('cloud');
+            },
+            async connectArtifacts() {
+                this.loading = true;
+                this.artifactsError = '';
+                try {
+                    const response = await fetch('/api/git/artifacts', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({account: this.account, namespace: this.namespace, repo: this.repo, create: this.createRepo}),
+                    });
+                    const data = await response.json();
+                    if (!response.ok) {
+                        throw new Error(typeof data.detail === 'string' ? data.detail : 'Check the namespace and repository name.');
+                    }
+                    this.status = data;
+                    this.remoteUrl = data.remote;
+                    this.createRepo = false;
+                    this.allowRemote = false;
+                    window.showToast('Cloudflare Artifacts connected', 'success');
+                } catch (error) {
+                    this.artifactsError = error.message;
+                } finally {
+                    this.loading = false;
+                }
+            },
             syncOnboarding: defaults.sync_onboarding_defaults || false,
             onboardingOptOut: Array.isArray(defaults.onboarding_sync_opt_out) ? defaults.onboarding_sync_opt_out.slice() : [],
             prefs: {
@@ -36,13 +95,17 @@ if (!window.gitMirrorTabComponent) {
                     return;
                 }
 
+                if (this.$store.trainer.openGitArtifacts) {
+                    this.$store.trainer.openGitArtifacts = false;
+                    this.provider = 'artifacts';
+                }
                 await this.loadStatus();
                 this.loaded = true;
 
                 if (window.Alpine && typeof Alpine.effect === 'function' && typeof Alpine.onCleanup === 'function') {
                     Alpine.effect(() => {
                         const syncTimer = window.setInterval(() => {
-                            this.loadStatus();
+                            if (!this.loading) this.loadStatus();
                             if (this.syncOnboarding) {
                                 this.refreshOnboardingDefaults();
                             }
@@ -53,7 +116,7 @@ if (!window.gitMirrorTabComponent) {
                     });
                 } else {
                     this._syncTimer = window.setInterval(() => {
-                        this.loadStatus();
+                        if (!this.loading) this.loadStatus();
                         if (this.syncOnboarding) {
                             this.refreshOnboardingDefaults();
                         }
@@ -86,13 +149,20 @@ if (!window.gitMirrorTabComponent) {
                         throw new Error('Failed to load git status');
                     }
                     const payload = await response.json();
+                    if (!this.loaded || this.status?.remote !== payload.remote) {
+                        if (this.loaded || payload.remote) this.remoteUrl = payload.remote || '';
+                        this.allowRemote = false;
+                        if (payload.artifacts) {
+                            this.provider = 'artifacts';
+                            this.namespace = payload.artifacts.namespace;
+                            this.repo = payload.artifacts.repo;
+                        }
+                    }
+                    if (payload.branch && (!this.loaded || this.status?.branch !== payload.branch)) {
+                        this.branchName = payload.branch;
+                    }
                     this.status = payload;
-                    if (this.status && this.status.remote && !this.remoteUrl) {
-                        this.remoteUrl = this.status.remote;
-                    }
-                    if (this.status && this.status.branch && !this.branchName) {
-                        this.branchName = this.status.branch;
-                    }
+                    if (this.provider === 'artifacts') await this.checkAccount();
                     if (this.status && this.status.user_name) {
                         this.userName = this.status.user_name;
                     }
@@ -121,7 +191,7 @@ if (!window.gitMirrorTabComponent) {
                     const response = await fetch('/api/git/init', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ remote: this.remoteUrl || null, branch: this.branchName || null }),
+                        body: JSON.stringify({ remote: this.provider === 'url' ? this.remoteUrl || null : null, branch: this.branchName || null }),
                     });
                     if (!response.ok) {
                         const detail = await response.json().catch(() => ({}));
@@ -197,7 +267,7 @@ if (!window.gitMirrorTabComponent) {
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
                             allow_remote: true,
-                            remote: this.remoteUrl || null,
+                            remote: this.provider === 'artifacts' ? this.status.remote : this.remoteUrl || null,
                             branch: this.branchName || null,
                         }),
                     });
@@ -294,10 +364,10 @@ if (!window.gitMirrorTabComponent) {
                     }
                     const data = await response.json();
                     const resolved = data.resolved_defaults || data.defaults || {};
-                    if (resolved.git_remote) {
+                    if (!this.status?.remote && resolved.git_remote) {
                         this.remoteUrl = resolved.git_remote;
                     }
-                    if (resolved.git_branch) {
+                    if (!this.status?.branch && resolved.git_branch) {
                         this.branchName = resolved.git_branch;
                     }
                 } catch (error) {
@@ -349,23 +419,71 @@ if (!window.gitMirrorTabComponent) {
                             </div>
                         </template>
 
-                        <div class="row g-3">
-                            <div class="col-md-6">
-                                <label class="form-label">Remote URL</label>
-                                <input type="text" class="form-control" x-model="remoteUrl" placeholder="https://example.com/repo.git">
+                        <div class="row g-2 mb-3" id="git-destination" @input.stop @change.stop>
+                            <div class="col-12 col-md-5">
+                                <label for="git-provider" class="form-label">Remote type</label>
+                                <select id="git-provider" class="form-select" x-model="provider" :disabled="loading"
+                                        @change="allowRemote = false; if ($event.target.value === 'artifacts') checkAccount()">
+                                    <option value="url">Git URL</option>
+                                    <option value="artifacts">Cloudflare Artifacts</option>
+                                </select>
                             </div>
-                            <div class="col-md-6">
-                                <label class="form-label">Branch</label>
+                            <div class="col-12 col-md-7" x-show="provider === 'url'">
+                                <label for="git-remote" class="form-label">Remote URL</label>
+                                <input id="git-remote" type="text" class="form-control" x-model="remoteUrl" placeholder="https://example.com/repo.git">
+                            </div>
+                            <div class="col-12" x-show="provider === 'artifacts'">
+                                <p class="small mb-2" x-show="checkingAccount" role="status">Checking Cloudflare account…</p>
+                                <div class="small mb-2" x-show="!checkingAccount">
+                                    <span x-show="!account">Save an account token with Artifacts Read and Edit in</span>
+                                    <span x-show="account">Account <span class="font-monospace text-break" x-text="account"></span></span>
+                                    <button type="button" class="btn btn-link btn-sm p-0" id="git-cloudflare-setup"
+                                            @click="openCloudflare()">Cloud → Cloudflare</button>
+                                    <span x-show="!document.querySelector('.tab-btn[data-tab=cloud]')">Enable Cloud in Settings → GPU Workers first.</span>
+                                </div>
+                                <fieldset class="row g-2" x-show="account" :disabled="loading || checkingAccount || !account"
+                                          @input="artifactsError = ''; allowRemote = false">
+                                    <div class="col-12 col-md-5">
+                                        <label class="form-label" for="git-namespace">Namespace</label>
+                                        <input class="form-control" id="git-namespace" x-model.trim="namespace">
+                                    </div>
+                                    <div class="col-12 col-md-7">
+                                        <label class="form-label" for="git-repo">Repository name</label>
+                                        <input class="form-control" id="git-repo" x-model.trim="repo" placeholder="simpletuner-configs">
+                                    </div>
+                                    <div class="col-12">
+                                        <div class="form-check">
+                                            <input type="checkbox" class="form-check-input" id="git-create-repo" x-model="createRepo">
+                                            <label class="form-check-label" for="git-create-repo">Create a new repository</label>
+                                        </div>
+                                    </div>
+                                    <div class="col-12">
+                                        <p class="small mb-2" x-show="!artifactsReady && status?.remote">Connecting replaces the current origin. Future snapshot pushes will use the new repository.</p>
+                                        <p class="small mb-2" x-show="status?.repo_present && status.repo_root !== status.config_dir">
+                                            The repository includes the parent directory. A push shares the entire branch history.
+                                        </p>
+                                        <button type="button" id="git-connect" class="btn btn-primary"
+                                                :disabled="!status?.repo_present || !namespace || !repo || artifactsReady"
+                                                @click="connectArtifacts()"
+                                                x-text="artifactsReady ? 'Connected' : createRepo ? 'Create and connect' : 'Connect repository'"></button>
+                                    </div>
+                                </fieldset>
+                                <p class="alert alert-danger mt-2 mb-0" role="alert" x-show="artifactsError" x-text="artifactsError"></p>
+                            </div>
+                        </div>
+                        <div class="row g-3">
+                            <div class="col-12">
+                                <label class="form-label" for="git-branch">Branch</label>
                                 <div class="input-group flex-wrap">
-                                    <input type="text" style="min-width: 5rem;" class="form-control" x-model="branchName" placeholder="main">
+                                    <input type="text" id="git-branch" style="min-width: 5rem;" class="form-control" x-model="branchName" placeholder="main">
                                     <button class="btn btn-outline-secondary" type="button" @click="switchBranch(false)" :disabled="loading">Switch</button>
                                     <button class="btn btn-outline-primary" type="button" @click="switchBranch(true)" :disabled="loading">Create</button>
                                 </div>
                             </div>
                         </div>
 
-                        <div class="d-flex gap-2 mt-3 flex-wrap">
-                            <button class="btn btn-outline-secondary" type="button" @click="setRemote()" :disabled="loading">
+                        <fieldset class="d-flex gap-2 mt-3 flex-wrap" :disabled="provider === 'artifacts' && !artifactsReady">
+                            <button class="btn btn-outline-secondary" type="button" x-show="provider === 'url'" @click="setRemote()" :disabled="loading || !status?.repo_present">
                                 <i class="fas fa-plug"></i> Update Remote
                             </button>
                             <div class="form-check form-switch align-self-center">
@@ -378,7 +496,7 @@ if (!window.gitMirrorTabComponent) {
                             <button class="btn btn-outline-info" type="button" @click="remoteAction('pull')" :disabled="loading || !allowRemote">
                                 <i class="fas fa-download"></i> Pull
                             </button>
-                        </div>
+                        </fieldset>
 
                         <div class="mt-3 border rounded p-3">
                             <div class="d-flex justify-content-between align-items-center mb-2">
@@ -472,7 +590,7 @@ if (!window.gitMirrorTabComponent) {
                             <div class="alert alert-danger mt-3 mb-0" x-text="error"></div>
                         </template>
                         <template x-if="status && status.repo_present && status.remote">
-                            <div class="alert alert-info mt-3 mb-0">
+                            <div class="alert alert-info mt-3 mb-0 text-break">
                                 Remote: <strong x-text="sanitizeDisplay(status.remote)"></strong><br>
                                 Branch: <strong x-text="sanitizeDisplay(status.branch || 'unknown')"></strong>
                             </div>

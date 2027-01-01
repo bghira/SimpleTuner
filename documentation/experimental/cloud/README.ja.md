@@ -16,6 +16,13 @@ SimpleTuner のクラウド学習システムは、独自のインフラを構�
 - **コスト追跡** - プロバイダ別の支出を監視し、上限を設定
 - **設定スナップショット** - git で学習設定をバージョン管理（任意）
 
+## Git Mirror · Cloudflare Artifacts {#git-mirror-artifacts}
+
+1. **Cloud → Cloudflare → Overview** でアカウント ID と **Artifacts Read and Edit** 権限を持つ API トークンを保存します。R2 や Workers で使用中の権限も残してください。
+2. **Settings → Backups** で **Git Mirror** を有効にします。Git Mirror を開き、必要に応じてローカルリポジトリを初期化し、**Remote type** で **Cloudflare Artifacts** を選択します。
+3. 名前空間とリポジトリ名を入力します。新規作成時のみ **Create a new repository** を選択します。接続すると `origin` が置き換わります。この時点ではコミットは転送されません。
+4. 共有前にブランチと履歴を確認してください。手動で転送するには **Allow push/pull** を有効にします。自動プッシュには **Auto-commit on save** と **Push after snapshot** を有効にして保存します。転送ごとに短期間有効なリポジトリトークンが使われ、プッシュに失敗してもローカルコミットは残ります。
+
 ## 共有の支出上限 {#spending-limits}
 
 **Cloud** で **Replicate → Manage limit** または **Vast.ai → Configuration** を開きます。管理者はプロバイダーごとに直近 24 時間、7 日間、30 日間の支出上限を米ドルで設定できます。全ユーザーがこの上限を共有します。個人の費用枠はプロバイダーをまたいで適用されます。ジョブ履歴を消去しても支出記録は残ります。

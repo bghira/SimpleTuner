@@ -145,7 +145,7 @@ class CloudflareCloudTabTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["account_id"], self.account)
         self.assertEqual(
             result["capabilities"],
-            {"r2": "available", "workers": "available", "durable_objects": "denied"},
+            {"r2": "available", "workers": "available", "durable_objects": "denied", "artifacts": "unavailable"},
         )
         self.assertNotIn(self.token, json.dumps(result))
 
@@ -171,6 +171,19 @@ class CloudflareCloudTabTests(unittest.IsolatedAsyncioTestCase):
         disconnected = await cf_routes.disconnect_cloudflare_account(user=self.user)
         self.assertTrue(disconnected["deleted"])
         self.assertIsNone(await get_saved_account_credential(self.user.id, user_store=self.user_store))
+
+    async def test_connect_account_accepts_artifacts_only_token(self):
+        def handler(request):
+            if request.url.path.endswith("/artifacts/namespaces"):
+                return httpx.Response(200, json={"success": True, "result": []})
+            return httpx.Response(403, json={"success": False})
+
+        with self._mock_cf_api(handler):
+            result = await cf_routes.connect_cloudflare_account(
+                cf_routes.CloudflareAccountPayload(account_id=self.account, token=SecretStr(self.token)), user=self.user
+            )
+        self.assertEqual(result["capabilities"]["artifacts"], "available")
+        self.assertEqual(await get_saved_account_credential(self.user.id), (self.account, self.token))
 
     async def test_connect_account_rejects_denied_token(self):
         def handler(request: httpx.Request) -> httpx.Response:

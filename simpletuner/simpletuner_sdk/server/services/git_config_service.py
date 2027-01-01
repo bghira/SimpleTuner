@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Literal, Optional, Sequence, Tuple
 
 from fastapi import status
 
+from simpletuner.simpletuner_sdk.server.services import cloudflare_artifacts
 from simpletuner.simpletuner_sdk.server.services.config_store import ConfigStore
-from simpletuner.simpletuner_sdk.server.services.git_repo_service import GIT_REPO_SERVICE, GitRepoError, GitStatus
+from simpletuner.simpletuner_sdk.server.services.git_repo_service import (
+    GIT_REPO_SERVICE,
+    GitAuthorization,
+    GitRepoError,
+    GitStatus,
+)
 from simpletuner.simpletuner_sdk.server.utils.paths import resolve_config_path
 
 
@@ -148,32 +155,67 @@ class GitConfigService:
             raise GitConfigError("Repository not initialized", status.HTTP_404_NOT_FOUND)
         return GIT_REPO_SERVICE.diff(path.parent, path, commit=commit, max_bytes=max_bytes, max_lines=max_lines)
 
-    def snapshot_configs(
+    async def remote_action(
+        self,
+        action: Literal["push", "pull"],
+        config_type: str,
+        user_id: int,
+        remote: str | None = None,
+        branch: str | None = None,
+    ) -> None:
+        directory = self._get_store(config_type).config_dir
+        operation = GIT_REPO_SERVICE.push if action == "push" else GIT_REPO_SERVICE.pull
+        status_obj = await asyncio.to_thread(GIT_REPO_SERVICE.discover_repo, directory)
+        requested = (remote or "").strip()
+        target = status_obj.remote if requested in ("", "origin") else requested
+        artifacts = cloudflare_artifacts.parse_remote(target)
+        if not artifacts:
+            await asyncio.to_thread(operation, directory, remote, branch)
+            return
+
+        if target != status_obj.remote:
+            raise GitRepoError("Connect the Artifacts repository as origin before syncing.", 409)
+        token = await cloudflare_artifacts.git_token(user_id, **artifacts, scope="write" if action == "push" else "read")
+        await asyncio.to_thread(
+            operation, directory, target, branch or status_obj.branch, auth=GitAuthorization(target, token)
+        )
+
+    async def snapshot_configs(
         self,
         names_or_paths: Sequence[str],
         message: str,
         config_type: str = "model",
         include_untracked: bool = False,
         push_on_snapshot: bool = False,
+        *,
+        user_id: int,
     ) -> Dict[str, object]:
         if not names_or_paths:
             raise GitConfigError("No configuration paths provided", status.HTTP_400_BAD_REQUEST)
 
         paths = [self._resolve_path(item, config_type) for item in names_or_paths]
-        return self._snapshot_paths(paths, message, config_type, include_untracked, push_on_snapshot)
+        return await self._snapshot_paths(paths, message, config_type, include_untracked, push_on_snapshot, user_id)
 
-    def _snapshot_paths(
-        self, paths: Sequence[Path], message: str, config_type: str, include_untracked: bool, push_on_snapshot: bool
+    async def _snapshot_paths(
+        self,
+        paths: Sequence[Path],
+        message: str,
+        config_type: str,
+        include_untracked: bool,
+        push_on_snapshot: bool,
+        user_id: int,
     ) -> Dict[str, object]:
         store = self._get_store(config_type)
         for path in paths:
             self._ensure_tracked_location(path.resolve(), Path(store.config_dir))
 
-        result = GIT_REPO_SERVICE.stage_and_commit(store.config_dir, paths, message, include_untracked=include_untracked)
+        result = await asyncio.to_thread(
+            GIT_REPO_SERVICE.stage_and_commit, store.config_dir, paths, message, include_untracked=include_untracked
+        )
 
         if push_on_snapshot:
             try:
-                GIT_REPO_SERVICE.push(store.config_dir, None, None)
+                await self.remote_action("push", config_type, user_id)
             except GitRepoError:
                 # Surface push errors but keep commit success
                 result["push_error"] = "Push failed; verify remote and credentials."
@@ -186,13 +228,14 @@ class GitConfigService:
         self._ensure_tracked_location(path, Path(store.config_dir))
         return GIT_REPO_SERVICE.restore_path(store.config_dir, path, commit=commit)
 
-    def snapshot_on_save(
+    async def snapshot_on_save(
         self,
         name: str,
         config_type: str,
         prefs: SnapshotPreferences,
         message: Optional[str] = None,
         *,
+        user_id: int,
         merged_paths: Optional[Sequence[Path]] = None,
     ) -> Optional[Dict[str, object]]:
         repo_status, _ = self._status(config_type)
@@ -211,7 +254,9 @@ class GitConfigService:
 
         final_message = (message or prefs.default_message or "").strip() or f"env:{name} update"
         paths = merged_paths if merged_paths is not None else [self._resolve_path(name, config_type)]
-        return self._snapshot_paths(paths, final_message, config_type, prefs.include_untracked, prefs.push_on_snapshot)
+        return await self._snapshot_paths(
+            paths, final_message, config_type, prefs.include_untracked, prefs.push_on_snapshot, user_id
+        )
 
     def get_head_info(self, config_type: str = "model") -> HeadInfo:
         """Get current HEAD commit info and dirty status for pre-submit checks."""

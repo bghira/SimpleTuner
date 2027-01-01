@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
@@ -165,7 +166,8 @@ def _enforce_git_requirements(config_type: str, enabled: bool, prefs: SnapshotPr
         )
 
 
-def _maybe_snapshot_on_save(
+async def _maybe_snapshot_on_save(
+    user: User,
     name: str,
     config_type: str,
     enabled: bool,
@@ -178,7 +180,9 @@ def _maybe_snapshot_on_save(
         return response
     message = f"env:{name} {action}"
     try:
-        snapshot = GIT_CONFIG_SERVICE.snapshot_on_save(name, config_type, prefs, message=message, merged_paths=merged_paths)
+        snapshot = await GIT_CONFIG_SERVICE.snapshot_on_save(
+            name, config_type, prefs, user_id=user.id, message=message, merged_paths=merged_paths
+        )
         if snapshot:
             response["git_snapshot"] = snapshot
             if "push_error" in snapshot:
@@ -364,7 +368,7 @@ async def create_config(
         tags=request.tags,
         config_type=config_type,
     )
-    return _maybe_snapshot_on_save(request.name, config_type, git_enabled, prefs, result, action="create")
+    return await _maybe_snapshot_on_save(_user, request.name, config_type, git_enabled, prefs, result, action="create")
 
 
 @router.post("/environments")
@@ -377,7 +381,7 @@ async def create_environment(
     _enforce_git_requirements("model", git_enabled, prefs)
     result = _call_service(CONFIGS_SERVICE.create_environment, request)
     env_name = getattr(request, "name", None) or ""
-    return _maybe_snapshot_on_save(env_name, "model", git_enabled, prefs, result, action="create")
+    return await _maybe_snapshot_on_save(_user, env_name, "model", git_enabled, prefs, result, action="create")
 
 
 @router.post("/environments/merge/preview")
@@ -386,16 +390,20 @@ def compare_environments(request: MergePreviewRequest, _user: User = Depends(get
 
 
 @router.post("/environments/merge")
-def merge_saved_environments(request: MergeRequest, user: User = Depends(get_current_user)) -> dict:
+async def merge_saved_environments(request: MergeRequest, user: User = Depends(get_current_user)) -> dict:
     enabled, prefs = _git_preferences()
     _enforce_git_requirements("model", enabled, prefs)
     paths = [] if enabled and prefs.auto_commit else None
     try:
-        result = _call_service(merge_environments, **request.model_dump(), owner=user.id, snapshot_paths=paths)
+        result = await asyncio.to_thread(
+            _call_service, merge_environments, **request.model_dump(), owner=user.id, snapshot_paths=paths
+        )
     except OSError as exc:
         logger.exception("Environment merge failed")
         raise HTTPException(409, f"Could not merge environment files. {exc.strerror or 'Check storage access.'}") from exc
-    return _maybe_snapshot_on_save(request.target, "model", enabled, prefs, result, action="merge", merged_paths=paths)
+    return await _maybe_snapshot_on_save(
+        user, request.target, "model", enabled, prefs, result, action="merge", merged_paths=paths
+    )
 
 
 @router.put("/{name}")
@@ -416,7 +424,7 @@ async def update_config(
         tags=request.tags,
         config_type=config_type,
     )
-    return _maybe_snapshot_on_save(name, config_type, git_enabled, prefs, result, action="update")
+    return await _maybe_snapshot_on_save(_user, name, config_type, git_enabled, prefs, result, action="update")
 
 
 @router.delete("/{name}")
@@ -461,7 +469,7 @@ async def create_environment_dataloader(
     git_enabled, prefs = _git_preferences()
     _enforce_git_requirements("dataloader", git_enabled, prefs)
     result = _call_service(CONFIGS_SERVICE.create_environment_dataloader, name, request.path, request.include_defaults)
-    return _maybe_snapshot_on_save(name, "dataloader", git_enabled, prefs, result, action="create-dataloader")
+    return await _maybe_snapshot_on_save(_user, name, "dataloader", git_enabled, prefs, result, action="create-dataloader")
 
 
 @router.post("/{name}/worker-dataloader/{action}")
@@ -482,7 +490,9 @@ async def update_worker_dataloader_copy(
         if datasets is None:
             raise HTTPException(status.HTTP_409_CONFLICT, remote["error"])
     result = _call_service(CONFIGS_SERVICE.save_worker_dataloader_copy, name, datasets)
-    return _maybe_snapshot_on_save(name, "dataloader", git_enabled, prefs, result, action=f"{action}-worker-dataloader")
+    return await _maybe_snapshot_on_save(
+        user, name, "dataloader", git_enabled, prefs, result, action=f"{action}-worker-dataloader"
+    )
 
 
 @router.get("/dataloader/content")

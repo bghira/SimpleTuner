@@ -62,7 +62,7 @@
 
     GPU オファーを比較し、ワーカープールの料金の優先順位を設定して、Replicate や分散ワーカーでトレーニングを実行
 
-    [:octicons-arrow-right-24: クラウドトレーニングと GPU オファー](experimental/cloud/README.md) · [:octicons-arrow-right-24: Webshart のキャッシュと起動](DISTRIBUTED.ja.md#webshart-cache-and-startup)
+    [:octicons-arrow-right-24: クラウドトレーニングと GPU オファー](experimental/cloud/README.md) · [Git Mirror · Cloudflare Artifacts](experimental/cloud/README.ja.md#git-mirror-artifacts) · [:octicons-arrow-right-24: Webshart のキャッシュと起動](DISTRIBUTED.ja.md#webshart-cache-and-startup)
 
 -   :material-account-group:{ .lg .middle } __マルチユーザー__
 
