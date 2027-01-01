@@ -10,6 +10,14 @@ Usa valores separados por comas, como `report_to=simpletuner,wandb`, para activa
 
 **Training Runs** también muestra el progreso que reportan los workers activos, incluso con `report_to: none`. Selecciona el trabajo para ver la pérdida, la tasa de aprendizaje o el rendimiento. El servidor conserva las muestras recientes con una resolución de cinco segundos cuando están disponibles y reduce la frecuencia de las muestras antiguas a medida que avanza el entrenamiento. Las muestras guardadas siguen disponibles al reiniciar el servidor. Los informes, los medios de validación y las distribuciones de timesteps se consultan desde la salida guardada del entorno.
 
+## Combinar entornos
+
+En **Environment → Model**, marca dos o más entornos guardados y pulsa **Merge**. Espera a que terminen los trabajos en cola y en ejecución. Elige el nombre que quieres conservar. Si incluyes `default`, se conserva ese nombre. Para cada diferencia se selecciona el valor del entorno modificado más recientemente, incluso **Not set**. Elige otro valor o usa **Edit**. Los ajustes idénticos no requieren revisión.
+
+**Merge** guarda copias de las configuraciones originales en `environment-merges/` dentro del directorio de estado de la WebUI. Solo queda en la lista el entorno elegido. Los dataloaders conservan sus rutas. SimpleTuner combina los historiales locales en el `output_dir` elegido, copia los medios de validación indexados y regenera el informe. Las ejecuciones de tus workers aparecen bajo el entorno elegido y conservan los identificadores de trabajo.
+
+Para reunir los checkpoints, selecciona un `output_dir` guardado y marca **Move outputs and checkpoints here**. De lo contrario, los demás archivos se quedan donde están. El traslado requiere directorios locales separados bajo la raíz de salida y en el mismo sistema de archivos. Los nombres duplicados reciben un sufijo. Las métricas y los medios de validación originales permanecen en su lugar.
+
 ## Archivos de salida
 
 El directorio de salida contiene:

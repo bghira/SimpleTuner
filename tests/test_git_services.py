@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,7 +16,7 @@ from simpletuner.simpletuner_sdk.server.services.git_config_service import (
     GitConfigError,
     SnapshotPreferences,
 )
-from simpletuner.simpletuner_sdk.server.services.git_repo_service import GIT_REPO_SERVICE
+from simpletuner.simpletuner_sdk.server.services.git_repo_service import GIT_REPO_SERVICE, GitRepoError
 from simpletuner.simpletuner_sdk.server.services.tab_service import TabService
 
 
@@ -259,6 +260,65 @@ class GitRoutesTests(unittest.TestCase):
 
         app.dependency_overrides[get_current_user] = mock_get_current_user
         return app
+
+    def test_merge_snapshots_only_selected_files_including_retired_sidecars(self):
+        from fastapi.testclient import TestClient
+
+        from simpletuner.simpletuner_sdk.server.routes.configs import router
+        from simpletuner.simpletuner_sdk.server.services.webui_state import WebUIStateStore
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch.dict(os.environ, SIMPLETUNER_WEB_UI_CONFIG=str(root / "ui")))
+        self.enterContext(patch("simpletuner.simpletuner_sdk.server.services.environment_merge.get_job_repository"))
+        state = WebUIStateStore()
+        defaults = state.load_defaults()
+        defaults.configs_dir = str(root / "configs")
+        defaults.git_mirror_enabled = defaults.git_auto_commit = defaults.git_require_clean = True
+        state.save_defaults(defaults)
+        store = ConfigStore(config_dir=defaults.configs_dir)
+        (store.config_dir / "folder").mkdir()
+        names = ["kept", "-retired[1]", "folder"]
+        for seed, name in enumerate(names):
+            store.save_config(name, {"seed": seed})
+        GIT_REPO_SERVICE.init_repo(root)
+        GIT_REPO_SERVICE.stage_and_commit(root, list(store.config_dir.rglob("*.json")), "base", include_untracked=True)
+        (root / "unrelated").write_text("unrelated")
+        GIT_REPO_SERVICE._run_git(["add", "--", "unrelated"], cwd=root)
+
+        app = self._create_app_with_auth()
+        app.include_router(router)
+        client = TestClient(app)
+        url = "/api/configs/environments/merge"
+        revision = client.post(url + "/preview", json={"names": names}).json()["revision"]
+        payload = {"names": names, "revision": revision, "target": "kept", "choices": {"seed": {"source": "folder"}}}
+        response = client.post(url, json=payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["git_snapshot"]["commit_message"], "env:kept merge")
+        changed = GIT_REPO_SERVICE._run_git(["diff", "--name-only", "HEAD~", "HEAD"], cwd=root)
+        self.assertEqual(
+            set(changed.stdout.splitlines()),
+            {
+                "configs/kept.json",
+                "configs/kept.metadata.json",
+                "configs/-retired[1].json",
+                "configs/-retired[1].metadata.json",
+                "configs/folder/config.json",
+                "configs/folder/.metadata.json",
+            },
+        )
+        self.assertEqual(GIT_REPO_SERVICE._run_git(["diff", "--cached", "--name-only"], cwd=root).stdout, "unrelated\n")
+
+    def test_merge_preserves_success_response_when_git_snapshot_fails(self):
+        from simpletuner.simpletuner_sdk.server.routes import configs
+
+        self.enterContext(
+            patch.object(configs, "_git_preferences", return_value=(True, SnapshotPreferences(auto_commit=True)))
+        )
+        self.enterContext(patch.object(configs, "merge_environments", return_value={"target": "kept"}))
+        self.enterContext(patch.object(GIT_CONFIG_SERVICE, "snapshot_on_save", side_effect=GitRepoError("snapshot failed")))
+        request = configs.MergeRequest(names=["kept", "old"], target="kept", revision="submitted")
+        result = configs.merge_saved_environments(request, self.mock_user)
+        self.assertEqual(result, {"target": "kept", "git_error": "snapshot failed"})
 
     def test_git_status_endpoint(self) -> None:
         from fastapi.testclient import TestClient

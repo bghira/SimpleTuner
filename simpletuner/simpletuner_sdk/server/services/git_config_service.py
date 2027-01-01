@@ -160,9 +160,14 @@ class GitConfigService:
             raise GitConfigError("No configuration paths provided", status.HTTP_400_BAD_REQUEST)
 
         paths = [self._resolve_path(item, config_type) for item in names_or_paths]
+        return self._snapshot_paths(paths, message, config_type, include_untracked, push_on_snapshot)
+
+    def _snapshot_paths(
+        self, paths: Sequence[Path], message: str, config_type: str, include_untracked: bool, push_on_snapshot: bool
+    ) -> Dict[str, object]:
         store = self._get_store(config_type)
         for path in paths:
-            self._ensure_tracked_location(path, Path(store.config_dir))
+            self._ensure_tracked_location(path.resolve(), Path(store.config_dir))
 
         result = GIT_REPO_SERVICE.stage_and_commit(store.config_dir, paths, message, include_untracked=include_untracked)
 
@@ -187,12 +192,15 @@ class GitConfigService:
         config_type: str,
         prefs: SnapshotPreferences,
         message: Optional[str] = None,
+        *,
+        merged_paths: Optional[Sequence[Path]] = None,
     ) -> Optional[Dict[str, object]]:
         repo_status, _ = self._status(config_type)
         if not repo_status.repo_present:
             return None
 
-        if prefs.require_clean and repo_status.dirty_paths:
+        # Merges check cleanliness before changing the target and retiring sources.
+        if merged_paths is None and prefs.require_clean and repo_status.dirty_paths:
             raise GitConfigError(
                 "Working tree has uncommitted changes; clean or commit before saving.",
                 status.HTTP_409_CONFLICT,
@@ -202,13 +210,8 @@ class GitConfigService:
             return None
 
         final_message = (message or prefs.default_message or "").strip() or f"env:{name} update"
-        return self.snapshot_configs(
-            names_or_paths=[name],
-            message=final_message,
-            config_type=config_type,
-            include_untracked=prefs.include_untracked,
-            push_on_snapshot=prefs.push_on_snapshot,
-        )
+        paths = merged_paths if merged_paths is not None else [self._resolve_path(name, config_type)]
+        return self._snapshot_paths(paths, final_message, config_type, prefs.include_untracked, prefs.push_on_snapshot)
 
     def get_head_info(self, config_type: str = "model") -> HeadInfo:
         """Get current HEAD commit info and dirty status for pre-submit checks."""

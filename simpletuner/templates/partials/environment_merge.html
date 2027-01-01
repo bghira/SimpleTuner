@@ -1,0 +1,140 @@
+<div x-data="environmentMerge()" x-show="configType === 'model'">
+    <button type="button" class="btn btn-sm btn-outline-secondary" aria-haspopup="dialog"
+            aria-label="Merge environments" aria-controls="environment-merge"
+            :disabled="selectedConfigs.length < 2 || configsLoading || saving"
+            :title="selectedConfigs.length < 2 ? 'Select at least two environments to merge' : 'Compare and merge selected environments'"
+            @click="review()">
+        <i class="fas fa-code-branch" aria-hidden="true"></i> Merge
+    </button>
+
+    <template x-teleport="body">
+        <dialog id="environment-merge" class="launch-modal text-start" x-ref="mergeDialog"
+                aria-labelledby="merge-title" @cancel="if (saving) $event.preventDefault()" @close="reset()">
+            <div class="modal-header">
+                <h2 id="merge-title" class="modal-title h5" tabindex="-1" autofocus>Merge environments</h2>
+            </div>
+            <div class="modal-body">
+                <p x-show="loading" role="status" class="mb-0">Comparing saved configurations…</p>
+                <p x-show="hasUnsavedEdits" role="alert" class="mb-0">
+                    Save or discard your edits to <strong x-text="$store.trainer.activeEnvironment"></strong> before merging.
+                </p>
+                <template x-if="preview">
+                    <fieldset :disabled="saving">
+                        <div class="merge-target">
+                            <label for="merge-target" class="fw-semibold">Environment to keep</label>
+                            <select class="form-select" id="merge-target" x-model="target"
+                                    :disabled="preview.target === 'default'">
+                                <template x-for="(env, i) in preview.environments" :key="env.name">
+                                    <option :value="env.name" :selected="env.name === target"
+                                            x-text="env.name + (i === 0 ? ' (newest)' : '')"></option>
+                                </template>
+                            </select>
+                        </div>
+                        <p class="mt-2 small">
+                            <span x-show="preview.target === 'default'">The default environment must be kept.</span>
+                            This combines local metrics, groups worker metrics and archives
+                            <strong x-text="preview.environments.map(env => env.name).filter(name => name !== target).join(', ')"></strong>.
+                            Find original configs in <strong>environment-merges/</strong> in the WebUI state folder.
+                        </p>
+
+                        <p x-show="!rows.length" class="fw-semibold mb-0">
+                            <i class="fas fa-check-circle me-1" aria-hidden="true"></i>All settings match.
+                        </p>
+                        <div x-show="rows.length">
+                            <h3 class="h6 mb-1" x-text="rows.length + (rows.length === 1 ? ' setting differs' : ' settings differ')"></h3>
+                            <p class="small text-muted mb-2">
+                                Settings default to <strong x-text="preview.environments[0].name"></strong>, the most recently modified environment.
+                            </p>
+                            <table class="merge-diff">
+                                <thead>
+                                    <tr><th scope="col">Setting</th><th scope="col">Choose a value</th></tr>
+                                </thead>
+                                <tbody>
+                                    <template x-for="(row, index) in rows" :key="row.key">
+                                        <tr :data-merge-key="row.key">
+                                            <th scope="row">
+                                                <span x-text="row.key"></span>
+                                                <button type="button" class="btn btn-sm btn-outline-secondary" x-show="row.sensitive"
+                                                        :aria-label="(row.hidden ? 'Reveal ' : 'Hide ') + row.key" :disabled="!!row.error"
+                                                        @click="row.hidden = !row.hidden" x-text="row.hidden ? 'Reveal' : 'Hide'"></button>
+                                                <button type="button" class="btn btn-sm btn-outline-secondary merge-edit"
+                                                        :aria-label="'Edit ' + row.key" x-show="!row.hidden && row.source !== null"
+                                                        @click="edit(row); $nextTick(() => document.getElementById('merge-edit-' + index).focus())">
+                                                    <i class="fas fa-pen me-1" aria-hidden="true"></i>Edit
+                                                </button>
+                                            </th>
+                                            <td>
+                                                <div class="merge-options" role="radiogroup" :aria-label="row.key">
+                                                    <template x-for="env in preview.environments" :key="env.name">
+                                                        <label :class="{'is-selected': row.source === env.name}">
+                                                            <input type="radio" class="env-checkbox" :name="'merge-source-' + index"
+                                                                   :value="env.name" :checked="row.source === env.name"
+                                                                   @change="choose(row, env.name)">
+                                                            <span>
+                                                                <strong x-text="env.name"></strong>
+                                                                <span class="d-block" x-text="displayValue(row, env.name)"></span>
+                                                            </span>
+                                                        </label>
+                                                    </template>
+                                                </div>
+                                                <div x-show="!row.hidden && row.source === null" class="mt-2">
+                                                    <label class="small" :for="'merge-edit-' + index" x-text="'Custom value (' + row.format + ')'"></label>
+                                                    <textarea class="form-control form-control-sm" :id="'merge-edit-' + index"
+                                                              :rows="row.format === 'JSON' ? 3 : 2" spellcheck="false"
+                                                              :aria-invalid="!!row.error" :aria-describedby="'merge-error-' + index"
+                                                              :value="row.hidden ? '' : row.draft" @input="row.draft = $event.target.value; validate(row)"></textarea>
+                                                    <small class="fw-semibold" role="alert" :id="'merge-error-' + index" x-text="row.error"></small>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </div>
+
+                        <section class="merge-outputs mt-3">
+                            <h3 class="h6 mb-1">Outputs and checkpoints</h3>
+                            <p class="small mb-2">Merged output directory · <strong x-text="destination || 'Not set'"></strong></p>
+                            <p x-show="needsDestination" role="alert" class="small mb-0">
+                                Select an existing output_dir above to combine local metrics.
+                            </p>
+                            <p x-show="!needsDestination && outputDirs.length < 2" class="small text-muted mb-0">
+                                No other output directories to merge.
+                            </p>
+                            <p x-show="!needsDestination && !existingDestination && outputDirs.length > 1" class="small text-muted mb-0">
+                                Files stay in place. Choose a saved output directory to move files.
+                            </p>
+                            <div x-show="existingDestination && outputDirs.length > 1">
+                                <label for="merge-outputs" class="d-flex gap-2 align-items-start">
+                                    <input type="checkbox" class="env-checkbox" id="merge-outputs" x-model="moveOutputs">
+                                    <span>Move outputs and checkpoints here</span>
+                                </label>
+                                <p class="small text-muted mb-0" x-show="!moveOutputs">Leave unchecked to keep files in their current directories.</p>
+                                <div x-show="moveOutputs" class="small mt-2">
+                                    Move files from
+                                    <ul class="mb-1">
+                                        <template x-for="path in outputDirs.filter(path => path !== destination)" :key="path">
+                                            <li x-text="path"></li>
+                                        </template>
+                                    </ul>
+                                    Duplicate names get a suffix. Original metrics and validation media stay in place.
+                                </div>
+                            </div>
+                        </section>
+                    </fieldset>
+                </template>
+            </div>
+            <div class="modal-footer">
+                <div class="alert alert-danger w-100 m-0" x-show="error" role="alert">
+                    <span x-text="error"></span>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" @click="review()"
+                            x-text="preview ? 'Reload and reset choices' : 'Retry'"></button>
+                </div>
+                <button type="button" class="btn btn-outline-secondary" :disabled="saving" @click="$refs.mergeDialog.close()">Cancel</button>
+                <button type="button" class="btn btn-primary" id="merge-submit" @click="merge()"
+                        :disabled="!preview || saving || hasUnsavedEdits || needsDestination || rows.some(row => row.error)"
+                        x-text="saving ? 'Merging…' : 'Merge'"></button>
+            </div>
+        </dialog>
+    </template>
+</div>

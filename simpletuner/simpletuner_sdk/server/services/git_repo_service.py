@@ -474,19 +474,27 @@ class GitRepoService:
             root = self._ensure_repo(self._normalize_dir(config_dir))
             rel_paths = [self._relativize(root, Path(p)) for p in paths]
 
+            # Retired files may be absent from both the working tree and the index.
+            tracked = self._run_git(["--literal-pathspecs", "ls-files", "-z", "--", *rel_paths], cwd=root)
+            indexed = set(tracked.stdout.split("\0"))
+            rel_paths = [p for p in rel_paths if p in indexed or (include_untracked and (root / p).is_file())]
+            if not rel_paths:
+                raise GitRepoError("No tracked changes to commit", status.HTTP_400_BAD_REQUEST)
+
             self._ensure_identity(root)
 
-            add_args = ["add"]
+            add_args = ["--literal-pathspecs", "add"]
             if not include_untracked:
                 add_args.append("-u")
-            add_args.extend(rel_paths)
-            self._run_git(add_args, cwd=root)
+            self._run_git([*add_args, "--", *rel_paths], cwd=root)
 
-            diff_cached = self._run_git(["diff", "--cached", "--name-only"], cwd=root)
+            diff_cached = self._run_git(
+                ["--literal-pathspecs", "diff", "--cached", "--name-only", "--", *rel_paths], cwd=root
+            )
             if not diff_cached.stdout.strip():
                 raise GitRepoError("No changes staged for commit", status.HTTP_400_BAD_REQUEST)
 
-            self._run_git(["commit", "-m", cleaned_message], cwd=root)
+            self._run_git(["--literal-pathspecs", "commit", "--only", "-m", cleaned_message, "--", *rel_paths], cwd=root)
         return {"message": "Committed changes", "commit_message": cleaned_message}
 
     def set_identity(self, config_dir: Path | str, name: str, email: str) -> Dict[str, str]:

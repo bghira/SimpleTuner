@@ -141,6 +141,38 @@ class ResumedWorkerMetricsTests(unittest.IsolatedAsyncioTestCase):
         await self.jobs.save_worker_run_history(job, "metrics", {"worker_name": worker, "older": [], "recent": records})
         return job
 
+    async def test_merge_groups_own_worker_metrics_without_changing_job_identity(self):
+        await self.submit("own", [(1, {"loss": 1})])
+        await self.submit("other", [(1, {"loss": 2})], owner=2)
+        self.jobs.merge_worker_metrics(["shared"], "joined", self.owner.id)
+        self.jobs.merge_worker_metrics(["joined"], "final", self.owner.id)
+        self.assertEqual((await self.service.list_worker_runs(self.owner))[0]["environment"], "final")
+        self.assertEqual((await self.service.get_worker_run("own", self.owner))["run"]["environment"], "final")
+        self.assertEqual((await self.jobs.get("own")).config_name, "shared")
+        other = Mock(id=2, has_permission=Mock(return_value=False))
+        self.assertEqual((await self.service.list_worker_runs(other))[0]["environment"], "shared")
+        await self.submit("busy", [(1, {"loss": 2})], status="running")
+        with self.assertRaisesRegex(ValueError, "active training"):
+            self.jobs.check_environment_merge(["new", "shared"])
+
+    async def test_final_worker_flush_preserves_merged_environment_for_current_assignment_only(self):
+        job = await self.submit("own", [(1, {"loss": 1})], status="running")
+        self.live.record(job, "gpu", {"current": 2, "metrics": {"loss": 0.5}})
+        await self.jobs.update(job.job_id, {"status": "completed"})
+        self.jobs.merge_worker_metrics(["shared"], "joined", self.owner.id)
+        await self.live.finish(self.jobs, job)
+        (run,) = await self.service.list_worker_runs(self.owner)
+        self.assertEqual(run["environment"], "joined")
+        saved = await self.jobs.get_worker_run_history(job, "metrics")
+        self.assertEqual(saved["recent"][-1]["step"], 2)
+
+        await self.jobs.update(job.job_id, {"started_at": datetime.now(timezone.utc).isoformat(), "status": "running"})
+        retry = await self.jobs.get(job.job_id)
+        self.live.record(retry, "gpu", {"current": 1, "metrics": {"loss": 0.8}})
+        await self.live.finish(self.jobs, retry)
+        (run,) = await self.service.list_worker_runs(self.owner)
+        self.assertEqual(run["environment"], "shared")
+
     async def test_loaded_checkpoint_replaces_abandoned_steps_before_filtering(self):
         await self.submit("first", [(1, {"loss": 1, "epoch": 1}), (5, {"loss": 0.6}), (7, {"discard": 2})], status="failed")
         await self.submit("second", [(5, {"loss": 0}), (8, {"loss": 0.4})], loaded=5)

@@ -28,7 +28,7 @@
 
     ---
 
-    सक्रिय workers की प्रगति देखें और सहेजे गए training runs के चार्ट व validation तुलना खोलें।
+    सक्रिय workers की प्रगति देखें और सहेजे गए training runs के चार्ट व validation तुलना खोलें। एनवायरनमेंट मर्ज करते समय उनके स्थानीय इतिहास को जोड़ें।
 
     [:octicons-arrow-right-24: स्थानीय प्रशिक्षण मेट्रिक्स](webui/LOCAL_METRICS.md)
 

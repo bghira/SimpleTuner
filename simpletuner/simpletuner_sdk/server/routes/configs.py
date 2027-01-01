@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -12,11 +13,13 @@ from simpletuner.simpletuner_sdk.server.services.cloud.auth.middleware import ge
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.models import User
 from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import get_job_repository
 from simpletuner.simpletuner_sdk.server.services.configs_service import CONFIGS_SERVICE, ConfigServiceError
+from simpletuner.simpletuner_sdk.server.services.environment_merge import merge_environments, preview_merge
 from simpletuner.simpletuner_sdk.server.services.git_config_service import (
     GIT_CONFIG_SERVICE,
     GitConfigError,
     SnapshotPreferences,
 )
+from simpletuner.simpletuner_sdk.server.services.git_repo_service import GitRepoError
 from simpletuner.simpletuner_sdk.server.services.webui_state import WebUIStateStore
 from simpletuner.simpletuner_sdk.server.services.worker_dataset_service import get_worker_dataset_config
 
@@ -72,6 +75,17 @@ class EnvironmentCreateRequest(BaseModel):
     example: Optional[str] = None
     dataloader_path: Optional[str] = None
     create_dataloader: bool = True
+
+
+class MergePreviewRequest(BaseModel):
+    names: list[str] = Field(min_length=2)
+
+
+class MergeRequest(MergePreviewRequest):
+    target: str
+    revision: str
+    choices: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    move_outputs: bool = Field(default=False, strict=True)
 
 
 class EnvironmentDataloaderRequest(BaseModel):
@@ -138,13 +152,13 @@ def _git_preferences() -> tuple[bool, SnapshotPreferences]:
 def _enforce_git_requirements(config_type: str, enabled: bool, prefs: SnapshotPreferences) -> None:
     if not enabled or not prefs.require_clean:
         return
-    status = GIT_CONFIG_SERVICE.is_git_ready(config_type)
-    if not status.repo_present:
+    repo_status = GIT_CONFIG_SERVICE.is_git_ready(config_type)
+    if not repo_status.repo_present:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Git repository is not initialized for the configs directory.",
         )
-    if status.dirty_paths:
+    if repo_status.dirty_paths:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Working tree has uncommitted changes. Commit or stash before saving.",
@@ -158,17 +172,18 @@ def _maybe_snapshot_on_save(
     prefs: SnapshotPreferences,
     response: Dict[str, Any],
     action: str = "update",
+    merged_paths: list[Path] | None = None,
 ) -> Dict[str, Any]:
     if not enabled or not prefs.auto_commit:
         return response
     message = f"env:{name} {action}"
     try:
-        snapshot = GIT_CONFIG_SERVICE.snapshot_on_save(name, config_type, prefs, message=message)
+        snapshot = GIT_CONFIG_SERVICE.snapshot_on_save(name, config_type, prefs, message=message, merged_paths=merged_paths)
         if snapshot:
             response["git_snapshot"] = snapshot
             if "push_error" in snapshot:
                 response["git_push_error"] = snapshot["push_error"]
-    except GitConfigError as exc:
+    except (GitConfigError, GitRepoError) as exc:
         response["git_error"] = exc.message
         logger.warning("Git snapshot on save failed for '%s' (%s): %s", name, config_type, exc.message)
     return response
@@ -363,6 +378,24 @@ async def create_environment(
     result = _call_service(CONFIGS_SERVICE.create_environment, request)
     env_name = getattr(request, "name", None) or ""
     return _maybe_snapshot_on_save(env_name, "model", git_enabled, prefs, result, action="create")
+
+
+@router.post("/environments/merge/preview")
+def compare_environments(request: MergePreviewRequest, _user: User = Depends(get_current_user)) -> dict:
+    return _call_service(preview_merge, request.names)
+
+
+@router.post("/environments/merge")
+def merge_saved_environments(request: MergeRequest, user: User = Depends(get_current_user)) -> dict:
+    enabled, prefs = _git_preferences()
+    _enforce_git_requirements("model", enabled, prefs)
+    paths = [] if enabled and prefs.auto_commit else None
+    try:
+        result = _call_service(merge_environments, **request.model_dump(), owner=user.id, snapshot_paths=paths)
+    except OSError as exc:
+        logger.exception("Environment merge failed")
+        raise HTTPException(409, f"Could not merge environment files. {exc.strerror or 'Check storage access.'}") from exc
+    return _maybe_snapshot_on_save(request.target, "model", enabled, prefs, result, action="merge", merged_paths=paths)
 
 
 @router.put("/{name}")

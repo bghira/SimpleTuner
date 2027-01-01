@@ -104,6 +104,7 @@ class _TrainingWorkerFixture:
         group=None,
         config_name="large-batch",
         status="running",
+        user_id=None,
     ):
         import asyncio
         from unittest.mock import patch
@@ -135,6 +136,7 @@ class _TrainingWorkerFixture:
             provider="worker",
             status=status,
             config_name=config_name,
+            user_id=user_id,
             created_at=datetime.now(timezone.utc).isoformat(),
             completed_at=datetime.now(timezone.utc).isoformat() if error_message else None,
             error_message=error_message,
@@ -7598,6 +7600,48 @@ class RemoteWorkerTrainingMetricsTestCase(_TrainingWorkerFixture, WebUITestCase)
                 wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, '[data-testid="training-metrics-canvas"]')))
 
         self.for_each_browser("resumed_worker_metrics", scenario)
+
+    def test_worker_history_follows_merged_environment_and_retains_run_name(self):
+        self.seed_defaults()
+        names = ["run-old", "run-kept"]
+        for name in names:
+            self.write_config(name, {"model_family": "flux", "tracker_run_name": "Portrait"})
+        job = "portrait-job"
+        self.register_job(
+            job, "First worker", "L40S", config_name=names[0], user_id=1, group={"config": {"tracker_run_name": "Portrait"}}
+        )
+        requests.post(
+            f"{self.base_url}/api/workers/job/{job}/status",
+            json={"progress": {"current": 5, "metrics": {"loss": 0.1}}},
+            headers={"X-Worker-Token": f"{job}-token"},
+            timeout=10,
+        ).raise_for_status()
+        merge = f"{self.base_url}/api/configs/environments/merge"
+        self.assertEqual(requests.post(merge + "/preview", json={"names": names}, timeout=10).status_code, 400)
+        self._complete_run(job)
+        preview = requests.post(merge + "/preview", json={"names": names}, timeout=10)
+        preview.raise_for_status()
+        requests.post(
+            merge,
+            json={"names": names, "target": names[1], "revision": preview.json()["revision"]},
+            timeout=10,
+        ).raise_for_status()
+
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer#metrics")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 20)
+            selector = wait.until(EC.element_to_be_clickable((By.ID, "training-run-select")))
+            Select(selector).select_by_value("worker:" + job)
+            self.assertIn("Portrait · run-kept", Select(selector).first_selected_option.text)
+            wait.until(
+                lambda d: d.execute_script(
+                    "const data = Alpine.$data(document.getElementById('metrics-tab-content')).trainingRunData;"
+                    "return data?.run.environment === 'run-kept' && data.records[0].metrics.loss === 0.1;"
+                )
+            )
+
+        self.for_each_browser("merged_worker_metrics", scenario)
 
     def test_shared_environment_workers_have_separate_training_runs(self):
         runs = (("progress-first", "First worker", 0.1, 0.75), ("progress-second", "Second worker", 0.2, 1.5))
@@ -17955,6 +17999,101 @@ class EnvironmentInventoryTestCase(WebUITestCase):
                 self.assertTrue(entry.find_element(By.CSS_SELECTOR, '[title="Delete"]').is_displayed())
 
         self.for_each_browser("environment_inventory", scenario)
+
+    def test_merge_compares_edits_moves_and_refreshes_active_environment(self):
+        root = self.home_path / "merge-outputs"
+        self.seed_defaults(active_config="test-config", output_dir=str(root))
+        source = self.config_dir / "test-config" / "config.json"
+        original = json.loads(source.read_text())
+        original.update({"--output_dir": str(root / "before"), "--seed": 11, "--train_batch_size": 2})
+        source.write_text(json.dumps(original))
+        checkpoint = root / "before" / "checkpoint-20"
+        checkpoint.mkdir(parents=True)
+        (checkpoint / "weights").write_text("test")
+        other = self.write_config(
+            "after", {**original, "--seed": 22, "--train_batch_size": 3, "--output_dir": str(root / "after")}
+        )
+        (self.config_dir / "test-config" / ".metadata.json").write_text(
+            json.dumps({"name": "test-config", "modified_at": "2020-01-01T00:00:00Z", "created_at": "2020-01-01T00:00:00Z"})
+        )
+
+        def scenario(driver, _):
+            wait = self.open_inventory(driver)
+
+            def find(selector):
+                return driver.find_element(By.CSS_SELECTOR, selector)
+
+            merge = find('[aria-label="Merge environments"]')
+            self.assertFalse(merge.is_enabled())
+            find('[aria-label="Select test-config"]').click()
+            self.assertFalse(merge.is_enabled())
+            find('[aria-label="Select after"]').click()
+            merge.click()
+            target = wait.until(EC.visibility_of_element_located((By.ID, "merge-target")))
+            self.assertEqual(target.get_property("value"), "after")
+            self.assertEqual(len(driver.find_elements(By.CSS_SELECTOR, "[data-merge-key]")), 3)
+            self.assertTrue(find('[data-merge-key="seed"] input[value="after"]').is_selected())
+            self.assertFalse(find("#merge-outputs").is_selected())
+            find('[data-merge-key="seed"] input[value="test-config"]').click()
+            find('[data-merge-key="train_batch_size"] .merge-edit').click()
+            editor = wait.until(
+                EC.visibility_of_element_located((By.CSS_SELECTOR, '[data-merge-key="train_batch_size"] textarea'))
+            )
+            editor.clear()
+            editor.send_keys("[")
+            self.assertFalse(find("#merge-submit").is_enabled())
+            editor.clear()
+            editor.send_keys("4")
+            find("#merge-outputs").click()
+            find("#merge-submit").click()
+            wait.until(EC.invisibility_of_element_located((By.ID, "environment-merge")))
+            wait.until(lambda d: d.execute_script("return Alpine.store('trainer').activeEnvironment === 'after'"))
+            wait.until(
+                lambda d: d.execute_script(
+                    "return Alpine.store('trainer').activeEnvironmentConfig?.['--train_batch_size'] === 4"
+                )
+            )
+            self.assertFalse(source.exists())
+            saved = json.loads(other.read_text())
+            self.assertEqual(saved["--seed"], 11)
+            self.assertEqual(saved["--train_batch_size"], 4)
+            self.assertEqual((root / "after/checkpoint-20/weights").read_text(), "test")
+            self.assertFalse(checkpoint.exists())
+            self.assertFalse(merge.is_enabled())
+            driver.refresh()
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, '[aria-label="Select after"]')))
+            self.assertFalse(driver.find_elements(By.CSS_SELECTOR, '[aria-label="Select test-config"]'))
+
+        self.for_each_browser("merge_environments", scenario)
+
+    def test_merge_matching_environments_cancel_and_confirm_in_cards(self):
+        for name in ("matching-a", "matching-b"):
+            self.write_config(name, {"model_family": "flux", "seed": 42})
+
+        def scenario(driver, _):
+            wait = self.open_inventory(driver)
+            driver.find_element(By.CSS_SELECTOR, '[title="Card view"]').click()
+            for name in ("matching-a", "matching-b"):
+                driver.find_element(By.CSS_SELECTOR, f'[aria-label="Select {name}"]').click()
+            merge = driver.find_element(By.CSS_SELECTOR, '[aria-label="Merge environments"]')
+            merge.send_keys(Keys.ENTER)
+            wait.until(EC.text_to_be_present_in_element((By.ID, "environment-merge"), "All settings match"))
+            dialog = driver.find_element(By.ID, "environment-merge")
+            self.assertFalse(dialog.find_element(By.CLASS_NAME, "merge-diff").is_displayed())
+            driver.switch_to.active_element.send_keys(Keys.ESCAPE)
+            wait.until(EC.invisibility_of_element_located((By.ID, "environment-merge")))
+            self.assertEqual(driver.switch_to.active_element, merge)
+            self.assertTrue((self.config_dir / "matching-a.json").exists())
+            merge.click()
+            wait.until(EC.visibility_of_element_located((By.ID, "merge-target")))
+            Select(driver.find_element(By.ID, "merge-target")).select_by_value("matching-a")
+            driver.find_element(By.ID, "merge-submit").click()
+            wait.until(EC.invisibility_of_element_located((By.ID, "environment-merge")))
+            self.assertTrue((self.config_dir / "matching-a.json").exists())
+            self.assertFalse((self.config_dir / "matching-b.json").exists())
+            self.assertEqual(driver.execute_script("return Alpine.store('trainer').activeEnvironment"), "test-config")
+
+        self.for_each_browser("merge_matching", scenario)
 
     def test_link_webhook_in_details_and_return_from_the_webhook_library(self):
         hooks = self.config_dir / "webhooks"

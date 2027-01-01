@@ -253,7 +253,7 @@
     min-width: 0;
 }
 
-.env-inventory .env-checkbox {
+:is(.env-inventory, #environment-merge) .env-checkbox {
     accent-color: var(--accent-purple);
     flex: none;
     margin: 0;
@@ -443,6 +443,119 @@ body:not([data-theme="light"]) .env-checkbox {
     .env-types {
         display: grid;
         grid-template-columns: 1fr 1fr;
+    }
+}
+
+#environment-merge {
+    width: min(56rem, calc(100% - 1.5rem));
+    overflow-wrap: anywhere;
+}
+
+#merge-target {
+    appearance: auto;
+}
+
+.merge-target,
+.merge-options {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: .75rem;
+}
+
+.merge-diff {
+    width: 100%;
+    table-layout: fixed;
+    font-size: .875rem;
+}
+
+.merge-diff th:first-child {
+    width: 26%;
+    padding-right: .75rem;
+}
+
+.merge-diff :is(th, td) {
+    vertical-align: top;
+    padding-block: .5rem;
+    border-bottom: 1px solid var(--border-soft);
+}
+
+.merge-diff th > span {
+    display: block;
+}
+
+.merge-diff .btn {
+    margin-top: .375rem;
+    padding: .35rem .625rem !important;
+    font-size: .85rem;
+}
+
+.merge-options {
+    grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+    align-items: stretch;
+    gap: .5rem;
+}
+
+.merge-options label {
+    display: flex;
+    align-items: start;
+    gap: .5rem;
+    padding: .5rem;
+    margin: 0;
+    color: var(--text-primary);
+    border: 1px solid var(--field-border);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+}
+
+.merge-options label:hover,
+.merge-options label.is-selected {
+    border-color: var(--accent-purple);
+    background: color-mix(in srgb, var(--accent-purple) 10%, transparent);
+}
+
+#environment-merge .env-checkbox {
+    margin-top: .15rem;
+    padding: 0 !important;
+}
+
+body[data-theme="light"] #environment-merge .env-checkbox {
+    display: grid;
+    place-items: center;
+}
+
+#environment-merge .alert {
+    max-height: 25dvh;
+    overflow-y: auto;
+}
+
+@media (max-width: 42rem) {
+    .merge-target {
+        grid-template-columns: minmax(0, 1fr);
+        gap: .25rem;
+    }
+
+    .merge-diff thead {
+        display: none;
+    }
+
+    .merge-diff :is(tbody, tr, td) {
+        display: block;
+    }
+
+    .merge-diff th:first-child {
+        width: 100%;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: .5rem;
+        border: 0;
+        padding: .75rem 0 0;
+    }
+
+    .merge-diff .btn {
+        flex-shrink: 0;
+        margin: 0;
     }
 }
 

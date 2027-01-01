@@ -11,6 +11,7 @@
             <i class="fas fa-upload"></i><span>Import</span>
         </button>
         <input type="file" x-ref="configImport" hidden accept=".json" @change="importConfig($event)">
+        {% include 'partials/environment_merge.html' %}
         <button type="button" class="btn btn-sm btn-primary" x-show="configType === 'model'"
                 @click="openCreateEnvironmentModal()" aria-label="Create Environment">
             <i class="fas fa-plus"></i> New environment
@@ -27,6 +28,7 @@
 </div>
 <p id="environment-help" class="small text-muted" x-show="showConfigHelp" x-cloak>
     Create or import an environment to save your training settings. Dataloaders, prompt libraries and caption filters can be shared.
+    Select two or more model environments and choose <strong>Merge</strong> to compare their settings and combine local metrics.
     Enable <strong>Merge active environment defaults</strong> in <a href="#basic">Basic</a> to inherit missing values from the Default environment.
 </p>
 <div class="env-toolbar">
