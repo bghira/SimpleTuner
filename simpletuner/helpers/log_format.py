@@ -113,6 +113,25 @@ class _SuppressMessagePrefixFilter(logging.Filter):
         return not record.getMessage().startswith(self.prefix)
 
 
+class _VarlenBackendFilter(logging.Filter):
+    """PyTorch announces the backend on every attention forward and backward."""
+
+    def __init__(self):
+        super().__init__()
+        self._backends: dict[str, str] = {}
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.levelno != logging.INFO:
+            return True
+        backend, _, operation = record.getMessage().partition(" backend for ")
+        if operation not in ("varlen_attn", "varlen_attn_out") or backend not in ("Using Flash Attention", "Using cuDNN"):
+            return True
+        if self._backends.get(operation) == backend:
+            return False
+        self._backends[operation] = backend
+        return True
+
+
 def _http_request_level(record: logging.LogRecord) -> bool:
     if record.levelno == logging.INFO and isinstance(record.msg, str) and record.msg.startswith("HTTP Request: "):
         record.levelno = logging.DEBUG
@@ -224,6 +243,9 @@ def configure_third_party_loggers(include_library_utils: bool = True) -> None:
     torch_autograd_logger.setLevel(logging.WARNING)
     torch_autograd_graph_logger = logging.getLogger("torch.autograd.graph")
     torch_autograd_graph_logger.setLevel(logging.WARNING)
+    varlen_logger = logging.getLogger("torch.nn.attention.varlen")
+    if not any(isinstance(f, _VarlenBackendFilter) for f in varlen_logger.filters):
+        varlen_logger.addFilter(_VarlenBackendFilter())
     torch_inductor_logger = logging.getLogger("torch._inductor")
     torch_inductor_logger.setLevel(logging.WARNING)
     torch_inductor_template_logger = logging.getLogger("torch._inductor.template_heuristics.registry")

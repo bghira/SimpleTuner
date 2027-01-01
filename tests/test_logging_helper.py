@@ -237,6 +237,38 @@ class WebhookLoggerTests(unittest.TestCase):
             client.info("HTTP Request: %s", "HEAD")
         forward.assert_called_once_with(logging.DEBUG, "HTTP Request: %s", ("HEAD",))
 
+    def test_varlen_logs_only_backend_changes_per_operation(self):
+        from simpletuner.helpers import log_format
+
+        logger = logging.getLogger("torch.nn.attention.varlen")
+        flash = "Using Flash Attention backend for varlen_attn"
+        cudnn = "Using cuDNN backend for varlen_attn"
+        with patch.object(logger, "filters", []), self.assertLogs(logger, level="INFO") as captured:
+            log_format.configure_third_party_loggers(include_library_utils=False)
+            logger.info(flash)
+            log_format.configure_third_party_loggers(include_library_utils=False)
+            for _ in range(100):
+                logger.info(flash)
+                logger.info(flash + "_out")
+            logger.warning(flash)
+            logger.info("Unrelated message")
+            logger.info("Unrelated message")
+            logger.info(cudnn)
+            logger.info(cudnn)
+            logger.info(flash)
+        self.assertEqual(
+            [(r.levelno, r.getMessage()) for r in captured.records],
+            [
+                (logging.INFO, flash),
+                (logging.INFO, flash + "_out"),
+                (logging.WARNING, flash),
+                (logging.INFO, "Unrelated message"),
+                (logging.INFO, "Unrelated message"),
+                (logging.INFO, cudnn),
+                (logging.INFO, flash),
+            ],
+        )
+
     def test_third_party_loggers_suppress_transformers_unsharded_layer_warning(self):
         from simpletuner.helpers import log_format
 
