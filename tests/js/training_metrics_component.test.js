@@ -49,6 +49,15 @@ describe('training metrics component', () => {
         expect(fetch).toHaveBeenNthCalledWith(2, '/api/metrics/training/runs/anima?max_points=4000');
     });
 
+    test('worker labels show the merged environment alongside a distinct run name', () => {
+        const run = {
+            job_id: 'job-2', job_ids: ['job-1', 'job-2'], workers: [{ name: 'GPU' }],
+            run_name: 'Resume', environment: 'Merged',
+        };
+        expect(state.trainingRunLabel(run)).toBe('Resume · Merged · 2 jobs · GPU · job-2');
+        expect(state.trainingRunLabel({ ...run, run_name: 'Merged' })).toBe('Merged · 2 jobs · GPU · job-2');
+    });
+
     test('refresh follows a selected job into its resumed history ahead of unrelated runs', async () => {
         state.selectedTrainingRunKey = 'worker:original';
         const resumed = { job_id: 'continued', job_ids: ['original', 'continued'], environment: 'shared' };

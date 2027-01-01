@@ -131,6 +131,19 @@ class TestCheckpointsService(unittest.TestCase):
         mock_manager = MagicMock()
         return mock_manager
 
+    def test_invalidate_environments_reloads_merged_output_and_preserves_other_previews(self) -> None:
+        self._setup_config_mock()
+        old = self.service._get_checkpoint_manager("run")
+        other = self.service._get_checkpoint_manager("run-longer")
+        self.service._preview_cache = {"run:checkpoint-1": {}, "run-longer:checkpoint-1": {}}
+        self._setup_config_mock("output/merged")
+        self.service.invalidate_environments(["run"])
+        new = self.service._get_checkpoint_manager("run")
+        self.assertIsNot(new, old)
+        self.assertEqual(new.output_dir, "output/merged")
+        self.assertIs(self.service._get_checkpoint_manager("run-longer"), other)
+        self.assertEqual(self.service._preview_cache, {"run-longer:checkpoint-1": {}})
+
     def test_list_checkpoints(self) -> None:
         """Test listing checkpoints from output_dir."""
         self._setup_config_mock()

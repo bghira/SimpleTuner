@@ -52,6 +52,15 @@ class CheckpointsService:
         self._managers: Dict[str, CheckpointManager] = {}
         self._preview_cache: Dict[str, Dict[str, Any]] = {}
 
+    def invalidate_environments(self, names: list[str]) -> None:
+        """Discard managers and previews tied to previous output directories."""
+        affected = {alias for name in names for alias in (name, f"{name}.json")}
+        for name in affected:
+            self._managers.pop(name, None)
+        for key in list(self._preview_cache):
+            if key.partition(":")[0] in affected:
+                self._preview_cache.pop(key, None)
+
     def _get_config_store(self) -> ConfigStore:
         """Return a ConfigStore using user defaults when available."""
         try:

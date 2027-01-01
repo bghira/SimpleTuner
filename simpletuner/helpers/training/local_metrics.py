@@ -58,7 +58,7 @@ def _append_json_line(path: Path, payload: dict[str, Any]) -> None:
         handle.flush()
 
 
-def read_jsonl(path: Path) -> list[dict[str, Any]]:
+def read_jsonl(path: Path, *, allow_incomplete: bool = True) -> list[dict[str, Any]]:
     if not path.is_file():
         return []
 
@@ -72,7 +72,7 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
             record = json.loads(line)
         except json.JSONDecodeError:
             is_torn_final_write = index == len(lines) - 1 and not content.endswith("\n")
-            if is_torn_final_write:
+            if allow_incomplete and is_torn_final_write:
                 break
             raise
         if not isinstance(record, dict):

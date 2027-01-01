@@ -12,6 +12,14 @@ Use comma-separated values such as `report_to=simpletuner,wandb` to enable the l
 
 **Training Runs** also shows progress reported by active workers, including jobs using `report_to: none`. Select the worker job to chart the reported loss, learning rate, or throughput. The server keeps recent samples at five-second resolution when available and samples older progress more sparsely as the run grows. Saved samples remain available after a server restart. Offline reports, validation media, and timestep distributions remain available through the saved environment output.
 
+## Merge environments
+
+In **Environment → Model**, check two or more saved environments and choose **Merge**. Wait for queued and running jobs to finish first. Choose which name to keep. If you include `default`, it keeps its name. Each differing setting starts with the most recently modified environment’s value, including **Not set**. Choose another value or use **Edit**. Matching settings need no review.
+
+**Merge** backs up the original configurations under `environment-merges/` in the WebUI state directory. Only the kept environment remains in the list. Dataloaders stay at their original paths. SimpleTuner combines local histories in the chosen `output_dir`, copies indexed validation media and rebuilds the report. Your worker runs appear under the kept environment and retain their job IDs.
+
+To bring checkpoints together, select a saved `output_dir` and check **Move outputs and checkpoints here**. Otherwise, other files stay in place. Moves require separate local directories under the output root on the same filesystem. Duplicate names receive a suffix. Source metrics and validation media stay in place.
+
 ## Output contract
 
 The training output directory contains:

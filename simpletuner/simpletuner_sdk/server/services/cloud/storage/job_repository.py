@@ -893,13 +893,20 @@ class JobRepository(BaseSQLiteStore):
             return (
                 conn.execute(
                     """
-                INSERT INTO worker_run_history (job_id, kind, worker_id, started_at, payload)
+                INSERT INTO worker_run_history AS saved (job_id, kind, worker_id, started_at, payload)
                 SELECT job_id, ?, ?, started_at, ? FROM jobs
                 WHERE job_id = ? AND started_at IS ? AND json_extract(metadata, '$.worker_id') = ?
                   AND provider IN ('worker', 'kubeflow')
                   AND NOT COALESCE(json_extract(metadata, '$.group_check'), 0)
                 ON CONFLICT(job_id, kind) DO UPDATE SET worker_id = excluded.worker_id,
-                    started_at = excluded.started_at, payload = excluded.payload
+                    started_at = excluded.started_at,
+                    payload = CASE
+                        WHEN saved.kind = 'metrics' AND saved.worker_id = excluded.worker_id
+                            AND saved.started_at IS excluded.started_at
+                            AND json_extract(saved.payload, '$.environment') IS NOT NULL
+                        THEN json_set(excluded.payload, '$.environment', json_extract(saved.payload, '$.environment'))
+                        ELSE excluded.payload
+                    END
                 """,
                     (kind, worker_id, json.dumps(payload), job.job_id, job.started_at, worker_id),
                 ).rowcount
@@ -922,6 +929,34 @@ class JobRepository(BaseSQLiteStore):
                 return json.loads(row["payload"]) if row else None
 
         return await asyncio.to_thread(_load)
+
+    def check_environment_merge(self, names: list[str]) -> None:
+        with self.transaction() as conn:
+            active = conn.execute(
+                """
+                SELECT 1 FROM jobs WHERE config_name IN (SELECT value FROM json_each(?))
+                  AND status IN ('pending', 'queued', 'starting', 'running', 'training', 'uploading')
+                LIMIT 1
+                """,
+                (json.dumps(names),),
+            ).fetchone()
+            if active:
+                raise ValueError("Wait for queued or active training jobs to finish before merging these environments.")
+
+    def merge_worker_metrics(self, sources: list[str], target: str, owner: int) -> None:
+        """Group saved metrics under the target while preserving job and checkpoint ancestry."""
+        with self.transaction() as conn:
+            conn.execute(
+                """
+                UPDATE worker_run_history AS history
+                SET payload = json_set(payload, '$.environment', ?)
+                FROM jobs
+                WHERE history.job_id = jobs.job_id AND history.kind = 'metrics' AND jobs.user_id = ?
+                  AND COALESCE(json_extract(history.payload, '$.environment'), jobs.config_name)
+                      IN (SELECT value FROM json_each(?))
+                """,
+                (target, owner, json.dumps(sources)),
+            )
 
     async def worker_metric_histories(
         self, user_id: int | None, *, job_id: str | None = None, limit: int = 100

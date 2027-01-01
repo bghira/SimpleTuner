@@ -10,6 +10,14 @@ Use valores separados por virgula, como `report_to=simpletuner,wandb`, para ativ
 
 **Training Runs** também mostra o progresso informado pelos workers ativos, inclusive quando `report_to: none`. Selecione o job para ver gráficos de perda, taxa de aprendizado e rendimento. O servidor mantém as amostras recentes com resolução de cinco segundos quando disponíveis e espaça as amostras antigas à medida que o treinamento avança. As amostras salvas continuam disponíveis depois da reinicialização do servidor. Relatórios, mídias de validação e distribuições de timesteps continuam disponíveis na saída salva do ambiente.
 
+## Mesclar ambientes
+
+Em **Environment → Model**, marque dois ou mais ambientes salvos e clique em **Merge**. Aguarde a conclusão dos jobs na fila e em execução. Escolha o nome a manter. Se incluir `default`, esse nome será mantido. Para cada diferença, o valor inicial vem do ambiente modificado mais recentemente, inclusive **Not set**. Escolha outro valor ou use **Edit**. As configurações idênticas dispensam revisão.
+
+**Merge** salva cópias das configurações originais em `environment-merges/` no diretório de estado da WebUI. Apenas o ambiente escolhido permanece na lista. Os dataloaders mantêm seus caminhos. O SimpleTuner combina os históricos locais no `output_dir` escolhido, copia as mídias de validação indexadas e recria o relatório. As execuções dos seus workers aparecem no ambiente escolhido e mantêm os IDs dos jobs.
+
+Para reunir os checkpoints, selecione um `output_dir` salvo e marque **Move outputs and checkpoints here**. Caso contrário, os demais arquivos permanecem no local original. A movimentação exige diretórios locais separados sob a raiz de saída no mesmo sistema de arquivos. Nomes duplicados recebem um sufixo. As métricas e as mídias de validação originais permanecem no lugar.
+
 ## Arquivos de saída
 
 - `training_metrics.jsonl`: escalares por etapa, somente anexados.

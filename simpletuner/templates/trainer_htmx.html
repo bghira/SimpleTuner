@@ -1016,54 +1016,51 @@ function trainerComponent() {
                 if (!response.ok) {
                     throw new Error('Failed to activate configuration');
                 }
-                const previousEnvironment = this.activeEnvironment;
-                this.workerGroupDraft = null;
-                this.localGpuDraft = null;
-                this.activeEnvironment = sanitizedName;
+                await this.loadActivatedEnvironment(sanitizedName);
+                window.showToast(`Switched to ${configName} configuration`, 'success');
+                await this.refreshAfterEnvironmentSwitch();
+                return true;
+            } catch (error) {
+                console.error('Error switching config:', error);
+                window.showToast('Failed to switch configuration', 'error');
+                return false;
+            }
+        },
+        async loadActivatedEnvironment(sanitizedName) {
+            const previousEnvironment = this.activeEnvironment;
+            this.workerGroupDraft = null;
+            this.localGpuDraft = null;
+            this.activeEnvironment = sanitizedName;
 
-                 // Update the config selector component
-                 // Need to find all config selector instances (might be multiple after tab reloads)
-                const configSelectors = document.querySelectorAll('[x-data="configSelectorComponent()"]');
-                for (const selector of configSelectors) {
-                    if (selector.__x) {
-                        selector.__x.$data.activeConfig = sanitizedName;
-                        await selector.__x.$data.loadConfigs();
-                        await selector.__x.$data.validateActiveConfig();
-                    }
+            // A tab reload can leave multiple selectors.
+            const configSelectors = document.querySelectorAll('[x-data="configSelectorComponent()"]');
+            for (const selector of configSelectors) {
+                if (selector.__x) {
+                    selector.__x.$data.activeConfig = sanitizedName;
+                    await selector.__x.$data.loadConfigs();
+                    await selector.__x.$data.validateActiveConfig();
                 }
+            }
 
-                // Reset stored form state so tabs reload with fresh values
-                this.formValueStore = {};
-                this.originalFormData = {};
-                this.formDirty = false;
-                this._skipNextClean = false;
-                this.changedFieldNames.clear();
-                this.removedConfigFields.clear();
-                delete this._preservingFormState;
+            // Reset stored form state so tabs reload with fresh values
+            this.formValueStore = {};
+            this.originalFormData = {};
+            this.formDirty = false;
+            this._skipNextClean = false;
+            this.changedFieldNames.clear();
+            this.removedConfigFields.clear();
+            delete this._preservingFormState;
 
-                // Broadcast environment change event for other components
-                window.dispatchEvent(new CustomEvent('environment-changed', {
-                    detail: {
-                        environment: sanitizedName,
-                        previousEnvironment: previousEnvironment
-                     }
-                 }));
+            // Broadcast environment change event for other components
+            window.dispatchEvent(new CustomEvent('environment-changed', {
+                detail: {environment: sanitizedName, previousEnvironment}
+            }));
 
-                if (!await this.fetchActiveEnvironmentConfig()) {
-                    throw new Error('Failed to load activated configuration');
-                }
-                await this.loadDatasetsAfterEnvironmentChange();
-
-                 window.showToast(`Switched to ${configName} configuration`, 'success');
-                 // Refresh current tab content instead of reloading
-                 await this.refreshAfterEnvironmentSwitch();
-                 return true;
-             } catch (error) {
-                 console.error('Error switching config:', error);
-                 window.showToast('Failed to switch configuration', 'error');
-                 return false;
-             }
-         },
+            if (!await this.fetchActiveEnvironmentConfig()) {
+                throw new Error('Failed to load activated configuration');
+            }
+            await this.loadDatasetsAfterEnvironmentChange();
+        },
         async refreshAfterEnvironmentSwitch() {
             // Store the current active tab to ensure it doesn't reset
             const currentTab = this.activeTab;

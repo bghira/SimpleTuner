@@ -214,7 +214,7 @@ class TrainingMetricsService:
         if not isinstance(config, dict):
             config = {}
         metric_names = sorted({name for record in records for name in record["metrics"]})
-        environment = job.config_name
+        environment = saved.get("environment", job.config_name)
         lead = job.metadata["worker_id"]
         worker_ids = job.metadata.get("worker_ids") or [lead]
         names_by_id = dict(zip(worker_ids, job.metadata.get("worker_names") or []))

@@ -285,6 +285,7 @@
             trainingRunLabel(run) {
                 if (!run.job_id) return run.run_name + ' · ' + run.environment;
                 const parts = [run.run_name];
+                if (run.environment && run.environment !== run.run_name) parts.push(run.environment);
                 if (run.job_ids?.length > 1) parts.push(run.job_ids.length + ' jobs');
                 return [...parts, run.workers.map(worker => worker.name).join(', '), run.job_id].join(' · ');
             },
