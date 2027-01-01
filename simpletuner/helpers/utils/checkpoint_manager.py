@@ -3,12 +3,14 @@
 import json
 import logging
 import os
+import re
 import shutil
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
+CHECKPOINT_NAME_PATTERN = re.compile(r"checkpoint-([0-9]+)(?:-[a-zA-Z0-9_.-]+)?")
 CHECKPOINT_MANIFEST_FILENAME = "checkpoint_manifest.json"
 CHECKPOINT_GUARD_FILENAME = ".guard"
 
@@ -24,6 +26,19 @@ class CheckpointManager:
         """
         self.output_dir = output_dir
 
+    def _checkpoint_names(self, *, require_directory: bool, include_temp: bool = False) -> list[str]:
+        try:
+            with os.scandir(self.output_dir) as entries:
+                return [
+                    entry.name
+                    for entry in entries
+                    if CHECKPOINT_NAME_PATTERN.fullmatch(entry.name)
+                    and (include_temp or not entry.name.endswith("-tmp"))
+                    and (not require_directory or entry.is_dir(follow_symlinks=False))
+                ]
+        except FileNotFoundError:
+            return []
+
     def list_checkpoints(self, include_metadata: bool = True, *, require_directory: bool = False) -> List[Dict[str, any]]:
         """List all available checkpoints in the output directory.
 
@@ -36,19 +51,7 @@ class CheckpointManager:
         """
         checkpoints = []
 
-        try:
-            with os.scandir(self.output_dir) as entries:
-                checkpoint_dirs = [
-                    entry.name
-                    for entry in entries
-                    if entry.name.startswith("checkpoint-")
-                    and not entry.name.endswith("-tmp")
-                    and (not require_directory or entry.is_dir(follow_symlinks=False))
-                ]
-        except FileNotFoundError:
-            return checkpoints
-
-        for checkpoint_dir in checkpoint_dirs:
+        for checkpoint_dir in self._checkpoint_names(require_directory=require_directory):
             checkpoint_path = os.path.join(self.output_dir, checkpoint_dir)
             info = {
                 "name": checkpoint_dir,
@@ -76,16 +79,11 @@ class CheckpointManager:
         Returns:
             Checkpoint directory name or None if no checkpoints exist
         """
-        try:
-            dirs = os.listdir(self.output_dir) if os.path.exists(self.output_dir) else []
-            checkpoint_dirs = [d for d in dirs if d.startswith("checkpoint") and not d.endswith("tmp")]
-            if require_guard:
-                checkpoint_dirs = [d for d in checkpoint_dirs if self.has_guard(d)]
-            checkpoint_dirs = sorted(checkpoint_dirs, key=lambda x: int(x.split("-")[1]))
-            return checkpoint_dirs[-1] if checkpoint_dirs else None
-        except Exception as e:
-            logger.debug(f"Error getting latest checkpoint: {e}")
-            return None
+        names = self._checkpoint_names(require_directory=True)
+        if require_guard:
+            names = [name for name in names if self.has_guard(name)]
+        names.sort(key=self._extract_step_from_name)
+        return names[-1] if names else None
 
     def has_guard(self, checkpoint_name: str) -> bool:
         """Return whether a checkpoint has the final completion guard."""
@@ -236,7 +234,7 @@ class CheckpointManager:
 
         # Get filtered checkpoints
         checkpoints = self._filter_checkpoints(suffix)
-        checkpoints = sorted(checkpoints, key=lambda x: int(x.split("-")[1]))
+        checkpoints.sort(key=self._extract_step_from_name)
 
         # Remove old checkpoints if we exceed the limit
         if len(checkpoints) > limit:
@@ -278,29 +276,10 @@ class CheckpointManager:
         Returns:
             List of checkpoint names
         """
-        checkpoints_keep = []
-        checkpoints = os.listdir(self.output_dir) if os.path.exists(self.output_dir) else []
-
-        for checkpoint in checkpoints:
-            parts = checkpoint.split("-")
-            base = parts[0]
-            checkpoint_suffix = None
-
-            if len(parts) < 2:
-                continue
-            elif len(parts) > 2:
-                checkpoint_suffix = parts[-1]
-
-            if base != "checkpoint":
-                continue
-            if suffix and checkpoint_suffix and suffix != checkpoint_suffix:
-                continue
-            if (suffix and not checkpoint_suffix) or (checkpoint_suffix and not suffix):
-                continue
-
-            checkpoints_keep.append(checkpoint)
-
-        return checkpoints_keep
+        names = self._checkpoint_names(require_directory=True, include_temp=suffix == "tmp")
+        if suffix:
+            return [name for name in names if name.count("-") > 1 and name.endswith(f"-{suffix}")]
+        return [name for name in names if name.count("-") == 1]
 
     def _remove_temp_checkpoints(self):
         """Remove any temporary checkpoints."""

@@ -6671,31 +6671,8 @@ class Trainer:
                 print(e)
 
     def checkpoint_state_filter(self, output_dir, suffix=None):
-        if self.checkpoint_manager:
-            return self.checkpoint_manager._filter_checkpoints(suffix)
-        else:
-            # Fallback to original implementation
-            checkpoints_keep = []
-            checkpoints = os.listdir(output_dir)
-            for checkpoint in checkpoints:
-                cs = checkpoint.split("-")
-                base = cs[0]
-                sfx = None
-                if len(cs) < 2:
-                    continue
-                elif len(cs) > 2:
-                    sfx = cs[-1]
-
-                if base != "checkpoint":
-                    continue
-                if suffix and sfx and suffix != sfx:
-                    continue
-                if (suffix and not sfx) or (sfx and not suffix):
-                    continue
-
-                checkpoints_keep.append(checkpoint)
-
-            return checkpoints_keep
+        manager = self.checkpoint_manager or CheckpointManager(output_dir)
+        return manager._filter_checkpoints(suffix)
 
     def checkpoint_state_cleanup_temp(self, output_dir):
         if self.checkpoint_manager:
@@ -6907,15 +6884,8 @@ class Trainer:
         return assets
 
     def checkpoint_state_latest(self, output_dir):
-        if self.checkpoint_manager:
-            return self.checkpoint_manager.get_latest_checkpoint()
-        else:
-            # Fallback to original implementation
-            # both checkpoint-[0-9]+ and checkpoint-[0-9]-rolling are candidates
-            dirs = os.listdir(output_dir)
-            dirs = [d for d in dirs if d.startswith("checkpoint") and not d.endswith("tmp")]
-            dirs = sorted(dirs, key=lambda x: int(x.split("-")[1]))
-            return dirs[-1] if len(dirs) > 0 else None
+        manager = self.checkpoint_manager or CheckpointManager(output_dir)
+        return manager.get_latest_checkpoint()
 
     def _record_validation_samples(self, global_step: int) -> None:
         metrics = self.iteration_tracker.record_validation(global_step)

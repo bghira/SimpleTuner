@@ -1,7 +1,6 @@
 """Read and commit complete trainer checkpoints independently of model exports."""
 
 import json
-import re
 import shutil
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
@@ -11,14 +10,13 @@ from tempfile import TemporaryDirectory
 from simpletuner.helpers.utils.checkpoint_manager import (
     CHECKPOINT_GUARD_FILENAME,
     CHECKPOINT_MANIFEST_FILENAME,
+    CHECKPOINT_NAME_PATTERN,
     CheckpointManager,
 )
 
-_NAME = re.compile(r"checkpoint-([0-9]+)(?:-[a-zA-Z0-9_.-]+)?")
-
 
 def is_checkpoint_name(name: str) -> bool:
-    return bool(_NAME.fullmatch(name)) and not name.endswith("-tmp")
+    return bool(CHECKPOINT_NAME_PATTERN.fullmatch(name)) and not name.endswith("-tmp")
 
 
 def checkpoint_members(manifest: dict) -> list[str]:
@@ -72,7 +70,7 @@ class CheckpointStore(ABC):
     def select(self, requested: str) -> str:
         names = [name for name in self.names() if is_checkpoint_name(name)]
         if requested == "latest" and names:
-            return max(names, key=lambda name: (int(_NAME.fullmatch(name)[1]), name))
+            return max(names, key=lambda name: (int(CHECKPOINT_NAME_PATTERN.fullmatch(name)[1]), name))
         if requested not in names:
             raise ValueError(
                 f"Checkpoint '{requested}' is unavailable in the selected run. Choose another checkpoint or start from scratch."
