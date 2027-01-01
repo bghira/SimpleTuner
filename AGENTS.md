@@ -30,6 +30,7 @@
 ## Training run operations
 
 - Start managed training runs with `simpletuner server` and submit them through `POST /api/training/start`. For a prepared configuration, `simpletuner server --env <config-name>` starts the run when the server is ready. See the [API training tutorial](documentation/api/TUTORIAL.md).
+- For API-managed training, edit the existing environment in place. Keep the environment name and `tracker_project_name` unchanged across configuration changes, restarts, and checkpoint resumes so GPU Metrics can group successive runs by project. Change `tracker_run_name` to distinguish each run.
 - Use `GET /api/training/status` and `GET /api/training/events` to monitor progress and check what the trainer is doing, including validation. Use `POST /api/training/validation/run` to request samples between scheduled validations.
 - Before a planned restart, request a checkpoint with `POST /api/training/checkpoint/run` on the server managing the trainer. Wait for the save to complete and verify the checkpoint is accessible to the next run before stopping the trainer. Resume from that checkpoint.
 - When the server is local and the GPUs are remote, register the GPU host with `simpletuner worker --orchestrator-url <url> --worker-token <token>`. Set `webhook_config` to send trainer events to a callback URL on the local system that the worker can reach. Confirm that events arrive after launch. See [worker orchestration](documentation/experimental/server/WORKERS.md).
