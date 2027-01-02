@@ -34,6 +34,9 @@ revision ddd74129b842b2291c4ea2bd5619c2d2a5b57693.
 H100 SXM attention for HDiT+ image grids includes the complete and partial
 tile schedules from KohakuFA-CuTe revision 87290d9b95990f028d5e26730ca5ab09c30f67c1.
 
+The H100 SXM shared key-mask schedule and text compaction helper are
+adapted from KohakuFA-CuTe revision 90512d55f7e8bb51d51dee630c707338eb144cac.
+
 Supported CuTe architectures are SM80, SM86, SM89, SM90, SM100, SM103,
 SM120 and SM121. The default arithmetic preserves unscaled score maxima,
 separate logarithmic normalization, one input-dtype conversion of P and dS,
