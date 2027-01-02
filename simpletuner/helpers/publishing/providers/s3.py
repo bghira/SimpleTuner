@@ -4,6 +4,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import urlparse
@@ -141,11 +142,54 @@ class S3PublishingProvider(PublishingProvider):
     def checkpoint_names(self):
         prefix = self.checkpoint_key("")
         prefix = prefix + "/" if prefix else ""
-        for page in self._client.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix=prefix):
+        pages = self._client.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix=prefix + "checkpoint-")
+        for page in pages:
             for item in page.get("Contents", []):
                 parts = item["Key"].removeprefix(prefix).split("/")
                 if len(parts) == 2 and parts[1] == CHECKPOINT_MANIFEST_FILENAME:
                     yield parts[0]
+
+    def _prune_managed_checkpoints(self, current: str, metadata: dict) -> None:
+        from simpletuner.worker_checkpoint import protected_worker_checkpoints
+
+        limit = metadata.get("checkpoint_limit")
+        job_id = metadata.get("job_id")
+        root = self.checkpoint_key("")
+        match = re.fullmatch(r"checkpoint-([0-9]+)(-rolling)?", current)
+        if not limit or limit < 1 or not match or not job_id or root.split("/")[-1] != job_id:
+            return
+
+        protected = protected_worker_checkpoints(f"s3://{self.bucket}/{root}")
+        if resume := metadata.get("resume_checkpoint"):
+            protected.add(resume)
+        suffix = match[2] or ""
+        step = int(match[1])
+        candidates = []
+        for name in self.checkpoint_names():
+            older = re.fullmatch(r"checkpoint-([0-9]+)" + suffix, name)
+            if older and int(older[1]) < step:
+                candidates.append((int(older[1]), name))
+
+        for _, name in sorted(candidates, reverse=True)[limit - 1 :]:
+            if name in protected:
+                continue
+            prefix = self.checkpoint_key(name)
+            try:
+                manifest = json.loads(self.checkpoint_manifest(prefix, CHECKPOINT_MANIFEST_FILENAME))
+                members = checkpoint_members(manifest)
+                # The trainer can write the manifest before renaming its temporary directory.
+                if manifest.get("checkpoint") not in (name, f"{name}-tmp"):
+                    raise ValueError("Checkpoint manifest does not match its directory.")
+            except ValueError as exc:
+                logger.warning("Skipping invalid checkpoint %s during retention: %s", name, exc)
+                continue
+            # Withdraw the commit before deleting any member so resume cannot select a partial save.
+            self._client.delete_object(Bucket=self.bucket, Key=f"{prefix}/{CHECKPOINT_MANIFEST_FILENAME}")
+            for start in range(0, len(members), 1000):
+                objects = [{"Key": f"{prefix}/{member}"} for member in members[start : start + 1000]]
+                result = self._client.delete_objects(Bucket=self.bucket, Delete={"Objects": objects, "Quiet": True})
+                if result.get("Errors"):
+                    raise OSError(f"Failed to remove {len(result['Errors'])} files from {name}.")
 
     def _upload_file(self, path: Path, key: str) -> None:
         if self.force_single_part:
@@ -205,7 +249,13 @@ class S3PublishingProvider(PublishingProvider):
         path = Path(artifact_path)
         metadata = dict(metadata) if metadata else {}
         if metadata.get("artifact_stage") == "checkpoint" and self.config.get("managed_credentials"):
+            from botocore.exceptions import BotoCoreError, ClientError
+
             uri = S3CheckpointStore(self).write(path)
+            try:
+                self._prune_managed_checkpoints(path.name, metadata)
+            except (BotoCoreError, ClientError, OSError, ValueError) as exc:
+                logger.warning("Published %s but could not prune managed checkpoints: %s", path.name, exc)
             return self._record_result(artifact_path=path, uri=uri, metadata=metadata)
         files = self._iter_files(path)
         if not files:

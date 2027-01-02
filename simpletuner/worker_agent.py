@@ -862,9 +862,12 @@ class WorkerAgent:
         else:
             key = f"manual_{action}"
             counts[key] = counts.get(key, 0) + 1
-        pending = path.with_suffix(".tmp")
+        self._write_triggers(counts)
+
+    def _write_triggers(self, counts: dict) -> None:
+        pending = self._signal_file.with_suffix(".tmp")
         pending.write_text(json.dumps(counts))
-        pending.replace(path)
+        pending.replace(self._signal_file)
 
     async def _report_durable_checkpoint(self) -> None:
         job = self.current_job
@@ -887,7 +890,11 @@ class WorkerAgent:
                     response.raise_for_status()
         except httpx.HTTPError:
             return
-        if job.get("checkpoint_request_id") == request_id:
+        if self.current_job is job and job.get("checkpoint_request_id") == request_id:
+            if response.is_success and payload.get("uri"):
+                counts = json.loads(self._signal_file.read_text())
+                counts["accepted_checkpoint"] = request_id
+                self._write_triggers(counts)
             job.pop("checkpoint_request_id")
 
     @staticmethod
