@@ -16,6 +16,7 @@ from skrample.scheduling import Linear
 from simpletuner.helpers.distillation.anyflow2.scheduler import NativeAnyFlow2EulerScheduler
 from simpletuner.helpers.models.hdit_plus.pixel_grid import project_grid, validate_pixel_size
 from simpletuner.helpers.models.hdit_plus.text import SIGLIP_LENGTH, UMT5_LENGTH, encode_stream, siglip_prompt
+from simpletuner.helpers.training.custom_schedule import TwinFlowScheduler
 
 
 class HDiTPlusPipeline(DiffusionPipeline, SanaLoraLoaderMixin):
@@ -169,7 +170,11 @@ class HDiTPlusPipeline(DiffusionPipeline, SanaLoraLoaderMixin):
         for step, timestep in enumerate(self.progress_bar(self.scheduler.timesteps)):
             sigma = model_sigmas[step].expand(batch_size)
             if getattr(self.transformer.config, "deltatime_type", None) is not None:
-                endpoint = model_sigmas[step + 1] if step + 1 < len(model_sigmas) else sigma.new_zeros(())
+                if isinstance(self.scheduler, TwinFlowScheduler) and self.scheduler.stochast_ratio == 1.0:
+                    # Few-step sampling predicts clean, then re-noises to the next sigma.
+                    endpoint = sigma.new_zeros(())
+                else:
+                    endpoint = model_sigmas[step + 1] if step + 1 < len(model_sigmas) else sigma.new_zeros(())
                 transformer_kwargs["r_timestep"] = endpoint.expand(batch_size)
             if (
                 getattr(self.transformer.config, "expert_sigma_boundaries", None)

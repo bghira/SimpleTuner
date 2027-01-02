@@ -1,5 +1,6 @@
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import torch
 import torch.nn.functional as F
@@ -51,6 +52,92 @@ def _flow_contract_model(direction: float):
 
 class TwinFlowAdversarialTest(unittest.TestCase):
     """Tests for TwinFlow adversarial losses (L_adv and L_rectify)."""
+
+    def test_positive_time_near_clean_bf16_and_local_rank_rng(self):
+        model = _flow_contract_model(1.0)
+        model._twinflow_store_rng = True
+        sigma = torch.tensor([0.001, 0.75], dtype=torch.bfloat16)
+        cuda_state = torch.tensor([17], dtype=torch.uint8)
+        with (
+            patch("torch.cuda.is_available", return_value=True),
+            patch("torch.cuda.get_rng_state", return_value=cuda_state) as capture,
+            patch("torch.cuda.set_rng_state") as restore,
+            patch("torch.cuda.get_rng_state_all") as capture_all,
+            patch("torch.cuda.set_rng_state_all") as restore_all,
+        ):
+            batch = dict(sigmas=sigma, twinflow_tt=torch.ones_like(sigma))
+            model._prepare_twinflow_metadata(batch)
+            model._twinflow_restore_rng_state(batch["twinflow_rng_state"])
+            capture.assert_called_once_with()
+            restore.assert_called_once_with(cuda_state)
+            capture_all.assert_not_called()
+            restore_all.assert_not_called()
+        for tt in (batch["twinflow_tt"], model._twinflow_sample_tt(sigma)):
+            self.assertTrue((tt >= 0).all())
+            self.assertTrue((tt < sigma).all())
+
+    def test_rcgm_constant_velocity_is_a_fixed_point_including_short_intervals(self):
+        model = _flow_contract_model(1.0)
+        velocity = torch.full((4, 3, 2, 2), 0.5, dtype=torch.bfloat16, requires_grad=True)
+        sigma = torch.tensor([0.75, 0.5, 0.004, 0.0])
+        tt = torch.tensor([0.0, 0.3, 0.001, 0.0])
+        for order in (1, 2, 5):
+            with self.subTest(order=order):
+                target = model._twinflow_rcgm_target(
+                    {},
+                    velocity,
+                    velocity,
+                    torch.zeros_like(velocity),
+                    sigma,
+                    tt,
+                    {"estimate_order": order},
+                    lambda *args, **kwargs: velocity,
+                )
+                self.assertFalse(target.requires_grad)
+                torch.testing.assert_close(target, velocity.float(), rtol=0, atol=0)
+
+    def test_rcgm_probes_the_anchored_path_and_scales_the_displacement(self):
+        for sign in (1.0, -1.0):
+            with self.subTest(sign=sign):
+                model = _flow_contract_model(sign)
+                observed = []
+                image = torch.ones(1, 1, 1, 1)
+
+                def teacher(x, t, tt, **kwargs):
+                    observed.append((x.item(), t.item(), tt.item()))
+                    return image * (sign * len(observed) * 0.2)
+
+                predicted = (image * (sign * 0.32)).requires_grad_()
+                target = model._twinflow_rcgm_target(
+                    {},
+                    predicted,
+                    image * (sign * 0.3),
+                    image,
+                    torch.tensor([0.8]),
+                    torch.tensor([0.2]),
+                    {"estimate_order": 2, "delta_t": 0.1},
+                    teacher,
+                )
+                torch.testing.assert_close(torch.tensor(observed), torch.tensor([[0.97, 0.7, 0.45], [0.92, 0.45, 0.2]]))
+                # The student displacement is .192, the anchored teacher's is .18.
+                torch.testing.assert_close(target, image * (sign * 0.20))
+                (predicted - target).square().mean().backward()
+                torch.testing.assert_close(predicted.grad, image * (sign * 0.24))
+
+    def test_zero_delta_matches_velocity_directly_and_obeys_clamp(self):
+        model = _flow_contract_model(1.0)
+        predicted = torch.ones(1, 1, 2, 2)
+        target = model._twinflow_rcgm_target(
+            {},
+            predicted,
+            -predicted,
+            predicted,
+            torch.tensor([0.8]),
+            torch.tensor([0.1]),
+            {"delta_t": 0.0, "clamp_target": 0.25},
+            self.fail,
+        )
+        torch.testing.assert_close(target, predicted * 0.75)
 
     def test_adversarial_settings_defaults(self):
         """Test that adversarial settings have correct defaults."""

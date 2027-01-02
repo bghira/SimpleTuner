@@ -6,7 +6,7 @@ TwinFlow in SimpleTuner:
 * Use a supported flow-matching model. In SimpleTuner 5.2.0 the Diff2Flow bridge and the adversarial branch are internal and unavailable through trainer configuration.
 * EMA teacher by default; RNG capture/restore is **always on** around teacher/CFG passes to mirror the reference TwinFlow run.
 * Optional sign embeddings for negative-time semantics are wired on transformers but only used when `twinflow_enabled` is true; HF configs with no flag avoid any behavior change.
-* The trainer uses RCGM and real-velocity losses. Expect few-step generation with guidance `0.0`.
+* HDiT+ learns the average velocity over each interval using RCGM. It logs instantaneous velocity error as `twinflow_realvel`. Other models also optimize the real-velocity loss.
 * W&B logging can emit an experimental TwinFlow trajectory scatter (theory noted as unverified) for debugging.
 
 ---
@@ -53,8 +53,8 @@ Treat these as directional expectations, not guarantees. For exact hardware/runt
 
 ## Key Options
 
-* `twinflow_enabled`: Turns on the RCGM auxiliary loss; keep `distillation_method` empty and scheduled sampling disabled. Defaults to `false` if missing from the config.
-* `twinflow_target_step_count` (1–4 recommended): Guides training and is reused for validation/inference. Guidance is forced to `0.0` because CFG is baked in.
+* Set `twinflow_enabled` to `true` to enable RCGM. Leave `distillation_method` unset and scheduled sampling disabled.
+* `twinflow_target_step_count` sets the validation length (usually 1–4). Training samples a range of intervals. Validation uses guidance `0.0`.
 * Set `use_ema: true` so TwinFlow can use EMA weights as its teacher.
 * RNG capture/restore: Always enabled to mirror the reference TwinFlow implementation for consistent teacher/CFG passes. There is no opt-out switch.
 * Sign embeddings: When `twinflow_enabled` is true, models pass `twinflow_time_sign` into transformers that support `timestep_sign`; otherwise no extra embedding is used.
@@ -64,7 +64,7 @@ Treat these as directional expectations, not guarantees. For exact hardware/runt
 ## Training & Validation Flow
 
 1. Train as you would a normal flow-matching run. Enable `use_ema` and keep scheduled sampling and distillation disabled.
-2. Validation automatically swaps in the **TwinFlow/UCGM scheduler** and uses `twinflow_target_step_count` steps with `guidance_scale=0.0`.
+2. Validation automatically swaps in the **TwinFlow/UCGM scheduler** and uses `twinflow_target_step_count` steps with `guidance_scale=0.0`. For HDiT+ validation, one or two steps predict the clean image and add noise for the next step. Three or more steps predict each next endpoint directly. Set `stochast_ratio=0.0` on the exported pipeline’s `TwinFlowScheduler` to reproduce this deterministic mode.
 3. For exported pipelines, attach the scheduler manually:
 
 ```python
@@ -87,4 +87,4 @@ result = pipe(prompt="A cinematic portrait, 35mm", guidance_scale=0.0, num_infer
 ## Troubleshooting
 
 * If a one-step model gives poor results, try `twinflow_target_step_count` from 2 to 4 and use guidance `0.0`.
-* **Teacher/Student drift**: RNG alignment is always enabled; drift should come from model mismatch, not stochastic differences. If your transformer lacks `timestep_sign`, leave `twinflow_enabled` off or update the model to consume it before enabling TwinFlow.
+* HDiT+ uses positive times and needs no `timestep_sign`. Start full training from transformer weights. The new endpoint embedding starts with zero output. Optimizer and EMA state from a checkpoint without this embedding have a different parameter layout.

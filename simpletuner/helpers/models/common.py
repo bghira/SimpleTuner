@@ -439,6 +439,7 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
     MAXIMUM_CANVAS_SIZE = None
     SUPPORTS_LORA = None
     SUPPORTS_CONTROLNET = None
+    TWINFLOW_INTERVAL_CONDITIONING = False
     REGIONAL_COMPILE_REPEATED_BLOCKS = False
     TEACHER_ON_DEVICE_SNAPSHOT = False
     FLOWMAP_R_TIMESTEP_BATCH_KEY = "flowmap_r_timesteps"
@@ -5522,10 +5523,7 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
                 torch.random.set_rng_state(cpu_state)
             cuda_state = rng_state.get("cuda")
             if cuda_state is not None and torch.cuda.is_available():
-                try:
-                    torch.cuda.set_rng_state_all(cuda_state)
-                except Exception:
-                    torch.cuda.set_rng_state(cuda_state)
+                torch.cuda.set_rng_state(cuda_state)
         except Exception:
             logger.debug("Unable to restore RNG state for TwinFlow teacher run.", exc_info=True)
 
@@ -5534,12 +5532,7 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
         """
         Sample a secondary time tt for TwinFlow such that tt < t.
         """
-        tt = sigmas - torch.rand_like(sigmas) * sigmas
-        eps = torch.finfo(sigmas.dtype).eps if torch.is_floating_point(sigmas) else 1e-4
-        # Use torch.minimum/maximum to handle tensor bounds (clamp doesn't mix scalar and tensor)
-        tt = torch.maximum(tt, torch.zeros_like(tt))
-        tt = torch.minimum(tt, sigmas - eps)
-        return tt
+        return torch.rand_like(sigmas, dtype=torch.float32) * sigmas.float()
 
     def _twinflow_generate_fake_samples(
         self,
@@ -5661,15 +5654,15 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
         if tt is None:
             tt = self._twinflow_sample_tt(sigmas)
         else:
-            eps = torch.finfo(sigmas.dtype).eps if torch.is_floating_point(sigmas) else 1e-4
-            tt = torch.clamp(tt, min=0.0, max=sigmas - eps)
+            tt = tt.to(device=sigmas.device, dtype=torch.float32).reshape_as(sigmas)
+            tt = torch.minimum(tt.clamp_min(0), (sigmas.float() - torch.finfo(torch.float32).eps).clamp_min(0))
         batch["twinflow_tt"] = tt
 
         if self._twinflow_store_rng:
             try:
                 rng_state = {"cpu": torch.random.get_rng_state()}
                 if torch.cuda.is_available():
-                    rng_state["cuda"] = torch.cuda.get_rng_state_all()
+                    rng_state["cuda"] = torch.cuda.get_rng_state()
                 batch["twinflow_rng_state"] = rng_state
             except Exception:
                 logger.debug("Unable to snapshot RNG state for TwinFlow dual passes.", exc_info=True)
@@ -5711,9 +5704,13 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
         Swap EMA weights in for teacher predictions when available.
         """
         require_ema = bool(settings.get("require_ema", True))
-        with self._ema_teacher_weights_context(
-            require_ema=require_ema,
-            allow_student_fallback=self._twinflow_allow_student_teacher,
+        devices = [torch.cuda.current_device()] if rng_state and "cuda" in rng_state else []
+        with (
+            torch.random.fork_rng(devices=devices, enabled=rng_state is not None),
+            self._ema_teacher_weights_context(
+                require_ema=require_ema,
+                allow_student_fallback=self._twinflow_allow_student_teacher,
+            ),
         ):
 
             def _teacher_forward(
@@ -5766,7 +5763,6 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
         target: torch.Tensor,
         noisy_latents: torch.Tensor,
         sigmas: torch.Tensor,
-        tt: torch.Tensor,
         settings: Mapping[str, object],
         use_diff2flow_bridge: bool = False,
     ) -> torch.Tensor:
@@ -5784,25 +5780,19 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
         if not cfg_batches or len(cfg_batches) < 2:
             return target
 
-        try:
-            teacher_cond = teacher_forward(
+        # Guidance updates the instantaneous velocity, before integrating the interval.
+        teacher_cond, teacher_uncond = (
+            teacher_forward(
                 noisy_latents=noisy_latents,
                 sigma=sigmas,
-                tt=tt,
-                batch=cfg_batches[0],
+                tt=sigmas,
+                batch=batch,
                 use_diff2flow_bridge=use_diff2flow_bridge,
             )
-            teacher_uncond = teacher_forward(
-                noisy_latents=noisy_latents,
-                sigma=sigmas,
-                tt=tt,
-                batch=cfg_batches[1],
-                use_diff2flow_bridge=use_diff2flow_bridge,
-            )
-        except Exception:
-            logger.debug("TwinFlow CFG target enhancement failed; using base target.", exc_info=True)
-            return target
-        return target + ratio * (teacher_cond - teacher_uncond)
+            for batch in cfg_batches[:2]
+        )
+        strength = ratio * ((sigmas > 0) & (sigmas < 1))
+        return target + strength * (teacher_cond.float() - teacher_uncond.float())
 
     def _twinflow_forward(
         self,
@@ -5872,6 +5862,7 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
         z_hat = x_t + gamma * noiseward_flow
         return x_hat, z_hat
 
+    @torch.no_grad()
     def _twinflow_rcgm_target(
         self,
         prepared_batch: dict,
@@ -5884,54 +5875,40 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
         teacher_forward,
         use_diff2flow_bridge: bool = False,
         rcgm_latents: Optional[torch.Tensor] = None,
-        latents: Optional[torch.Tensor] = None,
-        noise: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
-        """
-        Approximate the recursive consistency target (RCGM) used by TwinFlow.
+        """Match the interval displacement after a short step along the supervised velocity."""
+        t = self._twinflow_match_time_shape(sigma.float(), base_pred)
+        end = self._twinflow_match_time_shape(tt.float(), base_pred)
+        duration = (t - end).clamp_min(0)
+        delta = float(settings.get("delta_t", 0.01))
+        limit = float(settings.get("clamp_target", 1.0))
+        student = base_pred.detach().float()
+        residual = student - target.float()
+        if delta > 0:
+            anchor = duration.clamp_max(delta)
+            start = t - anchor
+            state = (rcgm_latents if rcgm_latents is not None else noisy_latents).float()
+            velocity = target.float()
+            steps = max(1, int(settings.get("estimate_order", 1)))
+            # Accumulate velocity differences in FP32. Subtracting two long
+            # BF16 displacements before dividing by delta loses the correction.
+            weight = (duration - anchor) / (steps * anchor.clamp_min(torch.finfo(torch.float32).tiny))
+            current = t
+            for i in range(steps):
+                next_t = torch.lerp(start, end, i / steps)
+                destination = torch.lerp(start, end, (i + 1) / steps)
+                state = state - (current - next_t) * self.prediction_to_noiseward_flow(velocity)
+                teacher_input = state
+                if use_diff2flow_bridge:
+                    clean, noise = self._twinflow_reconstruct_states(state, next_t, velocity)
+                    teacher_input = self._twinflow_diffusion_xt(self.diff2flow_bridge, clean, noise, next_t)
+                velocity = teacher_forward(
+                    teacher_input.to(noisy_latents.dtype), next_t, tt=destination, use_diff2flow_bridge=use_diff2flow_bridge
+                ).float()
+                residual = residual + weight * (student - velocity)
+                current = next_t
 
-        For diff2flow bridge mode, set use_diff2flow_bridge=True so each teacher
-        call derives timesteps from the current sigma (t_prev), keeping UNet
-        conditioning in sync as x_t evolves through the integration loop.
-        """
-        delta = settings.get("delta_t", 0.01)
-        sigma_b = self._twinflow_match_time_shape(sigma, base_pred)
-        tt_b = self._twinflow_match_time_shape(tt, base_pred)
-        clamp_val = settings.get("clamp_target", 1.0)
-        steps = max(1, int(settings.get("estimate_order", 1)))
-        t_anchor = torch.maximum(tt_b, sigma_b - delta)
-
-        x_t = rcgm_latents if rcgm_latents is not None else noisy_latents
-        pred_accum = torch.zeros_like(base_pred)
-        t_prev = sigma_b
-
-        time_schedule = []
-        if steps == 1:
-            time_schedule.append(tt_b)
-        else:
-            for i in range(steps - 1):
-                frac = float(i + 1) / float(steps)
-                time_schedule.append(t_anchor * frac + sigma_b * (1 - frac))
-            time_schedule.append(tt_b)
-
-        for t_next in time_schedule:
-            # Teacher runs on diffusion-style noisy latents; flow RC-GM operates on flow-style x_t.
-            teacher_input = x_t
-            if use_diff2flow_bridge and self.diff2flow_bridge is not None and latents is not None and noise is not None:
-                teacher_input = self._twinflow_diffusion_xt(self.diff2flow_bridge, latents, noise, t_prev)
-            # Pass t_prev as sigma so the bridge can derive matching diffusion timesteps
-            F_c = teacher_forward(teacher_input, t_prev, tt=t_next, use_diff2flow_bridge=use_diff2flow_bridge)
-            x_hat, z_hat = self._twinflow_reconstruct_states(x_t, t_prev, F_c)
-            x_t = t_next * z_hat + (1 - t_next) * x_hat
-            pred_accum = pred_accum + F_c * (t_prev - t_next)
-            t_prev = t_next
-
-        # Detach base_pred to avoid self-referential gradients in the target.
-        # Reference: TwinFlow MNIST uses F_th_t.data (equivalent to detach).
-        base_pred_detached = base_pred.detach()
-        rcgm_raw = base_pred_detached - pred_accum - target
-        rcgm = base_pred_detached - rcgm_raw.clamp(min=-clamp_val, max=clamp_val)
-        return rcgm
+        return student - residual.clamp(-limit, limit)
 
     def prepare_batch(self, batch: dict, state: dict) -> dict:
         """
@@ -6484,7 +6461,7 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
         hidden_states_buffer = model_output.get("hidden_states_buffer")
 
         try:
-            if self._twinflow_active():
+            if self._twinflow_active() and not self.TWINFLOW_INTERVAL_CONDITIONING:
                 try:
                     twin_loss, twin_logs = self._compute_twinflow_losses(
                         prepared_batch=prepared_batch,
@@ -6521,11 +6498,11 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
 
         return loss, aux_logs
 
-    def _compute_twinflow_losses(self, prepared_batch: dict, base_pred: torch.Tensor) -> tuple[torch.Tensor, dict]:
-        """
-        Calculate TwinFlow/RCGM auxiliary losses using existing batch fields.
-        """
-        settings = self._twinflow_settings()
+    def _twinflow_velocity_target(self, prepared_batch):
+        return self.get_flow_matching_target(prepared_batch, prefer_explicit_target=False)
+
+    def _twinflow_targets(self, prepared_batch: dict, base_pred: torch.Tensor, settings: dict):
+        """Build the instantaneous and recursive targets in the model's flow convention."""
         latents = prepared_batch.get("latents")
         noise = prepared_batch.get("noise")
         sigmas = prepared_batch.get("sigmas")
@@ -6540,39 +6517,24 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
 
         # For diff2flow bridge mode, derive flow-equivalent sigma from the scheduler's alpha_cumprod.
         # Teacher/forward calls will dynamically convert sigma back to timesteps as x_t evolves.
-        use_diff2flow_bridge = False
+        use_diff2flow_bridge = self._twinflow_diffusion_bridge
         if sigmas is None:
-            if self._twinflow_diffusion_bridge:
-                timesteps = prepared_batch.get("timesteps")
-                if timesteps is None:
-                    raise ValueError("TwinFlow bridging requires timesteps for sigma computation.")
-                if self.diff2flow_bridge is None:
-                    raise ValueError("TwinFlow diff2flow bridge requested but unavailable.")
-                use_diff2flow_bridge = True
-                # Use proper flow-equivalent sigma derived from alpha_cumprod
-                sigmas = self.diff2flow_bridge.timesteps_to_sigma(
-                    timesteps.to(device=self.accelerator.device).long(),
-                    broadcast_shape=noisy_latents.shape,
-                ).to(dtype=self.config.weight_dtype)
-            else:
-                raise ValueError("TwinFlow requires sigmas in the prepared batch.")
+            if not use_diff2flow_bridge or self.diff2flow_bridge is None or prepared_batch.get("timesteps") is None:
+                raise ValueError("TwinFlow requires sigmas or a diffusion bridge with timesteps.")
+            sigmas = self.diff2flow_bridge.timesteps_to_sigma(
+                prepared_batch["timesteps"].to(device=self.accelerator.device).long(),
+                broadcast_shape=noisy_latents.shape,
+            )
 
-        sigmas = sigmas.to(device=self.accelerator.device, dtype=self.config.weight_dtype)
-        tt = tt if tt is not None else self._twinflow_sample_tt(sigmas)
-        sigmas = self._twinflow_match_time_shape(sigmas, noisy_latents)
-        tt = self._twinflow_match_time_shape(tt, sigmas)
-        eps = torch.finfo(sigmas.dtype).eps if torch.is_floating_point(sigmas) else 1e-4
-        tt = torch.minimum(tt, sigmas - eps)
-        noisy_latents = noisy_latents.to(device=self.accelerator.device, dtype=self.config.weight_dtype)
+        sigmas = self._twinflow_match_time_shape(sigmas.to(noisy_latents.device, torch.float32), noisy_latents)
+        tt = self._twinflow_sample_tt(sigmas) if tt is None else tt.float().reshape_as(sigmas)
         # For diffusion-bridged models, RC-GM operates in flow space; build a flow-consistent x_t trajectory.
         rcgm_latents = noisy_latents
         if self._twinflow_diffusion_bridge:
             rcgm_latents = (1 - sigmas) * latents + sigmas * noise
         prepared_batch["twinflow_tt"] = tt
 
-        target = self.get_flow_matching_target(prepared_batch, prefer_explicit_target=False).to(
-            device=self.accelerator.device, dtype=self.config.weight_dtype
-        )
+        target = self._twinflow_velocity_target(prepared_batch).float()
 
         if self._twinflow_diffusion_bridge:
             if self.diff2flow_bridge is None:
@@ -6595,7 +6557,6 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
                 target=target,
                 noisy_latents=noisy_latents,
                 sigmas=sigmas,
-                tt=tt,
                 settings=settings,
                 use_diff2flow_bridge=use_diff2flow_bridge,
             )
@@ -6610,10 +6571,13 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
                 teacher_forward=teacher_forward,
                 use_diff2flow_bridge=use_diff2flow_bridge,
                 rcgm_latents=rcgm_latents,
-                latents=latents,
-                noise=noise,
             )
+        return base_pred, sigmas, target, rcgm_target
 
+    def _compute_twinflow_losses(self, prepared_batch: dict, base_pred: torch.Tensor) -> tuple[torch.Tensor, dict]:
+        settings = self._twinflow_settings()
+        base_pred, sigmas, target, rcgm_target = self._twinflow_targets(prepared_batch, base_pred, settings)
+        noisy_latents = prepared_batch["noisy_latents"]
         twin_losses: list[torch.Tensor] = []
         log_payload: dict[str, float] = {}
 

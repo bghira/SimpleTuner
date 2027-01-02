@@ -298,6 +298,7 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin, PeftAdapterMixin):
         pixel_size: int | None = None,
         gate_value: float = 0.25,
         deltatime_type: str | None = None,
+        residual_time_embedding: bool = False,
     ):
         super().__init__()
         self._validate_loops(coarse_loops)
@@ -335,6 +336,7 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin, PeftAdapterMixin):
                     pixel_size=pixel_size,
                     gate_value=gate_value,
                     deltatime_type=deltatime_type,
+                    residual_time_embedding=residual_time_embedding,
                     deep_cross_attention=deep_cross_attention,
                     coarse_loops=coarse_loops,
                 )
@@ -350,7 +352,7 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin, PeftAdapterMixin):
         # EMA restores by parameter order, including when FlowMap is enabled after loading.
         self.add_module("delta_time_embed", None)
         if deltatime_type is not None:
-            self.enable_flowmap_time_conditioning(gate_value, deltatime_type)
+            self.enable_flowmap_time_conditioning(gate_value, deltatime_type, residual=residual_time_embedding)
         # An explicit interval identifies the original coarse-only checkpoints.
         local_text_width = width if text_attention_interval is None else None
         self.encoder = nn.ModuleList(
@@ -407,14 +409,20 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin, PeftAdapterMixin):
         model.set_mup_shapes(rescale_params=False)
         return result
 
-    def enable_flowmap_time_conditioning(self, gate_value=0.25, deltatime_type="r"):
+    def enable_flowmap_time_conditioning(self, gate_value=0.25, deltatime_type="r", *, residual=False):
         validate_flowmap_deltatime_type(deltatime_type, model_name="HDiT+")
         register_flowmap_config(self, gate_value, deltatime_type)
+        defaults = [key for key in self.config.get("_use_default_values", []) if key != "residual_time_embedding"]
+        self.register_to_config(residual_time_embedding=residual, _use_default_values=defaults)
         if self.config.expert_sigma_boundaries is not None:
             for expert in self.experts:
-                expert.enable_flowmap_time_conditioning(gate_value, deltatime_type)
+                expert.enable_flowmap_time_conditioning(gate_value, deltatime_type, residual=residual)
         elif self.delta_time_embed is None:
             self.delta_time_embed = clone_flowmap_embedder(self.time_embed)
+            if residual:
+                # Preserve the pretrained velocity at every endpoint until the first update.
+                nn.init.zeros_(self.delta_time_embed.linear_2.weight)
+                nn.init.zeros_(self.delta_time_embed.linear_2.bias)
             register_flowmap_gate_buffer(self, gate_value)
             # Dynamically added parameters also need the loaded model's µP shapes.
             for source, delta in zip(self.time_embed.parameters(), self.delta_time_embed.parameters(), strict=True):
@@ -640,7 +648,10 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin, PeftAdapterMixin):
                 timestep, r_timestep.reshape(-1).float() * 1000, self.config.deltatime_type, model_name="HDiT+"
             )
             endpoint = self.delta_time_embed(self.time_proj(delta).to(hidden))
-            time = blend_flowmap_embeddings(time.float(), endpoint.float(), self.flowmap_delta_emb_gate).to(time)
+            if self.config.residual_time_embedding:
+                time = time + endpoint
+            else:
+                time = blend_flowmap_embeddings(time.float(), endpoint.float(), self.flowmap_delta_emb_gate).to(time)
         if self.pixel_embed is not None:
             validate_pixel_batch(image, pixel_size)
             sizes = torch.as_tensor(pixel_size, device=image.device, dtype=torch.float32).expand(len(image))

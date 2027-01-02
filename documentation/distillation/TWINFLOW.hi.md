@@ -6,7 +6,7 @@ SimpleTuner में TwinFlow:
 * समर्थित फ़्लो-मैचिंग मॉडल इस्तेमाल करें। SimpleTuner 5.2.0 में Diff2Flow ब्रिज और एडवर्सेरियल ब्रांच आंतरिक हैं और ट्रेनर कॉन्फ़िगरेशन से उपलब्ध नहीं हैं।
 * EMA teacher डिफ़ॉल्ट है; teacher/CFG passes के आसपास RNG capture/restore **हमेशा चालू** रहता है ताकि reference TwinFlow run जैसा व्यवहार मिले।
 * negative-time semantics के लिए optional sign embeddings transformers पर wired हैं, लेकिन केवल तब उपयोग होते हैं जब `twinflow_enabled` true हो; HF configs में flag न होने पर कोई व्यवहार परिवर्तन नहीं होता।
-* ट्रेनर RCGM और रियल-वेलोसिटी लॉस इस्तेमाल करता है। कम स्टेप में जनरेशन के लिए गाइडेंस `0.0` रखें।
+* HDiT+ हर अंतराल का औसत वेग RCGM से सीखता है और तात्कालिक वेग की त्रुटि `twinflow_realvel` में दर्ज करता है। अन्य मॉडल वास्तविक वेग का लॉस भी कम करते हैं।
 * W&B logging डिबग के लिए experimental TwinFlow trajectory scatter (थ्योरी अभी unverified) emit कर सकता है।
 
 ---
@@ -53,8 +53,8 @@ arXiv:2512.05150 (PDF text) से:
 
 ## प्रमुख विकल्प
 
-* `twinflow_enabled`: RCGM auxiliary loss चालू करता है; `distillation_method` खाली रखें और scheduled sampling बंद रखें। यदि config में नहीं है तो डिफ़ॉल्ट `false`।
-* `twinflow_target_step_count` (1–4 अनुशंसित): ट्रेनिंग को गाइड करता है और validation/inference में reuse होता है। guidance को `0.0` पर मजबूर किया जाता है क्योंकि CFG baked in है।
+* RCGM के लिए `twinflow_enabled=true` सेट करें। `distillation_method` खाली रखें और शेड्यूल्ड सैंपलिंग बंद रखें।
+* `twinflow_target_step_count` वैलिडेशन के स्टेप तय करता है (आमतौर पर 1–4)। ट्रेनिंग में कई तरह के अंतराल लिए जाते हैं। वैलिडेशन में गाइडेंस `0.0` है।
 * `use_ema: true` सेट करें, ताकि TwinFlow EMA वेट्स को टीचर के रूप में इस्तेमाल कर सके।
 * RNG capture/restore: reference TwinFlow implementation जैसा व्यवहार पाने के लिए हमेशा सक्षम रहता है। opt-out स्विच नहीं है।
 * Sign embeddings: जब `twinflow_enabled` true होता है, मॉडल `twinflow_time_sign` को उन transformers में पास करते हैं जो `timestep_sign` सपोर्ट करते हैं; अन्यथा कोई अतिरिक्त embedding नहीं।
@@ -64,7 +64,7 @@ arXiv:2512.05150 (PDF text) से:
 ## ट्रेनिंग और वैलिडेशन फ्लो
 
 1. सामान्य फ़्लो-मैचिंग रन की तरह ट्रेन करें। `use_ema` चालू रखें और शेड्यूल्ड सैम्पलिंग व डिस्टिलेशन बंद रखें।
-2. Validation स्वचालित रूप से **TwinFlow/UCGM scheduler** पर स्वैप करता है और `twinflow_target_step_count` steps के साथ `guidance_scale=0.0` उपयोग करता है।
+2. Validation स्वचालित रूप से **TwinFlow/UCGM scheduler** पर स्वैप करता है और `twinflow_target_step_count` steps के साथ `guidance_scale=0.0` उपयोग करता है। HDiT+ के एक या दो स्टेप वाले वैलिडेशन में मॉडल साफ़ चित्र का अनुमान लगाता है और अगले स्टेप के लिए नॉइज़ जोड़ता है। तीन या अधिक स्टेप में यह सीधे अगले बिंदु का अनुमान लगाता है। इस निर्धारक मोड के लिए एक्सपोर्ट की गई पाइपलाइन के `TwinFlowScheduler` में `stochast_ratio=0.0` सेट करें।
 3. Exported pipelines के लिए, scheduler को मैन्युअली attach करें:
 
 ```python
@@ -87,4 +87,4 @@ result = pipe(prompt="A cinematic portrait, 35mm", guidance_scale=0.0, num_infer
 ## ट्रबलशूटिंग
 
 * अगर एक स्टेप पर नतीजे अच्छे नहीं हैं, तो `twinflow_target_step_count` के लिए 2 से 4 तक के मान आज़माएँ और गाइडेंस `0.0` रखें।
-* **Teacher/Student drift**: RNG alignment हमेशा सक्षम है; drift मॉडल mismatch से होना चाहिए, stochastic differences से नहीं। यदि आपका transformer `timestep_sign` सपोर्ट नहीं करता, तो `twinflow_enabled` बंद रखें या इसे consume करने के लिए मॉडल अपडेट करें।
+* HDiT+ धनात्मक समय का उपयोग करता है और इसे `timestep_sign` की ज़रूरत नहीं है। पूरे मॉडल की ट्रेनिंग ट्रांसफ़ॉर्मर के वेट से शुरू करें। अंतिम समय की नई एम्बेडिंग शुरू में शून्य देती है। इसके बिना सहेजे गए चेकपॉइंट में ऑप्टिमाइज़र और EMA के पैरामीटर की संरचना अलग होती है।
