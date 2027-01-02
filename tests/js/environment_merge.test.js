@@ -3,6 +3,7 @@ require('../../simpletuner/static/js/environment-merge.js');
 const preview = {
     revision: 'v1',
     target: 'default',
+    version_order: ['default', 'recent'],
     environments: [
         {name: 'recent', output_dir: 'outputs/recent', has_metrics: true},
         {name: 'default', output_dir: 'outputs/default', has_metrics: false},
@@ -51,7 +52,7 @@ test('newest settings win even when default must be kept, distinguishing missing
     await dialog.merge();
     expect(dialog.handleGitResponseWarnings).toHaveBeenCalledWith(saved);
     expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({
-        revision: 'v1', names: ['recent', 'default'], target: 'default', move_outputs: false,
+        revision: 'v1', names: ['recent', 'default'], target: 'default', move_outputs: false, merge_versions: false,
         choices: Object.fromEntries(preview.differences.map(({key}) => [key, {source: 'recent'}])),
     });
     expect(trainer.loadActivatedEnvironment).toHaveBeenCalledWith('default');
@@ -126,4 +127,15 @@ test('dismissed preview cannot replace a reopened dialog', async () => {
     finish({ok: true, json: async () => preview});
     await pending;
     expect(dialog.preview.revision).toBe('v2');
+});
+
+test('saving versions needs no Git history and resets when the dialog closes', async () => {
+    reply(preview);
+    await dialog.review();
+    dialog.mergeVersions = true;
+    reply({target: 'default'});
+    await dialog.merge();
+    expect(JSON.parse(fetch.mock.calls[1][1].body).merge_versions).toBe(true);
+    dialog.reset();
+    expect(dialog.mergeVersions).toBe(false);
 });

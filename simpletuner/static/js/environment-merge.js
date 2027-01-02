@@ -4,6 +4,7 @@ window.environmentMerge = function environmentMerge() {
         target: '',
         rows: [],
         moveOutputs: false,
+        mergeVersions: false,
         loading: false,
         saving: false,
         error: '',
@@ -39,6 +40,7 @@ window.environmentMerge = function environmentMerge() {
             this.rows = [];
             this.error = '';
             this.moveOutputs = false;
+            this.mergeVersions = false;
         },
 
         async review() {
@@ -134,6 +136,7 @@ window.environmentMerge = function environmentMerge() {
                     revision: this.preview.revision,
                     choices,
                     move_outputs: this.moveOutputs && this.existingDestination,
+                    merge_versions: this.mergeVersions,
                 });
                 this.$refs.mergeDialog.close();
                 this.selectedConfigs = [];

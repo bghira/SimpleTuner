@@ -16,6 +16,8 @@ SimpleTuner 可以在不使用外部服务的情况下记录训练指标：
 
 **Merge** 会在 WebUI 状态目录的 `environment-merges/` 下备份原始配置。列表中只保留选定的环境。数据加载器的路径保持不变。SimpleTuner 会将本地历史记录合并到选定的 `output_dir`，复制已索引的验证媒体并重新生成报告。你的 worker 运行记录会归入保留的环境，并保留原任务 ID。
 
+勾选 **Save each environment as a version** 即可预览创建顺序。**Version history** 会按创建时间从新到旧显示每个原始环境的名称和创建日期，包括保留环境在应用合并设置前的配置。你可以比较或恢复任何版本。请保留 `environment-merges/` 下的本地备份，以便访问这些版本。无需安装 Git 或启用 Git Mirror。已有的 Git 提交也会显示在历史记录中。
+
 如需集中存放检查点，请选择一个已保存的 `output_dir` 并勾选 **Move outputs and checkpoints here**。否则其他文件将保留在原处。移动操作要求各本地目录彼此独立，位于输出根目录下且属于同一文件系统。重名文件会添加后缀。源指标和验证媒体仍保留在原处。
 
 ## 输出文件

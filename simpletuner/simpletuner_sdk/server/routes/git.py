@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from simpletuner.simpletuner_sdk.server.services import cloudflare_artifacts
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.middleware import get_current_user
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.models import User
+from simpletuner.simpletuner_sdk.server.services.configs_service import CONFIGS_SERVICE
 from simpletuner.simpletuner_sdk.server.services.git_config_service import GIT_CONFIG_SERVICE, GitConfigError
 from simpletuner.simpletuner_sdk.server.services.git_repo_service import GIT_REPO_SERVICE, GitRepoError
 
@@ -48,6 +49,7 @@ class GitSnapshotRequest(BaseModel):
 
 class GitRevertRequest(BaseModel):
     path: str
+    source: Optional[str] = None
     commit: Optional[str] = None
     config_type: str = "model"
 
@@ -164,7 +166,7 @@ async def git_identity(
 
 
 @router.get("/history")
-async def git_history(
+def git_history(
     path: str = Query(..., description="Config name or path"),
     config_type: str = "model",
     skip: int = 0,
@@ -182,9 +184,12 @@ async def git_diff(
     config_type: str = "model",
     max_bytes: int = 100_000,
     max_lines: int = 500,
+    source: Optional[str] = None,
     _user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    diff_payload = _handle_config_call(GIT_CONFIG_SERVICE.diff_for_config, path, config_type, commit, max_bytes, max_lines)
+    diff_payload = _handle_config_call(
+        GIT_CONFIG_SERVICE.diff_for_config, path, config_type, commit, max_bytes, max_lines, source
+    )
     return diff_payload
 
 
@@ -207,12 +212,15 @@ async def git_revert(
     payload: GitRevertRequest, config_type: Optional[str] = None, _user: User = Depends(get_current_user)
 ) -> Dict[str, Any]:
     target_config_type = config_type or payload.config_type or "model"
-    return _handle_config_call(
+    result = _handle_config_call(
         GIT_CONFIG_SERVICE.restore_config,
         payload.path,
         target_config_type,
         payload.commit,
+        payload.source,
     )
+    CONFIGS_SERVICE._invalidate_active_config_cache()
+    return result
 
 
 async def _sync(

@@ -148,7 +148,7 @@
                         <button type="button" x-show="configType !== 'lycoris' || config.source === 'library'" @click="duplicateConfig(config.name)" title="Duplicate">
                             <i class="fas fa-copy"></i>
                         </button>
-                        <button type="button" x-show="gitReady" @click="openHistoryModal(config.name)" title="Version history">
+                        <button type="button" x-show="gitReady || config.has_merged_versions" @click="openHistoryModal(config.name)" title="Version history">
                             <i class="fas fa-history"></i>
                         </button>
                         <button type="button" @click="exportConfig(config.name)" title="Export">

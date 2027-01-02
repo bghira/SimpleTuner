@@ -586,6 +586,32 @@ body[data-theme="light"] #environment-merge .env-checkbox {
     pointer-events: auto;
 }
 
+.environment-history .modal-dialog {
+    max-width: 60rem;
+    overflow-wrap: anywhere;
+}
+
+.environment-history .history-entry,
+.environment-history pre {
+    color: var(--text-primary);
+    background: var(--field-bg);
+    border: 1px solid var(--field-border);
+    border-radius: var(--radius-sm);
+}
+
+.environment-history .history-version {
+    border: 0;
+    padding: 0;
+    width: 100%;
+    text-align: left;
+    color: inherit;
+    background: transparent;
+}
+
+.environment-history .history-version:hover strong {
+    text-decoration: underline;
+}
+
 .environment-modal-backdrop .modal-header {
     padding: 1rem 1.25rem;
     border-bottom: 1px solid rgba(255, 255, 255, 0.08);

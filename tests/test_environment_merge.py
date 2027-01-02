@@ -9,6 +9,8 @@ from simpletuner.helpers.training.local_metrics import LocalMetricsTracker, read
 from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import JobRepository
 from simpletuner.simpletuner_sdk.server.services.configs_service import CONFIGS_SERVICE, ConfigServiceError
 from simpletuner.simpletuner_sdk.server.services.environment_merge import merge_environments, preview_merge
+from simpletuner.simpletuner_sdk.server.services.git_config_service import GIT_CONFIG_SERVICE, GitConfigError
+from simpletuner.simpletuner_sdk.server.services.git_repo_service import GIT_REPO_SERVICE, GitRepoError
 from simpletuner.simpletuner_sdk.server.services.webui_state import WebUIStateStore
 
 
@@ -41,9 +43,84 @@ class EnvironmentMergeTest(unittest.TestCase):
         os.utime(self.old, (1600000000, 1600000000))
         self.new.write_text(json.dumps(new))
 
-    def merge(self, choices=None, target="new", move=False, preview=None):
+    def merge(self, choices=None, target="new", move=False, preview=None, versions=False):
         revision = (preview or preview_merge(self.names))["revision"]
-        return merge_environments(self.names, target, revision, choices or {}, move, owner=1)
+        return merge_environments(self.names, target, revision, choices or {}, move, owner=1, merge_versions=versions)
+
+    def test_each_saved_environment_becomes_a_version_without_git(self):
+        self.enterContext(patch.dict(GIT_CONFIG_SERVICE._store_cache, model=self.store))
+        for index, name in enumerate(["old", "new"], 1):
+            metadata = {
+                "name": name,
+                "created_at": f"2025-01-0{index}T00:00:00Z",
+                "modified_at": f"2025-01-0{4 - index}T00:00:00Z",
+            }
+            self.store._metadata_file_path(self.store._get_config_path(name)).write_text(json.dumps(metadata))
+        self.names.reverse()
+        preview = preview_merge(self.names)
+        self.assertEqual(preview["version_order"], ["old", "new"])
+        self.assertEqual(preview["target"], "old")
+        with patch.dict(os.environ, PATH=""):
+            self.merge(choices={"seed": {"value": 3}}, versions=True, preview=preview)
+            history = GIT_CONFIG_SERVICE.history_for_config("new")
+        self.assertEqual([row["environment"] for row in history], ["new", "old"])
+        self.assertEqual(json.loads(self.new.read_text()), {"seed": 3})
+        self.assertNotIn("merged_versions", self.store.export_config("new")["_metadata"])
+        first = history[1]["commit"]
+        self.assertIn("--seed", GIT_CONFIG_SERVICE.diff_for_config("new", commit=first)["diff"])
+        with self.assertRaises(GitConfigError):
+            GIT_CONFIG_SERVICE.restore_config("new", commit="merge:../other.json")
+        GIT_CONFIG_SERVICE.restore_config("new", commit=first)
+        self.assertEqual(self.store.load_config("new")[0], {"--seed": 1})
+        self.assertFalse(self.old.exists())
+        GIT_CONFIG_SERVICE.restore_config("new", commit=history[0]["commit"])
+        self.assertEqual(self.store.load_config("new")[0], {"seed": 2})
+        self.assertEqual(GIT_CONFIG_SERVICE.history_for_config("new"), history)
+
+    def test_version_merge_is_opt_in(self):
+        self.merge()
+        metadata = self.store.load_config("new")[1]
+        self.assertFalse(metadata.merged_versions)
+        self.assertFalse(metadata.merged_git_history)
+
+    def test_merged_git_history_is_paged_pinned_and_preserved_across_merges(self):
+        self.enterContext(patch.dict(GIT_CONFIG_SERVICE._store_cache, model=self.store))
+        git = GIT_REPO_SERVICE
+        git.init_repo(self.configs.parent)
+        git.stage_and_commit(self.configs, [self.old, self.new], "Both", include_untracked=True)
+        first = git.get_head_commit(self.configs)["commit"]
+        self.old.write_text('{"seed": 33}')
+        git.stage_and_commit(self.configs, [self.old], "Update")
+        self.merge(choices={"seed": {"source": "new"}}, versions=True)
+        self.assertEqual(json.loads(self.new.read_text()), {"seed": 2})
+        self.assertFalse(self.old.exists())
+        self.assertNotIn("merged_git_history", self.store.export_config("new")["_metadata"])
+        self.old.write_text('{"seed": 99}')
+        git.stage_and_commit(self.configs, [self.old], "Reuse old name")
+        source = "old/config.json"
+        history = GIT_CONFIG_SERVICE.history_for_config("new")
+        self.assertCountEqual([row["subject"] for row in history if "subject" in row], ["Both", "Both", "Update"])
+        self.assertEqual(GIT_CONFIG_SERVICE.history_for_config("new", skip=1, limit=2), history[1:3])
+        self.assertCountEqual([row.get("source") for row in history if row["commit"] == first], [None, source])
+        with self.assertRaises(GitConfigError):
+            GIT_CONFIG_SERVICE.restore_config("new", commit=first, source="../other.json")
+        with self.assertRaises(GitRepoError):
+            GIT_CONFIG_SERVICE.restore_config("new", commit=git.get_head_commit(self.configs)["commit"], source=source)
+        self.assertIn("--seed", GIT_CONFIG_SERVICE.diff_for_config("new", commit=first, source=source)["diff"])
+        GIT_CONFIG_SERVICE.restore_config("new", commit=first, source=source)
+        self.assertEqual(json.loads(self.new.read_text()), {"--seed": 1})
+        self.assertEqual(json.loads(self.old.read_text()), {"seed": 99})
+        self.names = ["new", "default"]
+        self.merge(target="default", versions=True)
+        combined = GIT_CONFIG_SERVICE.history_for_config("default")
+        self.assertCountEqual(
+            [row["environment"] for row in combined if "environment" in row], ["old", "new", "new", "default"]
+        )
+        self.assertEqual(len(combined), 7)
+        old = next(row for row in combined if row.get("environment") == "old")
+        GIT_CONFIG_SERVICE.restore_config("default", commit=old["commit"])
+        self.assertEqual(self.store.load_config("default")[0], {"seed": 33})
+        self.assertEqual(set(self.store.load_config("default")[1].merged_git_history), {source, "new.json"})
 
     def test_same_settings_merge_once_and_preserve_references(self):
         output = self.outputs / "common"

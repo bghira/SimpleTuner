@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -425,14 +427,25 @@ class GitRepoService:
             repo_status = self.discover_repo(root)
         return repo_status
 
-    def log(self, config_dir: Path | str, path: Path | str, skip: int = 0, limit: int = 20) -> List[Dict[str, object]]:
+    def log(
+        self, config_dir: Path | str, path: Path | str, skip: int = 0, limit: int = 20, *, ref: str | None = None
+    ) -> List[Dict[str, object]]:
         with self._lock:
             root = self._ensure_repo(self._normalize_dir(config_dir))
             target = Path(path)
             rel = self._relativize(root, target)
             log_format = "%H|%h|%ct|%an|%s"
-            args = ["log", f"--skip={max(0, int(skip))}", f"-n{max(1, int(limit))}", f"--format={log_format}", "--", rel]
-            result = self._run_git(args, cwd=root, check=False)
+            args = [
+                "--literal-pathspecs",
+                "log",
+                "--diff-filter=AMT",
+                f"--skip={max(0, int(skip))}",
+                f"-n{max(1, int(limit))}",
+                f"--format={log_format}",
+            ]
+            if ref:
+                args.append(self._validate_commit_ref(ref))
+            result = self._run_git([*args, "--", rel], cwd=root, check=bool(ref))
         commits: List[Dict[str, object]] = []
         for line in result.stdout.splitlines():
             if not line.strip():
@@ -456,6 +469,15 @@ class GitRepoService:
             )
         return commits
 
+    def _version_spec(self, root: Path, commit: str | None, source: tuple[Path, str]) -> str:
+        path, ref = source
+        if not commit or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit):
+            raise GitRepoError("Invalid version commit.", status.HTTP_400_BAD_REQUEST)
+        check = self._run_git(["merge-base", "--is-ancestor", commit, ref], cwd=root, check=False)
+        if check.returncode:
+            raise GitRepoError("Commit is outside the merged history.", status.HTTP_400_BAD_REQUEST)
+        return f"{commit}:{path.relative_to(root).as_posix()}"
+
     def diff(
         self,
         config_dir: Path | str,
@@ -463,18 +485,23 @@ class GitRepoService:
         commit: Optional[str] = None,
         max_bytes: int = 100_000,
         max_lines: int = 500,
+        source: tuple[Path, str] | None = None,
     ) -> Dict[str, object]:
         with self._lock:
             root = self._ensure_repo(self._normalize_dir(config_dir))
             target = Path(path)
             rel = self._relativize(root, target)
-            args = ["diff"]
-            if commit:
-                safe_commit = self._validate_commit_ref(commit)
-                args.append(safe_commit)
+            args = ["--literal-pathspecs", "diff"]
+            if source:
+                args.append(self._version_spec(root, commit, source))
+            elif commit:
+                args.append(self._validate_commit_ref(commit))
             args.extend(["--", rel])
-            result = self._run_git(args, cwd=root, check=False)
-        content = result.stdout or ""
+            content = self._run_git(args, cwd=root, check=bool(commit)).stdout
+        return self.format_diff(rel, content, max_bytes, max_lines)
+
+    @staticmethod
+    def format_diff(rel: str, content: str, max_bytes: int, max_lines: int) -> Dict[str, object]:
         truncated = False
         if len(content.encode("utf-8")) > max_bytes:
             content = content.encode("utf-8")[:max_bytes].decode("utf-8", errors="ignore")
@@ -534,16 +561,38 @@ class GitRepoService:
             self._run_git(["config", "user.email", cleaned_email], cwd=root)
         return {"message": "Updated git identity", "user_name": cleaned_name, "user_email": cleaned_email}
 
-    def restore_path(self, config_dir: Path | str, path: Path | str, commit: Optional[str] = None) -> Dict[str, str]:
+    @staticmethod
+    def restore_model_version(target: Path, data: str) -> None:
+        try:
+            payload = json.loads(data)
+            if not isinstance(payload, dict):
+                raise ValueError
+        except ValueError:
+            raise GitRepoError("This version is not a model configuration.", status.HTTP_400_BAD_REQUEST) from None
+        if "_metadata" in payload:
+            payload.pop("_metadata")
+            values = payload.get("config")
+            data = json.dumps(values if isinstance(values, dict) else payload, indent=2, sort_keys=True) + "\n"
+        with tempfile.TemporaryDirectory(dir=target.parent) as staging:
+            pending = Path(staging) / target.name
+            pending.write_text(data, encoding="utf-8")
+            pending.replace(target)
+
+    def restore_path(
+        self, config_dir: Path | str, path: Path | str, commit: Optional[str] = None, source: tuple[Path, str] | None = None
+    ) -> Dict[str, str]:
         with self._lock:
             root = self._ensure_repo(self._normalize_dir(config_dir))
             rel = self._relativize(root, Path(path))
-            args = ["checkout"]
-            if commit:
-                safe_commit = self._validate_commit_ref(commit)
-                args.append(safe_commit)
-            args.extend(["--", rel])
-            self._run_git(args, cwd=root)
+            if source:
+                spec = self._version_spec(root, commit, source)
+                data = self._run_git(["cat-file", "blob", spec], cwd=root).stdout
+                self.restore_model_version(root / rel, data)
+            else:
+                args = ["--literal-pathspecs", "checkout"]
+                if commit:
+                    args.append(self._validate_commit_ref(commit))
+                self._run_git([*args, "--", rel], cwd=root)
         return {"message": f"Restored {rel}"}
 
     def get_head_commit(self, config_dir: Path | str) -> Dict[str, Optional[str]]:

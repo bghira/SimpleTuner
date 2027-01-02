@@ -87,6 +87,7 @@ class MergeRequest(MergePreviewRequest):
     revision: str
     choices: dict[str, dict[str, Any]] = Field(default_factory=dict)
     move_outputs: bool = Field(default=False, strict=True)
+    merge_versions: bool = Field(default=False, strict=True)
 
 
 class EnvironmentDataloaderRequest(BaseModel):
@@ -106,7 +107,7 @@ def _call_service(func, *args, **kwargs):
     """Execute a service call and translate domain errors to HTTP errors."""
     try:
         return func(*args, **kwargs)
-    except ConfigServiceError as exc:
+    except (ConfigServiceError, GitRepoError) as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))

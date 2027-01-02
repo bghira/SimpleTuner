@@ -37,6 +37,27 @@
                             Find original configs in <strong>environment-merges/</strong> in the WebUI state folder.
                         </p>
 
+                        <div class="mb-3">
+                            <label for="merge-versions" class="d-flex gap-2 align-items-start">
+                                <input type="checkbox" class="env-checkbox" id="merge-versions" x-model="mergeVersions"
+                                       aria-describedby="merge-versions-help">
+                                <span>Save each environment as a version</span>
+                            </label>
+                            <p class="small text-muted mb-0" id="merge-versions-help">
+                                Keep all <span x-text="preview.environments.length"></span> original configurations in the
+                                version history of <strong x-text="target"></strong>, including its current settings.
+                                No Git setup needed.
+                            </p>
+                            <div class="small mt-2" x-show="mergeVersions">
+                                <strong>Creation order</strong>
+                                <ol class="mb-0">
+                                    <template x-for="name in preview.version_order" :key="name">
+                                        <li x-text="name"></li>
+                                    </template>
+                                </ol>
+                            </div>
+                        </div>
+
                         <p x-show="!rows.length" class="fw-semibold mb-0">
                             <i class="fas fa-check-circle me-1" aria-hidden="true"></i>All settings match.
                         </p>
