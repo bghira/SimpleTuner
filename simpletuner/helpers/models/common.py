@@ -440,6 +440,7 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
     SUPPORTS_LORA = None
     SUPPORTS_CONTROLNET = None
     REGIONAL_COMPILE_REPEATED_BLOCKS = False
+    TEACHER_ON_DEVICE_SNAPSHOT = False
     FLOWMAP_R_TIMESTEP_BATCH_KEY = "flowmap_r_timesteps"
     FLOWMAP_R_TIMESTEP_KWARG = "r_timestep"
     STRICT_I2V_FLAVOURS = tuple()
@@ -5371,7 +5372,8 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
             if teacher_component is None:
                 raise ValueError("EMA teacher unavailable because no trainable component was found.")
             teacher_parameters = [parameter for parameter in teacher_component.parameters() if parameter.requires_grad]
-            ema_model.store(teacher_parameters)
+            on_device = self.TEACHER_ON_DEVICE_SNAPSHOT and getattr(self.config, "ema_device", None) == "accelerator"
+            ema_model.store(teacher_parameters, on_device=on_device)
             ema_model.copy_to(teacher_parameters)
 
         try:
