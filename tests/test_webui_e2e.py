@@ -290,6 +290,71 @@ class ApiKeysModalTestCase(WebUITestCase):
 class CloudflareWebUITestCase(WebUITestCase):
     SERVER_MODE = ServerMode.UNIFIED
 
+    def test_git_mirror_requires_saved_cloudflare_account_before_connecting(self):
+        self.seed_defaults()
+        defaults = self.state_dir / "defaults.json"
+        defaults.write_text(json.dumps({**json.loads(defaults.read_text()), "git_mirror_enabled": True}))
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 15)
+            driver.get(self.base_url + "/web/trainer#git_mirror")
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
+            self.dismiss_onboarding(driver)
+
+            def field(name):
+                element = wait.until(EC.visibility_of_element_located((By.ID, name)))
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", element)
+                return element
+
+            Select(field("git-provider")).select_by_value("artifacts")
+            setup = field("git-cloudflare-setup")
+            self.assertFalse(driver.find_element(By.ID, "git-connect").is_displayed())
+            setup.click()
+            self.assertIn("Artifacts Read and Edit", field("cf-git-help").text)
+            driver.execute_script(
+                """
+                const fetch = window.fetch;
+                const account = 'a'.repeat(32);
+                const remote = 'https://' + account + '.artifacts.cloudflare.net/git/default/configs.git';
+                window.gitRequests = [];
+                window.fetch = async (url, opts) => {
+                    if (url === '/api/cloud/providers/cloudflare/settings') {
+                        return Response.json({credential_source:'saved', account_id:account});
+                    }
+                    if (url === '/api/git/artifacts') {
+                        gitRequests.push(JSON.parse(opts.body));
+                        if (gitRequests.length === 1) return Response.json({detail:'Repository missing'}, {status:409});
+                        return Response.json({repo_present:true, remote, branch:'main',
+                                              artifacts:{account, namespace:'default', repo:'configs'}});
+                    }
+                    if (url === '/api/git/status') return Response.json({repo_present:true, branch:'main'});
+                    return fetch(url, opts);
+                };
+                """
+            )
+            size = driver.get_window_size()
+            self.addCleanup(driver.set_window_size, size["width"], size["height"])
+            driver.set_window_size(390, 800)
+            field("cf-open-git").click()
+            self.assertEqual(Select(field("git-provider")).first_selected_option.text, "Cloudflare Artifacts")
+            self.assertFalse(field("git-connect").is_enabled())
+            field("git-repo").send_keys("configs")
+            field("git-connect").click()
+            wait.until(EC.text_to_be_present_in_element((By.ID, "git-destination"), "Repository missing"))
+            self.assertEqual(field("git-repo").get_attribute("value"), "configs")
+            field("git-create-repo").send_keys(Keys.SPACE)
+            field("git-connect").click()
+            wait.until(EC.text_to_be_present_in_element((By.ID, "git-connect"), "Connected"))
+            self.assertFalse(field("allowRemote").is_selected())
+            self.assertEqual(
+                driver.execute_script("return window.gitRequests"),
+                [{"account": "a" * 32, "namespace": "default", "repo": "configs", "create": new} for new in (False, True)],
+            )
+            Select(field("git-provider")).select_by_value("url")
+            self.assertTrue(field("git-remote").get_attribute("value").endswith("/git/default/configs.git"))
+
+        self.for_each_browser("git_mirror_artifacts", scenario)
+
     def test_gallery_selects_media_by_type_and_key(self):
         import io
         import wave

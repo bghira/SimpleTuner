@@ -1,4 +1,4 @@
-# Cloudflare Integration (Workers Relay & R2)
+# Cloudflare Integration (Workers Relay, R2 & Git Mirror)
 
 > **Status:** Experimental
 >
@@ -27,7 +27,8 @@ Open **Cloud → Cloudflare** in the WebUI. The panel organizes all Cloudflare s
 ### 1. Overview & Platform Transport Default
 
 - **Cloudflare account credentials:** Connect your 32-character Cloudflare Account ID and scoped API token once. The encrypted credential is shared across R2 bucket management, Workers/Durable Objects relay deployment, and Remote Access.
-- **Capability probe:** **Test access** checks R2, Workers, and Durable Objects permissions on the configured token.
+- **[Git Mirror](README.md#git-mirror-artifacts)** uses the saved account token with Artifacts Read and Edit. A tunnel connection alone cannot authorize Git transfers.
+- **Capability probe:** **Verify permissions** checks Artifacts, R2, Workers, and Durable Objects permissions on the configured token.
 - **Platform default worker transport:** Choose between:
   - **Direct (HTTP / SSE)** (default)
   - **Cloudflare Relay (Workers + Durable Objects)**

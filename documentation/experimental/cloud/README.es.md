@@ -16,6 +16,13 @@ El sistema de entrenamiento en la nube ofrece:
 - **Seguimiento de costos** - Monitorea gasto y costos por proveedor con límites de gasto
 - **Snapshots de configuración** - Opcionalmente versiona configs de entrenamiento con git
 
+## Git Mirror · Cloudflare Artifacts {#git-mirror-artifacts}
+
+1. En **Cloud → Cloudflare → Overview**, guarda el ID de cuenta y un token de API con **Artifacts Read and Edit**. Conserva los permisos que uses para R2 o Workers.
+2. Activa **Git Mirror** en **Settings → Backups**. Abre Git Mirror, inicializa el repositorio local si hace falta y elige **Cloudflare Artifacts** en **Remote type**.
+3. Indica el espacio de nombres y el nombre del repositorio. Marca **Create a new repository** solo para un destino nuevo. La conexión sustituye `origin` sin transferir commits.
+4. Revisa la rama y el historial antes de compartirlos. Activa **Allow push/pull** para transferencias manuales o guarda **Auto-commit on save** y **Push after snapshot** para envíos automáticos. Cada transferencia usa un token temporal del repositorio. Si el envío falla, se conserva el commit local.
+
 ## Límites de gasto compartidos {#spending-limits}
 
 En **Cloud**, abre **Replicate → Manage limit** o **Vast.ai → Configuration**. Un administrador puede fijar un límite en USD por proveedor para las últimas 24 horas, 7 días o 30 días. Todos los usuarios lo comparten. Las cuotas individuales también se aplican entre proveedores. Borrar el historial de trabajos conserva el gasto.

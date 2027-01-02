@@ -16,6 +16,13 @@ Cloud training system प्रदान करता है:
 - **Cost tracking** - provider‑wise खर्च और job लागत ट्रैक करें, spending limits के साथ
 - **Config snapshots** - optional रूप से git के साथ training configs को version-control करें
 
+## Git Mirror · Cloudflare Artifacts {#git-mirror-artifacts}
+
+1. **Cloud → Cloudflare → Overview** में खाता आईडी और **Artifacts Read and Edit** अनुमतियों वाला API टोकन सहेजें। R2 या Workers के लिए इस्तेमाल होने वाली अनुमतियाँ भी बनाए रखें।
+2. **Settings → Backups** में **Git Mirror** चालू करें। Git Mirror खोलें, ज़रूरत हो तो स्थानीय रिपॉज़िटरी शुरू करें और **Remote type** में **Cloudflare Artifacts** चुनें।
+3. नेमस्पेस और रिपॉज़िटरी का नाम भरें। केवल नई रिपॉज़िटरी के लिए **Create a new repository** चुनें। कनेक्ट करने पर `origin` बदलता है और उस समय कोई कमिट ट्रांसफ़र नहीं होता।
+4. साझा करने से पहले ब्रांच और इतिहास जाँचें। मैन्युअल ट्रांसफ़र के लिए **Allow push/pull** चालू करें। अपने आप पुश करने के लिए **Auto-commit on save** और **Push after snapshot** चालू करके सहेजें। हर ट्रांसफ़र में थोड़े समय के लिए मान्य रिपॉज़िटरी टोकन इस्तेमाल होता है। पुश विफल होने पर स्थानीय कमिट सुरक्षित रहता है।
+
 ## साझा खर्च सीमा {#spending-limits}
 
 **Cloud** में **Replicate → Manage limit** या **Vast.ai → Configuration** खोलें। व्यवस्थापक हर प्रदाता के लिए पिछले 24 घंटे, 7 दिन या 30 दिन की खर्च सीमा अमेरिकी डॉलर में तय कर सकते हैं। यह सीमा सभी उपयोगकर्ताओं के लिए साझा है। व्यक्तिगत कोटे में सभी प्रदाताओं का खर्च जुड़ता है। जॉब का इतिहास हटाने पर भी खर्च दर्ज रहता है।

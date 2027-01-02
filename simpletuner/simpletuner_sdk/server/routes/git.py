@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
+from simpletuner.simpletuner_sdk.server.services import cloudflare_artifacts
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.middleware import get_current_user
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.models import User
 from simpletuner.simpletuner_sdk.server.services.git_config_service import GIT_CONFIG_SERVICE, GitConfigError
@@ -22,6 +23,14 @@ class GitInitRequest(BaseModel):
 
 class GitRemoteRequest(BaseModel):
     remote: Optional[str] = None
+
+
+class ArtifactsRemoteRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    account: str = Field(pattern=r"^[0-9a-f]{32}$")
+    namespace: str = Field(pattern=rf"^{cloudflare_artifacts.NAME}$")
+    repo: str = Field(pattern=rf"^{cloudflare_artifacts.NAME}$")
+    create: bool = False
 
 
 class GitBranchRequest(BaseModel):
@@ -85,6 +94,7 @@ async def git_status(config_type: str = "model", _user: User = Depends(get_curre
         "repo_root": status_obj.repo_root,
         "branch": status_obj.branch,
         "remote": status_obj.remote,
+        "artifacts": cloudflare_artifacts.parse_remote(status_obj.remote),
         "dirty_paths": status_obj.dirty_paths or [],
         "ahead": status_obj.ahead,
         "behind": status_obj.behind,
@@ -114,6 +124,22 @@ async def git_remote(
 ) -> Dict[str, Any]:
     _handle_repo_call(GIT_REPO_SERVICE.set_remote, _config_dir(config_type), payload.remote)
     return await git_status(config_type, _user)
+
+
+@router.post("/artifacts")
+async def git_artifacts(
+    payload: ArtifactsRemoteRequest, config_type: str = "model", user: User = Depends(get_current_user)
+) -> Dict[str, Any]:
+    directory = _config_dir(config_type)
+    current = _handle_repo_call(GIT_REPO_SERVICE.discover_repo, directory)
+    if not current.repo_present:
+        raise HTTPException(409, "Initialize the local repository first.")
+    try:
+        remote = await cloudflare_artifacts.repository_remote(user.id, **payload.model_dump(), branch=current.branch)
+    except GitRepoError as exc:
+        raise HTTPException(exc.status_code, exc.message) from None
+    _handle_repo_call(GIT_REPO_SERVICE.set_remote, directory, remote)
+    return await git_status(config_type, user)
 
 
 @router.post("/branch")
@@ -168,15 +194,12 @@ async def git_snapshot(
 ) -> Dict[str, Any]:
     target_config_type = config_type or payload.config_type or "model"
     message = (payload.message or "").strip() or "Snapshot from SimpleTuner"
-    result = _handle_config_call(
-        GIT_CONFIG_SERVICE.snapshot_configs,
-        payload.paths,
-        message,
-        target_config_type,
-        payload.include_untracked,
-        payload.push,
-    )
-    return result
+    try:
+        return await GIT_CONFIG_SERVICE.snapshot_configs(
+            payload.paths, message, target_config_type, payload.include_untracked, payload.push, user_id=_user.id
+        )
+    except (GitConfigError, GitRepoError) as exc:
+        raise HTTPException(exc.status_code, exc.message) from None
 
 
 @router.post("/revert")
@@ -192,27 +215,27 @@ async def git_revert(
     )
 
 
+async def _sync(
+    action: Literal["push", "pull"], payload: GitRemoteActionRequest, config_type: str, user: User
+) -> Dict[str, Any]:
+    if not payload.allow_remote:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Remote actions require explicit opt-in.")
+    try:
+        await GIT_CONFIG_SERVICE.remote_action(action, config_type, user.id, payload.remote, payload.branch)
+    except GitRepoError as exc:
+        raise HTTPException(exc.status_code, exc.message) from None
+    return await git_status(config_type, user)
+
+
 @router.post("/push")
 async def git_push(
     payload: GitRemoteActionRequest, config_type: str = "model", _user: User = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    if not payload.allow_remote:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Remote actions require explicit opt-in.",
-        )
-    _handle_repo_call(GIT_REPO_SERVICE.push, _config_dir(config_type), payload.remote, payload.branch)
-    return await git_status(config_type, _user)
+    return await _sync("push", payload, config_type, _user)
 
 
 @router.post("/pull")
 async def git_pull(
     payload: GitRemoteActionRequest, config_type: str = "model", _user: User = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    if not payload.allow_remote:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Remote actions require explicit opt-in.",
-        )
-    _handle_repo_call(GIT_REPO_SERVICE.pull, _config_dir(config_type), payload.remote, payload.branch)
-    return await git_status(config_type, _user)
+    return await _sync("pull", payload, config_type, _user)

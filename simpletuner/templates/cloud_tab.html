@@ -45,7 +45,12 @@
         {% include 'partials/cloud_settings_panel.html' %}
         {% include 'partials/cloud_stats_bar.html' %}
     </div>
-    <div x-data="cloudCloudflarePanel()">
+    <div x-data="cloudCloudflarePanel()"
+         x-effect="if ($store.trainer.openCloudflare && providers.length) {
+             $store.trainer.openCloudflare = false;
+             selectProviderTab('cloudflare');
+             selectCfTab('overview');
+         }">
         {% include 'partials/cloud_cloudflare.html' %}
     </div>
     </div>

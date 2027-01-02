@@ -62,7 +62,7 @@ Entrena grandes modelos de lenguaje (LLM) como [Qwen4](quickstart/QWEN4.es.md) y
 
     Compara ofertas de GPU, define prioridades de precio para los grupos de workers y entrena en Replicate o en workers distribuidos
 
-    [:octicons-arrow-right-24: Entrenamiento en la nube y ofertas de GPU](experimental/cloud/README.md) · [:octicons-arrow-right-24: Caché y arranque de Webshart](DISTRIBUTED.es.md#webshart-cache-and-startup)
+    [:octicons-arrow-right-24: Entrenamiento en la nube y ofertas de GPU](experimental/cloud/README.md) · [Git Mirror · Cloudflare Artifacts](experimental/cloud/README.es.md#git-mirror-artifacts) · [:octicons-arrow-right-24: Caché y arranque de Webshart](DISTRIBUTED.es.md#webshart-cache-and-startup)
 
 -   :material-account-group:{ .lg .middle } __Multiusuario__
 
