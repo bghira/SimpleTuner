@@ -25,6 +25,7 @@ from simpletuner.helpers.models.flowmap import (
 from simpletuner.helpers.models.hdit_plus import mps, mps_block, mps_sdpa, mps_window
 from simpletuner.helpers.models.hdit_plus.mps_block import training_projection
 from simpletuner.helpers.models.hdit_plus.mps_window import mps_prepare_qk
+from simpletuner.helpers.models.hdit_plus.packed_text import PackedText, attend_packed_text, pack_text, use_packed_text
 from simpletuner.helpers.models.hdit_plus.pixel_grid import validate_pixel_batch, validate_pixel_size
 from simpletuner.helpers.models.hdit_plus.router import HDiTPlusRouter, route_batch
 from simpletuner.helpers.training.gradient_checkpointing_interval import checkpoint_sequential_state
@@ -124,6 +125,9 @@ class HDiTPlusAttention(nn.Module):
     def forward(
         self, hidden, context, *, value_context=None, rotary=None, mask=None, grid=None, window=None, exclusive=False
     ):
+        if isinstance(context, PackedText):
+            q, k, v = self._project(hidden, context.values, None, None, None, False)
+            return self.to_out(attend_packed_text(q, k, v, context.offsets))
         metal = hidden.device.type == "mps" and not torch.is_grad_enabled()
         train_mps = (
             hidden.device.type == "mps"
@@ -490,6 +494,8 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin, PeftAdapterMixin):
         first = torch.where(empty[..., None], self.null_text.to(hidden), context[:, :1])
         context = torch.cat((first, context[:, 1:]), dim=1)
         mask = torch.cat((mask[:, :1] | empty, mask[:, 1:]), dim=1)
+        if use_packed_text(hidden):
+            return pack_text(context, mask), None
         return context, mask[:, None, None, :]
 
     @staticmethod

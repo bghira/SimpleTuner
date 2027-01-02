@@ -28,6 +28,12 @@ Explicit 2D neighborhood attention supports shifted boundary windows without
 a NATTEN dependency. It uses normalized dQ and reconstructed dK corrections
 by default, with bounded H100 scheduling and owned-gradient spatial traversal.
 
+The on-disk cache for 2D neighborhood programs is adapted from KohakuFA-CuTe
+revision ddd74129b842b2291c4ea2bd5619c2d2a5b57693.
+
+H100 SXM attention for HDiT+ image grids includes the complete and partial
+tile schedules from KohakuFA-CuTe revision 87290d9b95990f028d5e26730ca5ab09c30f67c1.
+
 Supported CuTe architectures are SM80, SM86, SM89, SM90, SM100, SM103,
 SM120 and SM121. The default arithmetic preserves unscaled score maxima,
 separate logarithmic normalization, one input-dtype conversion of P and dS,
