@@ -22,7 +22,7 @@
                     <fieldset :disabled="saving">
                         <div class="merge-target">
                             <label for="merge-target" class="fw-semibold">Environment to keep</label>
-                            <select class="form-select" id="merge-target" x-model="target"
+                            <select class="form-select" id="merge-target" x-model="target" @change="mergeVersions = false"
                                     :disabled="preview.target === 'default'">
                                 <template x-for="(env, i) in preview.environments" :key="env.name">
                                     <option :value="env.name" :selected="env.name === target"
@@ -36,6 +36,23 @@
                             <strong x-text="preview.environments.map(env => env.name).filter(name => name !== target).join(', ')"></strong>.
                             Find original configs in <strong>environment-merges/</strong> in the WebUI state folder.
                         </p>
+
+                        <div class="mb-3">
+                            <label for="merge-versions" class="d-flex gap-2 align-items-start">
+                                <input type="checkbox" class="env-checkbox" id="merge-versions" x-model="mergeVersions"
+                                       :disabled="!versionSources.length" aria-describedby="merge-versions-help">
+                                <span>Merge all configuration versions</span>
+                            </label>
+                            <p class="small text-muted mb-0" id="merge-versions-help">
+                                <span x-show="versionSources.length">
+                                    View and restore Git commits from <strong x-text="versionSources.join(', ')"></strong>
+                                    in the version history of <strong x-text="target"></strong>.
+                                </span>
+                                <span x-show="!versionSources.length">
+                                    No Git commits found for the environments being archived. Git Mirror is optional.
+                                </span>
+                            </p>
+                        </div>
 
                         <p x-show="!rows.length" class="fw-semibold mb-0">
                             <i class="fas fa-check-circle me-1" aria-hidden="true"></i>All settings match.

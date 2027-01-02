@@ -294,10 +294,20 @@ class GitRoutesTests(unittest.TestCase):
         client = TestClient(app)
         url = "/api/configs/environments/merge"
         revision = client.post(url + "/preview", json={"names": names}).json()["revision"]
-        payload = {"names": names, "revision": revision, "target": "kept", "choices": {"seed": {"source": "folder"}}}
+        payload = {
+            "names": names,
+            "revision": revision,
+            "target": "kept",
+            "choices": {"seed": {"source": "folder"}},
+            "merge_versions": True,
+        }
         response = client.post(url, json=payload)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["git_snapshot"]["commit_message"], "env:kept merge")
+        versions = client.get("/api/git/history", params={"path": "kept"}).json()["commits"]
+        self.assertCountEqual(
+            [entry.get("source") for entry in versions], [None, None, "-retired[1].json", "folder/config.json"]
+        )
         changed = GIT_REPO_SERVICE._run_git(["diff", "--name-only", "HEAD~", "HEAD"], cwd=root)
         self.assertEqual(
             set(changed.stdout.splitlines()),

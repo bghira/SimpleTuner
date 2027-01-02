@@ -149,6 +149,9 @@ class LocalGPUSelection(BaseModel):
         return value
 
 
+_LOCAL_METADATA_FIELDS = {"default_worker_ids", "allow_mixed_gpu_models", "local_gpu_selection", "merged_git_history"}
+
+
 class ConfigMetadata(BaseModel):
     """Metadata for a configuration."""
 
@@ -163,6 +166,7 @@ class ConfigMetadata(BaseModel):
     tags: List[str] = Field(default_factory=list)
     is_template: bool = False
     parent_template: Optional[str] = None
+    merged_git_history: dict[str, str] = Field(default_factory=dict)
     default_worker_ids: list[str] = Field(default_factory=list)
     allow_mixed_gpu_models: bool = False
     local_gpu_selection: Optional[LocalGPUSelection] = None
@@ -429,7 +433,8 @@ class ConfigStore:
 
         # Treat the special "default" configuration as virtual; avoid creating sidecar files
         if (
-            not metadata.default_worker_ids
+            not metadata.merged_git_history
+            and not metadata.default_worker_ids
             and not metadata.allow_mixed_gpu_models
             and metadata.local_gpu_selection is None
             and not self._metadata_file_path(config_path).exists()
@@ -1536,9 +1541,7 @@ class ConfigStore:
 
         if include_metadata:
             return {
-                "_metadata": metadata.model_dump(
-                    exclude={"default_worker_ids", "allow_mixed_gpu_models", "local_gpu_selection"}
-                ),
+                "_metadata": metadata.model_dump(exclude=_LOCAL_METADATA_FIELDS),
                 "config": config,
             }
 
@@ -1558,11 +1561,7 @@ class ConfigStore:
         # Extract config and metadata
         if "_metadata" in data:
             metadata = ConfigMetadata(
-                **{
-                    key: value
-                    for key, value in data["_metadata"].items()
-                    if key not in {"default_worker_ids", "allow_mixed_gpu_models", "local_gpu_selection"}
-                }
+                **{key: value for key, value in data["_metadata"].items() if key not in _LOCAL_METADATA_FIELDS}
             )
             config = data.get("config", {})
         else:

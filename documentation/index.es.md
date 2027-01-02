@@ -28,7 +28,7 @@ Entrena grandes modelos de lenguaje (LLM) como [Qwen4](quickstart/QWEN4.es.md) y
 
     ---
 
-    Consulta el progreso de workers activos y guarda gráficos y comparaciones de validación con cada entrenamiento. Combina los historiales locales al fusionar entornos.
+    Consulta el progreso de workers activos y guarda gráficos y comparaciones de validación con cada entrenamiento. Al fusionar entornos, combina las métricas locales y, si lo deseas, incluye las versiones de las configuraciones guardadas en Git.
 
     [:octicons-arrow-right-24: Métricas locales](webui/LOCAL_METRICS.md)
 

@@ -48,6 +48,7 @@ class GitSnapshotRequest(BaseModel):
 
 class GitRevertRequest(BaseModel):
     path: str
+    source: Optional[str] = None
     commit: Optional[str] = None
     config_type: str = "model"
 
@@ -164,7 +165,7 @@ async def git_identity(
 
 
 @router.get("/history")
-async def git_history(
+def git_history(
     path: str = Query(..., description="Config name or path"),
     config_type: str = "model",
     skip: int = 0,
@@ -182,9 +183,12 @@ async def git_diff(
     config_type: str = "model",
     max_bytes: int = 100_000,
     max_lines: int = 500,
+    source: Optional[str] = None,
     _user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    diff_payload = _handle_config_call(GIT_CONFIG_SERVICE.diff_for_config, path, config_type, commit, max_bytes, max_lines)
+    diff_payload = _handle_config_call(
+        GIT_CONFIG_SERVICE.diff_for_config, path, config_type, commit, max_bytes, max_lines, source
+    )
     return diff_payload
 
 
@@ -212,6 +216,7 @@ async def git_revert(
         payload.path,
         target_config_type,
         payload.commit,
+        payload.source,
     )
 
 

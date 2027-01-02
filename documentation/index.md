@@ -28,7 +28,7 @@ Train large language models (LLMs) such as [Qwen4](quickstart/QWEN4.md) alongsid
 
     ---
 
-    View live worker progress and keep scalar charts, optional timestep plots, and validation comparisons with saved training runs. Combine local histories when you merge environments.
+    View live worker progress and keep scalar charts, optional timestep plots, and validation comparisons with saved training runs. When merging environments, combine local metrics and optionally include Git versions of the configurations.
 
     [:octicons-arrow-right-24: Local Training Metrics](webui/LOCAL_METRICS.md)
 

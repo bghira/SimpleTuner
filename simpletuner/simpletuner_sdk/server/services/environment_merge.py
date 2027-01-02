@@ -21,6 +21,7 @@ from .config_store import ConfigMetadata, ConfigStore, config_revision
 from .configs_service import CONFIGS_SERVICE, ConfigServiceError
 from .environment_metrics import has_metrics, merge_local_metrics
 from .environment_outputs import check_unshared, move_environment_outputs, resolve_output_dir, validate_output_dir
+from .git_repo_service import GIT_REPO_SERVICE
 from .webui_state import WebUIStateStore
 
 _merge_lock = threading.Lock()
@@ -98,9 +99,25 @@ def _compare(store: ConfigStore, names: list[str]) -> tuple[dict, list[_Environm
     }, envs
 
 
+def _version_sources(store: ConfigStore, envs: list[_Environment]) -> dict[str, dict[str, str]]:
+    head = GIT_REPO_SERVICE.get_head_commit(store.config_dir)["commit"]
+    if not head:
+        return {}
+    sources = {}
+    for env in envs:
+        history = env.metadata.merged_git_history.copy()
+        if GIT_REPO_SERVICE.log(store.config_dir, env.path, limit=1, ref=head):
+            history[env.path.relative_to(store.config_dir).as_posix()] = head
+        if history:
+            sources[env.name] = history
+    return sources
+
+
 def preview_merge(names: list[str]) -> dict:
-    preview, _ = _compare(CONFIGS_SERVICE._get_store(), names)
+    store = CONFIGS_SERVICE._get_store()
+    preview, envs = _compare(store, names)
     get_job_repository().check_environment_merge(names)
+    preview["versioned_environments"] = list(_version_sources(store, envs))
     return preview
 
 
@@ -219,6 +236,7 @@ def merge_environments(
     owner: int,
     *,
     snapshot_paths: list[Path] | None = None,
+    merge_versions: bool = False,
 ) -> dict:
     with _merge_lock, ExitStack() as outputs, ExitStack() as stack:
         store = CONFIGS_SERVICE._get_store()
@@ -248,6 +266,16 @@ def merge_environments(
                 for path in (env.path, store._metadata_file_path(env.path))
                 if env.name == target or path.exists()
             )
+        if merge_versions:
+            sources = _version_sources(store, envs)
+            kept = next(env for env in envs if env.name == target)
+            history = kept.metadata.merged_git_history.copy()
+            if not any(name in sources for name in archived):
+                raise ConfigServiceError("No Git versions to merge. Reopen Merge to review the available versions.", 409)
+            for name in archived:
+                history.update(sources.get(name, {}))
+            history.pop(kept.path.relative_to(store.config_dir).as_posix(), None)
+            kept.metadata.merged_git_history = history
         active = _save_merge(stack, store, envs, target, settings)
         jobs.merge_worker_metrics(archived, target, owner)
         stack.pop_all()

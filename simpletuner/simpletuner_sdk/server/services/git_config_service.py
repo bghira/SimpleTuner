@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Literal, Optional, Sequence, Tuple
@@ -134,12 +135,55 @@ class GitConfigService:
         repo_status, _ = self._status(config_type)
         return repo_status
 
+    def _merged_sources(self, path: Path, config_type: str) -> dict[str, tuple[Path, str]]:
+        if config_type != "model":
+            return {}
+        store = self._get_store(config_type)
+        self._ensure_tracked_location(path, store.config_dir)
+        metadata = store._load_metadata_sidecar(path) or {}
+        history = metadata.get("merged_git_history", {})
+        if not isinstance(history, dict):
+            raise GitConfigError("Invalid merged version history.", status.HTTP_400_BAD_REQUEST)
+        sources = {}
+        for source, ref in history.items():
+            match = re.fullmatch(r"([^/\\:\x00]+)(?:\.json|/config\.json)", source)
+            candidate = store.config_dir.resolve() / source
+            if (
+                not match
+                or match[1] in (".", "..")
+                or candidate.resolve() != candidate
+                or not isinstance(ref, str)
+                or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", ref)
+            ):
+                raise GitConfigError("Invalid merged version history.", status.HTTP_400_BAD_REQUEST)
+            sources[source] = (candidate, ref)
+        return sources
+
+    def _version_source(self, path: Path, config_type: str, source: str | None) -> tuple[Path, str] | None:
+        if source is None:
+            return None
+        sources = self._merged_sources(path, config_type)
+        if source not in sources:
+            raise GitConfigError("Unknown version source.", status.HTTP_400_BAD_REQUEST)
+        return sources[source]
+
     def history_for_config(self, name_or_path: str, config_type: str = "model", skip: int = 0, limit: int = 20):
         path = self._resolve_path(name_or_path, config_type)
         repo_status, _ = self._status(config_type)
         if not repo_status.repo_present:
             raise GitConfigError("Repository not initialized", status.HTTP_404_NOT_FOUND)
-        return GIT_REPO_SERVICE.log(path.parent, path, skip=skip, limit=limit)
+        sources = self._merged_sources(path, config_type)
+        if not sources:
+            return GIT_REPO_SERVICE.log(path.parent, path, skip=skip, limit=limit)
+
+        start = max(0, skip)
+        end = start + max(1, limit)
+        commits = GIT_REPO_SERVICE.log(path.parent, path, limit=end)
+        for source, (original, ref) in sources.items():
+            versions = GIT_REPO_SERVICE.log(path.parent, original, limit=end, ref=ref)
+            commits.extend({**entry, "source": source} for entry in versions)
+        commits.sort(key=lambda entry: entry["timestamp"], reverse=True)
+        return commits[start:end]
 
     def diff_for_config(
         self,
@@ -148,12 +192,20 @@ class GitConfigService:
         commit: Optional[str] = None,
         max_bytes: int = 100_000,
         max_lines: int = 500,
+        source: str | None = None,
     ):
         path = self._resolve_path(name_or_path, config_type)
         repo_status, _ = self._status(config_type)
         if not repo_status.repo_present:
             raise GitConfigError("Repository not initialized", status.HTTP_404_NOT_FOUND)
-        return GIT_REPO_SERVICE.diff(path.parent, path, commit=commit, max_bytes=max_bytes, max_lines=max_lines)
+        return GIT_REPO_SERVICE.diff(
+            path.parent,
+            path,
+            commit=commit,
+            max_bytes=max_bytes,
+            max_lines=max_lines,
+            source=self._version_source(path, config_type, source),
+        )
 
     async def remote_action(
         self,
@@ -222,11 +274,15 @@ class GitConfigService:
 
         return result
 
-    def restore_config(self, name_or_path: str, config_type: str = "model", commit: Optional[str] = None):
+    def restore_config(
+        self, name_or_path: str, config_type: str = "model", commit: Optional[str] = None, source: str | None = None
+    ):
         path = self._resolve_path(name_or_path, config_type)
         store = self._get_store(config_type)
         self._ensure_tracked_location(path, Path(store.config_dir))
-        return GIT_REPO_SERVICE.restore_path(store.config_dir, path, commit=commit)
+        return GIT_REPO_SERVICE.restore_path(
+            store.config_dir, path, commit=commit, source=self._version_source(path, config_type, source)
+        )
 
     async def snapshot_on_save(
         self,

@@ -16,6 +16,8 @@ Em **Environment → Model**, marque dois ou mais ambientes salvos e clique em *
 
 **Merge** salva cópias das configurações originais em `environment-merges/` no diretório de estado da WebUI. Apenas o ambiente escolhido permanece na lista. Os dataloaders mantêm seus caminhos. O SimpleTuner combina os históricos locais no `output_dir` escolhido, copia as mídias de validação indexadas e recria o relatório. As execuções dos seus workers aparecem no ambiente escolhido e mantêm os IDs dos jobs.
 
+Marque **Merge all configuration versions** para incluir os commits do Git dos ambientes arquivados em **Version history** do ambiente mantido. Ali você pode comparar ou restaurar cada versão. O recurso usa o repositório Git local existente e funciona com o Git Mirror desativado. A opção fica desabilitada quando os outros ambientes não têm versões salvas em commits. As alterações sem commit ficam no backup da mesclagem.
+
 Para reunir os checkpoints, selecione um `output_dir` salvo e marque **Move outputs and checkpoints here**. Caso contrário, os demais arquivos permanecem no local original. A movimentação exige diretórios locais separados sob a raiz de saída no mesmo sistema de arquivos. Nomes duplicados recebem um sufixo. As métricas e as mídias de validação originais permanecem no lugar.
 
 ## Arquivos de saída
