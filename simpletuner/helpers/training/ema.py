@@ -543,14 +543,12 @@ class EMAModel:
             state_dict[f"{prefix}shadow_params.{idx}"] = value
         return state_dict
 
-    def store(self, parameters: Iterable[torch.nn.Parameter]) -> None:
-        r"""
-        Save the current parameters for restoring later.
-        """
+    def store(self, parameters: Iterable[torch.nn.Parameter], *, on_device: bool = False) -> None:
+        """Snapshot the student for restore, optionally keeping each tensor on its device."""
         parameters = list(parameters)
         clones = []
         for param in parameters:
-            if self._is_dtensor(param):
+            if on_device or self._is_dtensor(param):
                 clones.append(param.detach().clone())
             else:
                 clones.append(param.detach().cpu().clone())

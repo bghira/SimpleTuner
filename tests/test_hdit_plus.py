@@ -1328,6 +1328,27 @@ class HDiTPlusTests(unittest.TestCase):
         )
         torch.testing.assert_close(actual, expected)
 
+    @torch.no_grad()
+    def test_self_flow_teacher_stops_at_final_loop_tap(self):
+        rgb = torch.randn(2, 3, 32, 48)
+        sigma = torch.tensor([0.1, 0.7])
+        for loops, tap in ((1, 0), (2, 1), (2, 2)):
+            with (
+                self.subTest(loops=loops, tap=tap),
+                patch("simpletuner.helpers.models.hdit_plus.transformer.neighborhood_attention", reference_neighborhood),
+            ):
+                model = HDiTPlusTransformer2DModel(width_multiplier=1, local_depth=1, coarse_depth=3, coarse_loops=loops)
+                states = {}
+                model(rgb, sigma, hidden_states_buffer=states)
+                with (
+                    patch.object(model.coarse[-1], "forward", wraps=model.coarse[-1].forward) as last,
+                    patch.object(model.decoder[0], "forward", wraps=model.decoder[0].forward) as decode,
+                ):
+                    features = model(rgb, sigma, return_coarse_layer=tap)
+                torch.testing.assert_close(features, states[f"layer_{tap}"], rtol=0, atol=0)
+                self.assertEqual(last.call_count, loops if tap == 2 else loops - 1)
+                decode.assert_not_called()
+
     def test_dense_self_flow_patches_preserve_coarse_times_and_pixel_scales(self):
         torch.manual_seed(13)
         family = HDiTPlus(
@@ -1400,7 +1421,14 @@ class HDiTPlusTests(unittest.TestCase):
             loss, logs = family.loss_with_logs(batch, out)
             self.assertEqual(out["hdit_spatial_grid_loss"][0].item(), 0.0)
             self.assertGreater(logs["hdit_grid_loss"].item(), 0)
-            loss, aux = family.auxiliary_loss(out, batch, loss)
+            with (
+                patch.object(family.config, "ema_device", "accelerator"),
+                patch.object(family.ema_model, "store", wraps=family.ema_model.store) as store,
+                patch.object(model.decoder[0], "forward", wraps=model.decoder[0].forward) as decode,
+            ):
+                loss, aux = family.auxiliary_loss(out, batch, loss)
+                self.assertTrue(store.call_args.kwargs["on_device"])
+                decode.assert_not_called()
             self.assertIn("crepa_loss", aux)
             torch.testing.assert_close(model.patch_in.weight, original)
             loss.backward()

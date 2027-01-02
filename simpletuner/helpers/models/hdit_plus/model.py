@@ -54,6 +54,7 @@ class HDiTPlus(ImageModelFoundation):
     XM_SUPPORTS_SCHEDULED_SAMPLING = True
     XM_SEQUENCE_LIST_KEYS = frozenset({"hdit_conditioning", "intermediate_predictions"})
     REGIONAL_COMPILE_REPEATED_BLOCKS = True
+    TEACHER_ON_DEVICE_SNAPSHOT = True
     DEFAULT_MODEL_FLAVOUR = "64px-all-blocks"
     HUGGINGFACE_PATHS = {
         "128px": None,
@@ -447,7 +448,8 @@ class HDiTPlus(ImageModelFoundation):
         spatial = sigma.numel() != image.shape[0]
         if not spatial:
             sigma = sigma.reshape(image.shape[0])
-        states = self._new_hidden_state_buffer()
+        teacher_layer = prepared_batch.get("crepa_capture_block_index")
+        states = self._new_hidden_state_buffer() if teacher_layer is None else None
         supervise = self.model.training and torch.is_grad_enabled()
         router_kwargs = {}
         model_cfg = self.get_trained_component().config if supervise else None
@@ -470,6 +472,8 @@ class HDiTPlus(ImageModelFoundation):
         pixel_size = prepared_batch.get("pixel_size")
         if pixel_size is None:
             pixel_size = getattr(model_cfg, "pixel_size", None)
+        if teacher_layer is not None:
+            router_kwargs["return_coarse_layer"] = teacher_layer
         clean = self.model(
             image,
             sigma,
@@ -480,6 +484,8 @@ class HDiTPlus(ImageModelFoundation):
             return_loop_predictions=supervise,
             **router_kwargs,
         )
+        if teacher_layer is not None:
+            return {"crepa_hidden_states": clean}
         if "routing_target" in router_kwargs:
             clean, router_loss = clean
         output = {

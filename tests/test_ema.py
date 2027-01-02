@@ -173,6 +173,18 @@ class TestEMAModel(unittest.TestCase):
                 self.assertEqual(ema_model.shadow_params[0].dtype, torch.float32)
                 torch.testing.assert_close(ema_model.shadow_params[0], shadow_before, rtol=0, atol=0)
 
+    def test_device_snapshot_does_not_move_or_alias_student_weights(self):
+        param = torch.nn.Parameter(torch.ones(4, dtype=torch.bfloat16))
+        ema = EMAModel(args=self.args, accelerator=None, parameters=[param])
+        ema.shadow_params[0].zero_()
+        with patch.object(torch.Tensor, "cpu", side_effect=AssertionError("Unexpected CPU transfer")):
+            ema.store([param], on_device=True)
+            ema.copy_to([param])
+            torch.testing.assert_close(param, torch.zeros_like(param))
+            ema.restore([param])
+        torch.testing.assert_close(param, torch.ones_like(param))
+        self.assertIsNone(ema.temp_stored_params)
+
     def test_checkpoint_resume_preserves_fp32_and_loads_legacy_bf16_shadows(self):
         for saved_dtype in (torch.float32, torch.bfloat16):
             with self.subTest(saved_dtype=saved_dtype), tempfile.TemporaryDirectory() as temp_dir:

@@ -108,9 +108,7 @@ class HDiTPlusAttention(nn.Module):
             q = training_projection(self.to_q, hidden) if train_mps else self.to_q(hidden)
             k = training_projection(self.to_k, context) if fuse_training or metal else None
         if k is not None and mps_window.can_fuse_qk(q, k, v, self.q_norm, self.k_norm, rotary):
-            q, k = mps_prepare_qk(
-                q, k, self.q_norm.weight, self.k_norm.weight, rotary, windowed=window is not None
-            )
+            q, k = mps_prepare_qk(q, k, self.q_norm.weight, self.k_norm.weight, rotary, windowed=window is not None)
         else:
             q = self.q_norm(self._heads(q)).to(v.dtype)
             if k is None:
@@ -518,7 +516,13 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
         expert_ids=None,
         r_timestep=None,
         pixel_size=None,
+        return_coarse_layer=None,
     ):
+        if return_coarse_layer is not None:
+            if self.config.expert_sigma_boundaries is not None or return_loop_predictions:
+                raise ValueError("HDiT+ Self-Flow feature extraction requires a dense teacher forward.")
+            if not 0 <= return_coarse_layer < len(self.coarse):
+                raise ValueError("HDiT+ teacher layer is outside the coarse stage.")
         if r_timestep is not None:
             if self.config.deltatime_type is None:
                 raise ValueError("Enable HDiT+ FlowMap conditioning before passing r_timestep.")
@@ -618,8 +622,10 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
         exclusive = self.config.coarse_loops > 1 or loops > 1
         for iteration in range(loops):
             final = iteration == loops - 1
+            # Earlier loops feed the final pass and must run to completion.
+            capture = final and return_coarse_layer is not None
             hidden = self._stage(
-                self.coarse,
+                self.coarse[: return_coarse_layer + 1] if capture else self.coarse,
                 hidden,
                 coarse_time,
                 coarse_rotary,
@@ -629,6 +635,8 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
                 states=hidden_states_buffer if final else None,
                 exclusive=exclusive,
             )
+            if capture:
+                return hidden
             if final or return_loop_predictions:
                 fine = _unpatchify(training_projection(self.split, hidden), *coarse_grid, 2).flatten(2).transpose(1, 2)
                 fine = torch.lerp(fine, skip, self.skip.sigmoid().to(fine.dtype))
