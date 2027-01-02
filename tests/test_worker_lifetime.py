@@ -1,7 +1,9 @@
 import asyncio
 import json
+import os
 import unittest
 from argparse import ArgumentTypeError, Namespace
+from contextlib import chdir
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -131,6 +133,24 @@ class WorkerLifetimeTests(unittest.IsolatedAsyncioTestCase):
             step=11,
             uri=f"s3://checkpoints/run/worker-checkpoints/{request_id}/checkpoint-11",
         )
+
+    def test_cog_rollover_ignores_only_the_temporary_working_directory(self):
+        def launch(session, *, cog=True, output="output/run", batch=2, devices="0"):
+            config = {**self.config, "output_dir": output, "train_batch_size": batch}
+            event = {"worker_session_id": session, "dataloader": self.datasets}
+            env = {"SIMPLETUNER_COG_WORKER": "1" if cog else "0", "CUDA_VISIBLE_DEVICES": devices}
+            with TemporaryDirectory() as root, chdir(root), patch.dict(os.environ, env):
+                self.agent._prepare_replay_inputs(event, config, self.root)
+                self.assertEqual(config["output_dir"], output)
+            return event["launch_input"]["config_sha256"]
+
+        original = launch(self.old_session)
+        self.assertEqual(original, launch(self.new_session))
+        self.assertNotEqual(original, launch(self.new_session, output="output/other"))
+        self.assertNotEqual(original, launch(self.new_session, batch=4))
+        self.assertNotEqual(original, launch(self.new_session, devices="1"))
+        self.assertNotEqual(launch(None), launch(None))
+        self.assertNotEqual(launch(self.old_session, cog=False), launch(self.new_session, cog=False))
 
     async def test_resume_same_job_only_from_committed_checkpoint_on_new_session(self):
         _, stream, launch = await self.start()

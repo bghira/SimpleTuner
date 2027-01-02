@@ -129,6 +129,7 @@ class Predictor(BasePredictor):
         ):
             env.pop(key, None)
         env["SIMPLETUNER_SKIP_TORCH"] = "1"
+        env["SIMPLETUNER_COG_WORKER"] = "1"
         if relay_token:
             env.update(
                 SIMPLETUNER_WORKER_TRANSPORT="cloudflare",

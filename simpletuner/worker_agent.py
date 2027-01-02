@@ -921,7 +921,8 @@ class WorkerAgent:
         from simpletuner.simpletuner_sdk.server.services.field_registry import field_registry
 
         args = dict(arg.removeprefix("--").partition("=")[::2] for arg in normalize_args(config))
-        output_dir = Path(args.get("output_dir") or field_registry.get_field("output_dir").default_value).resolve()
+        configured_output = Path(args.get("output_dir") or field_registry.get_field("output_dir").default_value)
+        output_dir = configured_output.resolve()
         resume = args.get("resume_from_checkpoint")
         checkpoint = None
         details = {"checkpoint_kind": "none"}
@@ -951,7 +952,12 @@ class WorkerAgent:
             if plan := event.get("dataset_copy"):
                 dataset_bytes += plan["fingerprint"].encode()
             details["dataset_sha256"] = sha256(dataset_bytes).hexdigest()
-        launch_settings = [sorted(args.items()), str(output_dir), os.environ.get("CUDA_VISIBLE_DEVICES")]
+        # Each Cog prediction gets a fresh scratch directory. Only its prefix changes on rollover.
+        output_identity = output_dir
+        if event.get("worker_session_id") and os.environ.get("SIMPLETUNER_COG_WORKER") == "1":
+            if not configured_output.is_absolute() and output_dir.is_relative_to(Path.cwd()):
+                output_identity = output_dir.relative_to(Path.cwd())
+        launch_settings = [sorted(args.items()), str(output_identity), os.environ.get("CUDA_VISIBLE_DEVICES")]
         inputs = {key: config[key] for key in WORKER_JSON_INPUTS if isinstance(config.get(key), dict)}
         if inputs:
             launch_settings.append(json.dumps(inputs, sort_keys=True))
