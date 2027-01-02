@@ -22,6 +22,7 @@ from simpletuner.helpers.models.flowmap import (
 from simpletuner.helpers.models.hdit_plus import mps, mps_block, mps_sdpa, mps_window
 from simpletuner.helpers.models.hdit_plus.mps_block import training_projection
 from simpletuner.helpers.models.hdit_plus.mps_window import mps_prepare_qk
+from simpletuner.helpers.models.hdit_plus.packed_text import PackedText, attend_packed_text, pack_text, use_packed_text
 from simpletuner.helpers.models.hdit_plus.pixel_grid import validate_pixel_batch, validate_pixel_size
 from simpletuner.helpers.models.hdit_plus.router import HDiTPlusRouter, route_batch
 from simpletuner.helpers.training.gradient_checkpointing_interval import checkpoint_sequential_state
@@ -108,9 +109,7 @@ class HDiTPlusAttention(nn.Module):
             q = training_projection(self.to_q, hidden) if train_mps else self.to_q(hidden)
             k = training_projection(self.to_k, context) if fuse_training or metal else None
         if k is not None and mps_window.can_fuse_qk(q, k, v, self.q_norm, self.k_norm, rotary):
-            q, k = mps_prepare_qk(
-                q, k, self.q_norm.weight, self.k_norm.weight, rotary, windowed=window is not None
-            )
+            q, k = mps_prepare_qk(q, k, self.q_norm.weight, self.k_norm.weight, rotary, windowed=window is not None)
         else:
             q = self.q_norm(self._heads(q)).to(v.dtype)
             if k is None:
@@ -123,6 +122,9 @@ class HDiTPlusAttention(nn.Module):
     def forward(
         self, hidden, context, *, value_context=None, rotary=None, mask=None, grid=None, window=None, exclusive=False
     ):
+        if isinstance(context, PackedText):
+            q, k, v = self._project(hidden, context.values, None, None, None, False)
+            return self.to_out(attend_packed_text(q, k, v, context.offsets))
         metal = hidden.device.type == "mps" and not torch.is_grad_enabled()
         train_mps = (
             hidden.device.type == "mps"
@@ -453,6 +455,8 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
         first = torch.where(empty[..., None], self.null_text.to(hidden), context[:, :1])
         context = torch.cat((first, context[:, 1:]), dim=1)
         mask = torch.cat((mask[:, :1] | empty, mask[:, 1:]), dim=1)
+        if use_packed_text(hidden):
+            return pack_text(context, mask), None
         return context, mask[:, None, None, :]
 
     @staticmethod

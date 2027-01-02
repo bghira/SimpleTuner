@@ -220,6 +220,7 @@ class Attention:
         self.logical_width = logical_width
         self.full_visibility = full_visibility
         self.full_copies = full_copies
+        self.image_tail = False
         self.packed_statistics = packed_statistics
         self.baseline_precision = True
         # Neighborhood methods set these explicitly; ordinary attention leaves them off.
@@ -786,6 +787,10 @@ class Attention:
                             cute.make_tensor(source_ptr, cute.make_layout(1)),
                             cute.make_tensor(target_ptr, cute.make_layout(1)),
                         )
+                    elif cutlass.const_expr(self.image_tail and field == 1):
+                        # Padded Q and dO are zero. An infinite log normalization
+                        # makes P and dS zero even when the scale is zero.
+                        shared_statistics[field, tid] = cutlass.Float32.inf
                     else:
                         shared_statistics[field, tid] = cutlass.Float32(0.0)
             cute.arch.cp_async_commit_group()
@@ -1281,7 +1286,7 @@ class Attention:
         scores.store(scores.load() * sign)
         sv = row_view(scores)
         for r in cutlass.range_constexpr(cute.size(rc.shape[0])):
-            if cutlass.const_expr(self.forward_overlap):
+            if cutlass.const_expr(self.forward_overlap or self.image_tail):
                 # Full key tiles cannot mask published query rows. Padded
                 # query rows are independent and discarded by the store.
                 if not full or key + self.columns > sk:
@@ -1380,7 +1385,12 @@ class Attention:
 
     @cute.jit
     def visible(self, mask, batch, head, row, col, sq, sk, full):
-        valid = True if self.full_visibility else row < sq and col < sk
+        if cutlass.const_expr(self.image_tail):
+            # Padded output rows are never stored. Forward and dQ must still
+            # exclude padded keys. dK/dV masks padded queries in shared statistics.
+            valid = True if self.mode == "kv" else col < sk
+        else:
+            valid = True if self.full_visibility else row < sq and col < sk
         if cutlass.const_expr(self.causal):
             if not full:
                 valid = valid and col <= row
@@ -3099,6 +3109,11 @@ def _compile_kernel(
                     and configuration == (32, 256, 8, False, False, False, False)
                 ),
             )
+    if capability == (9, 0) and isinstance(program, (Attention, JointBackward)):
+        from . import h100_image
+
+        if h100_image.eligible(device, mode, causal, masked, layouts, configuration, kv_configuration, vector, base_vector):
+            program = ImageTiles(program, h100_image.complete_tiles(program, mode), h100_image.partial_tiles(program, mode))
     if isinstance(program, (Attention, JointBackward)) and _rtx4090_tuning(
         device, mode, masked, layouts, configuration, kv_configuration, vector
     ):
@@ -3255,6 +3270,26 @@ class OutputDelta:
             value = quad_sum(value)
             if tid % 4 == 0 and tile * 16 + row < out.shape[2]:
                 delta[batch, head, tile * 16 + row] = value
+
+
+class ImageTiles:
+    """Check both lengths on every launch, including native cache hits."""
+
+    def __init__(self, fallback, complete, partial):
+        self.fallback, self.complete, self.partial = fallback, complete, partial
+
+    @cute.jit
+    def __call__(
+        self, q, k, v, mask, out, maximum, logsum, dout, delta, dq, dk, dv, blocks, base, scale, stream: cuda.CUstream
+    ):
+        length = q.shape[2]
+        if length == k.shape[2] and length >= 192 and length <= 4224:
+            if length % 64 == 0:
+                self.complete(q, k, v, mask, out, maximum, logsum, dout, delta, dq, dk, dv, blocks, base, scale, stream)
+            else:
+                self.partial(q, k, v, mask, out, maximum, logsum, dout, delta, dq, dk, dv, blocks, base, scale, stream)
+        else:
+            self.fallback(q, k, v, mask, out, maximum, logsum, dout, delta, dq, dk, dv, blocks, base, scale, stream)
 
 
 class JointBackward:

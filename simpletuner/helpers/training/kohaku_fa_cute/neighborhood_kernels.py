@@ -8,6 +8,7 @@ import torch
 from cutlass.cute.runtime import make_fake_stream, make_fake_tensor
 
 from .kernels import Attention, JointBackward, copy_vector, descriptor
+from .neighborhood_cache import load_or_compile
 from .neighborhood_geometry import full_row_tile_bounds, normalize_exact_contiguous, spatial_bounds, spatial_tile
 from .neighborhood_schedule import DEFAULT_KEY_STATISTICS, DEFAULT_PRECISION, default_schedule
 
@@ -251,7 +252,21 @@ def _compile(
             program.query.baseline_precision = False
             program.query.experiment_weighted_dq = True
             program.query.experiment_normalized_mean = precision != "legacy_weighted"
-    with torch.cuda.device(device):
+    # Launch addresses, scale and stream are dynamic. The schedule and all
+    # operand descriptors must agree before reusing a compiled kernel.
+    signature = (
+        _device_schedule_metadata(device),
+        mode,
+        spatial,
+        window,
+        descriptors,
+        columns,
+        exact_contiguous,
+        precision,
+        key_statistics,
+    )
+
+    def compile_kernel():
         return cute.compile(
             program,
             *arguments,
@@ -259,6 +274,9 @@ def _compile(
             make_fake_stream(use_tvm_ffi_env_stream=True),
             options="--enable-tvm-ffi",
         )
+
+    with torch.cuda.device(device):
+        return load_or_compile(signature, compile_kernel, cute.runtime.load_module)
 
 
 def launch(mode, tensors, spatial, window, scale):
