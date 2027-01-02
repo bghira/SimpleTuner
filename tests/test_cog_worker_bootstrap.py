@@ -134,6 +134,59 @@ assert not {"simpletuner.cog", "torch", "diffusers"}.intersection(sys.modules)
                     predict(Predictor(), **(inputs | invalid))
             spawn.assert_called_once()
 
+    def test_timed_worker_deducts_input_staging_and_keeps_url_out_of_command(self):
+        from cog import Secret
+
+        from predict import Predictor
+
+        with (
+            patch("predict._stage_worker_inputs") as stage,
+            patch("predict.time.monotonic", side_effect=[1, 62]),
+            patch("subprocess.Popen") as spawn,
+        ):
+            spawn.return_value.wait.return_value = 0
+            predict(
+                Predictor(),
+                worker_orchestrator_url="https://orchestrator.example",
+                worker_token=Secret("token"),
+                worker_max_lifetime="5.95h",
+                worker_input_archive=Secret("signed"),
+            )
+            stage.assert_called_once_with("signed", Path(spawn.call_args.kwargs["cwd"]))
+            self.assertEqual(spawn.call_args.args[0][-2:], ["--max-lifetime", "21359s"])
+            self.assertNotIn("signed", spawn.call_args.args[0])
+
+    def test_worker_stages_verified_inputs_only(self):
+        import hashlib
+        import io
+        import tarfile
+
+        from predict import _stage_worker_inputs
+
+        for name, valid in [("data/00.tar", True), ("../unsafe.json", False), ("weights.pkl", False)]:
+            with self.subTest(name=name), TemporaryDirectory() as directory, patch("requests.get") as request:
+                data = io.BytesIO()
+                with tarfile.open(mode="w", fileobj=data) as archive:
+                    member = tarfile.TarInfo(name)
+                    member.size = 4
+                    archive.addfile(member, io.BytesIO(b"safe"))
+                payload = data.getvalue()
+                response = request.return_value.__enter__.return_value
+                response.status_code = 200
+                response.iter_content.return_value = [payload]
+                url = "https://test.r2.cloudflarestorage.com/bucket/data.tar"
+                root = Path(directory)
+                with self.assertRaisesRegex(ValueError, "SHA-256"):
+                    _stage_worker_inputs(json.dumps(dict(url=url, sha256="bad")), root)
+                self.assertFalse((root / "inputs").exists())
+                spec = json.dumps(dict(url=url, sha256=hashlib.sha256(payload).hexdigest()))
+                if valid:
+                    _stage_worker_inputs(spec, root)
+                    self.assertEqual((root / "inputs" / name).read_bytes(), b"safe")
+                else:
+                    with self.assertRaisesRegex(ValueError, "regular"):
+                        _stage_worker_inputs(spec, root)
+
     def test_training_without_worker_inputs_still_uses_the_cog_runner(self):
         from predict import Predictor
 

@@ -7,6 +7,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 from contextlib import contextmanager, suppress
 from functools import cached_property
 from typing import Any, Dict, List, Optional, Tuple
@@ -45,6 +46,55 @@ def output_credentials(access, secret):
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = value
+
+
+def _stage_worker_inputs(spec: str, directory: pathlib.Path) -> None:
+    """Stage a digest-pinned R2 TAR in a new worker's private input directory."""
+    import hashlib
+    import tarfile
+
+    import requests
+
+    data = json.loads(spec)
+    url = data["url"]
+    parsed = urlparse(url)
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or not parsed.hostname.endswith(".r2.cloudflarestorage.com")
+        or parsed.username is not None
+        or parsed.port is not None
+        or parsed.fragment
+    ):
+        raise ValueError("Worker inputs require a signed Cloudflare R2 HTTPS URL.")
+    h = hashlib.sha256()
+    with tempfile.TemporaryFile(dir=directory) as staging:
+        try:
+            with requests.get(url, stream=True, allow_redirects=False, timeout=(15, 90)) as response:
+                if response.status_code != 200:
+                    raise ValueError(f"Worker input download failed (HTTP {response.status_code}).")
+                for chunk in response.iter_content(4 * 1024 * 1024):
+                    h.update(chunk)
+                    staging.write(chunk)
+        except requests.RequestException:
+            raise ValueError("Worker input download interrupted.") from None
+        if h.hexdigest() != data["sha256"]:
+            raise ValueError("Worker input archive failed SHA-256 verification.")
+        staging.seek(0)
+        target = directory / "inputs"
+        target.mkdir(mode=0o700)
+        with tarfile.open(fileobj=staging, mode="r:") as archive:
+            for entry in archive:
+                path = pathlib.PurePosixPath(entry.name)
+                if (
+                    not entry.isfile()
+                    or entry.issparse()
+                    or path.is_absolute()
+                    or ".." in path.parts
+                    or path.suffix not in {".json", ".safetensors", ".tar", ".parquet"}
+                ):
+                    raise ValueError("Only regular dataset and safetensors files are allowed in worker inputs.")
+                archive.extract(entry, path=target, filter="data")
 
 
 class Predictor(BasePredictor):
@@ -104,7 +154,22 @@ class Predictor(BasePredictor):
         )
 
     @staticmethod
-    def _run_worker(url: str, token: str, name: str | None, address: str | None, *, relay_token: str | None = None) -> str:
+    def _run_worker(
+        url: str,
+        token: str,
+        name: str | None,
+        address: str | None,
+        *,
+        relay_token: str | None = None,
+        max_lifetime: str | None = None,
+        inputs: str | None = None,
+    ) -> str:
+        deadline = None
+        if max_lifetime is not None:
+            started = time.monotonic()
+            from simpletuner.worker_protocol import parse_worker_lifetime
+
+            deadline = started + parse_worker_lifetime(max_lifetime)
         parsed = urlparse(url)
         if (
             parsed.scheme not in ({"https"} if relay_token else {"https", "http"})
@@ -146,8 +211,16 @@ class Predictor(BasePredictor):
             env["SIMPLETUNER_WORKER_ADDRESS"] = normalize_worker_address(address)
         env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(_SOURCE_ROOT), env.get("PYTHONPATH"))))
         with tempfile.TemporaryDirectory(prefix="simpletuner-cog-worker-") as directory:
+            if inputs is not None:
+                _stage_worker_inputs(inputs, pathlib.Path(directory))
+            command = [sys.executable, "-m", "simpletuner.worker_agent"]
+            if deadline is not None:
+                remaining = int(deadline - time.monotonic())
+                if remaining < 1:
+                    raise ValueError("Worker lifetime elapsed during input preparation.")
+                command.extend(["--max-lifetime", f"{remaining}s"])
             process = subprocess.Popen(
-                [sys.executable, "-m", "simpletuner.worker_agent"],
+                command,
                 env=env,
                 cwd=directory,
                 start_new_session=True,
@@ -255,6 +328,14 @@ class Predictor(BasePredictor):
             description="Optional hostname or private IP peers can reach for distributed training.",
             default=None,
         ),
+        worker_max_lifetime: Optional[str] = Input(
+            description="Checkpoint and drain a persistent worker after this duration, including input staging (e.g. 5.95h).",
+            default=None,
+        ),
+        worker_input_archive: Optional[Secret] = Input(
+            description="JSON with a signed R2 TAR url and sha256. Worker jobs can read data and weights under inputs/.",
+            default=None,
+        ),
         return_logs: bool = Input(
             description="Print the tail of debug.log to Cog output.",
             default=True,
@@ -269,6 +350,8 @@ class Predictor(BasePredictor):
             worker_address,
             worker_relay_url,
             worker_relay_token,
+            worker_max_lifetime,
+            worker_input_archive,
         )
         if any(value is not None for value in worker_inputs):
             if worker_relay_url is not None or worker_relay_token is not None:
@@ -302,15 +385,20 @@ class Predictor(BasePredictor):
                 )
             ):
                 raise ValueError("Worker predictions get their training configuration from the orchestrator.")
-            if worker_relay_url:
-                return self._run_worker(
-                    worker_relay_url,
-                    worker_token.get_secret_value(),
-                    worker_name,
-                    worker_address,
-                    relay_token=worker_relay_token.get_secret_value(),
-                )
-            return self._run_worker(worker_orchestrator_url, worker_token.get_secret_value(), worker_name, worker_address)
+            options = {}
+            if worker_relay_token is not None:
+                options["relay_token"] = worker_relay_token.get_secret_value()
+            if worker_max_lifetime is not None:
+                options["max_lifetime"] = worker_max_lifetime
+            if worker_input_archive is not None:
+                options["inputs"] = worker_input_archive.get_secret_value()
+            return self._run_worker(
+                worker_relay_url or worker_orchestrator_url,
+                worker_token.get_secret_value(),
+                worker_name,
+                worker_address,
+                **options,
+            )
 
         token_value = hf_token.get_secret_value() if hf_token else None
         dataset_archive = pathlib.Path(images) if images else None
