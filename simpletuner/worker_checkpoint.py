@@ -3,12 +3,31 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from uuid import UUID
 
 
 def checkpoint_receipt_path(trigger_path: Path, request_id: str) -> Path:
     return trigger_path.with_name(f"checkpoint-receipt-{UUID(request_id).hex}.json")
+
+
+def protected_worker_checkpoints(base_uri: str) -> set[str]:
+    """Keep the last acknowledged save and any newer save awaiting its receipt."""
+    signal = os.environ.get("SIMPLETUNER_ACCELERATE_SIGNAL_FILE")
+    if not signal:
+        return set()
+    path = Path(signal)
+    state = json.loads(path.read_text())
+    protected = set()
+    for field in ("durable_checkpoint", "accepted_checkpoint"):
+        if request_id := state.get(field):
+            receipt = checkpoint_receipt_path(path, request_id)
+            if receipt.exists():
+                uri = json.loads(receipt.read_text()).get("uri")
+                if uri and uri.rsplit("/", 1)[0] == base_uri:
+                    protected.add(uri.rsplit("/", 1)[-1])
+    return protected
 
 
 def write_checkpoint_receipt(path: Path, receipt: dict) -> None:

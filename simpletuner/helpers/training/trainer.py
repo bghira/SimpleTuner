@@ -6848,7 +6848,16 @@ class Trainer:
             if save_path != save_path_tmp and is_main_process:
                 os.rename(save_path_tmp, save_path)
             if is_main_process and self.publishing_manager is not None:
-                self.publishing_manager.publish(save_path, metadata={"artifact_stage": "checkpoint", "job_id": self.job_id})
+                limit = "checkpoints_rolling_total_limit" if suffix == "rolling" else "checkpoints_total_limit"
+                self.publishing_manager.publish(
+                    save_path,
+                    metadata={
+                        "artifact_stage": "checkpoint",
+                        "job_id": self.job_id,
+                        "checkpoint_limit": getattr(self.config, limit, None),
+                        "resume_checkpoint": Path(str(getattr(self.config, "resume_from_checkpoint", "") or "")).name,
+                    },
+                )
             if is_main_process and (repo := os.environ.get("SIMPLETUNER_CHECKPOINT_HUB")):
                 from simpletuner.checkpoint_storage import HubCheckpointStore
 

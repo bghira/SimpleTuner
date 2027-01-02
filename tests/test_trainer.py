@@ -3860,6 +3860,9 @@ class TestTrainer(unittest.TestCase):
                 disk_low_threshold=None,
                 use_deepspeed_optimizer=False,
                 fsdp_enable=False,
+                checkpoints_total_limit=3,
+                checkpoints_rolling_total_limit=1,
+                resume_from_checkpoint="s3://models/test-job/checkpoint-20",
             )
             trainer.state = {"global_step": 100}
             trainer.job_id = "test-job"
@@ -3868,6 +3871,7 @@ class TestTrainer(unittest.TestCase):
                 training_state_path="training_state.json",
                 get_modelspec_architecture=Mock(return_value="test/lora"),
             )
+            trainer.publishing_manager = Mock()
             trainer.checkpoint_manager = CheckpointManager(tmpdir)
             trainer.mark_optimizer_eval = Mock()
             trainer.mark_optimizer_train = Mock()
@@ -3909,6 +3913,9 @@ class TestTrainer(unittest.TestCase):
             self.assertFalse(stale_weights.exists())
 
             self.assertEqual(save_path, str(checkpoint_dir))
+            metadata = trainer.publishing_manager.publish.call_args.kwargs["metadata"]
+            self.assertEqual(metadata["checkpoint_limit"], 3)
+            self.assertEqual(metadata["resume_checkpoint"], "checkpoint-20")
             self.assertEqual(stale_guard.read_text(encoding="utf-8"), "complete\n")
             self.assertTrue((checkpoint_dir / "checkpoint_manifest.json").exists())
             manifest = trainer.checkpoint_manager.load_manifest(str(checkpoint_dir))

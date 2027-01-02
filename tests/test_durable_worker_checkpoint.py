@@ -169,6 +169,7 @@ class DurableWorkerCheckpointTests(unittest.IsolatedAsyncioTestCase):
         async_client.return_value.__aenter__.return_value.post.side_effect = report
         with patch("simpletuner.worker_agent.httpx.AsyncClient", async_client):
             await agent._report_durable_checkpoint()
+        self.assertEqual(json.loads(self.signal.read_text())["accepted_checkpoint"], request_id)
 
         record = (await self.jobs.get(self.job.job_id)).metadata["last_durable_checkpoint"]
         self.assertEqual(record["receipt"], payload)
