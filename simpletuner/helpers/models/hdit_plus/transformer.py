@@ -25,11 +25,21 @@ from simpletuner.helpers.models.flowmap import (
 from simpletuner.helpers.models.hdit_plus import mps, mps_block, mps_sdpa, mps_window
 from simpletuner.helpers.models.hdit_plus.mps_block import training_projection
 from simpletuner.helpers.models.hdit_plus.mps_window import mps_prepare_qk
-from simpletuner.helpers.models.hdit_plus.packed_text import PackedText, attend_packed_text, pack_text, use_packed_text
+from simpletuner.helpers.models.hdit_plus.packed_text import (
+    CoarseText,
+    CompactedText,
+    NullText,
+    PackedText,
+    ProjectedText,
+    attend_packed_text,
+    pack_text,
+    use_packed_text,
+)
 from simpletuner.helpers.models.hdit_plus.pixel_grid import validate_pixel_batch, validate_pixel_size
 from simpletuner.helpers.models.hdit_plus.router import HDiTPlusRouter, route_batch
 from simpletuner.helpers.training.gradient_checkpointing_interval import checkpoint_sequential_state
 from simpletuner.helpers.training.kohaku_fa_cute import neighborhood_attention
+from simpletuner.helpers.training.kohaku_fa_cute.h100_text import compact_text_context
 
 _DEFAULT_NEIGHBORHOOD_ATTENTION = neighborhood_attention
 HEAD_DIM = 64
@@ -125,6 +135,23 @@ class HDiTPlusAttention(nn.Module):
     def forward(
         self, hidden, context, *, value_context=None, rotary=None, mask=None, grid=None, window=None, exclusive=False
     ):
+        if isinstance(context, NullText):
+            # One unmasked key has probability one for every image query.
+            # Keep both rounded projections and share their result across queries.
+            value = self.to_v(context.values)
+            return self.to_out(value).expand(-1, hidden.shape[1], -1)
+        if isinstance(context, (CompactedText, ProjectedText)):
+            # Normalize before transposing. CuTe preserves query strides so
+            # flattening heads for the output projection remains a view.
+            reused = isinstance(context, ProjectedText)
+            v = self._heads(context.value if reused else self.to_v(context.values))
+            q = self.q_norm(self.to_q(hidden).unflatten(-1, (-1, HEAD_DIM))).to(v.dtype)
+            key = context.key if reused else self.to_k(context.values)
+            k = self.k_norm(key.unflatten(-1, (-1, HEAD_DIM))).to(v.dtype)
+            output = F.scaled_dot_product_attention(
+                q.transpose(1, 2), k.transpose(1, 2), v, attn_mask=context.mask, scale=HEAD_DIM**-0.5
+            )
+            return self.to_out(output.transpose(1, 2).flatten(2))
         if isinstance(context, PackedText):
             q, k, v = self._project(hidden, context.values, None, None, None, False)
             return self.to_out(attend_packed_text(q, k, v, context.offsets))
@@ -478,6 +505,34 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin, PeftAdapterMixin):
             delta = type(self)(**config, width_multiplier=2)
         set_base_shapes(self, base, delta=delta, rescale_params=rescale_params)
 
+    def _can_compact_text(self, hidden):
+        if (
+            torch.compiler.is_compiling()
+            or hidden.shape[0] != 32
+            or self.local_width != 384
+            or self.width != 1536
+            or not 768 <= hidden.shape[1] <= 16896
+        ):
+            return False
+        # Keep the existing invocation order and input shapes for adapters
+        # and hooks. Recheck outside the regionally compiled blocks.
+        for stage in (self.encoder, self.coarse, self.decoder):
+            for block in stage:
+                if not isinstance(block, HDiTPlusBlock):
+                    return False
+                layer = block.text_attention
+                if layer is None:
+                    continue
+                if not mps_block.plain_module(layer, HDiTPlusAttention):
+                    return False
+                for projection in (layer.to_q, layer.to_k, layer.to_v, layer.to_out):
+                    if not mps_block.plain_module(projection, nn.Linear):
+                        return False
+                for norm in (layer.q_norm, layer.k_norm):
+                    if not mps_block.plain_module(norm, nn.RMSNorm):
+                        return False
+        return True
+
     def _context(self, hidden, siglip, siglip_mask, umt5, umt5_mask):
         if mps.fp32_inference(hidden) and not self.config.deep_cross_attention:
             packed = mps_window.project_context(self, hidden, siglip, siglip_mask, umt5, umt5_mask)
@@ -495,7 +550,10 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin, PeftAdapterMixin):
                 masks.append(mask.to(device=hidden.device, dtype=torch.bool))
                 streams.append(projected.masked_fill(~masks[-1][..., None], 0))
         if not streams:
-            return self.null_text.to(hidden).expand(hidden.shape[0], 1, -1), None
+            null = self.null_text.to(hidden).expand(hidden.shape[0], 1, -1)
+            if not torch.is_grad_enabled() and use_packed_text(hidden) and self._can_compact_text(hidden):
+                return NullText(null), None
+            return null, None
         context = torch.cat(streams, dim=1)
         mask = torch.cat(masks, dim=1)
         empty = ~mask.any(dim=1, keepdim=True)
@@ -503,6 +561,10 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin, PeftAdapterMixin):
         context = torch.cat((first, context[:, 1:]), dim=1)
         mask = torch.cat((mask[:, :1] | empty, mask[:, 1:]), dim=1)
         if use_packed_text(hidden):
+            # The H100 text kernel consumes a per-image key mask. Keep real
+            # keys together across both streams and reuse it in every block.
+            if context.shape[1] == 768 and self._can_compact_text(hidden):
+                return CompactedText(*compact_text_context(context, mask)), None
             return pack_text(context, mask), None
         return context, mask[:, None, None, :]
 
@@ -521,11 +583,41 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin, PeftAdapterMixin):
         for expert in getattr(self, "experts", ()):
             expert.set_gradient_checkpointing_segment_stride(stride)
 
+    def _coarse_text(self, context, loops):
+        # Share only within this no-grad model call. Never retain weights or
+        # prompt tensors on the model or across checkpoint recomputation.
+        if (
+            torch.is_grad_enabled()
+            or loops != 2
+            or not isinstance(context, CompactedText)
+            or len(self.coarse) != 16
+            or self.config.deep_cross_attention
+        ):
+            return context
+        for block in self.coarse:
+            if not mps_block.plain_module(block, HDiTPlusBlock) or block.text_attention is None:
+                return context
+            for projection in (block.text_attention.to_k, block.text_attention.to_v):
+                weight = projection.weight
+                if (
+                    type(weight) is not nn.Parameter
+                    or weight.device != context.values.device
+                    or weight.dtype != context.values.dtype
+                    or weight.shape != (projection.out_features, projection.in_features)
+                ):
+                    return context
+        layers = []
+        for block in self.coarse:
+            layer = block.text_attention
+            layers.append(ProjectedText(layer.to_k(context.values), layer.to_v(context.values), context.mask))
+        return CoarseText(tuple(layers))
+
     def _stage(self, blocks, hidden, time, rotary, grid, context, mask, states=None, exclusive=False):
         history = (hidden,) if self.config.deep_cross_attention else ()
 
         def run_block(index, block, previous, *history):
-            hidden = block(previous, time, rotary, grid, context, mask, history, exclusive)
+            text = context.layers[index] if isinstance(context, CoarseText) else context
+            hidden = block(previous, time, rotary, grid, text, mask, history, exclusive)
             if states is not None:
                 states[f"layer_{index}"] = hidden
             if history and index + 1 < len(blocks):
@@ -676,6 +768,7 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin, PeftAdapterMixin):
         coarse_rotary = _rotary(*coarse_grid, image.device)
         predictions = []
         exclusive = self.config.coarse_loops > 1 or loops > 1
+        coarse_text = self._coarse_text(context, loops)
         for iteration in range(loops):
             final = iteration == loops - 1
             # Earlier loops feed the final pass and must run to completion.
@@ -686,7 +779,7 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin, PeftAdapterMixin):
                 coarse_time,
                 coarse_rotary,
                 coarse_grid,
-                context,
+                coarse_text,
                 mask,
                 states=hidden_states_buffer if final else None,
                 exclusive=exclusive,

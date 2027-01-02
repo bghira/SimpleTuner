@@ -208,6 +208,7 @@ class Attention:
         self.sm103_rows = sm103_rows
         self.reload_center = reload_center
         self.stage_statistics = stage_statistics
+        self.key_padding = False
         self.copy_cache_global = copy_cache_global
         self.paired_scores = paired_scores
         self.wide_row_copies = wide_row_copies or forward_overlap
@@ -792,7 +793,13 @@ class Attention:
                         # makes P and dS zero even when the scale is zero.
                         shared_statistics[field, tid] = cutlass.Float32.inf
                     else:
-                        shared_statistics[field, tid] = cutlass.Float32(0.0)
+                        # TMA zero-fills missing queries. Preserve zero probabilities
+                        # and derivatives on their columns for every finite scale.
+                        shared_statistics[field, tid] = (
+                            cutlass.Float32.inf
+                            if cutlass.const_expr(self.key_padding and field == 1)
+                            else cutlass.Float32(0.0)
+                        )
             cute.arch.cp_async_commit_group()
         coords = thread.partition_C(cute.make_identity_tensor((self.rows, self.columns)))
         if cutlass.const_expr(precomputed is not None):
@@ -1278,6 +1285,14 @@ class Attention:
         return tensor
 
     @cute.jit
+    def hide_columns(self, values, coords, mask, batch, key, full, hidden):
+        if not full:
+            for c in cutlass.range_constexpr(cute.size(coords.shape[1])):
+                if not mask[batch, 0, 0, key + coords[0, c][1]]:
+                    for r in cutlass.range_constexpr(cute.size(coords.shape[0])):
+                        values[r, c] = hidden
+
+    @cute.jit
     def online_softmax(
         self, scores, coordinates, accum, maxima, sums, mask, location, full, magnitude, sign, normalizer_carry=None
     ):
@@ -1285,6 +1300,8 @@ class Attention:
         rc, av = row_view(coordinates), row_view(accum)
         scores.store(scores.load() * sign)
         sv = row_view(scores)
+        if cutlass.const_expr(self.key_padding):
+            self.hide_columns(sv, rc, mask, batch, key, full, -cutlass.Float32.inf)
         for r in cutlass.range_constexpr(cute.size(rc.shape[0])):
             if cutlass.const_expr(self.forward_overlap or self.image_tail):
                 # Full key tiles cannot mask published query rows. Padded
@@ -1394,7 +1411,11 @@ class Attention:
         if cutlass.const_expr(self.causal):
             if not full:
                 valid = valid and col <= row
-        if cutlass.const_expr(self.masked):
+        if cutlass.const_expr(self.key_padding and self.masked):
+            # Mask whole columns before the forward maximum and after dS.
+            # Unpublished rows of a partial query tile are independent.
+            valid = True
+        elif cutlass.const_expr(self.masked):
             if valid and not full:
                 if cutlass.const_expr(mask.element_type is cutlass.Int32):
                     word = mask[batch, head, row, col // 32]
@@ -1405,6 +1426,10 @@ class Attention:
 
     @cute.jit
     def block_visibility(self, blocks, batch, head, query, key, rows: cutlass.Constexpr, columns: cutlass.Constexpr):
+        if cutlass.const_expr(self.key_padding and self.masked):
+            live, complete = blocks
+            bit = cutlass.Int32(1) << (key // 64)
+            return (live & bit) != 0, (complete & bit) != 0
         state = cutlass.Int32(2)
         if cutlass.const_expr(self.masked):
             state = blocks[batch, head, query // 64, key // 64]
@@ -1497,6 +1522,16 @@ class Attention:
         kvhead = head // (q.shape[1] // k.shape[1])
         start = tile * self.grid_rows
         group_start = start
+        if cutlass.const_expr(self.key_padding and self.masked):
+            # Forward and dQ reuse the same 12 tile states for prefetch and
+            # computation. Keep one inactive iteration for an empty prompt
+            # so the initial barrier arrival still has a matching wait.
+            state = cutlass.Int32(0)
+            if lane < 768 // 64:
+                state = blocks[batch, 0, 0, lane]
+            live = cute.arch.vote_ballot_sync(state != 0)
+            last_live = cutlass.max(1, 32 - cutlass.Int32(cute.arch.clz(live)))
+            blocks = (live, cute.arch.vote_ballot_sync(state == 2))
         if cutlass.const_expr(self.grid_rows > self.rows):
             start += (tid // 128) * self.rows
         offset = width * self.width
@@ -1619,6 +1654,8 @@ class Attention:
                 normalizer_carry = cute.make_rmem_tensor(sums.shape, cutlass.Float32)
                 normalizer_carry.fill(0.0)
             first, count, traversal_bounds = self.traversal(start, k.shape[2])
+            if cutlass.const_expr(self.key_padding and self.masked):
+                count = last_live
             if cutlass.const_expr(self.pipelined):
                 self.issue_pair(right_stages, other_stages, batch, kvhead, 0, 0, start, tid, tma_args, barrier, blocks)
             if cutlass.const_expr(self.forward_overlap):
@@ -1846,6 +1883,8 @@ class Attention:
                     row_max[r] = maximum[batch, head, qr]
                     row_logsum[r] = logsum[batch, head, qr]
             first, count, traversal_bounds = self.traversal(start, k.shape[2])
+            if cutlass.const_expr(self.key_padding and self.masked):
+                count = last_live
             for phase in cutlass.range_constexpr(1 if self.centered else 2):
                 if cutlass.const_expr(self.pipelined):
                     self.issue_pair(
@@ -2006,6 +2045,8 @@ class Attention:
                             else:
                                 self.product(scores, right, offset, mma, thread, tid, accum)
                             if cutlass.const_expr(self.centered):
+                                if cutlass.const_expr(self.key_padding):
+                                    self.hide_columns(sv, rc, mask, batch, block * self.columns, full, cutlass.Float32(0.0))
                                 rounded_scores = cute.make_fragment_like(scores, q.element_type)
                                 packed_half_conversion(scores, rounded_scores)
                                 rounded_view = row_view(rounded_scores)
@@ -2127,6 +2168,11 @@ class Attention:
             for h in range(group):
                 head = kvhead * group + h
                 first, stop, traversal_bounds = self.traversal(start, q.shape[2])
+                if cutlass.const_expr(self.key_padding):
+                    # All query tiles share this decision, including the
+                    # initial TMA issue. An empty owner still writes zeros.
+                    if blocks[batch, 0, 0, start // 64] == 0:
+                        stop = cutlass.Int32(0)
                 count = stop - first
                 if cutlass.const_expr(self.pipelined):
                     if first < stop:
@@ -2352,6 +2398,13 @@ class Attention:
                         accum[component] += accum_key_low[component] * cutlass.Float32(0.0009765625)
                     else:
                         accum[component] += accum_key_low[component]
+            if cutlass.const_expr(self.key_padding):
+                coords = thread.partition_C(cute.make_identity_tensor((self.rows, self.product_width)))
+                rows, keys, values = row_view(coords), row_view(accum), row_view(accv)
+                for r in cutlass.range_constexpr(cute.size(rows.shape[0])):
+                    if not mask[batch, 0, 0, start + rows[r, 0][0]]:
+                        keys[r, None].fill(0.0)
+                        values[r, None].fill(0.0)
             self.store_result(accum, dk, left, batch, kvhead, start, offset, thread, tid, scale)
             if cutlass.const_expr(self.compensated_values):
                 if cutlass.const_expr(self.scaled_value_residual and q.element_type == cutlass.Float16):
@@ -3153,6 +3206,11 @@ def _compile_kernel(
         from .short_forward import AdaptiveShortForward
 
         program = AdaptiveShortForward(program, layouts[0][1][-1], causal, vector, layouts[0][1][0] * layouts[0][1][1])
+    if capability == (9, 0) and masked:
+        from . import h100_text
+
+        if h100_text.eligible(device, mode, causal, layouts, configuration, kv_configuration, vector, base_vector):
+            program = TextTiles(program, h100_text.text_tiles(program, mode), layouts[0][1][1])
     with torch.cuda.device(device):
         return cute.compile(
             program,
@@ -3174,6 +3232,23 @@ def centered_backward(q):
         (12, 0),
         (12, 1),
     )
+
+
+class TextTiles:
+    """Recheck both dynamic sequence lengths on every launch."""
+
+    def __init__(self, fallback, text, heads):
+        self.fallback, self.text = fallback, text
+        self.factor = 4 if heads == 6 else 1
+
+    @cute.jit
+    def __call__(
+        self, q, k, v, mask, out, maximum, logsum, dout, delta, dq, dk, dv, blocks, base, scale, stream: cuda.CUstream
+    ):
+        if k.shape[2] == 768 and q.shape[2] >= 192 * self.factor and q.shape[2] <= 4224 * self.factor:
+            self.text(q, k, v, mask, out, maximum, logsum, dout, delta, dq, dk, dv, blocks, base, scale, stream)
+        else:
+            self.fallback(q, k, v, mask, out, maximum, logsum, dout, delta, dq, dk, dv, blocks, base, scale, stream)
 
 
 class PackMask:

@@ -20,6 +20,25 @@ def use_packed_text(hidden):
     )
 
 
+class NullText(NamedTuple):
+    values: torch.Tensor
+
+
+class CompactedText(NamedTuple):
+    values: torch.Tensor
+    mask: torch.Tensor
+
+
+class ProjectedText(NamedTuple):
+    key: torch.Tensor
+    value: torch.Tensor
+    mask: torch.Tensor
+
+
+class CoarseText(NamedTuple):
+    layers: tuple[ProjectedText, ...]
+
+
 class PackedText(NamedTuple):
     values: torch.Tensor
     offsets: torch.Tensor
