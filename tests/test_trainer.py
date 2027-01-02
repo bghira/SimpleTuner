@@ -3022,37 +3022,23 @@ class TestTrainer(unittest.TestCase):
         return_value=Mock(),
     )
     @patch("simpletuner.helpers.training.trainer.logger")
-    @patch(
-        "simpletuner.helpers.training.trainer.os.path.basename",
-        return_value="checkpoint-100",
-    )
-    @patch(
-        "simpletuner.helpers.training.trainer.os.listdir",
-        return_value=["checkpoint-100", "checkpoint-200"],
-    )
-    @patch(
-        "simpletuner.helpers.training.trainer.os.path.join",
-        side_effect=lambda *args: "/".join(args),
-    )
-    @patch("simpletuner.helpers.training.trainer.os.path.exists", return_value=True)
     @patch("simpletuner.helpers.training.trainer.Accelerator")
     @patch("simpletuner.helpers.training.state_tracker.StateTracker")
     def test_init_resume_checkpoint(
         self,
         mock_state_tracker,
         mock_accelerator_class,
-        mock_path_exists,
-        mock_path_join,
-        mock_os_listdir,
-        mock_path_basename,
         mock_logger,
         mock_parse_args,
         mock_misc_init,
     ):
+        output_dir = self.enterContext(tempfile.TemporaryDirectory())
+        for name in ("checkpoint-100", "checkpoint-200", "checkpoint-notes"):
+            Path(output_dir, name).mkdir()
         trainer = Trainer()
         trainer.model = Mock()
         trainer.config = Mock(
-            output_dir="/path/to/output",
+            output_dir=output_dir,
             resume_from_checkpoint="latest",
             total_steps_remaining_at_start=100,
             global_resume_step=1,
@@ -3082,7 +3068,7 @@ class TestTrainer(unittest.TestCase):
             ):
                 trainer.init_resume_checkpoint(lr_scheduler=lr_scheduler)
                 mock_logger.info.assert_called()
-                trainer.accelerator.load_state.assert_called_with("/path/to/output/checkpoint-200")
+                trainer.accelerator.load_state.assert_called_with(os.path.join(output_dir, "checkpoint-200"))
 
     def test_publish_final_artifacts_uploads_output_directory(self):
         trainer = object.__new__(Trainer)
