@@ -1315,6 +1315,145 @@ class HDiTPlusTests(unittest.TestCase):
                         else:
                             self.assertEqual(value.count_nonzero().item(), 0, name)
 
+    def test_twinflow_samples_full_short_and_arbitrary_intervals_before_interpolation(self):
+        family = object.__new__(HDiTPlus)
+        family.config = SimpleNamespace(flow_sigmoid_scale=1.0, flow_schedule_shift=1.0, twinflow_enabled=True)
+        family.model = None
+        family.accelerator = Accelerator(cpu=True)
+        family.noise_schedule = None
+        batch = {"latents": torch.zeros(30, 3, 8, 8), "input_noise": torch.ones(30, 3, 8, 8)}
+        batch["noise"] = batch["input_noise"]
+        with (
+            torch.random.fork_rng(devices=[]),
+            patch.object(family, "_get_dataset_timestep_sampling_offset", return_value=0),
+        ):
+            torch.manual_seed(12)
+            t = family.sample_default_flow_sigmas(batch, {})
+        batch.update(sigmas=t, timesteps=1000 * t)
+        family._prepare_flow_noisy_latents(batch)
+        family._twinflow_store_rng = False
+        family._prepare_twinflow_metadata(batch)
+        r = batch["twinflow_tt"]
+        self.assertEqual(r.shape, (30, 1, 1, 1))
+        self.assertTrue((r >= 0).all() and (r < batch["sigmas"]).all())
+        torch.testing.assert_close(batch["noisy_latents"], batch["sigmas"].expand_as(batch["latents"]))
+        self.assertEqual((t == 1).sum(), 10)
+        self.assertEqual((r == 0).sum(), 10)
+        self.assertGreaterEqual((r >= batch["sigmas"] * 0.95).sum(), 10)
+
+    @torch.no_grad()
+    def test_twinflow_upgrade_preserves_base_then_roundtrips_learned_endpoint(self):
+        rgb = torch.randn(2, 3, 32, 48)
+        t, r = torch.tensor([0.8, 0.6]), torch.tensor([0.3, 0.0])
+        with patch("simpletuner.helpers.models.hdit_plus.transformer.neighborhood_attention", reference_neighborhood):
+            model = HDiTPlusTransformer2DModel(width_multiplier=1, local_depth=1, coarse_depth=2)
+            model.rgb_out.weight.normal_(std=0.01)
+            original = model(rgb, t)
+            model.enable_flowmap_time_conditioning(residual=True)
+            torch.testing.assert_close(model(rgb, t, r_timestep=r), original, atol=0, rtol=0)
+            self.assertTrue(all(hasattr(p, "infshape") for p in model.delta_time_embed.parameters()))
+            model.delta_time_embed.linear_2.weight.normal_(std=0.01)
+            expected = model(rgb, t, r_timestep=r)
+            self.assertFalse(torch.allclose(model(rgb, t, r_timestep=t), expected))
+            with tempfile.TemporaryDirectory() as folder:
+                model.save_pretrained(folder)
+                restored = HDiTPlusTransformer2DModel.from_pretrained(folder)
+                self.assertTrue(restored.config.residual_time_embedding)
+                self.assertEqual(list(model.state_dict()), list(restored.state_dict()))
+                torch.testing.assert_close(restored(rgb, t, r_timestep=r), expected)
+
+    def test_twinflow_rgb_teacher_guidance_and_four_step_validation(self):
+        from simpletuner.helpers.training.custom_schedule import TwinFlowScheduler
+        from simpletuner.helpers.training.validation import Validation
+
+        family = HDiTPlus(
+            SimpleNamespace(
+                pretrained_model_name_or_path=None,
+                pretrained_vae_model_name_or_path=None,
+                vae_path=None,
+                model_flavour="256px",
+                model_type="full",
+                flow_schedule_shift=3.0,
+                weight_dtype=torch.float32,
+                controlnet=False,
+                twinflow_enabled=True,
+                twinflow_target_step_count=4,
+                use_ema=True,
+                ema_device="cpu",
+                ema_cpu_only=True,
+            ),
+            Accelerator(cpu=True),
+        )
+        model = family.model = HDiTPlusTransformer2DModel(
+            width_multiplier=1, local_depth=1, coarse_depth=2, coarse_loops=2, pixel_size=4
+        )
+        family.post_model_load_setup()
+        with torch.no_grad():
+            model.rgb_out.weight.normal_(std=0.01)
+        family.ema_model = EMAModel(family.config, family.accelerator, model.parameters())
+        with torch.no_grad():
+            model.patch_in.weight.add_(0.05)
+        original = model.patch_in.weight.detach().clone()
+        rgb = torch.randn(2, 3, 32, 48)
+        noise = torch.randn_like(rgb)
+        sigma = torch.tensor([0.75, 0.01])
+        batch = dict(
+            latents=rgb,
+            noise=noise,
+            noisy_latents=torch.lerp(rgb, noise, sigma[:, None, None, None]),
+            sigmas=sigma,
+            timesteps=sigma * 1000,
+            pixel_size=torch.tensor([1, 4]),
+            text_encoder_output=dict(zip(TEXT_FIELDS, self.conditioning(2), strict=True)),
+        )
+        family._prepare_twinflow_metadata(batch)
+        batch = family.prepare_batch_conditions(batch, {})
+        cond, uncond = family._twinflow_cfg_batches(batch)
+        self.assertIs(cond["pixel_size"], uncond["pixel_size"])
+        self.assertTrue(any(x is not None for x in cond["hdit_conditioning"]))
+        self.assertEqual(uncond["hdit_conditioning"], (None,) * 4)
+        torch.testing.assert_close(family._twinflow_velocity_target(batch)[1], (noise - rgb)[1] * 0.2)
+        with patch("simpletuner.helpers.models.hdit_plus.transformer.neighborhood_attention", reference_neighborhood):
+            with patch.object(model, "forward", wraps=model.forward) as forward:
+                out = family.model_predict(batch)
+                loss, logs = family.loss_with_logs(batch, out)
+                loss, _ = family.auxiliary_loss(out, batch, loss)
+                self.assertEqual(forward.call_count, 5)
+                self.assertTrue(all(call.kwargs["pixel_size"] is batch["pixel_size"] for call in forward.call_args_list))
+                student, cond, uncond, first, last = forward.call_args_list
+                end = batch["twinflow_tt"].flatten()
+                torch.testing.assert_close(student.kwargs["r_timestep"], end)
+                for call in (cond, uncond):
+                    torch.testing.assert_close(call.kwargs["r_timestep"], sigma)
+                torch.testing.assert_close(first.kwargs["r_timestep"], last.args[1])
+                torch.testing.assert_close(last.kwargs["r_timestep"], end)
+            for key in ("twinflow_base", "twinflow_realvel", "hdit_grid_loss"):
+                self.assertGreater(logs[key], 0)
+            torch.testing.assert_close(
+                loss.detach(), logs["twinflow_base"] + logs["hdit_grid_loss"] + logs["hdit_intermediate_loss"]
+            )
+            torch.testing.assert_close(model.patch_in.weight, original)
+            loss.backward()
+            self.assertTrue(torch.isfinite(model.patch_in.weight.grad).all())
+            gradient = model.delta_time_embed.linear_2.weight.grad
+            self.assertTrue(torch.isfinite(gradient).all())
+            self.assertGreater(gradient.abs().sum(), 0)
+            for steps, stochastic in ((4, 0.0), (2, 1.0)):
+                family.config.twinflow_target_step_count = steps
+                scheduler = Validation.setup_scheduler(SimpleNamespace(config=family.config, model=family, distiller=None))
+                self.assertIsInstance(scheduler, TwinFlowScheduler)
+                self.assertEqual(scheduler.stochast_ratio, stochastic)
+                pipe = HDiTPlusPipeline(model.eval(), scheduler)
+                pipe.set_progress_bar_config(disable=True)
+                with patch.object(model, "forward", wraps=model.forward) as forward:
+                    sample = pipe(
+                        height=32, width=48, num_inference_steps=steps, guidance_scale=0, pixel_size=4, output_type="latent"
+                    ).images
+                self.assertTrue(torch.isfinite(sample).all())
+                endpoints = torch.cat([call.kwargs["r_timestep"] for call in forward.call_args_list])
+                expected = torch.zeros(steps) if stochastic else pipe.scheduler.sigmas[1:]
+                torch.testing.assert_close(endpoints, expected)
+
     def test_self_flow_grid_centers_rgb_across_noise_patches(self):
         image = torch.randn(3, 3, 32, 48)
         scale = torch.rand(3, 1, 4, 6).clamp_min(0.05).repeat_interleave(8, 2).repeat_interleave(8, 3)

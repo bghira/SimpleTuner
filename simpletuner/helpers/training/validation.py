@@ -2921,13 +2921,15 @@ class Validation:
             self.model.PREDICTION_TYPE.is_flow_prediction or getattr(self.model, "_twinflow_diffusion_bridge", False)
         ):
             twinflow_steps = int(getattr(self.config, "twinflow_target_step_count", 1) or 1)
+            # Interval models use deterministic any-step jumps beyond the 1–2 step clean-target sampler.
+            any_step = getattr(self.model, "TWINFLOW_INTERVAL_CONDITIONING", False) and twinflow_steps > 2
             scheduler = TwinFlowScheduler(
                 num_train_timesteps=1000,
                 prediction_type="flow_matching",
                 shift=getattr(self.config, "flow_schedule_shift", 1.0) or 1.0,
-                stochast_ratio=1.0,  # Full stochasticity as in TwinFlow paper
+                stochast_ratio=0.0 if any_step else 1.0,
             )
-            if self.model.pipeline is not None:
+            if getattr(self.model, "pipeline", None) is not None:
                 self.model.pipeline.scheduler = scheduler
             logger.info(f"TwinFlow validation using UCGM scheduler for {twinflow_steps}-step generation")
             return scheduler

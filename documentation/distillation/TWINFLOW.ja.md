@@ -6,7 +6,7 @@ SimpleTuner における TwinFlow:
 * 対応する flow matching モデルを使用します。SimpleTuner 5.2.0 では Diff2Flow ブリッジと敵対学習ブランチは内部機能で、トレーナーの設定からは有効にできません。
 * 既定では EMA 教師。教師/CFG パスの前後で RNG のキャプチャ/復元が **常に有効** で、参照 TwinFlow 実行に合わせます。
 * 負時間の意味を扱う符号埋め込みは Transformer に配線済みですが、`twinflow_enabled` が true のときのみ使用されます。フラグなしの HF 設定は挙動が変わりません。
-* トレーナーは RCGM と実速度の損失を使用します。少ステップ生成ではガイダンスを `0.0` にします。
+* HDiT+ は RCGM で各区間の平均速度を学習し、瞬時速度の誤差を `twinflow_realvel` に記録します。他のモデルでは実速度の損失も最適化します。
 * W&B ログでは TwinFlow の軌跡散布図（理論は未検証）をデバッグ目的で出力できます。
 
 ---
@@ -53,8 +53,8 @@ arXiv:2512.05150（PDF テキスト）より:
 
 ## 主なオプション
 
-* `twinflow_enabled`: RCGM 補助損失を有効化。`distillation_method` は空にし、scheduled sampling は無効にします。設定にない場合は既定で `false`。
-* `twinflow_target_step_count`（推奨 1〜4）: 学習の指標で、検証/推論にも再利用。CFG は組み込み済みのためガイダンスは `0.0` に固定されます。
+* `twinflow_enabled=true` で RCGM を有効にします。`distillation_method` は未設定にし、スケジュールサンプリングは無効にします。
+* `twinflow_target_step_count` は検証のステップ数（通常 1〜4）を指定します。学習ではさまざまな区間をサンプリングし、検証ではガイダンスを `0.0` にします。
 * `use_ema: true` を指定すると、TwinFlow は EMA の重みを教師として使用します。
 * RNG キャプチャ/復元: 参照 TwinFlow 実装に合わせるため常時有効。無効化スイッチはありません。
 * 符号埋め込み: `twinflow_enabled` が true のとき、`timestep_sign` をサポートする Transformer に `twinflow_time_sign` を渡します。false の場合は追加埋め込みを使いません。
@@ -64,7 +64,7 @@ arXiv:2512.05150（PDF テキスト）より:
 ## 学習 & 検証フロー
 
 1. 通常の flow matching と同じようにトレーニングします。`use_ema` を有効にし、Scheduled Sampling と蒸留は無効にします。
-2. 検証では **TwinFlow/UCGM スケジューラ** に自動で切り替わり、`twinflow_target_step_count` ステップ、`guidance_scale=0.0` を使用します。
+2. 検証では **TwinFlow/UCGM スケジューラ** に自動で切り替わり、`twinflow_target_step_count` ステップ、`guidance_scale=0.0` を使用します。 HDiT+ の検証が 1〜2 ステップの場合はきれいな画像を予測し、次のステップ用にノイズを加えます。3 ステップ以上では次の終点を直接予測します。エクスポートしたパイプラインの `TwinFlowScheduler` に `stochast_ratio=0.0` を設定すると、この決定論的な動作を再現できます。
 3. エクスポートしたパイプラインでは、スケジューラを手動で付与します:
 
 ```python
@@ -87,4 +87,4 @@ result = pipe(prompt="A cinematic portrait, 35mm", guidance_scale=0.0, num_infer
 ## トラブルシューティング
 
 * 1 ステップで結果が良くない場合は、`twinflow_target_step_count` を 2〜4 にしてガイダンス `0.0` で試してください。
-* **Teacher/Student の乖離**: RNG は常に揃えているため、乖離は確率差ではなくモデル不一致によるものです。Transformer が `timestep_sign` を持たない場合は `twinflow_enabled` をオフにするか、モデル側の対応を追加してから有効化してください。
+* HDiT+ は正の時間を使うため `timestep_sign` は不要です。Transformer の重みから全体の学習を始めてください。追加した終点時刻の埋め込みは初期状態でゼロを出力します。この埋め込みを含まないチェックポイントではオプティマイザと EMA のパラメータ構成が異なります。

@@ -53,6 +53,7 @@ class HDiTPlus(ImageModelFoundation):
     USES_DYNAMIC_SHIFT = False
     XM_SUPPORTS_SCHEDULED_SAMPLING = True
     XM_SEQUENCE_LIST_KEYS = frozenset({"hdit_conditioning", "intermediate_predictions"})
+    TWINFLOW_INTERVAL_CONDITIONING = True
     REGIONAL_COMPILE_REPEATED_BLOCKS = True
     DEFAULT_MODEL_FLAVOUR = "64px-all-blocks"
     HUGGINGFACE_PATHS = {
@@ -131,8 +132,8 @@ class HDiTPlus(ImageModelFoundation):
             raise ValueError("HDiT+ uses full-denoiser training with frozen text encoders.")
         if getattr(self.config, "nextlat_enabled", False):
             raise ValueError("NextLat is unsupported for HDiT+ bidirectional image patches.")
-        if getattr(self.config, "twinflow_enabled", False):
-            raise ValueError("The HDiT+ prototype uses the standard RGB flow objective.")
+        if getattr(self.config, "twinflow_enabled", False) and getattr(self.config, "twinflow_adversarial_enabled", False):
+            raise ValueError("HDiT+ supports positive-time TwinFlow only.")
         if getattr(self.config, "crepa_enabled", False) and not getattr(self.config, "irepa_enabled", False):
             raise ValueError("Select iREPA for HDiT+ external representation alignment.")
 
@@ -182,7 +183,19 @@ class HDiTPlus(ImageModelFoundation):
         if extra := cfg.get("near_clean_probability", 0):
             near = torch.rand_like(sigmas) * cfg["expert_sigma_boundaries"][0]
             sigmas = torch.where(torch.rand_like(sigmas) < extra, near, sigmas)
+        if self._twinflow_active() and "twinflow_tt" not in batch:
+            sigmas, batch["twinflow_tt"] = self._twinflow_intervals(sigmas)
         return sigmas
+
+    @staticmethod
+    def _twinflow_intervals(sigmas):
+        # Stratify the positive-time RCGM tasks, rotating the remainder for small batches.
+        t = sigmas.float()
+        mode = (torch.randperm(len(t), device=t.device) + torch.randint(3, (), device=t.device)) % 3
+        t = torch.where(mode == 0, 1.0, t)
+        span = torch.rand_like(t)
+        r = t * (1 - torch.where(mode == 1, 0.05 * span, span))
+        return t, torch.where(mode == 0, 0.0, r)
 
     def group_anyflow_intervals(self, t, r, *, shift, layout, step):
         if self._expert_routing != "fixed":
@@ -283,6 +296,13 @@ class HDiTPlus(ImageModelFoundation):
             self.model.to(device=self.accelerator.device, dtype=self.config.weight_dtype)
         self.apply_gradient_checkpointing_settings()
         self.post_model_load_setup()
+
+    def post_model_load_setup(self):
+        if self._twinflow_active():
+            component = self.get_trained_component()
+            if component.config.deltatime_type is None:
+                component.enable_flowmap_time_conditioning(residual=True)
+        super().post_model_load_setup()
 
     def supports_crepa_self_flow(self):
         return not self._expert_config.get("expert_sigma_boundaries")
@@ -427,9 +447,17 @@ class HDiTPlus(ImageModelFoundation):
     def get_prediction_target(self, prepared_batch):
         if prepared_batch.get("target") is not None:
             return super().get_prediction_target(prepared_batch)
+        return self._twinflow_velocity_target(prepared_batch)
+
+    def _twinflow_velocity_target(self, prepared_batch):
+        # Match the RGB head's velocity denominator near clean images.
         return self.MODEL_CLASS.velocity(
             prepared_batch["noisy_latents"], prepared_batch["latents"], prepared_batch["sigmas"]
         )
+
+    def _twinflow_cfg_batches(self, prepared_batch):
+        # An empty pair of streams selects the same null token as full caption dropout.
+        return [prepared_batch, dict(prepared_batch, hdit_conditioning=(None,) * 4)]
 
     def _crepa_capture_layers(self, crepa):
         if getattr(self.config, "distillation_method", None):
@@ -460,7 +488,9 @@ class HDiTPlus(ImageModelFoundation):
         if prepared_batch.get("is_unconditional_pass"):
             text = prepared_batch["text_encoder_output"]
             conditioning = tuple(text[key] for key in TEXT_FIELDS)
-        if self.FLOWMAP_R_TIMESTEP_BATCH_KEY in prepared_batch:
+        if "twinflow_tt" in prepared_batch:
+            router_kwargs["r_timestep"] = prepared_batch["twinflow_tt"].reshape(len(image)).float()
+        elif self.FLOWMAP_R_TIMESTEP_BATCH_KEY in prepared_batch:
             # HDiT+ consumes normalized sigmas, whereas the trainer stores scheduler timesteps.
             router_kwargs["r_timestep"] = prepared_batch[self.FLOWMAP_R_TIMESTEP_BATCH_KEY].float() / 1000
             component = self.get_trained_component()
@@ -509,7 +539,26 @@ class HDiTPlus(ImageModelFoundation):
         return output
 
     def loss_with_logs(self, prepared_batch, model_output, apply_conditioning_mask=True):
-        loss, logs = super().loss_with_logs(prepared_batch, model_output, apply_conditioning_mask)
+        interval = self._twinflow_active()
+        if interval:
+            prediction, t, velocity, target = self._twinflow_targets(
+                prepared_batch, model_output["model_prediction"], self._twinflow_settings()
+            )
+            # Long jumps predict an interval average. Regressing that output
+            # to an instantaneous velocity as well gives contradictory gradients.
+            duration = t - prepared_batch["twinflow_tt"]
+            weight = 1 + torch.tan((1 - duration) * (math.pi / 2.5))
+
+            def interval_loss(pred):
+                return ((pred.float() - target).square() * weight).mean()
+
+            loss = interval_loss(prediction)
+            logs = {
+                "twinflow_base": loss.detach(),
+                "twinflow_realvel": (prediction.detach().float() - velocity).square().mean(),
+            }
+        else:
+            loss, logs = super().loss_with_logs(prepared_batch, model_output, apply_conditioning_mask)
         grid = model_output.get("hdit_spatial_grid_loss")
         if "hdit_grid_variance" in model_output:
             scale = self.MODEL_CLASS.velocity_scale(prepared_batch["sigmas"]).flatten()
@@ -529,7 +578,11 @@ class HDiTPlus(ImageModelFoundation):
             # Only the final exit has a matching clean reference for ReflexFlow.
             exit_batch = dict(prepared_batch, _reflexflow_mask=None)
             losses = [
-                self.loss(exit_batch, {"model_prediction": prediction}, apply_conditioning_mask)
+                (
+                    interval_loss(prediction)
+                    if interval
+                    else self.loss(exit_batch, {"model_prediction": prediction}, apply_conditioning_mask)
+                )
                 for prediction in intermediate
             ]
             early_loss = torch.stack(losses).mean()
