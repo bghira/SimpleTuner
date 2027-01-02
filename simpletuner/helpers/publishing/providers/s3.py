@@ -154,6 +154,35 @@ class S3PublishingProvider(PublishingProvider):
         else:
             self._client.upload_file(str(path), self.bucket, key)
 
+    def published_checkpoint_uri(self, path: Path, base_uri: str, step: int) -> str:
+        """Confirm the managed upload from this save before reporting it to the orchestrator."""
+        prefix = self.checkpoint_key(path.name)
+        uri = f"{base_uri}/checkpoint-{step}"
+        result = self._last_result
+        if (
+            not self.config.get("managed_credentials")
+            or not self.config.get("checkpoints")
+            or result is None
+            or result.metadata.get("artifact_stage") != "checkpoint"
+            or result.artifact_path != path
+            or result.uri != self._build_uri(prefix)
+            or uri != f"s3://{self.bucket}/{prefix}"
+        ):
+            raise ValueError("The requested managed checkpoint was not published by this save.")
+
+        manifest = self.checkpoint_manifest(prefix, CHECKPOINT_MANIFEST_FILENAME)
+        if manifest != (path / CHECKPOINT_MANIFEST_FILENAME).read_bytes():
+            raise ValueError("Published checkpoint manifest differs from the local save.")
+        sizes = {
+            item["Key"]: item["Size"]
+            for page in self._client.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix=prefix + "/")
+            for item in page.get("Contents", [])
+        }
+        for member in checkpoint_members(json.loads(manifest)):
+            if sizes.get(f"{prefix}/{member}") != (path / member).stat().st_size:
+                raise ValueError("Published checkpoint has a missing or incomplete member.")
+        return uri
+
     def publish_checkpoint(self, checkpoint_path: Path, *, request_id: str | None = None) -> str:
         """Commit the manifest last so interrupted uploads are never selected."""
         from uuid import UUID

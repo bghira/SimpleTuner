@@ -20,6 +20,20 @@ _REQUEST_TIMEOUT = 10
 _pending: dict[UUID, tuple[tuple[str, str, str | None, str], asyncio.Future]] = {}
 
 
+def managed_checkpoint_root(job: UnifiedJob) -> str | None:
+    target = job.metadata.get("output_destination") or {}
+    if target.get("kind") != "s3" or not target.get("checkpoints"):
+        return None
+    return target["uri"]
+
+
+def _checkpoint_action(job: UnifiedJob, request_id: str) -> dict:
+    event = {"type": "job_manual_action", "job_id": job.job_id, "action": "checkpoint", "checkpoint_request_id": request_id}
+    if root := managed_checkpoint_root(job):
+        event["checkpoint_base_uri"] = root
+    return event
+
+
 async def request_durable_worker_checkpoint(job_id: str, worker_id: str) -> str:
     """Persist the request before sending it and reuse it if the worker reconnects."""
     from ..routes.workers import push_to_worker
@@ -43,10 +57,7 @@ async def request_durable_worker_checkpoint(job_id: str, worker_id: str) -> str:
         request_id = uuid4().hex
         if not await jobs.record_worker_checkpoint(job_id, worker_id, job.attempt, request_id, worker.session_id):
             raise CheckpointsServiceError("The worker assignment or checkpoint request changed.", 409)
-    if not await push_to_worker(
-        worker_id,
-        {"type": "job_manual_action", "job_id": job_id, "action": "checkpoint", "checkpoint_request_id": request_id},
-    ):
+    if not await push_to_worker(worker_id, _checkpoint_action(job, request_id)):
         raise CheckpointsServiceError("The training worker disconnected. Retry to send the same request.", 409)
     return request_id
 
@@ -81,7 +92,7 @@ async def advance_worker_lifetime(worker, jobs, now: datetime) -> None:
         return
     await push_to_worker(
         worker.worker_id,
-        {**event, "type": "job_manual_action", "action": "checkpoint", "checkpoint_request_id": marker["request_id"]},
+        {**event, **_checkpoint_action(job, marker["request_id"])},
     )
 
 
