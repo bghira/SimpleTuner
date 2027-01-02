@@ -112,12 +112,13 @@ def _configure_manual_triggers(trainer: Trainer) -> None:
             if trainer.accelerator.is_main_process:
                 checkpoint = read_checkpoint()
                 validate = read_validation()
-                request_id = json.loads(triggers.read_text()).get("durable_checkpoint")
+                request = json.loads(triggers.read_text())
+                request_id = request.get("durable_checkpoint")
                 if request_id and request_id != seen_request:
                     seen_request = request_id
                     if not checkpoint_receipt_path(triggers, request_id).exists():
                         checkpoint = True
-                        active_request = request_id
+                        active_request = (request_id, request.get("checkpoint_base_uri"))
             if distributed:
                 import torch
 
@@ -135,7 +136,7 @@ def _configure_manual_triggers(trainer: Trainer) -> None:
         def finish_checkpoint(checkpoint_path):
             nonlocal active_request
             if active_request is not None:
-                complete_durable_checkpoint(trainer, checkpoint_path, triggers, active_request)
+                complete_durable_checkpoint(trainer, checkpoint_path, triggers, *active_request)
                 active_request = None
 
         trainer.register_worker_checkpoint_hook(finish_checkpoint)

@@ -17,7 +17,9 @@ def write_checkpoint_receipt(path: Path, receipt: dict) -> None:
     staged.replace(path)
 
 
-def complete_durable_checkpoint(trainer, checkpoint: str, trigger_path: Path, request_id: str) -> None:
+def complete_durable_checkpoint(
+    trainer, checkpoint: str, trigger_path: Path, request_id: str, checkpoint_base_uri: str | None = None
+) -> None:
     from simpletuner.helpers.publishing.providers.s3 import S3PublishingProvider
 
     path = checkpoint_receipt_path(trigger_path, request_id)
@@ -31,7 +33,11 @@ def complete_durable_checkpoint(trainer, checkpoint: str, trigger_path: Path, re
         ]
         if len(providers) != 1:
             raise ValueError("Durable worker checkpoints require exactly one external S3 publishing destination.")
-        uri = providers[0].publish_checkpoint(Path(checkpoint), request_id=request_id)
+        provider = providers[0]
+        if checkpoint_base_uri:
+            uri = provider.published_checkpoint_uri(Path(checkpoint), checkpoint_base_uri, trainer.state["global_step"])
+        else:
+            uri = provider.publish_checkpoint(Path(checkpoint), request_id=request_id)
     except Exception as exc:
         # Keep the trainer running if storage cannot commit the checkpoint.
         write_checkpoint_receipt(path, {"error": type(exc).__name__})

@@ -855,6 +855,10 @@ class WorkerAgent:
                 return
             self.current_job["checkpoint_request_id"] = request_id
             counts["durable_checkpoint"] = request_id
+            if root := event.get("checkpoint_base_uri"):
+                counts["checkpoint_base_uri"] = root
+            else:
+                counts.pop("checkpoint_base_uri", None)
         else:
             key = f"manual_{action}"
             counts[key] = counts.get(key, 0) + 1

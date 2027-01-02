@@ -1270,10 +1270,13 @@ class DurableCheckpointReceipt(BaseModel):
             or uri.username is not None
             or uri.query
             or uri.fragment
-            or not uri.path.endswith(f"/worker-checkpoints/{self.request_id.hex}/checkpoint-{self.step}")
+            or not (self.is_request_upload() or (uri.scheme == "s3" and uri.path.endswith(f"/checkpoint-{self.step}")))
         ):
-            raise ValueError("Checkpoint URI must point to the current request's storage prefix.")
+            raise ValueError("Checkpoint URI must point to the requested step in managed or request-specific storage.")
         return self
+
+    def is_request_upload(self) -> bool:
+        return bool(self.uri and self.uri.endswith(f"/worker-checkpoints/{self.request_id.hex}/checkpoint-{self.step}"))
 
 
 @router.post("/job/{job_id}/durable-checkpoint")
@@ -1287,6 +1290,12 @@ async def return_durable_checkpoint(
     worker = await validate_worker_token(x_worker_token)
     jobs = get_job_repository()
     job = await _assigned_job(jobs, job_id, worker, reports_progress=False)
+    if request.uri and not request.is_request_upload():
+        from ..services.worker_checkpoint_service import managed_checkpoint_root
+
+        root = managed_checkpoint_root(job)
+        if not root or request.uri != f"{root}/checkpoint-{request.step}":
+            raise HTTPException(422, "Checkpoint does not belong to this job's managed storage.")
     receipt = request.model_dump(exclude_none=True, exclude={"request_id"})
     if not await jobs.record_worker_checkpoint(
         job_id, worker.worker_id, job.attempt, request.request_id.hex, worker.session_id, receipt=receipt

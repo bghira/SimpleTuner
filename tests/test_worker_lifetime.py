@@ -244,6 +244,24 @@ class WorkerLifetimeTests(unittest.IsolatedAsyncioTestCase):
             )
         )
 
+    async def test_lifetime_handoff_resumes_the_existing_managed_upload(self):
+        host, stream, _ = await self.start()
+        root = "s3://checkpoints/managed/run"
+        target = {"kind": "s3", "checkpoints": True, "uri": root}
+        await self.jobs.update(self.job.job_id, {"metadata": {"output_destination": target}})
+        self.clock.now.return_value = self.now + timedelta(seconds=60)
+        await advance_worker_lifetime(host, self.jobs, self.clock.now.return_value)
+        event = stream.get_nowait()
+        self.assertEqual(event["checkpoint_base_uri"], root)
+        receipt = workers.DurableCheckpointReceipt(
+            request_id=event["checkpoint_request_id"], step=11, uri=root + "/checkpoint-11"
+        )
+        await workers.return_durable_checkpoint(self.job.job_id, receipt, "worker-token")
+        await self.register(self.new_session, 0)
+        pending = await self.jobs.get(self.job.job_id)
+        self.assertEqual((pending.status, pending.attempt), ("pending", 2))
+        self.assertEqual(pending.metadata["worker_resume"]["uri"], receipt.uri)
+
     async def test_cancelled_job_is_not_requeued(self):
         host, stream, _ = await self.start()
         receipt = await self.checkpoint(host, stream)

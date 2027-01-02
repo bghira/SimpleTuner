@@ -60,6 +60,15 @@ class DurableWorkerCheckpointTests(unittest.IsolatedAsyncioTestCase):
         self.signal.write_text("{}")
 
     async def test_request_through_trainer_and_agent_can_restore_on_another_worker(self):
+        await self._exercise_handoff(managed=False)
+
+    async def test_managed_handoff_reuses_one_verified_upload(self):
+        await self._exercise_handoff(managed=True)
+
+    async def _exercise_handoff(self, *, managed):
+        root = "s3://checkpoints/runs/job-1"
+        if managed:
+            self.job.metadata["output_destination"] = {"kind": "s3", "checkpoints": True, "uri": root}
         await self.jobs.add(self.job)
         agent = WorkerAgent(WorkerConfig("https://orchestrator.example", "worker-token", "worker-1", persistent=True))
         agent.current_job = {"job_id": self.job.job_id}
@@ -82,7 +91,10 @@ class DurableWorkerCheckpointTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await request_durable_worker_checkpoint(self.job.job_id, self.worker.worker_id), request_id)
 
         self.assertNotIn("last_durable_checkpoint", (await self.jobs.get(self.job.job_id)).metadata)
-        self.assertEqual(json.loads(self.signal.read_text()), {"durable_checkpoint": request_id})
+        signal = {"durable_checkpoint": request_id}
+        if managed:
+            signal["checkpoint_base_uri"] = root
+        self.assertEqual(json.loads(self.signal.read_text()), signal)
 
         stored = {}
         boto = MagicMock()
@@ -90,8 +102,19 @@ class DurableWorkerCheckpointTests(unittest.IsolatedAsyncioTestCase):
         client.upload_file.side_effect = lambda file, bucket, key: stored.__setitem__((bucket, key), Path(file).read_bytes())
         client.get_object.side_effect = lambda Bucket, Key: {"Body": io.BytesIO(stored[(Bucket, Key)])}
         client.download_file.side_effect = lambda bucket, key, file: Path(file).write_bytes(stored[(bucket, key)])
-        with patch.dict(sys.modules, {"boto3": boto}):
-            provider = S3PublishingProvider({"bucket": "checkpoints", "provider": "s3"})
+        client.get_paginator.return_value.paginate.side_effect = lambda Bucket, Prefix: [
+            {
+                "Contents": [
+                    {"Key": k, "Size": len(v)} for (b, k), v in stored.items() if b == Bucket and k.startswith(Prefix)
+                ]
+            }
+        ]
+        config = {"bucket": "checkpoints", "provider": "s3"}
+        if managed:
+            config.update(base_path="runs/job-1", managed_credentials=True, checkpoints=True, endpoint_url="https://r2.test")
+        credentials = {"SIMPLETUNER_OUTPUT_ACCESS_KEY": "test", "SIMPLETUNER_OUTPUT_SECRET_KEY": "test"}
+        with patch.dict(sys.modules, {"boto3": boto}), patch.dict("os.environ", credentials):
+            provider = S3PublishingProvider(config)
 
         checkpoint = self.root / "checkpoint-5"
         checkpoint.mkdir()
@@ -119,11 +142,19 @@ class DurableWorkerCheckpointTests(unittest.IsolatedAsyncioTestCase):
         ):
             _configure_manual_triggers(trainer)
             self.assertTrue(trainer.should_checkpoint())
+            if managed:
+                provider.publish(checkpoint, metadata={"artifact_stage": "checkpoint"})
             trainer.finish_checkpoint(str(checkpoint))
             self.assertFalse(trainer.should_checkpoint())
 
         payload = json.loads(checkpoint_receipt_path(self.signal, request_id).read_text())
         self.assertEqual(payload["step"], 5)
+        self.assertEqual(client.upload_file.call_count, 4)
+        if managed:
+            self.assertEqual(payload["uri"], root + "/checkpoint-5")
+            self.assertTrue(all(key.startswith("runs/job-1/checkpoint-5/") for _, key in stored))
+        else:
+            self.assertIn(f"/worker-checkpoints/{request_id}/", payload["uri"])
         self.assertTrue(next(reversed(stored))[1].endswith(CHECKPOINT_MANIFEST_FILENAME))
 
         async def report(url, *, headers, json, timeout):
@@ -146,6 +177,33 @@ class DurableWorkerCheckpointTests(unittest.IsolatedAsyncioTestCase):
         provider.download_checkpoint(key_prefix=key, local_dir=fresh, manifest_filename=CHECKPOINT_MANIFEST_FILENAME)
         self.assertEqual(CheckpointManager(str(fresh.parent)).validate_checkpoint(fresh.name), (True, None))
         self.assertEqual((fresh / "optimizer.bin").read_bytes(), b"test-optimizer")
+
+        if managed:
+            stored["checkpoints", key + "/optimizer.bin"] = b"short"
+            with self.assertRaisesRegex(ValueError, "incomplete member"):
+                provider.published_checkpoint_uri(checkpoint, root, 5)
+            stored["checkpoints", key + "/" + CHECKPOINT_MANIFEST_FILENAME] = b"{}"
+            with self.assertRaisesRegex(ValueError, "manifest differs"):
+                provider.published_checkpoint_uri(checkpoint, root, 5)
+            with self.assertRaisesRegex(ValueError, "not published"):
+                provider.published_checkpoint_uri(checkpoint, root, 6)
+
+    async def test_shared_receipt_requires_exact_managed_job_path_and_active_request(self):
+        root = "s3://checkpoints/runs/job-1"
+        self.job.metadata["output_destination"] = {"kind": "s3", "uri": root, "checkpoints": True}
+        await self.jobs.add(self.job)
+        current = uuid4().hex
+        await self.jobs.record_worker_checkpoint(self.job.job_id, self.worker.worker_id, 1, current, self.worker.session_id)
+        for request_id, target, status in [
+            (current, root + "0", 422),
+            (current, "s3://another/runs/job-1", 422),
+            (uuid4().hex, root, 409),
+        ]:
+            with self.subTest(target=target), self.assertRaises(HTTPException) as error:
+                receipt = workers.DurableCheckpointReceipt(request_id=request_id, uri=target + "/checkpoint-5", step=5)
+                await workers.return_durable_checkpoint(self.job.job_id, receipt, "worker-token")
+            self.assertEqual(error.exception.status_code, status)
+        self.assertNotIn("last_durable_checkpoint", (await self.jobs.get(self.job.job_id)).metadata)
 
     async def test_accepts_only_the_active_request_and_keeps_last_success_after_failure(self):
         await self.jobs.add(self.job)
