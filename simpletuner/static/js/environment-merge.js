@@ -100,10 +100,6 @@ window.environmentMerge = function environmentMerge() {
             }
         },
 
-        get versionSources() {
-            return this.preview.versioned_environments.filter(name => name !== this.target);
-        },
-
         get outputDirs() {
             return [...new Set(this.preview.environments.map(env => env.output_dir).filter(Boolean))];
         },
@@ -140,7 +136,7 @@ window.environmentMerge = function environmentMerge() {
                     revision: this.preview.revision,
                     choices,
                     move_outputs: this.moveOutputs && this.existingDestination,
-                    merge_versions: this.mergeVersions && this.versionSources.length > 0,
+                    merge_versions: this.mergeVersions,
                 });
                 this.$refs.mergeDialog.close();
                 this.selectedConfigs = [];

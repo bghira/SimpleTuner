@@ -306,7 +306,8 @@ class GitRoutesTests(unittest.TestCase):
         self.assertEqual(response.json()["git_snapshot"]["commit_message"], "env:kept merge")
         versions = client.get("/api/git/history", params={"path": "kept"}).json()["commits"]
         self.assertCountEqual(
-            [entry.get("source") for entry in versions], [None, None, "-retired[1].json", "folder/config.json"]
+            [entry.get("source") for entry in versions if "environment" not in entry],
+            [None, None, "-retired[1].json", "folder/config.json"],
         )
         changed = GIT_REPO_SERVICE._run_git(["diff", "--name-only", "HEAD~", "HEAD"], cwd=root)
         self.assertEqual(

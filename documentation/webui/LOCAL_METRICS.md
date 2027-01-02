@@ -18,7 +18,7 @@ In **Environment → Model**, check two or more saved environments and choose **
 
 **Merge** backs up the original configurations under `environment-merges/` in the WebUI state directory. Only the kept environment remains in the list. Dataloaders stay at their original paths. SimpleTuner combines local histories in the chosen `output_dir`, copies indexed validation media and rebuilds the report. Your worker runs appear under the kept environment and retain their job IDs.
 
-Check **Merge all configuration versions** to include the archived environments’ Git commits in **Version history** for the environment you keep. You can compare or restore each version there. This uses the existing local Git repository and works with Git Mirror turned off. The option is disabled if the other environments have no committed versions. Uncommitted changes stay in the merge backup.
+Check **Save each environment as a version** to preview the creation order. In **Version history**, each original environment appears under its name and creation date, newest first. This includes the one you kept before applying the merged settings. You can compare or restore any version. Keep the local `environment-merges/` backups for these versions. Git and Git Mirror are optional. Existing Git commits also appear in the history.
 
 To bring checkpoints together, select a saved `output_dir` and check **Move outputs and checkpoints here**. Otherwise, other files stay in place. Moves require separate local directories under the output root on the same filesystem. Duplicate names receive a suffix. Source metrics and validation media stay in place.
 

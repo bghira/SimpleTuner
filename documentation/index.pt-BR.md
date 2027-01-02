@@ -28,7 +28,7 @@ Treine grandes modelos de linguagem (LLMs) como o [Qwen4](quickstart/QWEN4.pt-BR
 
     ---
 
-    Acompanhe o progresso dos workers ativos e guarde gráficos e comparações de validação com os treinamentos salvos. Ao mesclar ambientes, combine as métricas locais e, se quiser, inclua as versões das configurações salvas no Git.
+    Acompanhe o progresso dos workers ativos e guarde gráficos e comparações de validação com os treinamentos salvos. Ao mesclar ambientes, combine as métricas locais e salve cada configuração como uma versão.
 
     [:octicons-arrow-right-24: Métricas locais](webui/LOCAL_METRICS.md)
 

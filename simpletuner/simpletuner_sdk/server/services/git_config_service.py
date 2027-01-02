@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import difflib
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +20,7 @@ from simpletuner.simpletuner_sdk.server.services.git_repo_service import (
     GitRepoError,
     GitStatus,
 )
+from simpletuner.simpletuner_sdk.server.services.webui_state import WebUIStateStore
 from simpletuner.simpletuner_sdk.server.utils.paths import resolve_config_path
 
 
@@ -69,8 +72,6 @@ class GitConfigService:
         if cache_key in self._store_cache:
             return self._store_cache[cache_key]
         try:
-            from simpletuner.simpletuner_sdk.server.services.webui_state import WebUIStateStore
-
             defaults = WebUIStateStore().load_defaults()
             if defaults.configs_dir:
                 store = ConfigStore(config_dir=Path(defaults.configs_dir).expanduser(), config_type=config_type)
@@ -135,13 +136,26 @@ class GitConfigService:
         repo_status, _ = self._status(config_type)
         return repo_status
 
-    def _merged_sources(self, path: Path, config_type: str) -> dict[str, tuple[Path, str]]:
+    def _history_metadata(self, path: Path, config_type: str) -> dict:
         if config_type != "model":
             return {}
         store = self._get_store(config_type)
         self._ensure_tracked_location(path, store.config_dir)
-        metadata = store._load_metadata_sidecar(path) or {}
-        history = metadata.get("merged_git_history", {})
+        return store._load_metadata_sidecar(path) or {}
+
+    def _archived_config(self, path: Path, config_type: str, commit: str) -> str:
+        versions = self._history_metadata(path, config_type).get("merged_versions", {})
+        key = commit.removeprefix("merge:")
+        if key not in versions or not re.fullmatch(r"[a-zA-Z0-9_-]+/[^/\\:\x00]+(?:\.json|/config\.json)", key):
+            raise GitConfigError("Unknown environment version.", status.HTTP_404_NOT_FOUND)
+        root = (WebUIStateStore().base_dir / "environment-merges").resolve()
+        backup = root / key
+        if backup.resolve() != backup or not backup.is_file():
+            raise GitConfigError("The local merge backup is unavailable.", status.HTTP_404_NOT_FOUND)
+        return backup.read_text(encoding="utf-8")
+
+    def _merged_sources(self, history: dict) -> dict[str, tuple[Path, str]]:
+        store = self._get_store("model")
         if not isinstance(history, dict):
             raise GitConfigError("Invalid merged version history.", status.HTTP_400_BAD_REQUEST)
         sources = {}
@@ -162,26 +176,31 @@ class GitConfigService:
     def _version_source(self, path: Path, config_type: str, source: str | None) -> tuple[Path, str] | None:
         if source is None:
             return None
-        sources = self._merged_sources(path, config_type)
+        metadata = self._history_metadata(path, config_type)
+        sources = self._merged_sources(metadata.get("merged_git_history", {}))
         if source not in sources:
             raise GitConfigError("Unknown version source.", status.HTTP_400_BAD_REQUEST)
         return sources[source]
 
     def history_for_config(self, name_or_path: str, config_type: str = "model", skip: int = 0, limit: int = 20):
         path = self._resolve_path(name_or_path, config_type)
-        repo_status, _ = self._status(config_type)
-        if not repo_status.repo_present:
-            raise GitConfigError("Repository not initialized", status.HTTP_404_NOT_FOUND)
-        sources = self._merged_sources(path, config_type)
-        if not sources:
-            return GIT_REPO_SERVICE.log(path.parent, path, skip=skip, limit=limit)
-
+        metadata = self._history_metadata(path, config_type)
+        versions = metadata.get("merged_versions", {})
         start = max(0, skip)
         end = start + max(1, limit)
-        commits = GIT_REPO_SERVICE.log(path.parent, path, limit=end)
-        for source, (original, ref) in sources.items():
-            versions = GIT_REPO_SERVICE.log(path.parent, original, limit=end, ref=ref)
-            commits.extend({**entry, "source": source} for entry in versions)
+        commits = []
+        for key, timestamp in versions.items():
+            original = Path(key)
+            name = original.parent.name if len(original.parts) == 3 else original.stem
+            commits.append({"commit": f"merge:{key}", "environment": name, "timestamp": timestamp})
+        if GIT_REPO_SERVICE.get_head_commit(path.parent)["commit"]:
+            sources = self._merged_sources(metadata.get("merged_git_history", {}))
+            if not sources and not versions:
+                return GIT_REPO_SERVICE.log(path.parent, path, skip=skip, limit=limit)
+            commits.extend(GIT_REPO_SERVICE.log(path.parent, path, limit=end))
+            for source, (original, ref) in sources.items():
+                log = GIT_REPO_SERVICE.log(path.parent, original, limit=end, ref=ref)
+                commits.extend({**entry, "source": source} for entry in log)
         commits.sort(key=lambda entry: entry["timestamp"], reverse=True)
         return commits[start:end]
 
@@ -195,6 +214,16 @@ class GitConfigService:
         source: str | None = None,
     ):
         path = self._resolve_path(name_or_path, config_type)
+        if commit and commit.startswith("merge:"):
+            archived = self._archived_config(path, config_type, commit)
+
+            def lines(data: str) -> list[str]:
+                return (json.dumps(json.loads(data), indent=2, sort_keys=True) + "\n").splitlines(True)
+
+            content = difflib.unified_diff(
+                lines(archived), lines(path.read_text(encoding="utf-8")), "Saved version", "Current"
+            )
+            return GIT_REPO_SERVICE.format_diff(path.name, "".join(content), max_bytes, max_lines)
         repo_status, _ = self._status(config_type)
         if not repo_status.repo_present:
             raise GitConfigError("Repository not initialized", status.HTTP_404_NOT_FOUND)
@@ -280,6 +309,10 @@ class GitConfigService:
         path = self._resolve_path(name_or_path, config_type)
         store = self._get_store(config_type)
         self._ensure_tracked_location(path, Path(store.config_dir))
+        if commit and commit.startswith("merge:"):
+            data = self._archived_config(path, config_type, commit)
+            GIT_REPO_SERVICE.restore_model_version(path, data)
+            return {"message": "Restored saved environment version."}
         return GIT_REPO_SERVICE.restore_path(
             store.config_dir, path, commit=commit, source=self._version_source(path, config_type, source)
         )

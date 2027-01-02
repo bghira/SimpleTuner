@@ -498,6 +498,10 @@ class GitRepoService:
                 args.append(self._validate_commit_ref(commit))
             args.extend(["--", rel])
             content = self._run_git(args, cwd=root, check=bool(commit)).stdout
+        return self.format_diff(rel, content, max_bytes, max_lines)
+
+    @staticmethod
+    def format_diff(rel: str, content: str, max_bytes: int, max_lines: int) -> Dict[str, object]:
         truncated = False
         if len(content.encode("utf-8")) > max_bytes:
             content = content.encode("utf-8")[:max_bytes].decode("utf-8", errors="ignore")
@@ -557,6 +561,23 @@ class GitRepoService:
             self._run_git(["config", "user.email", cleaned_email], cwd=root)
         return {"message": "Updated git identity", "user_name": cleaned_name, "user_email": cleaned_email}
 
+    @staticmethod
+    def restore_model_version(target: Path, data: str) -> None:
+        try:
+            payload = json.loads(data)
+            if not isinstance(payload, dict):
+                raise ValueError
+        except ValueError:
+            raise GitRepoError("This version is not a model configuration.", status.HTTP_400_BAD_REQUEST) from None
+        if "_metadata" in payload:
+            payload.pop("_metadata")
+            values = payload.get("config")
+            data = json.dumps(values if isinstance(values, dict) else payload, indent=2, sort_keys=True) + "\n"
+        with tempfile.TemporaryDirectory(dir=target.parent) as staging:
+            pending = Path(staging) / target.name
+            pending.write_text(data, encoding="utf-8")
+            pending.replace(target)
+
     def restore_path(
         self, config_dir: Path | str, path: Path | str, commit: Optional[str] = None, source: tuple[Path, str] | None = None
     ) -> Dict[str, str]:
@@ -566,16 +587,7 @@ class GitRepoService:
             if source:
                 spec = self._version_spec(root, commit, source)
                 data = self._run_git(["cat-file", "blob", spec], cwd=root).stdout
-                try:
-                    if not isinstance(json.loads(data), dict):
-                        raise ValueError
-                except ValueError:
-                    raise GitRepoError("This version is not a model configuration.", status.HTTP_400_BAD_REQUEST) from None
-                target = root / rel
-                with tempfile.TemporaryDirectory(dir=target.parent) as staging:
-                    pending = Path(staging) / target.name
-                    pending.write_text(data, encoding="utf-8")
-                    pending.replace(target)
+                self.restore_model_version(root / rel, data)
             else:
                 args = ["--literal-pathspecs", "checkout"]
                 if commit:

@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from simpletuner.simpletuner_sdk.server.services import cloudflare_artifacts
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.middleware import get_current_user
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.models import User
+from simpletuner.simpletuner_sdk.server.services.configs_service import CONFIGS_SERVICE
 from simpletuner.simpletuner_sdk.server.services.git_config_service import GIT_CONFIG_SERVICE, GitConfigError
 from simpletuner.simpletuner_sdk.server.services.git_repo_service import GIT_REPO_SERVICE, GitRepoError
 
@@ -211,13 +212,15 @@ async def git_revert(
     payload: GitRevertRequest, config_type: Optional[str] = None, _user: User = Depends(get_current_user)
 ) -> Dict[str, Any]:
     target_config_type = config_type or payload.config_type or "model"
-    return _handle_config_call(
+    result = _handle_config_call(
         GIT_CONFIG_SERVICE.restore_config,
         payload.path,
         target_config_type,
         payload.commit,
         payload.source,
     )
+    CONFIGS_SERVICE._invalidate_active_config_cache()
+    return result
 
 
 async def _sync(

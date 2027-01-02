@@ -149,7 +149,13 @@ class LocalGPUSelection(BaseModel):
         return value
 
 
-_LOCAL_METADATA_FIELDS = {"default_worker_ids", "allow_mixed_gpu_models", "local_gpu_selection", "merged_git_history"}
+_LOCAL_METADATA_FIELDS = {
+    "default_worker_ids",
+    "allow_mixed_gpu_models",
+    "local_gpu_selection",
+    "merged_git_history",
+    "merged_versions",
+}
 
 
 class ConfigMetadata(BaseModel):
@@ -167,6 +173,7 @@ class ConfigMetadata(BaseModel):
     is_template: bool = False
     parent_template: Optional[str] = None
     merged_git_history: dict[str, str] = Field(default_factory=dict)
+    merged_versions: dict[str, float] = Field(default_factory=dict)
     default_worker_ids: list[str] = Field(default_factory=list)
     allow_mixed_gpu_models: bool = False
     local_gpu_selection: Optional[LocalGPUSelection] = None
@@ -433,7 +440,8 @@ class ConfigStore:
 
         # Treat the special "default" configuration as virtual; avoid creating sidecar files
         if (
-            not metadata.merged_git_history
+            not metadata.merged_versions
+            and not metadata.merged_git_history
             and not metadata.default_worker_ids
             and not metadata.allow_mixed_gpu_models
             and metadata.local_gpu_selection is None
@@ -492,6 +500,7 @@ class ConfigStore:
         configs = []
 
         def _add_model_fields(metadata: dict, config_data: dict) -> None:
+            metadata["has_merged_versions"] = bool(metadata.pop("merged_versions", None))
             metadata.update(_model_identity(config_data, metadata))
             for key in ("model_type", "lora_type", "webhook_config"):
                 if f"--{key}" in config_data or key in config_data:

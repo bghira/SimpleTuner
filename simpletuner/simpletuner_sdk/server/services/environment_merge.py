@@ -39,6 +39,10 @@ class _Environment:
     def output(self) -> str | None:
         return self.settings.get("output_dir") or None
 
+    @property
+    def created_timestamp(self) -> float:
+        return datetime.fromisoformat(self.metadata.created_at).timestamp()
+
     def summary(self) -> dict:
         return {
             "name": self.name,
@@ -99,25 +103,10 @@ def _compare(store: ConfigStore, names: list[str]) -> tuple[dict, list[_Environm
     }, envs
 
 
-def _version_sources(store: ConfigStore, envs: list[_Environment]) -> dict[str, dict[str, str]]:
-    head = GIT_REPO_SERVICE.get_head_commit(store.config_dir)["commit"]
-    if not head:
-        return {}
-    sources = {}
-    for env in envs:
-        history = env.metadata.merged_git_history.copy()
-        if GIT_REPO_SERVICE.log(store.config_dir, env.path, limit=1, ref=head):
-            history[env.path.relative_to(store.config_dir).as_posix()] = head
-        if history:
-            sources[env.name] = history
-    return sources
-
-
 def preview_merge(names: list[str]) -> dict:
-    store = CONFIGS_SERVICE._get_store()
-    preview, envs = _compare(store, names)
+    preview, envs = _compare(CONFIGS_SERVICE._get_store(), names)
     get_job_repository().check_environment_merge(names)
-    preview["versioned_environments"] = list(_version_sources(store, envs))
+    preview["version_order"] = [env.name for env in sorted(envs, key=lambda env: env.created_timestamp)]
     return preview
 
 
@@ -193,7 +182,26 @@ def _relocate_resume(settings: dict, envs: list[_Environment], choices: dict, mo
         settings["resume_from_checkpoint"] = str(relocated)
 
 
-def _save_merge(stack: ExitStack, store: ConfigStore, envs: list[_Environment], target: str, settings: dict) -> bool:
+def _record_versions(store: ConfigStore, envs: list[_Environment], kept: _Environment, archive: Path) -> None:
+    # The archive already contains every saved config, including the target before it was overwritten.
+    versions = {}
+    history = {}
+    head = GIT_REPO_SERVICE.get_head_commit(store.config_dir)["commit"]
+    for env in envs:
+        versions.update(env.metadata.merged_versions)
+        relative = env.path.relative_to(store.config_dir)
+        versions[(Path(archive.name) / relative).as_posix()] = env.created_timestamp
+        history.update(env.metadata.merged_git_history)
+        if env != kept and head and GIT_REPO_SERVICE.log(store.config_dir, env.path, limit=1, ref=head):
+            history[relative.as_posix()] = head
+    history.pop(kept.path.relative_to(store.config_dir).as_posix(), None)
+    kept.metadata.merged_versions = versions
+    kept.metadata.merged_git_history = history
+
+
+def _save_merge(
+    stack: ExitStack, store: ConfigStore, envs: list[_Environment], target: str, settings: dict, merge_versions: bool
+) -> bool:
     state = WebUIStateStore()
     defaults = state.load_defaults()
     active = store.get_active_config()
@@ -213,6 +221,8 @@ def _save_merge(stack: ExitStack, store: ConfigStore, envs: list[_Environment], 
                     retire.append(path)
             elif env == kept:
                 stack.callback(path.unlink, missing_ok=True)
+    if merge_versions:
+        _record_versions(store, envs, kept, archive)
     keys = {key: raw for env in reversed(envs) for key, raw in env.keys.items()}
     keys.update(kept.keys)
     saved = {keys[key]: value for key, value in settings.items()}
@@ -266,17 +276,7 @@ def merge_environments(
                 for path in (env.path, store._metadata_file_path(env.path))
                 if env.name == target or path.exists()
             )
-        if merge_versions:
-            sources = _version_sources(store, envs)
-            kept = next(env for env in envs if env.name == target)
-            history = kept.metadata.merged_git_history.copy()
-            if not any(name in sources for name in archived):
-                raise ConfigServiceError("No Git versions to merge. Reopen Merge to review the available versions.", 409)
-            for name in archived:
-                history.update(sources.get(name, {}))
-            history.pop(kept.path.relative_to(store.config_dir).as_posix(), None)
-            kept.metadata.merged_git_history = history
-        active = _save_merge(stack, store, envs, target, settings)
+        active = _save_merge(stack, store, envs, target, settings, merge_versions)
         jobs.merge_worker_metrics(archived, target, owner)
         stack.pop_all()
         CONFIGS_SERVICE._invalidate_active_config_cache()

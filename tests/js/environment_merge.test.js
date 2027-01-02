@@ -3,7 +3,7 @@ require('../../simpletuner/static/js/environment-merge.js');
 const preview = {
     revision: 'v1',
     target: 'default',
-    versioned_environments: ['recent'],
+    version_order: ['default', 'recent'],
     environments: [
         {name: 'recent', output_dir: 'outputs/recent', has_metrics: true},
         {name: 'default', output_dir: 'outputs/default', has_metrics: false},
@@ -129,19 +129,13 @@ test('dismissed preview cannot replace a reopened dialog', async () => {
     expect(dialog.preview.revision).toBe('v2');
 });
 
-test('version merging is opt-in and excludes the kept environment', async () => {
+test('saving versions needs no Git history and resets when the dialog closes', async () => {
     reply(preview);
     await dialog.review();
-    expect(dialog.versionSources).toEqual(['recent']);
     dialog.mergeVersions = true;
-    reply({detail: 'Review again.'}, false);
+    reply({target: 'default'});
     await dialog.merge();
     expect(JSON.parse(fetch.mock.calls[1][1].body).merge_versions).toBe(true);
-    dialog.target = 'recent';
-    expect(dialog.versionSources).toEqual([]);
-    reply({target: 'recent'});
-    await dialog.merge();
-    expect(JSON.parse(fetch.mock.calls[2][1].body).merge_versions).toBe(false);
     dialog.reset();
     expect(dialog.mergeVersions).toBe(false);
 });

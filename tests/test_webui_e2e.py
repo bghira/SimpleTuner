@@ -18099,7 +18099,7 @@ class EnvironmentInventoryTestCase(WebUITestCase):
             self.assertEqual(len(driver.find_elements(By.CSS_SELECTOR, "[data-merge-key]")), 3)
             self.assertTrue(find('[data-merge-key="seed"] input[value="after"]').is_selected())
             self.assertFalse(find("#merge-outputs").is_selected())
-            self.assertFalse(find("#merge-versions").is_enabled())
+            self.assertFalse(find("#merge-versions").is_selected())
             find('[data-merge-key="seed"] input[value="test-config"]').click()
             find('[data-merge-key="train_batch_size"] .merge-edit').click()
             editor = wait.until(
@@ -18132,6 +18132,64 @@ class EnvironmentInventoryTestCase(WebUITestCase):
 
         self.for_each_browser("merge_environments", scenario)
 
+    def test_merge_versions_without_git_preserves_creation_order_and_restores(self):
+        for day, name in enumerate(("baseline", "tuned", "final"), 1):
+            self.write_config(name, {"model_family": "flux", "seed": day * 11})
+            metadata = {
+                "name": name,
+                "created_at": f"2025-01-0{day}T12:00:00Z",
+                "modified_at": f"2025-01-0{5 - day}T12:00:00Z",
+            }
+            (self.config_dir / f"{name}.metadata.json").write_text(json.dumps(metadata))
+        kept = self.config_dir / "tuned.json"
+        source = self.config_dir / "baseline.json"
+
+        def scenario(driver, _):
+            wait = self.open_inventory(driver)
+
+            def find(selector):
+                return driver.find_element(By.CSS_SELECTOR, selector)
+
+            for name in ("tuned", "final", "baseline"):
+                find(f'[aria-label="Select {name}"]').click()
+            merge = find('[aria-label="Merge environments"]')
+            merge.click()
+            versions = wait.until(EC.element_to_be_clickable((By.ID, "merge-versions")))
+            self.assertFalse(versions.is_selected())
+            versions.send_keys(Keys.SPACE)
+            self.assertTrue(versions.is_selected())
+            driver.switch_to.active_element.send_keys(Keys.ESCAPE)
+            wait.until(EC.invisibility_of_element_located((By.ID, "environment-merge")))
+            merge.click()
+            versions = wait.until(EC.element_to_be_clickable((By.ID, "merge-versions")))
+            self.assertFalse(versions.is_selected())
+            Select(find("#merge-target")).select_by_value("tuned")
+            find('[data-merge-key="seed"] input[value="final"]').click()
+            versions.click()
+            order = wait.until(EC.visibility_of_all_elements_located((By.CSS_SELECTOR, "#environment-merge ol li")))
+            self.assertEqual([el.text for el in order], ["baseline", "tuned", "final"])
+            find("#merge-submit").click()
+            wait.until(EC.invisibility_of_element_located((By.ID, "environment-merge")))
+            self.assertFalse(source.exists())
+            self.assertEqual(json.loads(kept.read_text())["seed"], 33)
+            wait = self.open_inventory(driver)
+            history = (By.CSS_SELECTOR, '.env-item:has([aria-label="Select tuned"]) [title="Version history"]')
+            wait.until(EC.element_to_be_clickable(history)).click()
+            wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, ".history-version")) == 3)
+            entries = driver.find_elements(By.CSS_SELECTOR, ".history-version")
+            self.assertEqual([el.find_element(By.TAG_NAME, "strong").text for el in entries], ["final", "tuned", "baseline"])
+            self.assertFalse(find(".environment-history .btn-group").is_displayed())
+            version = entries[1]
+            version.click()
+            wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, ".environment-history pre"), "22"))
+            self.assertIn("33", find(".environment-history pre").text)
+            version.find_element(By.XPATH, "../div/button").click()
+            wait.until(EC.alert_is_present()).accept()
+            wait.until(lambda _: json.loads(kept.read_text())["seed"] == 22)
+            self.assertFalse(source.exists())
+
+        self.for_each_browser("merge_local_versions", scenario)
+
     def test_merge_git_versions_and_restore_into_kept_environment(self):
         from simpletuner.simpletuner_sdk.server.services.git_repo_service import GIT_REPO_SERVICE
 
@@ -18151,21 +18209,11 @@ class EnvironmentInventoryTestCase(WebUITestCase):
 
             for name in ("baseline", "tuned"):
                 find(f'[aria-label="Select {name}"]').click()
-            merge = find('[aria-label="Merge environments"]')
-            merge.click()
-            versions = wait.until(EC.element_to_be_clickable((By.ID, "merge-versions")))
-            self.assertFalse(versions.is_selected())
-            versions.send_keys(Keys.SPACE)
-            self.assertTrue(versions.is_selected())
-            driver.switch_to.active_element.send_keys(Keys.ESCAPE)
-            wait.until(EC.invisibility_of_element_located((By.ID, "environment-merge")))
-            merge.click()
-            versions = wait.until(EC.element_to_be_clickable((By.ID, "merge-versions")))
-            self.assertFalse(versions.is_selected())
+            find('[aria-label="Merge environments"]').click()
+            wait.until(EC.element_to_be_clickable((By.ID, "merge-versions")))
             Select(find("#merge-target")).select_by_value("tuned")
             find('[data-merge-key="seed"] input[value="tuned"]').click()
-            versions.click()
-            self.assertIn("baseline", find("#merge-versions-help").text)
+            find("#merge-versions").click()
             find("#merge-submit").click()
             wait.until(EC.invisibility_of_element_located((By.ID, "environment-merge")))
             self.assertFalse(source.exists())
@@ -18175,8 +18223,12 @@ class EnvironmentInventoryTestCase(WebUITestCase):
             wait.until(EC.element_to_be_clickable(history)).click()
             wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, ".history-version")) == 20)
             find(".history-list > button").click()
-            wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, ".history-version")) == 21)
-            version = driver.find_elements(By.CSS_SELECTOR, ".history-version")[-1]
+            wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, ".history-version")) == 23)
+            version = next(
+                el
+                for el in driver.find_elements(By.CSS_SELECTOR, ".history-version")
+                if "Experiment" in el.text and "From baseline" in el.text
+            )
             self.assertIn("Experiment", version.text)
             self.assertIn("From baseline", version.text)
             version.click()
