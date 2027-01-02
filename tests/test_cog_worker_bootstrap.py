@@ -46,6 +46,7 @@ class CogWorkerBootstrapTests(unittest.TestCase):
                 spawn.return_value.wait.return_value = 0
                 predictor._run_worker("https://orchestrator.example", "test-token", None, None)
 
+            self.assertEqual(spawn.call_args.kwargs["env"]["SIMPLETUNER_COG_WORKER"], "1")
             worker_path = spawn.call_args.kwargs["env"]["PYTHONPATH"].split(os.pathsep)
             for name, path in (("predictor", sys.path), ("worker", worker_path)):
                 with self.subTest(name=name):
