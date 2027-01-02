@@ -8,6 +8,7 @@ multidatabackend*json
 !simpletuner/examples/_shared/multidatabackend-cosmos3-disney-video-480p+49f.json
 !simpletuner/examples/_shared/multidatabackend-cosmos3-domokun-512px.json
 !simpletuner/examples/_shared/multidatabackend-qwen-image-2.1-domokun-512px.json
+!simpletuner/examples/_shared/multidatabackend-solstice-gold-32px.json
 !simpletuner/examples/_shared/multidatabackend-cosmos3-domokun-1024-arb.json
 !simpletuner/examples/_shared/multidatabackend-cosmos3-drumming-video-audio-480p+49f.json
 # Python and virtual environment files

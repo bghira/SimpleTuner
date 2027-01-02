@@ -471,6 +471,15 @@
         "name": "Stable Diffusion XL",
         "prediction_type": "epsilon"
     },
+    "solstice": {
+        "class_name": "Solstice",
+        "flavour_choices": [
+            "62m"
+        ],
+        "module_path": "simpletuner.helpers.models.solstice.model",
+        "name": "Solstice",
+        "prediction_type": "flow_matching"
+    },
     "stable_cascade": {
         "class_name": "StableCascadeStageC",
         "flavour_choices": [

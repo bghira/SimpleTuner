@@ -12,6 +12,8 @@ except ModuleNotFoundError:
     pass
 from PIL import Image, PngImagePlugin
 
+from simpletuner.helpers.training.state_tracker import StateTracker
+
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.WARNING)
 
@@ -137,6 +139,9 @@ def load_image(img_data: Union[bytes, IO[Any], str]) -> Image.Image:
 
     # remove iCCP chunk if found
     img_data = remove_iccp_chunk(img_data)
+
+    if getattr(StateTracker.get_model(), "LOADS_ALPHA_CHANNEL", False) is True:
+        return Image.open(BytesIO(img_data)).convert("RGBA")
 
     # Decode once with channels unchanged so alpha detection and the common
     # RGB conversion can share the same array.

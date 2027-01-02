@@ -509,6 +509,8 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
     PIXEL_PREVIEW_INPUTS = {}
     # CPU pixel preparation can overlap caption encoding when prompt metadata is independent of pixels.
     SUPPORTS_PARALLEL_PIXEL_PREPARATION = False
+    # Keep the alpha channel of training images, for pixel-space models that generate it.
+    LOADS_ALPHA_CHANNEL = False
     AUTO_LORA_FORMAT_DETECTION = False
     FITS_JSON_CAPTIONS = False
     SUPPORTS_MUON_CLIP = False

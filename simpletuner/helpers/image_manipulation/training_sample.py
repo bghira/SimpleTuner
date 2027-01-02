@@ -768,7 +768,8 @@ class TrainingSample:
         """
         if self.image is not None and hasattr(self.image, "convert"):
             # Convert image to RGB to remove any alpha channel and apply EXIF data transformations
-            self.image = self.image.convert("RGB")
+            keep_alpha = getattr(self.model, "LOADS_ALPHA_CHANNEL", False) is True
+            self.image = self.image.convert("RGBA" if keep_alpha else "RGB")
             try:
                 orientation = self.image.getexif().get(ExifTags.Base.Orientation)
             except (SyntaxError, struct.error):

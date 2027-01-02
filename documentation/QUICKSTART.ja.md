@@ -59,6 +59,7 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 | Sana | 0.6B-4.8B | [SANA.ja.md](quickstart/SANA.ja.md) |
 | Sana Video | 2B | [SANAVIDEO.ja.md](quickstart/SANAVIDEO.ja.md) |
 | SD 1.x/2.x (Legacy) | 0.9B | 専用ガイドなし |
+| Solstice | 62M | [SOLSTICE.ja.md](quickstart/SOLSTICE.ja.md) |
 | Stable Diffusion 3 | 2B-8B | [SD3.ja.md](quickstart/SD3.ja.md) |
 | Stable Diffusion XL | 3.5B | [SDXL.ja.md](quickstart/SDXL.ja.md) |
 | Stable Cascade (Stage C) | 1B, 3.6B prior | [STABLE_CASCADE_C.ja.md](quickstart/STABLE_CASCADE_C.ja.md) |
@@ -113,6 +114,7 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 | Sana | ✗ | ✓ | ✓ | ✗ | ✗ |
 | Sana Video | ✓ | ✓ | ✓ | ✗ | ✗ |
 | SD 1.x/2.x (Legacy) | ✓ | ✓ | ✓ | ✓ | ✗ |
+| Solstice | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Stable Diffusion 3 | ✓ | ✓ | ✓* | ✓ | ✗ |
 | Stable Diffusion XL | ✓ | ✓ | ✓ | ✓ | ✗ |
 | Stable Cascade (Stage C) | ✓ | ✓ | ✓* | ✗ | ✗ |
@@ -165,6 +167,7 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 | Sana | int8 optional | bf16 |
 | Sana Video | not recommended for full | bf16 |
 | SD 1.x/2.x (Legacy) | int8/nf4 optional | bf16 |
+| Solstice | — | bf16 |
 | Stable Diffusion 3 | int8/fp8/nf4 optional | bf16 |
 | Stable Diffusion XL | int8/nf4 optional | bf16 |
 | Stable Cascade (Stage C) | not supported | fp32 required |
@@ -217,6 +220,7 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 | Sana | ✓ | ✓ | ✓ | ✗ |
 | Sana Video | ✓ | ✓ | ✓ | ✗ |
 | SD 1.x/2.x (Legacy) | ✓ | ✗ | ✗ | ✗ |
+| Solstice | ✗ | ✗ | ✗ | ✗ |
 | Stable Diffusion 3 | ✓ | ✓ | ✓ | ✓ |
 | Stable Diffusion XL | ✓ | ✗ | ✗ | ✗ |
 | Stable Cascade (Stage C) | ✓ | ✓ | ✓ | ✗ |
@@ -271,6 +275,7 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 | Sana | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Sana Video | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✓ |
 | SD 1.x/2.x (Legacy) | epsilon / v-pred | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ | ✓ |
+| Solstice | flow matching | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | — |
 | Stable Diffusion 3 | flow matching | ✓ (SLG) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Stable Diffusion XL | epsilon | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ | ✓ |
 | Stable Cascade (Stage C) | epsilon | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✗ | ✓ |
@@ -323,6 +328,7 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 | Sana | Gemma2 2B-IT | 2B | Sana AutoencoderDC |
 | Sana Video | Gemma 2 | 2B | Wan VAE |
 | SD 1.x/2.x (Legacy) | CLIP-L/14 | 123M | AutoencoderKL |
+| Solstice | T5Gemma 2B | 2B | RGBA |
 | Stable Diffusion 3 | CLIP-L/14 + CLIP-G/14 + T5 XXL v1.1 | 123M + 694M + 11B | AutoencoderKL |
 | Stable Diffusion XL | CLIP-L/14 + CLIP-G/14 | 123M + 694M | AutoencoderKL |
 | Stable Cascade (Stage C) | CLIP-ViT-bigG-14 | 694M | Stable Cascade Stage C VAE |
