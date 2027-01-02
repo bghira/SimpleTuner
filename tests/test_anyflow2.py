@@ -342,13 +342,14 @@ class ObjectiveTests(unittest.TestCase):
             return (gain * (start + 2 * end)).view(1, -1, 1, 1, 1, 1).expand(-1, -1, *x.shape[1:])
 
         with patch.object(d, "_sample_between", return_value=q), patch.object(d, "_predict", side_effect=predict) as trunk:
-            clean, points, query = d._curve(state, True)
+            clean, points, query, transition = d._curve(state, True)
         self.assertEqual(trunk.call_count, 1)
         t, r, q, mirror = [shift_time(v, 3) for v in (t, r, q, t + r - q)]
         for (at_x, at_t, velocity), time in zip(points, (q, mirror), strict=True):
             torch.testing.assert_close(at_x, x - (t - time) * gain * (t + 2 * time))
             torch.testing.assert_close(at_t, time)
             torch.testing.assert_close(velocity, (3 * time * gain).expand_as(x))
+        torch.testing.assert_close(transition, gain * (t + 2 * r).expand_as(x))
         torch.testing.assert_close(d.carries[state.key][0], x - (t - r) * gain * (t + 2 * r))
         torch.testing.assert_close(clean, x - t * gain * (t + 2 * q))
         self.assertEqual(d.carries[state.key][2], 2)

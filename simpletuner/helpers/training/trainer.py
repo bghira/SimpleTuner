@@ -6288,7 +6288,8 @@ class Trainer:
         distiller = getattr(self, "distiller", None)
         if distiller is not None and getattr(type(distiller), "compute_training_objective", None) is not None:
             loss, logs = distiller.compute_training_objective(prepared_batch)
-            return loss, {}, None, None, logs
+            progress = {"progress_loss_totals": logs.pop("progress_loss_totals")} if "progress_loss_totals" in logs else {}
+            return loss, progress, None, None, logs
         model_pred = self.model_predict(
             prepared_batch=prepared_batch,
         )

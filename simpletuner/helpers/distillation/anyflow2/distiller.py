@@ -292,8 +292,14 @@ class AnyFlow2Distiller(DistillationBase):
         return True
 
     @contextmanager
-    def _role(self, role, *, train=False):
+    def _role(self, role, *, train=False, sigma=None):
         component = self.teacher_model.get_trained_component()
+        if self.family == "hdit_plus" and component.config.expert_routing == "fixed" and sigma is not None:
+            # Native trajectories share a sigma. Switch only the expert that will run.
+            expert = component.experts[int(component.router.fixed_ids(sigma)[0])]
+            with expert.anyflow2_role(role, self.fake_adapter, train=train):
+                yield
+            return
         training = component.training
         previous = component.active_adapters()
         try:
@@ -331,7 +337,10 @@ class AnyFlow2Distiller(DistillationBase):
             torch.distributed.broadcast(idx, src=0)
         n = self.steps[int(idx)]
         batch_size = shape[0]
-        key = (role, n, backend_id, shape if "model_inputs" in condition else batch_size)
+        # A pixel-space rollout carries the complete RGB state and conditioning.
+        # Finish it at its original geometry before accepting a new aspect ratio.
+        per_shape = "model_inputs" in condition and self.family != "hdit_plus"
+        key = (role, n, backend_id, shape if per_shape else batch_size)
         carry = self.carries.get(key)
         # Earlier checkpoints stored one carry per role and step count.
         legacy = self.carries.get((role, n))
@@ -371,12 +380,19 @@ class AnyFlow2Distiller(DistillationBase):
                     velocity = model._unpatchify_latents(velocity)
                 if x.ndim == 5 and x.shape[2] == 1 and velocity.ndim == 4:
                     velocity = velocity.unsqueeze(2)
+                if self.family == "hdit_plus" and intervals is not None:
+                    if velocity.shape != (len(x), intervals.shape[2], *x.shape[1:]):
+                        raise ValueError("HDiT+ returned an invalid interval batch.")
+                    return velocity
                 if velocity.shape != x.shape:
                     raise ValueError(f"AnyFlow 2 expected velocity shape {tuple(x.shape)}, got {tuple(velocity.shape)}.")
                 return velocity
 
             if intervals is None:
                 return predict().float()
+            if self.family == "hdit_plus":
+                with native_interval(intervals[0, 0]):
+                    return predict().float()
             predictions = []
             for interval in intervals[0, 0].unbind(0):
                 with native_interval(interval):
@@ -388,7 +404,7 @@ class AnyFlow2Distiller(DistillationBase):
 
     @torch.no_grad()
     def _teacher(self, x, sigma, cond, negative, skip=None):
-        with self._role("teacher"):
+        with self._role("teacher", sigma=sigma):
             v = self._predict(x, sigma, cond)
             if self.guidance > 1:
                 if self.native:
@@ -427,7 +443,7 @@ class AnyFlow2Distiller(DistillationBase):
             self.carries.pop(key, None)
         else:
             self.carries[key] = (x - expand_time(t - r, x) * v[:, 0].detach(), cond, i + 1)
-        return clean, points, query_intervals((t, q))
+        return clean, points, query_intervals((t, q)), v[:, 0]
 
     def _score_inputs(self, state, clean):
         raw_t, raw_r = state.raw_start, state.raw_end
@@ -444,7 +460,7 @@ class AnyFlow2Distiller(DistillationBase):
         x, tau, noise = self._score_inputs(state, clean)
         sigma = expand_time(tau, x)
         with torch.no_grad():
-            with self._role("fake"):
+            with self._role("fake", sigma=tau):
                 fake = self._predict(x, tau, state.conditioning, query)[:, 0]
             real = self._teacher(x, tau, state.conditioning, negative)
             real_score = -(x + (1 - sigma) * real) / sigma.clamp_min(1e-6)
@@ -459,7 +475,7 @@ class AnyFlow2Distiller(DistillationBase):
     def compute_training_objective(self, batch):
         state = batch["generator_state"]
         negative = batch["negative"]
-        clean, points, query = self._curve(state, self.mirror)
+        clean, points, query, transition = self._curve(state, self.mirror)
         loss = (
             self.trajectory_weight
             * torch.stack(
@@ -467,6 +483,19 @@ class AnyFlow2Distiller(DistillationBase):
             ).mean()
         )
         logs = {"anyflow2_trajectory_loss": loss.detach().item()}
+        if self.family == "hdit_plus" and state.conditioning["model_inputs"].get("pixel_size") is not None:
+            from simpletuner.helpers.models.hdit_plus.pixel_grid import endpoint_grid_loss
+
+            # Only the rollout transition goes to r. The distribution estimate uses a random interior query.
+            penalty, totals = endpoint_grid_loss(
+                state.latents,
+                transition,
+                shift_time(state.raw_start, self.shift),
+                shift_time(state.raw_end, self.shift),
+                state.conditioning["model_inputs"]["pixel_size"],
+            )
+            loss = loss + self.teacher_model.ANYFLOW_ENDPOINT_GRID_WEIGHT * penalty
+            logs["progress_loss_totals"] = totals
         if self.distribution_weight and batch["global_step"] >= self.warmup:
             dm = self._distribution_loss(state, clean, query, negative)
             loss = loss + dm
@@ -485,14 +514,14 @@ class AnyFlow2Distiller(DistillationBase):
         count = len(self.pending_fake)
         total_loss = 0.0
         for backend_id, cond in self.pending_fake:
-            with torch.no_grad(), self._role("student"):
-                state = self._rollout("fake", cond, backend_id)
-                clean, _, query = self._curve(state, False)
+            state = self._rollout("fake", cond, backend_id)
+            with torch.no_grad(), self._role("student", sigma=shift_time(state.raw_start, self.shift)):
+                clean, _, query, _ = self._curve(state, False)
                 x, tau, noise = self._score_inputs(state, clean)
             # DDP registers the student parameters at wrapping time. Reduce the
             # disjoint fake adapter gradients once after its accumulated backwards.
             sync = wrapped.no_sync() if isinstance(wrapped, DistributedDataParallel) else nullcontext()
-            with sync, self._role("fake", train=True):
+            with sync, self._role("fake", train=True, sigma=tau):
                 velocity = self._predict(x, tau, state.conditioning, query)[:, 0]
                 loss = F.mse_loss(velocity, noise - clean) / count
                 loss.backward()

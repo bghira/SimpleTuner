@@ -224,6 +224,9 @@ class NativeIntervalProjection(_HorizonBasis):
                 inputs.size(2) + 2 * conv.padding[0] - conv.dilation[0] * (conv.kernel_size[0] - 1) - 1
             ) // conv.stride[0] + 1
             return out.transpose(1, 2).unflatten(-1, (height, -1))
+        return self.project_linear(inputs, weights)
+
+    def project_linear(self, inputs, weights):
         values = self.basis_proj(inputs)
         return values.unflatten(-1, (self.num_horizon_basis, -1)).transpose(-2, -1) @ weights.to(values)
 
@@ -241,7 +244,8 @@ def install_native_projections(component, count, shift):
             if (projection.num_horizon_basis, projection.shift) != (count, shift):
                 raise ValueError("AnyFlow 2 projection already installed with different basis settings.")
         else:
-            component.set_submodule(name, NativeIntervalProjection(projection, count, shift))
+            head = getattr(component, "ANYFLOW2_PROJECTION_CLASS", NativeIntervalProjection)
+            component.set_submodule(name, head(projection, count, shift))
 
 
 def native_adapter_targets(component, targets):
