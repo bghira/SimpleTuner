@@ -1,4 +1,4 @@
-"""HDiT+ full-model training and validation integration."""
+"""HDiT+ training and validation integration."""
 
 import math
 from functools import cached_property
@@ -48,7 +48,8 @@ class HDiTPlus(ImageModelFoundation):
     PIXEL_PREVIEW_INPUTS = {HDiTPlusPipeline: "pred_original_sample"}
     LATENT_CHANNEL_COUNT = 3
     VAE_SCALE_FACTOR = 1
-    SUPPORTS_LORA = False
+    SUPPORTS_LORA = True
+    DEFAULT_LORA_TARGET = ["to_q", "to_k", "to_v", "to_out", "mlp_in", "mlp_out"]
     SUPPORTS_CONTROLNET = False
     USES_DYNAMIC_SHIFT = False
     XM_SUPPORTS_SCHEDULED_SAMPLING = True
@@ -127,8 +128,8 @@ class HDiTPlus(ImageModelFoundation):
                 if self.accelerator.ddp_handler is None:
                     self.accelerator.ddp_handler = DistributedDataParallelKwargs()
                 self.accelerator.ddp_handler.find_unused_parameters = True
-        if self.config.model_type != "full" or getattr(self.config, "train_text_encoder", False):
-            raise ValueError("HDiT+ uses full-denoiser training with frozen text encoders.")
+        if self.config.model_type not in {"full", "lora"} or getattr(self.config, "train_text_encoder", False):
+            raise ValueError("HDiT+ requires full or LoRA training with frozen text encoders.")
         if getattr(self.config, "nextlat_enabled", False):
             raise ValueError("NextLat is unsupported for HDiT+ bidirectional image patches.")
         if getattr(self.config, "twinflow_enabled", False):
@@ -410,7 +411,11 @@ class HDiTPlus(ImageModelFoundation):
         batch = super().prepare_batch_conditions(batch, state)
         text = batch["text_encoder_output"]
         siglip, siglip_mask, umt5, umt5_mask = (text[key] for key in TEXT_FIELDS)
-        if self.get_trained_component(unwrap_model=False).training and not state.get("is_eval", False):
+        if (
+            self.get_trained_component(unwrap_model=False).training
+            and not state.get("is_eval", False)
+            and getattr(self.config, "distillation_method", None) != "anyflow2"
+        ):
             draw = torch.rand(siglip.shape[0], 1, device=self.accelerator.device)
             if self.config.model_flavour == "256px":
                 # Whole-caption dropout already supplied empty masks during collation.
@@ -449,6 +454,9 @@ class HDiTPlus(ImageModelFoundation):
             sigma = sigma.reshape(image.shape[0])
         states = self._new_hidden_state_buffer()
         supervise = self.model.training and torch.is_grad_enabled()
+        if getattr(self.config, "distillation_method", None) == "anyflow2":
+            # AnyFlow 2 supervises the rollout transition in its own objective.
+            supervise = False
         router_kwargs = {}
         model_cfg = self.get_trained_component().config if supervise else None
         if (

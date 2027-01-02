@@ -1,15 +1,18 @@
 """An RGB hourglass with local image attention and dual-encoder text conditioning."""
 
+from contextlib import contextmanager
 from functools import lru_cache
 
 import torch
 import torch.nn.functional as F
 from diffusers.configuration_utils import ConfigMixin, register_to_config
+from diffusers.loaders import PeftAdapterMixin
 from diffusers.models.embeddings import TimestepEmbedding, Timesteps
 from diffusers.models.modeling_utils import ModelMixin
 from mup import MuReadout, set_base_shapes
 from torch import nn
 
+from simpletuner.helpers.models.anyflow2 import NativeIntervalProjection
 from simpletuner.helpers.models.flowmap import (
     blend_flowmap_embeddings,
     clone_flowmap_embedder,
@@ -108,9 +111,7 @@ class HDiTPlusAttention(nn.Module):
             q = training_projection(self.to_q, hidden) if train_mps else self.to_q(hidden)
             k = training_projection(self.to_k, context) if fuse_training or metal else None
         if k is not None and mps_window.can_fuse_qk(q, k, v, self.q_norm, self.k_norm, rotary):
-            q, k = mps_prepare_qk(
-                q, k, self.q_norm.weight, self.k_norm.weight, rotary, windowed=window is not None
-            )
+            q, k = mps_prepare_qk(q, k, self.q_norm.weight, self.k_norm.weight, rotary, windowed=window is not None)
         else:
             q = self.q_norm(self._heads(q)).to(v.dtype)
             if k is None:
@@ -254,7 +255,20 @@ class HDiTPlusBlock(nn.Module):
         return mps_block.training_mlp(hidden, normalized, self.mlp_in, self.mlp_out)
 
 
-class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
+class HDiTPlusIntervalProjection(NativeIntervalProjection):
+    def project_linear(self, inputs, weights):
+        # MuReadout scales its input before the linear operation.
+        scaled = self.native_proj.output_mult * inputs / self.native_proj.width_mult()
+        if weights.ndim == 1:
+            return super().project_linear(scaled, weights)
+        # All trajectory queries share the same RGB patch features.
+        values = self.basis_proj(scaled).unflatten(-1, (self.num_horizon_basis, -1))
+        return torch.einsum("bskd,qk->bqsd", values, weights.to(values))
+
+
+class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin, PeftAdapterMixin):
+    ANYFLOW2_OUTPUT_PROJECTIONS = ("rgb_out", "experts.*.rgb_out")
+    ANYFLOW2_PROJECTION_CLASS = HDiTPlusIntervalProjection
     _repeated_blocks = ["HDiTPlusBlock"]
     _no_split_modules = ["HDiTPlusBlock"]
     _supports_gradient_checkpointing = True
@@ -404,6 +418,29 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
                     delta.infshape = source.infshape
         else:
             set_flowmap_gate(self, gate_value)
+
+    @contextmanager
+    def anyflow2_role(self, role, fake_adapter, *, train):
+        from peft.tuners.tuners_utils import BaseTunerLayer
+
+        training = self.training
+        layers = [m for m in self.modules() if isinstance(m, BaseTunerLayer)]
+        previous = [layer.active_adapters for layer in layers]
+        try:
+            self.train(train)
+            for layer in layers:
+                if role == "teacher":
+                    layer.enable_adapters(False)
+                elif role == "fake":
+                    layer.set_adapter(fake_adapter)
+            yield
+        finally:
+            for layer, names in zip(layers, previous, strict=True):
+                if role == "teacher":
+                    layer.enable_adapters(True)
+                elif role == "fake":
+                    layer.set_adapter(names)
+            self.train(training)
 
     def set_mup_shapes(self, *, rescale_params):
         if self.config.expert_sigma_boundaries is not None:
@@ -636,7 +673,11 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
                     # Keep the decoder residual stream in the layout used by fused RMSNorm.
                     fine = fine.contiguous()
                 fine = self._stage(self.decoder, fine, time, fine_rotary, fine_grid, context, mask)
-                clean = _unpatchify(self.rgb_out(self.norm_out(fine)), height, width, patch)
+                tokens = self.rgb_out(self.norm_out(fine))
+                if tokens.ndim == 4:
+                    clean = _unpatchify(tokens.flatten(0, 1), height, width, patch).unflatten(0, tokens.shape[:2])
+                else:
+                    clean = _unpatchify(tokens, height, width, patch)
                 predictions.append(clean)
         return tuple(predictions) if return_loop_predictions else predictions[-1]
 
@@ -649,4 +690,7 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
     @classmethod
     def velocity(cls, image, clean, sigma):
         # The scheduler uses sigma=1 for noise and sigma=0 for RGB.
-        return (image.float() - clean.float()) / cls.velocity_scale(sigma)
+        scale = cls.velocity_scale(sigma)
+        if clean.ndim == image.ndim + 1:
+            image, scale = image[:, None], scale[:, None]
+        return (image.float() - clean.float()) / scale

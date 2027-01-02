@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import torch
 from peft import LoraConfig
@@ -72,6 +73,57 @@ class NativeAnyFlow2Tests(unittest.TestCase):
             for key in expected:
                 torch.testing.assert_close(distiller.carries[key][0], expected[key][0])
         return distiller
+
+    def test_dense_hdit_plus_resumes_pixel_trajectory_across_aspect_ratios(self):
+        self._check_hdit_plus_trajectory(coarse_loops=2)
+
+    def test_hdit_plus_resumes_pixel_trajectory_across_aspect_ratios(self):
+        self._check_hdit_plus_trajectory(expert_sigma_boundaries=(0.5,), expert_routing="fixed")
+
+    def _check_hdit_plus_trajectory(self, **architecture):
+        from simpletuner.helpers.models.hdit_plus.model import HDiTPlus
+        from simpletuner.helpers.models.hdit_plus.transformer import HDiTPlusTransformer2DModel
+        from tests.test_hdit_plus import reference_neighborhood
+
+        family = HDiTPlus.__new__(HDiTPlus)
+        family.config = SimpleNamespace(xm_enabled=False, controlnet=False, distillation_method="anyflow2")
+        family.accelerator = SimpleNamespace(device=torch.device("cpu"))
+        family.crepa_regularizer = None
+        family.model = HDiTPlusTransformer2DModel(
+            width_multiplier=1,
+            local_depth=1,
+            coarse_depth=1,
+            pixel_size=4,
+            **architecture,
+        )
+        for expert in getattr(family.model, "experts", [family.model]):
+            torch.nn.init.normal_(expert.rgb_out.weight, std=0.01)
+        batch = dict(
+            latents=torch.zeros(2, 3, 24, 32),
+            noisy_latents=torch.randn(2, 3, 24, 32),
+            noise=torch.randn(2, 3, 24, 32),
+            sigmas=torch.ones(2),
+            timesteps=torch.ones(2),
+            pixel_size=torch.tensor([2, 4]),
+            hdit_conditioning=(None, None, None, None),
+        )
+        with patch("simpletuner.helpers.models.hdit_plus.transformer.neighborhood_attention", reference_neighborhood):
+            distiller = self.run_objective(family, "hdit_plus", batch, prepared=True)
+            batch["latents"] = torch.zeros(2, 3, 32, 24)
+            for i in range(1, 4):
+                prepared = distiller.prepare_batch(batch, family, {"global_step": i})
+                state = prepared["generator_state"]
+                self.assertEqual(tuple(state.latents.shape), (2, 3, 24, 32))
+                self.assertEqual(state.index, i)
+                loss, logs = distiller.compute_training_objective(prepared)
+                total, count = logs["progress_loss_totals"]["hdit_endpoint_grid_loss"]
+                self.assertEqual(count.item(), 2 if i == 3 else 0)
+                expected = logs["anyflow2_trajectory_loss"] + logs["anyflow2_distribution_loss"]
+                self.assertAlmostEqual(
+                    loss.item(), expected + family.ANYFLOW_ENDPOINT_GRID_WEIGHT * total.item() / 2, places=5
+                )
+            next_batch = distiller.prepare_batch(batch, family, {"global_step": 4})
+            self.assertEqual(tuple(next_batch["generator_state"].latents.shape), (2, 3, 32, 24))
 
     def test_qwen_edit_keeps_reference_tokens(self):
         from simpletuner.helpers.models.qwen_image.transformer import QwenImageTransformer2DModel

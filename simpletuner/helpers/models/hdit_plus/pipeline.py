@@ -1,21 +1,24 @@
 """RGB flow sampling without an autoencoder."""
 
 import inspect
+from contextlib import nullcontext
 
 import torch
 from diffusers import DiffusionPipeline, FlowMatchEulerDiscreteScheduler
 from diffusers.image_processor import VaeImageProcessor
+from diffusers.loaders import SanaLoraLoaderMixin
 from diffusers.pipelines.pipeline_utils import ImagePipelineOutput
 from diffusers.utils.torch_utils import randn_tensor
 from skrample.sampling.models import DataModel
 from skrample.sampling.structured import Euler
 from skrample.scheduling import Linear
 
+from simpletuner.helpers.distillation.anyflow2.scheduler import NativeAnyFlow2EulerScheduler
 from simpletuner.helpers.models.hdit_plus.pixel_grid import project_grid, validate_pixel_size
 from simpletuner.helpers.models.hdit_plus.text import SIGLIP_LENGTH, UMT5_LENGTH, encode_stream, siglip_prompt
 
 
-class HDiTPlusPipeline(DiffusionPipeline):
+class HDiTPlusPipeline(DiffusionPipeline, SanaLoraLoaderMixin):
     _callback_tensor_inputs = ["latents", "pred_original_sample"]
     _optional_components = ["text_encoder", "tokenizer", "text_encoder_2", "tokenizer_2"]
 
@@ -173,11 +176,13 @@ class HDiTPlusPipeline(DiffusionPipeline):
                 and getattr(self.transformer.config, "expert_routing", "learned") == "learned"
             ):
                 transformer_kwargs["expert_ids"] = self.transformer.router(sigma, *positive).argmax(-1)
-            clean = self.transformer(image, sigma, *positive, **transformer_kwargs)
-            if guidance_scale > 1:
-                uncond_clean = self.transformer(image, sigma, *negative, **transformer_kwargs)
-                clean = torch.lerp(uncond_clean.float(), clean.float(), guidance_scale)
-            if "r_timestep" in transformer_kwargs:
+            anyflow2 = isinstance(self.scheduler, NativeAnyFlow2EulerScheduler)
+            with self.scheduler.prediction_context() if anyflow2 else nullcontext():
+                clean = self.transformer(image, sigma, *positive, **transformer_kwargs)
+                if guidance_scale > 1:
+                    uncond_clean = self.transformer(image, sigma, *negative, **transformer_kwargs)
+                    clean = torch.lerp(uncond_clean.float(), clean.float(), guidance_scale)
+            if "r_timestep" in transformer_kwargs or anyflow2:
                 # Undo the training head's near-clean velocity floor before Euler integration.
                 velocity = self.transformer.velocity(image, clean, sigma)
                 clean = image.float() - sigma.reshape(-1, 1, 1, 1) * velocity

@@ -394,6 +394,55 @@ class HDiTPlusTests(unittest.TestCase):
                     torch.testing.assert_close(actual, expected)
                 torch.testing.assert_close(call.kwargs["r_timestep"], torch.tensor([0.25]))
 
+    @patch("simpletuner.helpers.models.hdit_plus.transformer.neighborhood_attention", reference_neighborhood)
+    def test_anyflow2_mup_intervals_preserve_teacher_and_use_one_expert_pass(self):
+        from peft import LoraConfig
+
+        from simpletuner.helpers.distillation.anyflow2.scheduler import NativeAnyFlow2EulerScheduler
+        from simpletuner.helpers.models.anyflow2 import install_native_projections, native_adapter_targets, native_interval
+
+        model = HDiTPlusTransformer2DModel(
+            width_multiplier=2,
+            local_depth=1,
+            coarse_depth=1,
+            expert_sigma_boundaries=(0.5,),
+            expert_routing="fixed",
+            pixel_size=4,
+        ).eval()
+        image = torch.randn(2, 3, 24, 24)
+        sigma = torch.full((2,), 0.9)
+        for expert in model.experts:
+            nn.init.normal_(expert.rgb_out.weight, std=0.01)
+        model.requires_grad_(False)
+        baseline = model(image, sigma)
+        install_native_projections(model, 4, 3)
+        targets = native_adapter_targets(model, HDiTPlus.DEFAULT_LORA_TARGET)
+        model.add_adapter(LoraConfig(r=2, lora_alpha=2, target_modules=targets))
+        head = model.experts[1].rgb_out.basis_proj
+        intervals = torch.tensor([[0.9, 0.0], [0.9, 0.6], [0.6, 0.6]])
+        with patch.object(head, "forward", wraps=head.forward) as projection, native_interval(intervals):
+            queried = model(image, sigma)
+            self.assertEqual(projection.call_count, 1)
+        torch.testing.assert_close(queried, baseline[:, None].expand_as(queried))
+        queried.square().mean().backward()
+        self.assertGreater(head.lora_B["default"].weight.grad.abs().sum(), 0)
+        self.assertTrue(all(p.grad is None for p in model.experts[0].parameters()))
+        nn.init.normal_(head.lora_B["default"].weight, std=0.03)
+        with torch.no_grad():
+            with native_interval(intervals):
+                many = model(image, sigma)
+            self.assertFalse(torch.equal(many[:, 0], many[:, 2]))
+            for column, pair in enumerate(intervals):
+                with native_interval(pair):
+                    torch.testing.assert_close(model(image, sigma), many[:, column])
+            model.disable_lora()
+            torch.testing.assert_close(model(image, sigma), baseline, rtol=0, atol=0)
+            model.enable_lora()
+        pipe = HDiTPlusPipeline(model, NativeAnyFlow2EulerScheduler(shift=3))
+        with patch.object(head, "forward", wraps=head.forward) as projection:
+            pipe(height=24, width=24, num_inference_steps=3, guidance_scale=1, output_type="latent")
+        self.assertTrue(projection.called)
+
     def test_anyflow_validation_and_standalone_use_the_next_sigma(self):
         from simpletuner.helpers.distillation.anyflow.scheduler import AnyFlowValidationScheduler
 
