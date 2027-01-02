@@ -2,6 +2,7 @@
 
 import io
 import json
+import logging
 import os
 import tempfile
 import unittest
@@ -16,6 +17,9 @@ from simpletuner.worker_checkpoint import checkpoint_receipt_path, write_checkpo
 
 class ManagedCheckpointRetentionTests(unittest.TestCase):
     def setUp(self):
+        # Test discovery can import helpers that disable warnings process-wide.
+        self.addCleanup(logging.disable, logging.root.manager.disable)
+        logging.disable(logging.NOTSET)
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.signal = self.root / "triggers.json"
         self.signal.write_text("{}")
